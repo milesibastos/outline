@@ -9,7 +9,8 @@ import (
 )
 
 // This migration replaces Outline's Postgres full-text search with SQLite
-// FTS5. See "Search" in README.md for the design and how to query it.
+// FTS5. See "Search" in the package documentation (doc.go) for the design
+// and how to query it.
 
 // searchIndex is the search setup for one collection.
 type searchIndex struct {

@@ -152,18 +152,21 @@ func TestOutlineSearch(t *testing.T) {
 	if err := app.Save(docs); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"documents", "collections"} {
+	for name, field := range map[string]string{
+		"documents":   "parentDocumentId",
+		"collections": "ownerId",
+	} {
 		c, err := app.FindCollectionByNameOrId(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		importId, ok := c.Fields.GetByName("importId").(*core.RelationField)
+		relation, ok := c.Fields.GetByName(field).(*core.RelationField)
 		if !ok {
-			t.Fatalf("%s.importId is not a relation", name)
+			t.Fatalf("%s.%s is not a relation", name, field)
 		}
-		importId.MaxSelect = 2
+		relation.MaxSelect = 2
 		if err := app.Save(c); err != nil {
-			t.Fatalf("%s.importId to multiple: %v", name, err)
+			t.Fatalf("%s.%s to multiple: %v", name, field, err)
 		}
 	}
 	f.newDoc(t, app, "Incident review", "Postmortems are blameless.")
@@ -192,18 +195,7 @@ func TestOutlineSearch(t *testing.T) {
 func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	app := newApp(t)
 
-	// Revert the search migration and any registered after it.
-	migrations := core.AppMigrations.Items()
-	i := slices.IndexFunc(migrations, func(m *core.Migration) bool {
-		return m.File == "1764612100_outline_search.go"
-	})
-	if i < 0 {
-		t.Fatal("search migration not registered")
-	}
-	runner := core.NewMigrationsRunner(app, core.AppMigrations)
-	if _, err := runner.Down(len(migrations) - i); err != nil {
-		t.Fatal(err)
-	}
+	revertFrom(t, app, "1764612100_outline_search.go")
 
 	// The down migration removes every search table, view and trigger.
 	expectRows(t, app, `
@@ -213,9 +205,27 @@ func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	f := seed(t, app, map[string]any{"name": "Engineering"})
 	f.newDoc(t, app, "Existing", "Written before search existed.")
 
-	if _, err := runner.Up(); err != nil {
+	if _, err := core.NewMigrationsRunner(app, core.AppMigrations).Up(); err != nil {
 		t.Fatal(err)
 	}
 	expectTitles(t, app, "written", "Existing")
 	checkIntegrity(t, app)
+}
+
+// revertFrom reverts the named migration and every app migration registered
+// after it, and returns the reverted files.
+func revertFrom(t *testing.T, app core.App, file string) []string {
+	t.Helper()
+	migrations := core.AppMigrations.Items()
+	i := slices.IndexFunc(migrations, func(m *core.Migration) bool {
+		return m.File == file
+	})
+	if i < 0 {
+		t.Fatalf("%s is not registered", file)
+	}
+	reverted, err := core.NewMigrationsRunner(app, core.AppMigrations).Down(len(migrations) - i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reverted
 }
