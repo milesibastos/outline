@@ -1,0 +1,354 @@
+package pgimport
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/pocketbase/pocketbase/tools/types"
+)
+
+// Options configures an import.
+type Options struct {
+	// DSN is the connection string of Outline's Postgres database.
+	DSN string
+
+	// FilesDir is the root folder of Outline's local file storage
+	// (FILE_STORAGE_LOCAL_ROOT_DIR). Its files are copied into PocketBase's
+	// filesystem under FilesPrefix. Leave it empty when Outline stored files
+	// in S3.
+	FilesDir string
+
+	// FilesPrefix is the folder for Outline's files in PocketBase's
+	// filesystem, as files.Config.KeyPrefix.
+	FilesPrefix string
+
+	// Log receives progress messages. Nil discards them.
+	Log io.Writer
+}
+
+// TableCount is the number of rows of one table in Postgres and the number
+// of records imported into its collection.
+type TableCount struct {
+	Table  string
+	Source int64
+	Target int64
+}
+
+// Report is what an import copied and what its verification found.
+type Report struct {
+	Tables []TableCount
+
+	// Accounts created, provider identities linked to them, and workspace
+	// users pointed at them.
+	Accounts      int
+	ExternalAuths int
+	LinkedUsers   int
+
+	// Files copied from Options.FilesDir, and attachment keys that have no
+	// file in PocketBase's filesystem afterwards.
+	FilesCopied  int
+	MissingFiles []string
+
+	// Warnings are differences that need a look but did not stop the import.
+	Warnings []string
+
+	// Problems are verification failures: the copy does not match Postgres.
+	Problems []string
+}
+
+// tablePlan is how one Outline table maps onto its collection.
+type tablePlan struct {
+	collection *core.Collection
+	columns    []sourceColumn
+	fields     []core.Field
+	hasID      bool
+}
+
+func (t tablePlan) name() string { return t.collection.Name }
+
+// Run copies an Outline Postgres database into app's PocketBase database and
+// verifies the copy. The target collections must be empty. The records are
+// written in one transaction, so a failed import leaves nothing behind;
+// files are copied after it commits.
+//
+// Run returns an error when the import could not be done. Verification
+// failures are reported in Report.Problems instead.
+func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
+	logw := opts.Log
+	if logw == nil {
+		logw = io.Discard
+	}
+	conn, err := pgx.Connect(ctx, opts.DSN)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close(ctx)
+
+	// One snapshot serves the copy and its verification, so both see the
+	// same rows even if Outline is still writing.
+	src, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer src.Rollback(ctx)
+
+	tables, err := readSourceTables(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	r := &Report{}
+	plans, err := planTables(app, tables, r)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureEmpty(app, plans); err != nil {
+		return nil, err
+	}
+
+	err = app.RunInTransaction(func(tx core.App) error {
+		for _, t := range plans {
+			start := time.Now()
+			n, err := copyTable(ctx, src, tx, t)
+			if err != nil {
+				return fmt.Errorf("copy %s: %w", t.name(), err)
+			}
+			fmt.Fprintf(logw, "%-28s %9d rows  %s\n", t.name(), n, time.Since(start).Round(time.Millisecond))
+		}
+		if err := importAccounts(tx, r); err != nil {
+			return fmt.Errorf("accounts: %w", err)
+		}
+		fmt.Fprintf(logw, "accounts: %d, identities: %d, users linked: %d\n", r.Accounts, r.ExternalAuths, r.LinkedUsers)
+		return rebuildSearch(tx)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if opts.FilesDir != "" {
+		if r.FilesCopied, err = copyFiles(app, opts.FilesDir, opts.FilesPrefix); err != nil {
+			return r, fmt.Errorf("files: %w", err)
+		}
+		fmt.Fprintf(logw, "files: %d copied\n", r.FilesCopied)
+	}
+
+	return r, verify(ctx, src, app, plans, opts, r)
+}
+
+// planTables maps each Outline table and column onto a collection and
+// field. A table or column without a counterpart is an error, as its data
+// would be lost.
+func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]tablePlan, error) {
+	var missing []string
+	var plans []tablePlan
+	names := make([]string, 0, len(tables))
+	for name := range tables {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	for _, name := range names {
+		coll, err := app.FindCollectionByNameOrId(name)
+		if err != nil {
+			missing = append(missing, "collection "+name)
+			continue
+		}
+		t := tablePlan{collection: coll}
+		mapped := map[string]bool{}
+		for _, c := range tables[name] {
+			if _, ok := selectExpr(c); !ok {
+				continue
+			}
+			field := coll.Fields.GetByName(fieldName(c.Name))
+			if field == nil {
+				missing = append(missing, "field "+name+"."+fieldName(c.Name))
+				continue
+			}
+			t.columns = append(t.columns, c)
+			t.fields = append(t.fields, field)
+			t.hasID = t.hasID || c.Name == core.FieldNameId
+			mapped[field.GetName()] = true
+		}
+		for _, f := range coll.Fields {
+			// The id of a table without one (group_users) is generated, and
+			// users.accountId is filled in from the accounts.
+			if !mapped[f.GetName()] && f.GetName() != core.FieldNameId && !(name == "users" && f.GetName() == "accountId") {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("%s.%s has no column in Postgres and stays empty", name, f.GetName()))
+			}
+		}
+		plans = append(plans, t)
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("Postgres has data with nowhere to go (is the PocketBase schema behind Outline's?): %s", strings.Join(missing, ", "))
+	}
+	return plans, nil
+}
+
+// ensureEmpty refuses to import into collections that already hold records,
+// so an import never mixes with existing data or runs twice.
+func ensureEmpty(app core.App, plans []tablePlan) error {
+	names := []string{accountsCollection}
+	for _, t := range plans {
+		names = append(names, t.name())
+	}
+	var nonEmpty []string
+	for _, name := range names {
+		n, err := countRecords(app.DB(), name)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			nonEmpty = append(nonEmpty, fmt.Sprintf("%s (%d)", name, n))
+		}
+	}
+	if len(nonEmpty) > 0 {
+		return fmt.Errorf("import into an empty database; these collections have records: %s", strings.Join(nonEmpty, ", "))
+	}
+	return nil
+}
+
+func countRecords(db dbx.Builder, table string) (int64, error) {
+	var n int64
+	err := db.Select("COUNT(*)").From(table).Row(&n)
+	return n, err
+}
+
+// copyTable streams a table's rows into its collection. Records are built
+// with the collection's fields, so values are normalized as PocketBase
+// stores them, and inserted directly: there is no validation, as Postgres
+// already enforced the constraints, and no hooks, so createdAt and
+// updatedAt keep their values.
+func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64, error) {
+	rows, err := src.Query(ctx, selectQuery(t.name(), t.columns, t.hasID))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	var insert *dbx.Query
+	var cols []string
+	var n int64
+	for rows.Next() {
+		values, err := rows.Values()
+		if err != nil {
+			return n, err
+		}
+		record := core.NewRecord(t.collection)
+		for i, v := range values {
+			if v == nil {
+				continue
+			}
+			// SetRaw, as Set ignores autodate fields (createdAt, updatedAt).
+			f := t.fields[i]
+			prepared, err := f.PrepareValue(record, convert(t.columns[i], v))
+			if err != nil {
+				return n, fmt.Errorf("%s.%s: %w", t.name(), f.GetName(), err)
+			}
+			record.SetRaw(f.GetName(), prepared)
+		}
+		if err := autogenerate(record); err != nil {
+			return n, err
+		}
+		data, err := record.DBExport(tx)
+		if err != nil {
+			return n, err
+		}
+
+		if insert == nil {
+			cols = make([]string, 0, len(data))
+			for c := range data {
+				cols = append(cols, c)
+			}
+			slices.Sort(cols)
+			insert = tx.DB().NewQuery(insertSQL(t.name(), cols)).Prepare()
+			defer insert.Close()
+		}
+		params := make(dbx.Params, len(cols))
+		for i, c := range cols {
+			params[fmt.Sprintf("p%d", i)] = data[c]
+		}
+		if _, err := insert.Bind(params).Execute(); err != nil {
+			return n, fmt.Errorf("record %s: %w", record.Id, err)
+		}
+		n++
+	}
+	return n, rows.Err()
+}
+
+func insertSQL(table string, cols []string) string {
+	quoted := make([]string, len(cols))
+	params := make([]string, len(cols))
+	for i, c := range cols {
+		quoted[i] = "[[" + c + "]]"
+		params[i] = fmt.Sprintf("{:p%d}", i)
+	}
+	return fmt.Sprintf("INSERT INTO {{%s}} (%s) VALUES (%s)", table, strings.Join(quoted, ", "), strings.Join(params, ", "))
+}
+
+// convert turns a value read by selectQuery into what the field expects:
+// JSON text stays raw JSON and binary columns are base64 encoded.
+func convert(c sourceColumn, v any) any {
+	if isJSON(c) {
+		if s, ok := v.(string); ok {
+			return types.JSONRaw(s)
+		}
+	}
+	if b, ok := v.([]byte); ok {
+		return base64.StdEncoding.EncodeToString(b)
+	}
+	return v
+}
+
+// autogenerate fills empty fields that PocketBase would generate on save,
+// such as the id of a group_users record.
+func autogenerate(record *core.Record) error {
+	for _, f := range record.Collection().Fields {
+		tf, ok := f.(*core.TextField)
+		if !ok || tf.AutogeneratePattern == "" || record.GetString(tf.Name) != "" {
+			continue
+		}
+		v, err := security.RandomStringByRegex(tf.AutogeneratePattern)
+		if err != nil {
+			return err
+		}
+		record.Set(tf.Name, v)
+	}
+	return nil
+}
+
+// rebuildSearch rebuilds every FTS5 index from its content. The triggers
+// already indexed the copied rows; the rebuild makes sure the index matches
+// what the tables hold.
+func rebuildSearch(tx core.App) error {
+	names, err := ftsTables(tx.DB())
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		q := fmt.Sprintf("INSERT INTO {{%s}} ([[%s]]) VALUES ('rebuild')", name, name)
+		if _, err := tx.DB().NewQuery(q).Execute(); err != nil {
+			return fmt.Errorf("rebuild %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func ftsTables(db dbx.Builder) ([]string, error) {
+	var names []string
+	err := db.NewQuery(`SELECT name FROM sqlite_master
+		WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%'
+		ORDER BY name`).Column(&names)
+	if err == nil && len(names) == 0 {
+		err = errors.New("no FTS5 tables found; are the search migrations applied?")
+	}
+	return names, err
+}
