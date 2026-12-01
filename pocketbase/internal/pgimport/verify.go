@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
 // verify compares the imported records with the Postgres snapshot they were
@@ -42,7 +44,7 @@ func verify(ctx context.Context, src pgx.Tx, app core.App, plans []tablePlan, op
 				}
 			}
 		}
-		if err := verifyRelations(db, t.collection, r); err != nil {
+		if err := verifyRelations(app, t.collection, r); err != nil {
 			return err
 		}
 	}
@@ -79,54 +81,60 @@ func verifyColumns(ctx context.Context, src pgx.Tx, db dbx.Builder, t tablePlan,
 	for i, c := range t.columns {
 		col := pgx.Identifier{c.Name}.Sanitize()
 		field := "[[" + t.fields[i].GetName() + "]]"
-		switch c.DataType {
-		case "boolean":
-			srcExprs[i], dstExprs[i] = col, field
-		case "smallint", "integer", "bigint", "double precision", "numeric", "real":
-			srcExprs[i], dstExprs[i] = col+" <> 0", field+" != 0"
-		case "bytea":
-			srcExprs[i], dstExprs[i] = "octet_length("+col+") > 0", field+" != ''"
-		case "json", "jsonb", "ARRAY":
-			srcExprs[i], dstExprs[i] = col+" IS NOT NULL", field+" IS NOT NULL AND "+field+" NOT IN ('', 'null')"
-			if c.DataType != "ARRAY" {
-				srcExprs[i] += " AND " + col + "::text <> 'null'"
-			}
-		default:
-			srcExprs[i], dstExprs[i] = col+"::text <> ''", field+" != ''"
-		}
+		srcExprs[i], dstExprs[i] = valueExprs(c, col, t.fields[i], field)
 		srcExprs[i] = "COUNT(*) FILTER (WHERE " + srcExprs[i] + ")"
 		dstExprs[i] = "COUNT(*) FILTER (WHERE " + dstExprs[i] + ")"
 	}
 
-	want := make([]int64, len(t.columns))
-	scan := make([]any, len(want))
-	for i := range want {
-		scan[i] = &want[i]
-	}
+	want, wantDst := counters(len(t.columns))
+	got, gotDst := counters(len(t.columns))
 	q := fmt.Sprintf("SELECT %s FROM %s", strings.Join(srcExprs, ", "), pgx.Identifier{t.name()}.Sanitize())
-	if err := src.QueryRow(ctx, q).Scan(scan...); err != nil {
+	if err := src.QueryRow(ctx, q).Scan(wantDst...); err != nil {
 		return err
 	}
-
-	got := dbx.NullStringMap{}
-	q = fmt.Sprintf("SELECT %s FROM {{%s}}", aliased(dstExprs), t.name())
-	if err := db.NewQuery(q).One(got); err != nil {
+	q = fmt.Sprintf("SELECT %s FROM {{%s}}", strings.Join(dstExprs, ", "), t.name())
+	if err := db.NewQuery(q).Row(gotDst...); err != nil {
 		return err
 	}
 	for i, c := range t.columns {
-		if n := got[fmt.Sprintf("c%d", i)].String; n != fmt.Sprint(want[i]) {
-			r.problem("%s.%s: %d values in Postgres, %s in PocketBase", t.name(), c.Name, want[i], n)
+		if got[i] != want[i] {
+			r.problem("%s.%s: %d values in Postgres, %d in PocketBase", t.name(), c.Name, want[i], got[i])
 		}
 	}
 	return nil
 }
 
-func aliased(exprs []string) string {
-	out := make([]string, len(exprs))
-	for i, e := range exprs {
-		out[i] = fmt.Sprintf("%s AS c%d", e, i)
+// valueExprs returns the conditions under which a row holds a value, in
+// Postgres for column c and in PocketBase for field f. They follow the
+// field's type, as a column can land in a field of another kind, such as a
+// nullable boolean kept as JSON so NULL stays apart from false.
+func valueExprs(c sourceColumn, col string, f core.Field, field string) (string, string) {
+	switch f.(type) {
+	case *core.BoolField:
+		return col, field
+	case *core.NumberField:
+		return col + " <> 0", field + " != 0"
+	case *core.JSONField:
+		src := col + " IS NOT NULL"
+		if c.DataType == "json" || c.DataType == "jsonb" {
+			src += " AND " + col + "::text <> 'null'"
+		}
+		return src, field + " IS NOT NULL AND " + field + " NOT IN ('', 'null')"
 	}
-	return strings.Join(out, ", ")
+	if c.DataType == "bytea" {
+		return "octet_length(" + col + ") > 0", field + " != ''"
+	}
+	return col + "::text <> ''", field + " != ''"
+}
+
+// counters returns n counts and pointers to them to scan into.
+func counters(n int) ([]int64, []any) {
+	counts := make([]int64, n)
+	dst := make([]any, n)
+	for i := range counts {
+		dst[i] = &counts[i]
+	}
+	return counts, dst
 }
 
 // verifyBinary checks that each binary value, such as a document's Y.js
@@ -148,23 +156,28 @@ func verifyBinary(ctx context.Context, src pgx.Tx, db dbx.Builder, table, column
 		return err
 	}
 
-	var got []struct {
-		ID    string `db:"id"`
-		Value string `db:"value"`
-	}
-	err = db.Select("id", fmt.Sprintf("[[%s]] AS value", column)).From(table).
-		Where(dbx.NewExp(fmt.Sprintf("[[%s]] != ''", column))).All(&got)
+	// Streamed, as the values (Y.js states) can add up to a lot of memory.
+	got, err := db.Select("id", "[["+column+"]]").From(table).
+		Where(dbx.NewExp("[[" + column + "]] != ''")).Rows()
 	if err != nil {
 		return err
 	}
+	defer got.Close()
 	bad := 0
-	for _, g := range got {
-		raw, err := base64.StdEncoding.DecodeString(g.Value)
+	var value string
+	for got.Next() {
+		if err := got.Scan(&id, &value); err != nil {
+			return err
+		}
+		raw, err := base64.StdEncoding.DecodeString(value)
 		h := sha256.Sum256(raw)
-		if err != nil || string(want[g.ID]) != string(h[:]) {
+		if err != nil || string(want[id]) != string(h[:]) {
 			bad++
 		}
-		delete(want, g.ID)
+		delete(want, id)
+	}
+	if err := got.Err(); err != nil {
+		return err
 	}
 	bad += len(want)
 	if bad > 0 {
@@ -176,20 +189,21 @@ func verifyBinary(ctx context.Context, src pgx.Tx, db dbx.Builder, table, column
 // verifyRelations checks that every relation points at an existing record.
 // Postgres's foreign keys guarantee it for the source, so a dangling one
 // means records went missing.
-func verifyRelations(db dbx.Builder, c *core.Collection, r *Report) error {
+func verifyRelations(app core.App, c *core.Collection, r *Report) error {
 	for _, f := range c.Fields {
 		rel, ok := f.(*core.RelationField)
 		if !ok {
 			continue
 		}
-		var target string
-		if err := db.Select("name").From("_collections").Where(dbx.HashExp{"id": rel.CollectionId}).Row(&target); err != nil {
+		targetColl, err := app.FindCachedCollectionByNameOrId(rel.CollectionId)
+		if err != nil {
 			return err
 		}
+		target := targetColl.Name
 		var n int64
 		q := fmt.Sprintf("SELECT COUNT(*) FROM {{%s}} WHERE [[%s]] != '' AND [[%s]] NOT IN (SELECT id FROM {{%s}})",
 			c.Name, rel.Name, rel.Name, target)
-		if err := db.NewQuery(q).Row(&n); err != nil {
+		if err := app.DB().NewQuery(q).Row(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -218,6 +232,9 @@ func verifySearch(db dbx.Builder, r *Report) error {
 		WHERE type = 'table' AND name GLOB '_*_search_ids' ORDER BY name`).Column(&maps); err != nil {
 		return err
 	}
+	if len(maps) == 0 {
+		r.problem("search: no id maps found; is the search migration's naming still _<table>_search_ids?")
+	}
 	for _, m := range maps {
 		table := strings.TrimSuffix(strings.TrimPrefix(m, "_"), "_search_ids")
 		indexed, err := countRecords(db, m)
@@ -238,7 +255,7 @@ func verifySearch(db dbx.Builder, r *Report) error {
 // verifyAccounts checks that every workspace user who can sign in has an
 // account, and every provider identity of one is linked to it.
 func verifyAccounts(app core.App, r *Report) error {
-	accounts, err := app.FindCollectionByNameOrId(accountsCollection)
+	accounts, err := app.FindCollectionByNameOrId(auth.AccountsCollection)
 	if err != nil {
 		return err
 	}

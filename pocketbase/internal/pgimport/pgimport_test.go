@@ -160,8 +160,8 @@ func TestImport(t *testing.T) {
 		if user.GetString("role") != "admin" {
 			t.Errorf("role = %q", user.GetString("role"))
 		}
-		if user.GetDateTime("updatedAt").Time().IsZero() || !user.GetDateTime("updatedAt").Time().Equal(seedTime.Truncate(time.Millisecond)) {
-			t.Errorf("updatedAt = %v, want it kept", user.GetDateTime("updatedAt"))
+		if updated := user.GetDateTime("updatedAt").Time(); !updated.Equal(seedTime.Truncate(time.Millisecond)) {
+			t.Errorf("updatedAt = %v, want it kept", updated)
 		}
 		var groupUsers int64
 		if err := app.DB().NewQuery("SELECT COUNT(*) FROM group_users WHERE length(id) = 36").Row(&groupUsers); err != nil || groupUsers == 0 {
@@ -190,7 +190,7 @@ func TestImport(t *testing.T) {
 		if accountOf(4) != "" {
 			t.Error("a deleted user got an account")
 		}
-		account, err := app.FindRecordById(accountsCollection, ada)
+		account, err := app.FindRecordById(auth.AccountsCollection, ada)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,11 +295,10 @@ type seeded struct {
 // search and files checks; every other value is generated from the column
 // type, so each column type and table goes through the import.
 func seed(t *testing.T, ctx context.Context, conn *pgx.Conn) seeded {
-	newID := func() string { return uuid.NewString() }
-	teams := []string{newID(), newID(), newID()}
-	users := []string{newID(), newID(), newID(), newID(), newID(), newID()}
-	providers := []string{newID(), newID(), newID()}
-	ids := seeded{teams: teams, users: users, document: newID(), state: []byte{0, 1, 2, 255, 'y', 'j', 's'}}
+	teams := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	users := []string{uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	providers := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	ids := seeded{teams: teams, users: users, document: uuid.NewString(), state: []byte{0, 1, 2, 255, 'y', 'j', 's'}}
 	ago := func(h int) time.Time { return seedTime.Add(-time.Duration(h) * time.Hour) }
 
 	overrides := map[string][]map[string]any{
@@ -479,8 +478,6 @@ func seedValue(c seedColumn, i int, enums map[string][]string, inserted map[stri
 		return targets[i%len(targets)], true
 	}
 	switch c.DataType {
-	case "tsvector":
-		return nil, false
 	case "uuid":
 		return uuid.NewString(), true
 	case "character varying", "text":

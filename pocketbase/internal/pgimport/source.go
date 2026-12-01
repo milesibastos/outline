@@ -6,26 +6,12 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // sourceColumn is a column of an Outline table in Postgres.
 type sourceColumn struct {
 	Name     string
 	DataType string
-}
-
-// renamedColumns lists Outline columns whose names PocketBase reserves, as in
-// cmd/schemagen.
-var renamedColumns = map[string]string{
-	core.FieldNameCollectionId: "outlineCollectionId",
-}
-
-func fieldName(column string) string {
-	if renamed, ok := renamedColumns[column]; ok {
-		return renamed
-	}
-	return column
 }
 
 // readSourceTables returns the columns of every Outline table, by table name.

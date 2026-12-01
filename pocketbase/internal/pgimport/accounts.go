@@ -6,13 +6,12 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"golang.org/x/crypto/bcrypt"
-)
 
-// accountsCollection is the auth collection of sign-in identities, from
-// migrations/1764700000_accounts.go.
-const accountsCollection = "accounts"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+)
 
 // workspaceUser is a user record that is not deleted.
 type workspaceUser struct {
@@ -179,29 +178,23 @@ func importAccounts(tx core.App, r *Report) error {
 	plans, warnings := planAccounts(users, identities)
 	r.Warnings = append(r.Warnings, warnings...)
 
-	accounts, err := tx.FindCollectionByNameOrId(accountsCollection)
+	accounts, err := tx.FindCollectionByNameOrId(auth.AccountsCollection)
 	if err != nil {
 		return err
 	}
-	records := make([]*core.Record, len(plans))
-	for i, p := range plans {
-		record := core.NewRecord(accounts)
-		record.Set("name", p.Name)
-		record.Set("avatarUrl", p.AvatarURL)
-		if p.Email != "" {
-			record.SetEmail(p.Email)
-			record.SetVerified(true)
-		}
-		password, err := unusablePassword()
-		if err != nil {
-			return err
-		}
-		record.SetRaw(core.FieldNamePassword, password)
-		records[i] = record
+	password, err := unusablePassword()
+	if err != nil {
+		return err
 	}
-
-	for i, p := range plans {
-		account := records[i]
+	for _, p := range plans {
+		account := core.NewRecord(accounts)
+		account.Set("name", p.Name)
+		account.Set("avatarUrl", p.AvatarURL)
+		if p.Email != "" {
+			account.SetEmail(p.Email)
+			account.SetVerified(true)
+		}
+		account.SetRaw(core.FieldNamePassword, &core.PasswordFieldValue{Hash: password})
 		if err := tx.Save(account); err != nil {
 			return fmt.Errorf("account for user %s: %w", p.Users[0], err)
 		}
@@ -216,7 +209,7 @@ func importAccounts(tx core.App, r *Report) error {
 			}
 		}
 		// A plain update, so the users keep their updatedAt.
-		_, err := tx.DB().Update("users", dbx.Params{"accountId": account.Id}, dbx.In("id", toAny(p.Users)...)).Execute()
+		_, err := tx.DB().Update("users", dbx.Params{"accountId": account.Id}, dbx.In("id", list.ToInterfaceSlice(p.Users)...)).Execute()
 		if err != nil {
 			return err
 		}
@@ -227,24 +220,13 @@ func importAccounts(tx core.App, r *Report) error {
 	return nil
 }
 
-func toAny(values []string) []any {
-	out := make([]any, len(values))
-	for i, v := range values {
-		out[i] = v
-	}
-	return out
-}
-
-// unusablePassword returns the password of an imported account: the bcrypt
-// hash of a random secret that is thrown away. Accounts never sign in with a
-// password (password auth is off), but PocketBase requires one. The minimum
-// bcrypt cost is enough, as the cost only slows down guessing a weak
-// password and this one has over 300 bits of entropy, while the default
-// cost would take minutes for a large workspace.
-func unusablePassword() (*core.PasswordFieldValue, error) {
+// unusablePassword returns the password hash of imported accounts: the
+// bcrypt hash of a random secret that is thrown away. Accounts never sign in
+// with a password (password auth is off), but PocketBase requires one. All
+// accounts share the hash, and the minimum bcrypt cost is enough: the cost
+// only slows down guessing a weak password, and nobody knows this one, which
+// has over 300 bits of entropy.
+func unusablePassword() (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(security.RandomString(64)), bcrypt.MinCost)
-	if err != nil {
-		return nil, err
-	}
-	return &core.PasswordFieldValue{Hash: string(hash)}, nil
+	return string(hash), err
 }

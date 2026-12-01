@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/schema"
 )
 
 // Options configures an import.
@@ -168,9 +170,9 @@ func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]ta
 			if _, ok := selectExpr(c); !ok {
 				continue
 			}
-			field := coll.Fields.GetByName(fieldName(c.Name))
+			field := coll.Fields.GetByName(schema.FieldName(c.Name))
 			if field == nil {
-				missing = append(missing, "field "+name+"."+fieldName(c.Name))
+				missing = append(missing, "field "+name+"."+schema.FieldName(c.Name))
 				continue
 			}
 			t.columns = append(t.columns, c)
@@ -179,9 +181,8 @@ func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]ta
 			mapped[field.GetName()] = true
 		}
 		for _, f := range coll.Fields {
-			// The id of a table without one (group_users) is generated, and
-			// users.accountId is filled in from the accounts.
-			if !mapped[f.GetName()] && f.GetName() != core.FieldNameId && !(name == "users" && f.GetName() == "accountId") {
+			// The id of a table without one (group_users) is generated.
+			if !mapped[f.GetName()] && f.GetName() != core.FieldNameId && !filledByImport[name+"."+f.GetName()] {
 				r.Warnings = append(r.Warnings, fmt.Sprintf("%s.%s has no column in Postgres and stays empty", name, f.GetName()))
 			}
 		}
@@ -193,10 +194,16 @@ func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]ta
 	return plans, nil
 }
 
+// filledByImport lists the fields that have no Postgres column because the
+// import fills them itself.
+var filledByImport = map[string]bool{
+	"users.accountId": true, // see importAccounts
+}
+
 // ensureEmpty refuses to import into collections that already hold records,
 // so an import never mixes with existing data or runs twice.
 func ensureEmpty(app core.App, plans []tablePlan) error {
-	names := []string{accountsCollection}
+	names := []string{auth.AccountsCollection}
 	for _, t := range plans {
 		names = append(names, t.name())
 	}
@@ -235,7 +242,8 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 	defer rows.Close()
 
 	var insert *dbx.Query
-	var cols []string
+	var cols, keys []string
+	var params dbx.Params
 	var n int64
 	for rows.Next() {
 		values, err := rows.Values()
@@ -255,9 +263,7 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 			}
 			record.SetRaw(f.GetName(), prepared)
 		}
-		if err := autogenerate(record); err != nil {
-			return n, err
-		}
+		autogenerate(record)
 		data, err := record.DBExport(tx)
 		if err != nil {
 			return n, err
@@ -269,12 +275,16 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 				cols = append(cols, c)
 			}
 			slices.Sort(cols)
-			insert = tx.DB().NewQuery(insertSQL(t.name(), cols)).Prepare()
+			keys = make([]string, len(cols))
+			for i := range cols {
+				keys[i] = fmt.Sprintf("p%d", i)
+			}
+			params = make(dbx.Params, len(cols))
+			insert = tx.DB().NewQuery(insertSQL(t.name(), cols, keys)).Prepare()
 			defer insert.Close()
 		}
-		params := make(dbx.Params, len(cols))
 		for i, c := range cols {
-			params[fmt.Sprintf("p%d", i)] = data[c]
+			params[keys[i]] = data[c]
 		}
 		if _, err := insert.Bind(params).Execute(); err != nil {
 			return n, fmt.Errorf("record %s: %w", record.Id, err)
@@ -284,12 +294,12 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 	return n, rows.Err()
 }
 
-func insertSQL(table string, cols []string) string {
+func insertSQL(table string, cols, keys []string) string {
 	quoted := make([]string, len(cols))
 	params := make([]string, len(cols))
 	for i, c := range cols {
 		quoted[i] = "[[" + c + "]]"
-		params[i] = fmt.Sprintf("{:p%d}", i)
+		params[i] = "{:" + keys[i] + "}"
 	}
 	return fmt.Sprintf("INSERT INTO {{%s}} (%s) VALUES (%s)", table, strings.Join(quoted, ", "), strings.Join(params, ", "))
 }
@@ -310,19 +320,12 @@ func convert(c sourceColumn, v any) any {
 
 // autogenerate fills empty fields that PocketBase would generate on save,
 // such as the id of a group_users record.
-func autogenerate(record *core.Record) error {
+func autogenerate(record *core.Record) {
 	for _, f := range record.Collection().Fields {
-		tf, ok := f.(*core.TextField)
-		if !ok || tf.AutogeneratePattern == "" || record.GetString(tf.Name) != "" {
-			continue
+		if tf, ok := f.(*core.TextField); ok && tf.AutogeneratePattern != "" && record.GetString(tf.Name) == "" {
+			record.Set(tf.Name+":autogenerate", "")
 		}
-		v, err := security.RandomStringByRegex(tf.AutogeneratePattern)
-		if err != nil {
-			return err
-		}
-		record.Set(tf.Name, v)
 	}
-	return nil
 }
 
 // rebuildSearch rebuilds every FTS5 index from its content. The triggers
