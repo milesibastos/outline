@@ -10,6 +10,7 @@ package files
 
 import (
 	"errors"
+	"os"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -36,22 +37,23 @@ func Register(app core.App) *Storage {
 func RegisterWithConfig(app core.App, cfg Config) *Storage {
 	cfg.withDefaults()
 	storage := NewStorage(app, cfg.KeyPrefix)
-	a := &api{app: app, cfg: cfg, storage: storage}
+	h := &handlers{app: app, cfg: cfg, storage: storage}
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if cfg.SecretKey == "" {
 			se.App.Logger().Warn("SECRET_KEY is not set: attachment uploads and signed downloads will fail")
 		}
-		a.bind(se.Router)
+		if os.Getenv("AWS_S3_UPLOAD_METHOD") == "put" {
+			se.App.Logger().Warn(`AWS_S3_UPLOAD_METHOD="put" is not supported with PocketBase storage; uploads use "post"`)
+		}
+		h.bind(se.Router)
 		return se.Next()
 	})
 
 	app.OnRecordAfterDeleteSuccess(attachmentsCollection).BindFunc(func(e *core.RecordEvent) error {
 		key := e.Record.GetString("key")
-		if key != "" {
-			if err := storage.Delete(key); err != nil && !errors.Is(err, ErrInvalidKey) {
-				e.App.Logger().Warn("Failed to delete attachment file", "key", key, "error", err)
-			}
+		if err := storage.Delete(key); err != nil && !errors.Is(err, ErrInvalidKey) {
+			e.App.Logger().Warn("Failed to delete attachment file", "key", key, "error", err)
 		}
 		return e.Next()
 	})

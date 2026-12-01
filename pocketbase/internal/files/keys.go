@@ -1,7 +1,7 @@
 package files
 
 import (
-	"path"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
@@ -84,30 +84,11 @@ func AttachmentKey(id, name, userId string) string {
 	return SanitizeKey(string(BucketUploads) + "/" + userId + "/" + id + "/" + sanitizeFileName(name))
 }
 
-// ParsedKey is the result of ParseKey.
-type ParsedKey struct {
-	Bucket         string
-	UserID         string
-	ID             string
-	FileName       string
-	IsPublicBucket bool
-}
-
-// ParseKey splits a key into its parts, matching AttachmentHelper.parseKey.
-func ParseKey(key string) ParsedKey {
-	parts := strings.Split(key, "/")
-	p := ParsedKey{Bucket: parts[0]}
-	if len(parts) > 1 {
-		p.UserID = parts[1]
-	}
-	if len(parts) > 2 {
-		p.ID = parts[2]
-	}
-	if len(parts) > 3 {
-		p.FileName = parts[len(parts)-1]
-	}
-	p.IsPublicBucket = p.Bucket == string(BucketAvatars) || p.Bucket == string(BucketPublic)
-	return p
+// isPublicBucket reports whether key is in a bucket that is readable without
+// a session (avatars and public), like AttachmentHelper.parseKey.
+func isPublicBucket(key string) bool {
+	bucket, _, _ := strings.Cut(key, "/")
+	return bucket == string(BucketAvatars) || bucket == string(BucketPublic)
 }
 
 // unsafeFileNameChars matches what the sanitize-filename package strips:
@@ -137,17 +118,9 @@ func sanitizeFileName(name string) string {
 }
 
 // validKey reports whether a key can be used to address storage: relative,
-// non-empty and without "." or ".." segments.
+// non-empty, without "." or ".." segments or backslashes.
 func validKey(key string) bool {
-	if key == "" || strings.HasPrefix(key, "/") || strings.Contains(key, "\\") {
-		return false
-	}
-	for _, part := range strings.Split(key, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return path.Clean(key) == key
+	return fs.ValidPath(key) && key != "." && !strings.Contains(key, "\\")
 }
 
 // contentDispositionType returns "inline" for content types that are safe to

@@ -20,14 +20,17 @@ func TestAttachmentKey(t *testing.T) {
 	}
 }
 
-func TestParseKey(t *testing.T) {
-	p := ParseKey("avatars/user/id/me.png")
-	if p.Bucket != "avatars" || p.UserID != "user" || p.ID != "id" || p.FileName != "me.png" || !p.IsPublicBucket {
-		t.Fatalf("unexpected %+v", p)
+func TestKeyChecks(t *testing.T) {
+	if !isPublicBucket("avatars/user/id/me.png") || !isPublicBucket("public/a") || isPublicBucket("uploads/user/id/a") {
+		t.Fatal("unexpected isPublicBucket result")
 	}
-	p = ParseKey("uploads/user/id")
-	if p.FileName != "" || p.IsPublicBucket {
-		t.Fatalf("unexpected %+v", p)
+	for key, want := range map[string]bool{
+		"uploads/u/i/a.png": true, "": false, ".": false, "/abs": false, "a/../b": false,
+		"a/./b": false, "a//b": false, "a/": false, `a\b`: false,
+	} {
+		if validKey(key) != want {
+			t.Errorf("validKey(%q) = %v", key, !want)
+		}
 	}
 }
 

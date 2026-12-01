@@ -26,10 +26,8 @@ type env struct {
 	t       *testing.T
 	app     core.App
 	storage *files.Storage
-	cfg     files.Config
 	handler http.Handler
 
-	team, otherTeam                *core.Record
 	owner, colleague, admin, alien *core.Record
 	doc, otherDoc                  *core.Record
 }
@@ -48,7 +46,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { app.ResetBootstrapState() })
 
 	e := &env{t: t, app: app}
-	e.cfg = files.Config{
+	cfg := files.Config{
 		SecretKey:     secret,
 		URL:           "https://outline.test",
 		KeyPrefix:     "outline",
@@ -66,16 +64,16 @@ func newEnv(t *testing.T) *env {
 			return &files.Actor{ID: u.Id, TeamID: u.GetString("teamId"), IsAdmin: u.GetString("role") == "admin"}, nil
 		},
 	}
-	e.storage = files.RegisterWithConfig(app, e.cfg)
+	e.storage = files.RegisterWithConfig(app, cfg)
 
-	e.team = e.save("teams", map[string]any{"name": "Acme"})
-	e.otherTeam = e.save("teams", map[string]any{"name": "Other"})
-	e.owner = e.user(e.team, "owner@acme.test", "member")
-	e.colleague = e.user(e.team, "colleague@acme.test", "member")
-	e.admin = e.user(e.team, "admin@acme.test", "admin")
-	e.alien = e.user(e.otherTeam, "alien@other.test", "admin")
-	e.doc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc1", "teamId": e.team.Id, "createdById": e.owner.Id, "lastModifiedById": e.owner.Id})
-	e.otherDoc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc2", "teamId": e.otherTeam.Id, "createdById": e.alien.Id, "lastModifiedById": e.alien.Id})
+	team := e.save("teams", map[string]any{"name": "Acme"})
+	otherTeam := e.save("teams", map[string]any{"name": "Other"})
+	e.owner = e.user(team, "owner@acme.test", "member")
+	e.colleague = e.user(team, "colleague@acme.test", "member")
+	e.admin = e.user(team, "admin@acme.test", "admin")
+	e.alien = e.user(otherTeam, "alien@other.test", "admin")
+	e.doc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc1", "teamId": team.Id, "createdById": e.owner.Id, "lastModifiedById": e.owner.Id})
+	e.otherDoc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc2", "teamId": otherTeam.Id, "createdById": e.alien.Id, "lastModifiedById": e.alien.Id})
 
 	r, err := apis.NewRouter(app)
 	if err != nil {
@@ -126,6 +124,11 @@ func (e *env) do(req *http.Request, actor *core.Record) response {
 		_ = json.Unmarshal(rec.Body.Bytes(), &res.json)
 	}
 	return res
+}
+
+// total returns pagination.total from an attachments.list response.
+func (r response) total() any {
+	return r.json["pagination"].(map[string]any)["total"]
 }
 
 func (e *env) post(path string, body map[string]any, actor *core.Record) response {
@@ -194,10 +197,11 @@ func TestUploadAndDownload(t *testing.T) {
 
 	id := attachment["id"].(string)
 	key := form["key"].(string)
+	redirectPath := "/api/attachments.redirect?id=" + id
 	if want := "uploads/" + e.owner.Id + "/" + id + "/notes.txt"; key != want {
 		t.Fatalf("key = %q, want %q", key, want)
 	}
-	if attachment["url"] != "/api/attachments.redirect?id="+id {
+	if attachment["url"] != redirectPath {
 		t.Fatalf("unexpected url %v", attachment["url"])
 	}
 	if form["acl"] != "private" || form["sig"] == "" {
@@ -246,7 +250,7 @@ func TestUploadAndDownload(t *testing.T) {
 	}
 
 	// attachments.redirect sends workspace members to a signed URL.
-	res = e.get("/api/attachments.redirect?id="+id, e.colleague)
+	res = e.get(redirectPath, e.colleague)
 	expectStatus(t, res, http.StatusFound, "")
 	loc, _ := url.Parse(res.Header().Get("Location"))
 	if loc.Host != "outline.test" || loc.Path != "/api/files.get" || loc.Query().Get("sig") == "" {
@@ -259,8 +263,8 @@ func TestUploadAndDownload(t *testing.T) {
 	if rec.GetDateTime("lastAccessedAt").IsZero() {
 		t.Fatal("lastAccessedAt was not set")
 	}
-	expectStatus(t, e.get("/api/attachments.redirect?id="+id, e.alien), http.StatusForbidden, "authorization_error")
-	expectStatus(t, e.get("/api/attachments.redirect?id="+id, nil), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.get(redirectPath, e.alien), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.get(redirectPath, nil), http.StatusForbidden, "authorization_error")
 	expectStatus(t, e.post("/api/attachments.redirect", map[string]any{"id": id}, e.owner), http.StatusFound, "")
 
 	// The signed URL works without a session.
@@ -292,6 +296,16 @@ func TestUploadRejectsOversizedFiles(t *testing.T) {
 	expectStatus(t, e.upload(form, []byte("four"), nil), http.StatusBadRequest, "validation_error")
 	if _, err := e.app.FindRecordById("attachments", attachment["id"].(string)); err == nil {
 		t.Fatal("attachment should have been deleted")
+	}
+}
+
+func TestBodyLimitUsesOutlineErrors(t *testing.T) {
+	e := newEnv(t)
+	_, form := e.createAttachment(map[string]any{"name": "a.bin", "size": 3}, e.owner)
+	res := e.upload(form, make([]byte, 2<<20), nil)
+	expectStatus(t, res, http.StatusRequestEntityTooLarge, "payload_too_large")
+	if res.json["ok"] != false {
+		t.Fatalf("unexpected body %s", res.Body)
 	}
 }
 
@@ -404,13 +418,13 @@ func TestList(t *testing.T) {
 
 	res := e.post("/api/attachments.list", map[string]any{}, e.owner)
 	expectStatus(t, res, http.StatusOK, "")
-	if total := res.json["pagination"].(map[string]any)["total"]; total != float64(3) {
+	if total := res.total(); total != float64(3) {
 		t.Fatalf("total = %v", total)
 	}
 
 	res = e.post("/api/attachments.list", map[string]any{"documentId": e.doc.Id, "limit": 1}, e.owner)
 	data := res.json["data"].([]any)
-	if len(data) != 1 || res.json["pagination"].(map[string]any)["total"] != float64(2) {
+	if len(data) != 1 || res.total() != float64(2) {
 		t.Fatalf("unexpected page %s", res.Body)
 	}
 
@@ -420,7 +434,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("admin saw %d attachments", n)
 	}
 	res = e.post("/api/attachments.list", map[string]any{"userId": e.colleague.Id}, e.owner)
-	if total := res.json["pagination"].(map[string]any)["total"]; total != float64(3) {
+	if total := res.total(); total != float64(3) {
 		t.Fatalf("member filter should be ignored, total = %v", total)
 	}
 }
@@ -485,10 +499,14 @@ func TestStorage(t *testing.T) {
 
 	// files.get refuses traversal keys outright.
 	expectStatus(t, e.get("/api/files.get?key=public/../uploads/x", nil), http.StatusBadRequest, "validation_error")
-	expectStatus(t, e.get("/api/files.get?key=public/a/b/nothing.txt", nil), http.StatusNotFound, "not_found")
+	res := e.get("/api/files.get?key=public/a/b/nothing.txt", nil)
+	expectStatus(t, res, http.StatusNotFound, "not_found")
+	if cc := res.Header().Get("Cache-Control"); strings.Contains(cc, "immutable") {
+		t.Fatalf("a 404 must not be cached as immutable, got %q", cc)
+	}
 	expectStatus(t, e.get("/api/files.get", nil), http.StatusBadRequest, "validation_error")
 
-	res := e.get("/api/files.get?key=public/a/b/d.txt", nil)
+	res = e.get("/api/files.get?key=public/a/b/d.txt", nil)
 	expectStatus(t, res, http.StatusOK, "")
 	if body, _ := io.ReadAll(res.Body); string(body) != "abc" {
 		t.Fatalf("body %q", body)

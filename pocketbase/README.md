@@ -15,6 +15,8 @@ go test ./...
 - `main.go`: the PocketBase app.
 - `migrations/`: Go migrations. `1764612000_outline_schema.go` imports
   `outline_collections.json`, which holds all 44 Outline tables.
+- `internal/api/`: Outline's API error ids and response envelope, shared by
+  ported endpoints (`api.Envelope()` middleware, `api.OK`).
 - `internal/files/`: file storage and the `attachments.*` / `files.*`
   endpoints (see [File storage](#file-storage)).
 - `cmd/schemagen/`: generates `outline_collections.json` from a Postgres
@@ -85,7 +87,8 @@ form for `files.create` (`mode: "post"`), and downloads go through
 `attachments.redirect` to a signed `files.get` URL. Also ported:
 `attachments.list`, `attachments.delete` (removes the file too), Range
 requests, the per-preset size limits, content types and ACLs, and the hourly
-cleanup of expired import uploads.
+cleanup of expired import uploads. Errors use Outline's
+`{ok, error, status, message}` envelope through `internal/api`.
 
 | Variable | Meaning |
 | --- | --- |

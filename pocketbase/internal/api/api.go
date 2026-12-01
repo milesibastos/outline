@@ -1,0 +1,110 @@
+// Package api holds what every ported Outline RPC endpoint (/api/<model>.<action>)
+// shares: Outline's error ids and its response envelope.
+package api
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
+)
+
+// Error is an error with Outline's API error id, as in server/errors.ts.
+type Error struct {
+	Status  int
+	ID      string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func ValidationError(format string, args ...any) error {
+	return &Error{http.StatusBadRequest, "validation_error", fmt.Sprintf(format, args...)}
+}
+
+func InvalidRequestError(msg string) error {
+	return &Error{http.StatusBadRequest, "invalid_request", msg}
+}
+
+func AuthenticationError(msg string) error {
+	return &Error{http.StatusUnauthorized, "authentication_required", msg}
+}
+
+func AuthorizationError() error {
+	return &Error{http.StatusForbidden, "authorization_error", "Authorization error"}
+}
+
+func NotFoundError() error {
+	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
+}
+
+// statusIDs maps PocketBase error statuses to Outline error ids.
+var statusIDs = map[int]string{
+	http.StatusBadRequest:            "validation_error",
+	http.StatusUnauthorized:          "authentication_required",
+	http.StatusForbidden:             "authorization_error",
+	http.StatusNotFound:              "not_found",
+	http.StatusRequestEntityTooLarge: "payload_too_large",
+	http.StatusTooManyRequests:       "rate_limit_exceeded",
+}
+
+// toError converts any error returned by a route into an Outline API error.
+func toError(e *core.RequestEvent, err error) *Error {
+	var ae *Error
+	var re *router.ApiError
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.Is(err, repo.ErrNotFound):
+		return NotFoundError().(*Error)
+	case errors.Is(err, repo.ErrForbidden):
+		return AuthorizationError().(*Error)
+	case errors.As(err, &re):
+		id, ok := statusIDs[re.Status]
+		if !ok {
+			id = "internal_server_error"
+		}
+		return &Error{re.Status, id, re.Message}
+	default:
+		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
+		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
+	}
+}
+
+// Envelope returns a middleware that writes errors returned by the route, or
+// by middlewares that run after it (such as apis.BodyLimit), in Outline's
+// format: {ok: false, error, status, message}. Bind it to the route group of
+// the ported endpoints.
+func Envelope() *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id:       "outlineApiEnvelope",
+		Priority: math.MinInt + 1, // before any other route middleware
+		Func: func(e *core.RequestEvent) error {
+			err := e.Next()
+			if err == nil {
+				return nil
+			}
+			if e.Written() {
+				return err
+			}
+			ae := toError(e, err)
+			return e.JSON(ae.Status, map[string]any{
+				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
+			})
+		},
+	}
+}
+
+// OK writes a successful response with Outline's "status" and "ok" fields
+// added to body.
+func OK(e *core.RequestEvent, body map[string]any) error {
+	body["status"] = http.StatusOK
+	body["ok"] = true
+	return e.JSON(http.StatusOK, body)
+}

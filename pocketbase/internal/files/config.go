@@ -34,10 +34,6 @@ type Config struct {
 	// DefaultACL is the ACL of non-avatar attachments (AWS_S3_ACL).
 	DefaultACL string
 
-	// UploadMethod is "post" (default) or "put" (AWS_S3_UPLOAD_METHOD).
-	// PocketBase storage only supports "post".
-	UploadMethod string
-
 	// ResolveActor returns the user making a request, or nil when the request
 	// is anonymous. Defaults to DefaultActorResolver.
 	ResolveActor ActorResolver
@@ -50,36 +46,28 @@ type Config struct {
 // ConfigFromEnv builds a Config from Outline's environment variables, with
 // the same defaults and fallbacks as server/env.ts.
 func ConfigFromEnv() Config {
-	upload := firstInt(1000000, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE")
+	upload := firstInt(0, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE")
 	prefix, ok := os.LookupEnv("FILE_STORAGE_PREFIX")
 	if !ok {
 		prefix = "outline"
 	}
-	acl := os.Getenv("AWS_S3_ACL")
-	if acl == "" {
-		acl = "private"
-	}
-	method := os.Getenv("AWS_S3_UPLOAD_METHOD")
-	if method == "" {
-		method = "post"
-	}
-
-	return Config{
+	c := Config{
 		SecretKey:              os.Getenv("SECRET_KEY"),
 		URL:                    strings.TrimRight(os.Getenv("URL"), "/"),
 		KeyPrefix:              prefix,
 		UploadMaxSize:          upload,
-		ImportMaxSize:          firstInt(upload, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
-		WorkspaceImportMaxSize: firstInt(upload, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
-		DefaultACL:             acl,
-		UploadMethod:           method,
+		ImportMaxSize:          firstInt(0, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
+		WorkspaceImportMaxSize: firstInt(0, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
+		DefaultACL:             os.Getenv("AWS_S3_ACL"),
 	}
+	c.withDefaults()
+	return c
 }
 
+// withDefaults fills in unset fields with the Node server's defaults: a
+// 1MB upload limit, which the import limits fall back to, and private ACLs.
 func (c *Config) withDefaults() {
-	if c.KeyPrefix != "" {
-		c.KeyPrefix = strings.Trim(c.KeyPrefix, "/")
-	}
+	c.KeyPrefix = strings.Trim(c.KeyPrefix, "/")
 	if c.UploadMaxSize <= 0 {
 		c.UploadMaxSize = 1000000
 	}
@@ -91,9 +79,6 @@ func (c *Config) withDefaults() {
 	}
 	if c.DefaultACL == "" {
 		c.DefaultACL = "private"
-	}
-	if c.UploadMethod == "" {
-		c.UploadMethod = "post"
 	}
 	if c.ResolveActor == nil {
 		c.ResolveActor = DefaultActorResolver
