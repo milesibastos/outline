@@ -92,9 +92,11 @@ How it fits together, for each searched table:
   indexed text. The FTS5 tables use it as external content, so the text is
   not stored twice and `snippet()` can read it back.
 - Triggers on the table keep the map and the FTS5 tables in step. They read
-  the indexed text from the view, which is its only definition: BEFORE
-  triggers remove the old entry while the row still holds it, AFTER
-  triggers add the new one. Postgres indexed every row, deleted and archived
+  the indexed text with the view's own query, generated from the same Go
+  source, but inline rather than through the view: PocketBase drops every
+  view while it switches a field between single and multiple values, and
+  SQLite would then refuse the change. BEFORE triggers remove the old entry
+  while the row still holds it, AFTER triggers add the new one. Postgres indexed every row, deleted and archived
   ones included; so does this, and queries filter on `deletedAt`,
   `archivedAt` and so on as before.
 
@@ -121,6 +123,8 @@ Differences to handle in the Go search provider:
   common words through bm25 instead.
 - **Stemming.** Porter (FTS5) and Snowball (Postgres) stem a few words
   differently.
+- **Accents.** Postgres's `english` configuration keeps accents; FTS5 folds
+  them (`remove_diacritics 2`), so "cafe" now also matches "Café".
 - **Popularity boost.** Multiply as before. bm25 is negative, so
   `bm25(...) * (1 + 0.25 * ln(1 + popularityScore))` still sorts best first
   in ascending order.
@@ -133,6 +137,10 @@ Constraints this puts on later migrations:
   `title`, `text` or `previousTitles` from documents, or `name` or
   `description` from collections, needs this migration's objects dropped and
   recreated first. Renames are fine: SQLite rewrites the triggers and views.
+- Deleting the documents or collections collection leaves its view, id map
+  and FTS5 tables behind, and SQLite then refuses every later `ALTER TABLE`
+  in the database. Drop that collection's search objects first (its
+  `downSQL` in `1764612100_outline_search.go`).
 - To change what is indexed, add a migration that drops and recreates the
   objects (`downSQL` then `upSQL` in `1764612100_outline_search.go`); the
   last statements rebuild the index from existing rows.

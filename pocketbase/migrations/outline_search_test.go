@@ -93,10 +93,13 @@ func TestOutlineSearch(t *testing.T) {
 	// match outranks a text match.
 	expectTitles(t, app, "deploying", "Deploying", "Onboarding")
 	expectTitles(t, app, "test", "Deploying")
+
 	// Previous titles are searchable.
 	expectTitles(t, app, "welcome", "Onboarding")
+
 	// Accents are folded.
 	expectTitles(t, app, "cafe", "Café menu")
+
 	// Column filters work as with setweight-specific queries.
 	expectTitles(t, app, "title:deploy", "Deploying")
 
@@ -138,14 +141,30 @@ func TestOutlineSearch(t *testing.T) {
 		JOIN collections c ON c.id = m.id
 		WHERE _collections_fts MATCH 'shipping'`, nil, "Engineering handbook")
 
-	// A schema change made through PocketBase keeps the triggers working.
+	// Schema changes made through PocketBase keep the triggers working,
+	// including switching a field to multiple values, for which PocketBase
+	// drops and recreates every view.
 	docs, err := app.FindCollectionByNameOrId("documents")
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs.Fields.Add(&core.TextField{Name: "summary"})
+	docs.Fields.Add(&core.TextField{Name: "notes"})
 	if err := app.Save(docs); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"documents", "collections"} {
+		c, err := app.FindCollectionByNameOrId(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		importId, ok := c.Fields.GetByName("importId").(*core.RelationField)
+		if !ok {
+			t.Fatalf("%s.importId is not a relation", name)
+		}
+		importId.MaxSelect = 2
+		if err := app.Save(c); err != nil {
+			t.Fatalf("%s.importId to multiple: %v", name, err)
+		}
 	}
 	f.newDoc(t, app, "Incident review", "Postmortems are blameless.")
 	expectTitles(t, app, "postmortem", "Incident review")
@@ -173,10 +192,19 @@ func TestOutlineSearch(t *testing.T) {
 func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	app := newApp(t)
 
+	// Revert the search migration and any registered after it.
+	migrations := core.AppMigrations.Items()
+	i := slices.IndexFunc(migrations, func(m *core.Migration) bool {
+		return m.File == "1764612100_outline_search.go"
+	})
+	if i < 0 {
+		t.Fatal("search migration not registered")
+	}
 	runner := core.NewMigrationsRunner(app, core.AppMigrations)
-	if _, err := runner.Down(1); err != nil {
+	if _, err := runner.Down(len(migrations) - i); err != nil {
 		t.Fatal(err)
 	}
+
 	// The down migration removes every search table, view and trigger.
 	expectRows(t, app, `
 		SELECT name FROM sqlite_master
