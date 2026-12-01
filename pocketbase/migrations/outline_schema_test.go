@@ -129,12 +129,7 @@ func TestOutlineSchema(t *testing.T) {
 
 func TestOutlineSchemaDown(t *testing.T) {
 	app := newApp(t)
-	runner := core.NewMigrationsRunner(app, core.AppMigrations)
-
-	reverted, err := runner.Down(1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reverted := revertFrom(t, app, "1764612000_outline_schema.go")
 	if !list.ExistInSlice("1764612000_outline_schema.go", reverted) {
 		t.Fatalf("expected the Outline schema to be reverted, got %v", reverted)
 	}
@@ -153,7 +148,7 @@ func TestOutlineSchemaDown(t *testing.T) {
 	}
 
 	// The schema applies again on top of the rollback.
-	if _, err := runner.Up(); err != nil {
+	if _, err := core.NewMigrationsRunner(app, core.AppMigrations).Up(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.FindCollectionByNameOrId("documents"); err != nil {

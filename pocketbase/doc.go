@@ -12,6 +12,7 @@ storage, search and collaboration follow.
   - main.go: the PocketBase app.
   - migrations/: Go migrations. 1764612000_outline_schema.go imports
     outline_collections.json, which holds all 41 Outline tables.
+    1764612100_outline_search.go adds the SQLite FTS5 search indexes.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - checks/: record validators for Outline's CHECK constraints, which
@@ -56,7 +57,8 @@ migrations instead.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
   - Boolean: bool.
-  - tsvector: dropped, as search moves to SQLite FTS5.
+  - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
+    (see Search).
   - Composite primary key (group_users): generated id plus a unique index on
     the old key.
 
@@ -83,7 +85,97 @@ Collection and field ids are derived from names, so regenerating is stable.
     before deleting.
   - All API rules are locked (superusers only). Outline's permission policies
     will be enforced in Go handlers, not through PocketBase's API.
-  - GIN indexes are dropped: the trigram index on titles, the search vectors,
-    teams.previousSubdomains and documents.ownerIds.
+  - GIN indexes are dropped: teams.previousSubdomains and documents.ownerIds
+    have no replacement yet. The search vectors and the trigram index on
+    titles are replaced by FTS5 tables (see Search).
+
+# Search
+
+1764612100_outline_search.go replaces Postgres full-text search (the
+searchVector columns, their triggers and GIN indexes, and the trigram index
+on documents.title) with SQLite FTS5 (https://sqlite.org/fts5.html).
+
+  - documents.searchVector, from title (weight A), previousTitles joined with
+    " , " (C) and the first 1,000,000 characters of text (D): the
+    _documents_fts(title, previousTitles, text) table.
+  - collections.searchVector, from name (A) and description (C): the
+    _collections_fts(name, description) table.
+  - to_tsvector('english', ...): tokenize='porter unicode61
+    remove_diacritics 2', which stems with Porter and folds accents.
+  - ts_rank with weights A=1, C=0.2, D=0.1: bm25(_documents_fts, 10.0, 2.0,
+    1.0) and bm25(_collections_fts, 10.0, 2.0). Lower is better, so ORDER BY
+    ascending.
+  - ts_headline: snippet() or highlight().
+  - documents_title_idx (gin_trgm_ops) for title ILIKE '%x%': the
+    _documents_title_trgm(title) table with tokenize='trigram', which
+    LIKE and GLOB use for patterns of 3 or more characters.
+  - The documents_tsvectorupdate and atlases_tsvectorupdate triggers: insert,
+    delete and update triggers for each FTS5 table. Updates reindex only when
+    an indexed column's value changes.
+
+How it fits together, for each searched table:
+
+  - _<table>_search_ids (rid INTEGER PRIMARY KEY, id TEXT UNIQUE) gives each
+    record a stable integer rowid. FTS5 needs integer rowids, and the
+    implicit rowids of PocketBase's tables (text primary key) can change on
+    VACUUM.
+  - _<table>_search is a view over that map and the table that shapes the
+    indexed text. The FTS5 tables use it as external content, so the text is
+    not stored twice and snippet() can read it back.
+  - Triggers on the table keep the map and the FTS5 tables in step. They read
+    the indexed text with the view's own query, generated from the same Go
+    source, but inline rather than through the view: PocketBase drops every
+    view while it switches a field between single and multiple values, and
+    SQLite would then refuse the change. BEFORE triggers remove the old entry
+    while the row still holds it, and AFTER triggers add the new one.
+  - Postgres indexed every row, deleted and archived ones included. So does
+    this, and queries filter on deletedAt, archivedAt and so on as before.
+
+A document search looks like this:
+
+	SELECT d.*, snippet(_documents_fts, 2, '<b>', '</b>', '…', 20) AS context
+	FROM _documents_fts f
+	JOIN _documents_search_ids m ON m.rid = f.rowid
+	JOIN documents d ON d.id = m.id
+	WHERE _documents_fts MATCH {:query}
+	  AND d.teamId = {:teamId} AND d.deletedAt = ''
+	ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
+
+Differences to handle in the Go search provider:
+
+  - Query syntax. to_tsquery and FTS5 MATCH differ (& | ! versus AND OR NOT,
+    :* versus *, <-> versus "phrase"). The provider builds MATCH strings from
+    user input and must quote each term, as bare FTS5 syntax errors on input
+    like foo-bar or a lone double quote.
+  - Stop words. Postgres's english configuration drops stop words. FTS5
+    indexes every word, so a search for "the" matches more, and bm25
+    discounts common words in ranking instead.
+  - Stemming. Porter (FTS5) and Snowball (Postgres) stem a few words
+    differently.
+  - Accents. Postgres's english configuration keeps accents. FTS5 folds
+    them, so "cafe" now also matches "Café".
+  - Popularity boost. Multiply as before. bm25 is negative, so
+    bm25(...) * (1 + 0.25 * ln(1 + popularityScore)) still sorts best first
+    in ascending order.
+  - Column filters. title:foo or {title previousTitles}:foo restrict a term
+    to columns, as setweight labels could.
+
+Constraints this puts on later migrations:
+
+  - SQLite refuses to drop a column that a trigger or view uses. Dropping
+    title, text or previousTitles from documents, or name or description
+    from collections, needs this migration's objects dropped and recreated
+    first. Renames are fine, as SQLite rewrites the triggers and views.
+  - Deleting the documents or collections collection leaves its view, id map
+    and FTS5 tables behind, and SQLite then refuses every later ALTER TABLE
+    in the database. Drop that collection's search objects first, with its
+    downSQL in 1764612100_outline_search.go.
+  - To change what is indexed, add a migration that drops and recreates the
+    objects (downSQL then upSQL). The last statements rebuild the index from
+    existing rows.
+  - If an index is ever suspected to be out of step, rebuild it with
+    INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild'), and check
+    it with INSERT INTO _documents_fts(_documents_fts, rank) VALUES
+    ('integrity-check', 1).
 */
 package main
