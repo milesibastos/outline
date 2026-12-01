@@ -52,6 +52,10 @@ const serverTestFiles = [
   "plugins/**/*.test.{ts,tsx}",
 ];
 
+// The collaboration sidecar runs without Postgres or Redis, so its tests run
+// without the server's database setup, which would also prove the opposite.
+const sidecarTestFiles = ["server/sidecar/**/*.test.{ts,tsx}"];
+
 // Server tests share a module registry between files in a worker. A file that
 // mocks or resets modules must opt out with this marker in its header so it
 // runs isolated.
@@ -60,6 +64,7 @@ const ISOLATED_MARKER = "@vitest-isolate true";
 const isolatedServerTestFiles = globSync(serverTestFiles, {
   cwd: import.meta.dirname,
   posix: true,
+  ignore: sidecarTestFiles,
 }).filter((file) => {
   const header = fs
     .readFileSync(path.join(import.meta.dirname, file), "utf8")
@@ -101,8 +106,22 @@ export default defineConfig({
           ...serverTestConfig,
           name: "server-shared",
           include: serverTestFiles,
-          exclude: [...configDefaults.exclude, ...isolatedServerTestFiles],
+          exclude: [
+            ...configDefaults.exclude,
+            ...isolatedServerTestFiles,
+            ...sidecarTestFiles,
+          ],
           isolate: false,
+        },
+      },
+      {
+        ...sharedConfig,
+        test: {
+          name: "sidecar",
+          globals: true,
+          environment: "node",
+          include: sidecarTestFiles,
+          setupFiles: ["./__mocks__/console.js"],
         },
       },
       {

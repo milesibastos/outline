@@ -1,0 +1,221 @@
+import type {
+  Connection,
+  Extension,
+  afterLoadDocumentPayload,
+  onLoadDocumentPayload,
+  onStoreDocumentPayload,
+} from "@hocuspocus/server";
+import * as Y from "yjs";
+import { DocumentReset } from "@shared/collaboration/CloseEvents";
+import { parseDocumentName } from "@shared/collaboration/documentName";
+import { toError } from "@shared/utils/error";
+import { DocumentValidation } from "@shared/validations";
+import Logger from "@server/logging/Logger";
+import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
+import type { Backend } from "../Backend";
+import {
+  encodeState,
+  prosemirrorToMarkdown,
+  stateToYDoc,
+  yDocToContent,
+} from "../content";
+import type { SidecarContext } from "../types";
+
+/**
+ * Loads rooms from, and saves them to, the Go server. The counterpart of
+ * server/collaboration/PersistenceExtension and documentCollaborativeUpdater,
+ * with the database work behind the Go server's internal routes and the
+ * editors of a room kept in memory rather than in Redis.
+ */
+export class PersistenceExtension implements Extension {
+  /** The maximum number of times persisting a single document will be retried. */
+  private static maxPersistFailures = 5;
+
+  /** The names of documents that have changed since they were last persisted. */
+  private unsavedDocumentNames = new Set<string>();
+
+  /** The number of consecutive persistence failures, keyed by document name. */
+  private persistFailureCounts = new Map<string, number>();
+
+  /** The users who edited each room since its last save, last editor last. */
+  private editors = new WeakMap<Y.Doc, string[]>();
+
+  constructor(private backend: Backend) {}
+
+  async onLoadDocument({ documentName, document }: onLoadDocumentPayload) {
+    const parts = parseDocumentName(documentName);
+    if (!parts) {
+      throw new Error("Invalid document name");
+    }
+    const { documentId, stateGeneration } = parts;
+
+    // The field already holds content when the room was loaded before, which
+    // must not be imported again.
+    if (!document.isEmpty("default")) {
+      return;
+    }
+
+    const stored = await this.backend.load(documentId);
+
+    // The generation can change after the connection was accepted. State of
+    // another generation must not load into this room.
+    if (stored.stateGeneration !== stateGeneration) {
+      throw DocumentReset;
+    }
+
+    if (stored.state) {
+      Logger.info("multiplayer", `Document ${documentId} is in database state`);
+      return stateToYDoc(stored.state);
+    }
+
+    // The first state is saved at once, so that every client merges into the
+    // same history even if the room unloads before anyone edits.
+    Logger.info(
+      "multiplayer",
+      `Document ${documentId} is not in state, creating from content`
+    );
+    const ydoc = ProsemirrorHelper.toYDoc(stored.content ?? stored.text);
+    const state = encodeState(ydoc);
+    const saved = await this.backend.initialize(
+      documentId,
+      stateGeneration,
+      state
+    );
+    if (saved.stateGeneration !== stateGeneration) {
+      ydoc.destroy();
+      throw DocumentReset;
+    }
+    if (saved.state !== state) {
+      ydoc.destroy();
+      return stateToYDoc(saved.state);
+    }
+    return ydoc;
+  }
+
+  /**
+   * Track edits and their authenticated origin as they happen, rather than in
+   * onChange, which runs behind other extensions in an async chain and may not
+   * have recorded a change by the time the room is stored on disconnect.
+   *
+   * @param data the loaded collaborative document.
+   */
+  async afterLoadDocument({
+    documentName,
+    document,
+  }: afterLoadDocumentPayload) {
+    document.on("update", (_update: Uint8Array, origin?: Connection) => {
+      this.unsavedDocumentNames.add(documentName);
+      const context: SidecarContext | undefined = origin?.context;
+      const userId = context?.user?.id;
+      if (userId) {
+        const editors = this.editors.get(document) ?? [];
+        this.editors.set(document, [
+          ...editors.filter((id) => id !== userId),
+          userId,
+        ]);
+      }
+    });
+  }
+
+  /**
+   * Persist the pending document snapshot with its editors.
+   *
+   * @param data the document and connection requesting persistence.
+   */
+  async onStoreDocument({
+    document,
+    context,
+    documentName,
+    clientsCount,
+    requestParameters,
+  }: onStoreDocumentPayload) {
+    const parts = parseDocumentName(documentName);
+
+    // Nothing to do if the document hasn't changed since it was last
+    // persisted. The flag is cleared before writing so that changes received
+    // while persisting schedule another store.
+    if (!parts || !this.unsavedDocumentNames.delete(documentName)) {
+      return;
+    }
+
+    // Capture the content and its editors before yielding. Edits received
+    // during the request belong to a subsequent save.
+    const editors = this.editors.get(document) ?? [];
+    this.editors.delete(document);
+    const snapshot = new Y.Doc();
+    Y.applyUpdate(snapshot, Y.encodeStateAsUpdate(document));
+
+    try {
+      const content = yDocToContent(snapshot);
+      const permanentUserIds = Array.from(
+        new Y.PermanentUserData(snapshot).clients.values()
+      );
+      let state = encodeState(snapshot);
+      let flattened = false;
+
+      // State over the maximum length can not be saved. Edit history can make
+      // the state much larger than the content, so replace it with new state
+      // built from the content, which starts a new generation.
+      if (
+        Buffer.byteLength(state, "base64") > DocumentValidation.maxStateLength
+      ) {
+        const flat = ProsemirrorHelper.flatten(content);
+        if (flat.length <= DocumentValidation.maxStateLength) {
+          state = flat.toString("base64");
+          flattened = true;
+        }
+      }
+
+      const { reset } = await this.backend.store({
+        documentId: parts.documentId,
+        stateGeneration: parts.stateGeneration,
+        state,
+        content,
+        text: prosemirrorToMarkdown(content),
+        flattened,
+        collaboratorIds: [
+          ...permanentUserIds.filter((id) => !editors.includes(id)),
+          ...editors,
+        ],
+        editorVersion: requestParameters.get("editorVersion"),
+        done: clientsCount === 0,
+      });
+      this.persistFailureCounts.delete(documentName);
+
+      // The state in this room is no longer current, clients must discard it
+      // and connect to the room of the current generation.
+      if (reset) {
+        document
+          .getConnections()
+          .forEach((connection) => connection.close(DocumentReset));
+      }
+    } catch (err) {
+      const failures = (this.persistFailureCounts.get(documentName) ?? 0) + 1;
+      const giveUp = failures >= PersistenceExtension.maxPersistFailures;
+
+      if (giveUp) {
+        // Stop retrying, the error is unlikely to be transient. Further
+        // changes set the flag again and restart the count.
+        this.persistFailureCounts.delete(documentName);
+      } else {
+        // Restore the flag and editors so that a subsequent store retries.
+        this.persistFailureCounts.set(documentName, failures);
+        this.unsavedDocumentNames.add(documentName);
+        const later = this.editors.get(document) ?? [];
+        this.editors.set(document, [
+          ...editors.filter((id) => !later.includes(id)),
+          ...later,
+        ]);
+      }
+
+      Logger.error("Unable to persist document", toError(err), {
+        documentId: parts.documentId,
+        userId: (context as SidecarContext | undefined)?.user?.id,
+        failures,
+        giveUp,
+      });
+    } finally {
+      snapshot.destroy();
+    }
+  }
+}

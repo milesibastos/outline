@@ -46,15 +46,13 @@ import parseDocumentSlug from "@shared/utils/parseDocumentSlug";
 import { isRTL } from "@shared/utils/rtl";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import { isInternalUrl } from "@shared/utils/urls";
-import attachmentCreator from "@server/commands/attachmentCreator";
 import { plugins, schema, parser } from "@server/editor";
 import env from "@server/env";
 import { ValidationError } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { trace } from "@server/logging/tracing";
-import Attachment from "@server/models/Attachment";
-import User from "@server/models/User";
-import FileStorage from "@server/storage/files";
+import type Attachment from "@server/models/Attachment";
+import type User from "@server/models/User";
 import type { Context } from "@server/types";
 
 export type HTMLOptions = {
@@ -489,6 +487,11 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
       return json;
     }
 
+    const [{ default: Attachment }, { default: FileStorage }] =
+      await Promise.all([
+        import("@server/models/Attachment"),
+        import("@server/storage/files"),
+      ]);
     const attachments = await Attachment.findAll({
       where: {
         id: attachmentIds,
@@ -1038,6 +1041,7 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
     }
 
     // Load all users in a single query
+    const { default: User } = await import("@server/models/User");
     const users = await User.findAll({
       where: {
         id: [...new Set(userIds)],
@@ -1299,6 +1303,8 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
 
     const urlToAttachment: Map<string, Attachment> = new Map();
     const chunks = chunk(sources, 10);
+    const { default: attachmentCreator } =
+      await import("@server/commands/attachmentCreator");
 
     for (const sourceChunk of chunks) {
       await Promise.all(

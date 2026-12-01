@@ -35,6 +35,9 @@ storage, search and collaboration follow.
     documents, memberships and groups.
   - internal/content/: the content conversions served by the Node sidecar
     (markdown, ProseMirror, Y.js), its HTTP client and a test stub.
+  - internal/collab/: the internal routes the Node collaboration sidecar
+    uses to authorize connections and store documents, and the proxy for
+    /collaboration WebSockets; see Collaboration below.
   - internal/urls/: slugs, urlIds and frontend paths of documents and
     collections, matching the Node server's.
   - internal/testutil/: a migrated app and record helpers for tests.
@@ -246,6 +249,10 @@ the details.
     and auth.CurrentUser returns the workspace user and workspace.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
+  - auth.info also returns a collaborationToken: the same token with a
+    "collaboration" scope and a 24 hour lifetime, which the web app hands to
+    the collaboration server. The API refuses scoped tokens, as the Node
+    server refuses collaboration JWTs.
 
 The routes keep the Node server's URLs: GET /auth/{google,oidc},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
@@ -258,5 +265,22 @@ live in PocketBase's filesystem under their Outline storage key
 (uploads/<userId>/<attachmentId>/<name>), so PocketBase's storage settings
 decide between the local disk (pb_data/storage) and S3. The package doc has
 the details and the environment variables.
+
+# Collaboration
+
+Y.js collaboration (Hocuspocus) and ProseMirror conversions stay in Node, in
+a sidecar without Postgres or Redis (server/sidecar, see its README.md).
+internal/collab connects the two, authenticated with SIDECAR_SECRET:
+
+  - /collaboration/<room> is proxied to the sidecar at SIDECAR_URL
+    (default http://127.0.0.1:3002), WebSocket upgrades included, so the web
+    app connects to Outline's origin as before.
+  - The sidecar calls POST /internal/collaboration.authenticate, .load,
+    .initialize, .store and .view. authenticate verifies the session or
+    collaboration token and applies policy.CanReadDocument and
+    CanUpdateDocument; store is documentCollaborativeUpdater, including the
+    documents.update event, and also saves the Markdown text so the FTS5
+    index follows collaborative edits.
+  - internal/content calls the sidecar's conversion routes.
 */
 package main
