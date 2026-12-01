@@ -11,7 +11,7 @@ three of Outline's locking patterns used by these models (row locks, advisory
 locks, savepoints) become "read and write inside `RunInTransaction`". The
 costs are that a transaction blocks every other writer in the whole database,
 and that a few PocketBase behaviours (cascades run hooks, no silent saves,
-relations rewrite audit rows) need explicit handling.
+relations would rewrite audit rows) need explicit handling.
 
 ## What was built
 
@@ -149,12 +149,12 @@ What to decide before porting more models:
   `OnComplete` callbacks into the error `RunInTransaction` returns, even
   though the data committed. `Publisher.Publish` returns no error for that
   reason; the same goes for any `AfterCreateSuccess` hook.
-- **Audit rows are rewritten when a user is deleted.** `events.actorId`,
-  `userId`, `teamId` and `outlineCollectionId` are relation fields without
-  cascade, and PocketBase clears such references when the target is deleted
-  (checked: deleting a user blanks `actorId` and `userId` on their events).
-  Postgres refuses the delete instead. These four fields should become plain
-  text fields in the schema.
+- **Relations would rewrite audit rows.** PocketBase clears a non-cascading
+  relation when its target is deleted, so with `events.actorId`, `userId`,
+  `teamId` and `outlineCollectionId` as relations, deleting a user blanked
+  `actorId` and `userId` on their events (checked with a test). Postgres
+  refuses the delete instead. Since #1's e7b2ef9 the four fields are plain
+  uuid text, so the audit log keeps them.
 
 ## Is the repository interface worth it?
 
@@ -168,8 +168,7 @@ implements them by the time Documents are ported.
 ## Suggested next steps
 
 1. Call `events.Register` for every collection from `main.go` (nothing
-   outside the tests registers these hooks yet), and make the four `events`
-   relation fields plain text.
+   outside the tests registers these hooks yet).
 2. Replace in-memory publishing with an outbox worker over `events`.
 3. Port `Comment` next (it has row locks and paranoid deletes) before
    `Document`, whose `state` column and collaboration server raise the
