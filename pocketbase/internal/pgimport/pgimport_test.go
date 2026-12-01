@@ -37,6 +37,7 @@ func TestPlanAccounts(t *testing.T) {
 	identities := []identity{
 		{UserID: "u1", Provider: "google", Subject: "g1"},
 		{UserID: "u5", Provider: "oidc", Subject: "o5"},
+
 		// Same Google identity as Ada: Carol is Ada under another email.
 		{UserID: "u7", Provider: "google", Subject: "g1"},
 		{UserID: "gone", Provider: "google", Subject: "g9"},
@@ -65,6 +66,46 @@ func TestPlanAccounts(t *testing.T) {
 		t.Errorf("account name = %q, want the most recent user's", plans[0].Name)
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "u4") {
+		t.Errorf("warnings = %q", warnings)
+	}
+}
+
+// An account links one identity per provider, as _externalAuths has a
+// unique index on account and provider.
+func TestPlanAccountsOneIdentityPerProvider(t *testing.T) {
+	users := []workspaceUser{
+		{ID: "u1", TeamID: "A", Email: "eve@example.com"},
+		{ID: "u2", TeamID: "B", Email: "eve@example.com"},
+		{ID: "u3", TeamID: "C", Email: "joe@example.com"},
+	}
+	identities := []identity{
+		// Eve's Slack users in two Slack workspaces.
+		{UserID: "u1", Provider: "slack", Subject: "S-A"},
+		{UserID: "u2", Provider: "slack", Subject: "S-B"},
+
+		// Joe signed in with two Google accounts.
+		{UserID: "u3", Provider: "google", Subject: "g1"},
+		{UserID: "u3", Provider: "google", Subject: "g2"},
+	}
+	plans, warnings := planAccounts(users, identities)
+
+	var have []string
+	for _, p := range plans {
+		var ids []string
+		for _, id := range p.Identities {
+			ids = append(ids, id.Provider+":"+id.Subject)
+		}
+		have = append(have, fmt.Sprintf("%s %s [%s]", p.Email, strings.Join(p.Users, ","), strings.Join(ids, ",")))
+	}
+	want := []string{
+		"eve@example.com u1 [slack:S-A]",
+		" u2 [slack:S-B]",
+		"joe@example.com u3 [google:g1]",
+	}
+	if !slices.Equal(have, want) {
+		t.Fatalf("accounts:\n got %q\nwant %q", have, want)
+	}
+	if len(warnings) != 2 || !strings.Contains(warnings[0], "u2") || !strings.Contains(warnings[1], "g2") {
 		t.Errorf("warnings = %q", warnings)
 	}
 }
@@ -335,9 +376,11 @@ func seed(t *testing.T, ctx context.Context, conn *pgx.Conn) seeded {
 			{"key": "uploads/u1/a1/hello.txt", "contentType": "text/plain"},
 			{"key": "uploads/u1/a2/missing.png"},
 		},
+
 		// collections_owner_permission_check: a collection with an owner has
 		// no permission.
 		"collections": {{"permission": nil}, {"permission": nil}, {"permission": nil}},
+
 		// oauth_clients_check: a client of a workspace has no https client id.
 		"oauth_clients": {{"clientId": "client-0"}, {"clientId": "client-1"}, {"clientId": "client-2"}},
 	}

@@ -16,7 +16,6 @@ import (
 // app's database.
 func NewCommand(app core.App) *cobra.Command {
 	opts := Options{
-		DSN:         os.Getenv("DATABASE_URL"),
 		FilesPrefix: files.ConfigFromEnv().KeyPrefix,
 	}
 	cmd := &cobra.Command{
@@ -28,6 +27,11 @@ or at least expect changes made during the import to be left out.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Read here rather than as the flag's default, which --help
+			// would print, password included.
+			if opts.DSN == "" {
+				opts.DSN = os.Getenv("DATABASE_URL")
+			}
 			if opts.DSN == "" {
 				return errors.New("set --dsn or DATABASE_URL")
 			}
@@ -50,7 +54,7 @@ or at least expect changes made during the import to be left out.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.DSN, "dsn", opts.DSN, "Outline's Postgres connection string (default $DATABASE_URL)")
+	f.StringVar(&opts.DSN, "dsn", "", "Outline's Postgres connection string (default $DATABASE_URL)")
 	f.StringVar(&opts.FilesDir, "files-dir", "", "Outline's local file storage folder (FILE_STORAGE_LOCAL_ROOT_DIR) to copy; leave empty for S3")
 	f.StringVar(&opts.FilesPrefix, "files-prefix", opts.FilesPrefix, "folder for Outline's files in PocketBase's storage (default $FILE_STORAGE_PREFIX or \"outline\")")
 	return cmd
@@ -77,7 +81,10 @@ func (r *Report) Print(w io.Writer) {
 	}
 	printList(w, "warnings", r.Warnings)
 	printList(w, "problems", r.Problems)
-	if len(r.Problems) == 0 {
+	switch {
+	case !r.Verified:
+		fmt.Fprintln(w, "verification did not finish")
+	case len(r.Problems) == 0:
 		fmt.Fprintln(w, "verification passed")
 	}
 }

@@ -61,6 +61,7 @@ func verify(ctx context.Context, src pgx.Tx, app core.App, plans []tablePlan, op
 		}
 		r.MissingFiles = missing
 	}
+	r.Verified = true
 	return nil
 }
 

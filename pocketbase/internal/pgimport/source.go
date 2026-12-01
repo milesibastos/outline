@@ -15,13 +15,16 @@ type sourceColumn struct {
 }
 
 // readSourceTables returns the columns of every Outline table, by table name.
+// The tables are those of the current schema, the first of the search path,
+// which is also where the import's unqualified table names resolve to; a
+// DSN can set search_path for an Outline that uses DATABASE_SCHEMA.
 func readSourceTables(ctx context.Context, tx pgx.Tx) (map[string][]sourceColumn, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT c.table_name, c.column_name, c.data_type
 		FROM information_schema.columns c
 		JOIN information_schema.tables t
 		  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-		WHERE c.table_schema = 'public' AND c.table_name <> 'SequelizeMeta'
+		WHERE c.table_schema = current_schema() AND c.table_name <> 'SequelizeMeta'
 		  AND t.table_type = 'BASE TABLE'
 		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {

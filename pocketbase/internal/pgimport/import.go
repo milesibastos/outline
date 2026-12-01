@@ -64,8 +64,13 @@ type Report struct {
 	// Warnings are differences that need a look but did not stop the import.
 	Warnings []string
 
-	// Problems are verification failures: the copy does not match Postgres.
+	// Problems are verification failures: the copy does not match Postgres,
+	// or files could not be copied.
 	Problems []string
+
+	// Verified is true once verification ran to the end. Until then
+	// Problems may be incomplete.
+	Verified bool
 }
 
 // tablePlan is how one Outline table maps onto its collection.
@@ -90,6 +95,18 @@ func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
 	if logw == nil {
 		logw = io.Discard
 	}
+
+	// Checked up front: once the records are in, the import cannot be run
+	// again to copy the files.
+	opts.FilesPrefix = strings.Trim(opts.FilesPrefix, "/")
+	if opts.FilesDir != "" {
+		dir, err := filesRoot(opts.FilesDir)
+		if err != nil {
+			return nil, fmt.Errorf("files: %w", err)
+		}
+		opts.FilesDir = dir
+	}
+
 	conn, err := pgx.Connect(ctx, opts.DSN)
 	if err != nil {
 		return nil, err
@@ -137,10 +154,15 @@ func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
 	}
 
 	if opts.FilesDir != "" {
-		if r.FilesCopied, err = copyFiles(app, opts.FilesDir, opts.FilesPrefix); err != nil {
+		copied, failed, err := copyFiles(app, opts.FilesDir, opts.FilesPrefix)
+		r.FilesCopied = copied
+		for _, f := range failed {
+			r.problem("file %s", f)
+		}
+		if err != nil {
 			return r, fmt.Errorf("files: %w", err)
 		}
-		fmt.Fprintf(logw, "files: %d copied\n", r.FilesCopied)
+		fmt.Fprintf(logw, "files: %d copied, %d failed\n", copied, len(failed))
 	}
 
 	return r, verify(ctx, src, app, plans, opts, r)
@@ -157,6 +179,22 @@ func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]ta
 		names = append(names, name)
 	}
 	slices.Sort(names)
+
+	if len(names) == 0 {
+		return nil, errors.New("Postgres has no tables in its current schema; is the DSN Outline's database, with its search_path if Outline uses DATABASE_SCHEMA?")
+	}
+
+	// A collection with no table is left empty, as a field with no column
+	// is below.
+	collections, err := app.FindAllCollections(core.CollectionTypeBase)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range collections {
+		if _, ok := tables[c.Name]; !ok && !c.System {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("collection %s has no table in Postgres and stays empty", c.Name))
+		}
+	}
 
 	for _, name := range names {
 		coll, err := app.FindCollectionByNameOrId(name)
@@ -255,6 +293,7 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 			if v == nil {
 				continue
 			}
+
 			// SetRaw, as Set ignores autodate fields (createdAt, updatedAt).
 			f := t.fields[i]
 			prepared, err := f.PrepareValue(record, convert(t.columns[i], v))
