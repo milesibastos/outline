@@ -86,18 +86,22 @@ func Register(app core.App, pub Publisher, collections ...string) {
 		bind(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: ensureTx, Priority: PriorityTx})
 	}
 
-	audit := func(name string, before func(*core.Record) *Changes) func(*core.RecordEvent) error {
+	audit := func(name string, diff func(rec, orig *core.Record) *Changes) func(*core.RecordEvent) error {
 		return func(e *core.RecordEvent) error {
 			if _, ok := reqctx.EventFrom(e.Context); !ok {
 				return e.Next()
 			}
-			// computed before the write, which refreshes the record's original
-			var changes *Changes
-			if before != nil {
-				changes = before(e.Record)
-			}
+
+			// The write refreshes the record's original, so keep a copy and
+			// diff after the hooks inside this one have changed the record,
+			// as Outline's changeset is taken after BeforeCreate/BeforeUpdate.
+			orig := e.Record.Original()
 			if err := e.Next(); err != nil {
 				return err
+			}
+			var changes *Changes
+			if diff != nil {
+				changes = diff(e.Record, orig)
 			}
 			return Record(e.Context, e.App, pub, e.Record, name, changes)
 		}
@@ -105,19 +109,6 @@ func Register(app core.App, pub Publisher, collections ...string) {
 	app.OnRecordCreate(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("create", createChanges), Priority: PriorityAudit})
 	app.OnRecordUpdate(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("update", updateChanges), Priority: PriorityAudit})
 	app.OnRecordDelete(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("delete", nil), Priority: PriorityAudit})
-}
-
-// ensureTx runs the rest of the hook chain, and the write, in a transaction
-// when the caller did not start one (the dashboard, the REST API, a plain
-// app.Save). Hooks run after it see the transaction as e.App. Inside a
-// transaction RunInTransaction joins it.
-func ensureTx(e *core.RecordEvent) error {
-	original := e.App
-	defer func() { e.App = original }()
-	return e.App.RunInTransaction(func(txApp core.App) error {
-		e.App = txApp
-		return e.Next()
-	})
 }
 
 // Record writes and publishes an event for a change to rec. Register calls it
@@ -151,6 +142,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		Data:         opts.Data,
 		CreatedAt:    time.Now().UTC(),
 	}
+
 	// Like insertEvent, a document, collection or team is its own parent.
 	switch namespace {
 	case "documents":
@@ -193,6 +185,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		if changes != nil {
 			row.Set("changes", changes)
 		}
+
 		// The ids come from a record that was just validated and from the
 		// authenticated actor, so skip validation and its relation lookups.
 		// The context has no event options, or the event would audit itself.
@@ -206,6 +199,19 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	publishCtx := context.WithoutCancel(ctx)
 	afterCommit(app, func() { pub.Publish(publishCtx, ev) })
 	return nil
+}
+
+// ensureTx runs the rest of the hook chain, and the write, in a transaction
+// when the caller did not start one (the dashboard, the REST API, a plain
+// app.Save). Hooks run after it see the transaction as e.App. Inside a
+// transaction RunInTransaction joins it.
+func ensureTx(e *core.RecordEvent) error {
+	original := e.App
+	defer func() { e.App = original }()
+	return e.App.RunInTransaction(func(txApp core.App) error {
+		e.App = txApp
+		return e.Next()
+	})
 }
 
 // afterCommit runs fn once the app's transaction commits, or at once when the
@@ -240,11 +246,12 @@ func parentTeam(app core.App, documentID, collectionID string) string {
 	return teamID
 }
 
-// createChanges lists the fields a new record was created with.
-func createChanges(rec *core.Record) *Changes {
+// createChanges lists the fields a new record was created with. Like
+// Outline's, it leaves out the generated id.
+func createChanges(rec, _ *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) {
+		if skipField(f) || f.GetName() == core.FieldNameId {
 			continue
 		}
 		if v := rec.Get(f.GetName()); !isZero(v) {
@@ -255,8 +262,7 @@ func createChanges(rec *core.Record) *Changes {
 }
 
 // updateChanges lists the fields that differ from the record's original.
-func updateChanges(rec *core.Record) *Changes {
-	orig := rec.Original()
+func updateChanges(rec, orig *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
 		if skipField(f) {

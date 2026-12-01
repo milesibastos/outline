@@ -1,6 +1,8 @@
 package migrations
 
 import (
+	"fmt"
+
 	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
 )
@@ -45,8 +47,24 @@ func eachUniqueIndex(app core.App, fn func(c *core.Collection, idx uniqueIndex))
 	return nil
 }
 
+// dropDuplicates deletes every row but the first of each group of rows that
+// the unique index would refuse, so that creating it cannot fail on data
+// written before this migration, such as Outline's.
+func dropDuplicates(app core.App, idx uniqueIndex) error {
+	_, err := app.NonconcurrentDB().NewQuery(fmt.Sprintf(
+		"DELETE FROM {{%[1]s}} WHERE [[rowid]] NOT IN (SELECT MIN([[rowid]]) FROM {{%[1]s}} GROUP BY %[2]s)",
+		idx.collection, idx.columns,
+	)).Execute()
+	return err
+}
+
 func init() {
 	m.Register(func(app core.App) error {
+		for _, idx := range uniqueIndexes {
+			if err := dropDuplicates(app, idx); err != nil {
+				return err
+			}
+		}
 		return eachUniqueIndex(app, func(c *core.Collection, idx uniqueIndex) {
 			c.RemoveIndex(idx.replaces)
 			c.AddIndex(idx.name, true, idx.columns, "")
