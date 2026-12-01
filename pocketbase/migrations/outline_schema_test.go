@@ -3,21 +3,19 @@ package migrations_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tests"
 
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
 func newApp(t *testing.T) core.App {
 	t.Helper()
-	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
-	if err := app.Bootstrap(); err != nil {
+	app, err := tests.NewTestAppWithConfig(core.BaseAppConfig{DataDir: t.TempDir()})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.RunAllMigrations(); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(app.Cleanup)
 	return app
 }
 

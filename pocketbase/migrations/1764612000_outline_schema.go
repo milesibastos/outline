@@ -2,6 +2,7 @@ package migrations
 
 import (
 	_ "embed"
+	"encoding/json"
 
 	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
@@ -13,36 +14,43 @@ import (
 //go:embed outline_collections.json
 var outlineCollections []byte
 
+// starterUsersId is the id of the "users" auth collection that PocketBase's
+// init migration creates.
+const starterUsersId = "_pb_users_auth_"
+
 func init() {
 	m.Register(func(app core.App) error {
-		// PocketBase creates a starter "users" auth collection on first run.
-		// Outline's users table replaces it: an Outline email can belong to a
-		// user in several workspaces, which an auth collection's unique email
-		// index does not allow.
-		if starter, err := app.FindCollectionByNameOrId("users"); err == nil && starter.IsAuth() {
+		// Outline's users table replaces PocketBase's starter "users" auth
+		// collection: an Outline email can belong to a user in several
+		// workspaces, which an auth collection's unique email index does not
+		// allow.
+		if starter, err := app.FindCollectionByNameOrId(starterUsersId); err == nil {
 			if err := app.Delete(starter); err != nil {
 				return err
 			}
 		}
 		return app.ImportCollectionsByMarshaledJSON(outlineCollections, false)
 	}, func(app core.App) error {
-		return app.RunInTransaction(func(txApp core.App) error {
-			collections, err := txApp.FindAllCollections(core.CollectionTypeBase)
+		var imported []struct {
+			Id string `json:"id"`
+		}
+		if err := json.Unmarshal(outlineCollections, &imported); err != nil {
+			return err
+		}
+		for _, c := range imported {
+			collection, err := app.FindCollectionByNameOrId(c.Id)
 			if err != nil {
+				continue
+			}
+			// Relations between these collections would otherwise block
+			// their deletion.
+			collection.IntegrityChecks(false)
+			if err := app.Delete(collection); err != nil {
 				return err
 			}
-			for _, c := range collections {
-				if c.System {
-					continue
-				}
-				// Skip integrity checks, as relations between these
-				// collections would otherwise block their deletion.
-				c.IntegrityChecks(false)
-				if err := txApp.Delete(c); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		}
+		// Bring back a starter collection, so PocketBase's own init
+		// migration can be rolled back too.
+		return app.Save(core.NewAuthCollection("users", starterUsersId))
 	})
 }
