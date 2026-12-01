@@ -19,20 +19,25 @@ automigrate (dashboard changes get written as migration files).
 ```bash
 cd pocketbase && go build -o ~/.vbin/opb .      # ~45s cold
 D=$(mktemp -d)
-python3 -I .claude/skills/verify/fakeoidc.py 18091 $D/who.json &   # fake OIDC
 echo '{"sub":"u1","email":"ana@acme.test","email_verified":true,"name":"Ana"}' > $D/who.json
+# The CLI migrates the data dir itself, so create the superuser before serving.
+~/.vbin/opb superuser upsert admin@local.test 'Passw0rd!123' --dir $D/pb_data
+python3 -I .claude/skills/verify/fakeoidc.py 18091 $D/who.json &   # fake OIDC
 URL=http://127.0.0.1:18090 SECRET_KEY=$(openssl rand -hex 32) \
 OIDC_CLIENT_ID=cid OIDC_CLIENT_SECRET=cs OIDC_DISPLAY_NAME=FakeSSO \
 OIDC_AUTH_URI=http://127.0.0.1:18091/authorize \
 OIDC_TOKEN_URI=http://127.0.0.1:18091/token \
 OIDC_USERINFO_URI=http://127.0.0.1:18091/userinfo \
   ~/.vbin/opb serve --http 127.0.0.1:18090 --dir $D/pb_data &
-~/.vbin/opb superuser upsert admin@local.test 'Passw0rd!123' --dir $D/pb_data
+timeout 30 sh -c "until curl -sf http://127.0.0.1:18090/api/health >/dev/null; do sleep 0.1; done"
 ```
 
 `fakeoidc.py` approves every authorize request and serves `who.json` as the
 userinfo, so rewrite that file to sign in as someone else. Without a
-workspace, the first OIDC sign-in creates one and makes that user admin.
+workspace, the first OIDC sign-in creates one and makes that user admin. It
+is a loose stdlib copy of `fakeIdP` in `internal/auth/auth_test.go` that does
+not check PKCE or return an id_token, so provider changes in those areas
+need the Go tests, not this script.
 
 ## Drive it
 
