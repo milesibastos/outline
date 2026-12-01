@@ -2595,46 +2595,49 @@
         "type": "json"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation1689669068",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text1689669068",
+        "max": 36,
+        "min": 0,
         "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_3542471662",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2943419687",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2943419687",
+        "max": 36,
+        "min": 0,
         "name": "outlineCollectionId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2529305176",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3629289297",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3629289297",
+        "max": 36,
+        "min": 0,
         "name": "teamId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "hidden": false,
@@ -2662,18 +2665,19 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation1842063794",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text1842063794",
+        "max": 36,
+        "min": 0,
         "name": "actorId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "autogeneratePattern": "",

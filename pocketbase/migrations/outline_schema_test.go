@@ -78,6 +78,25 @@ func TestOutlineSchema(t *testing.T) {
 		"userId": user.Id, "outlineCollectionId": coll.Id, "event": "documents.update",
 	})
 
+	// The audit log keeps who acted after the user is deleted.
+	actor := save(t, app, "users", map[string]any{
+		"name": "Grace", "email": "grace@example.com", "teamId": team.Id,
+	})
+	event := save(t, app, "events", map[string]any{
+		"name": "documents.update", "actorId": actor.Id, "teamId": team.Id,
+		"documentId": doc.Id,
+	})
+	if err := app.Delete(actor); err != nil {
+		t.Fatal(err)
+	}
+	event, err = app.FindRecordById("events", event.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.GetString("actorId") != actor.Id {
+		t.Fatalf("expected the event to keep its actor, got %q", event.GetString("actorId"))
+	}
+
 	// Deleting a team cascades like the Postgres foreign keys do.
 	if err := app.Delete(team); err != nil {
 		t.Fatal(err)
