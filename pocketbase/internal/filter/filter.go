@@ -98,8 +98,8 @@ var (
 	dateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	// dateTimeRe is z.iso.datetime({offset: true}).
 	dateTimeRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$`)
-	// dateFieldRe is DATE_FIELD_RE: durations apply only to timestamps.
-	dateFieldRe = regexp.MustCompile(`(At|Date)$`)
+	// sqlOperators are the comparisons written as SQL operators.
+	sqlOperators = map[string]string{"eq": "=", "neq": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
 )
 
 // Parse reads the "filters" list of a request against the schema, with
@@ -351,19 +351,17 @@ func HasField(n *Node, field string) bool {
 	return n.Field == field
 }
 
-// Columns maps a filter field to its column where the names differ.
-type Columns map[string]string
-
-// Where is buildWhere for a validated expression.
-func Where(n *Node, cols Columns) dbx.Expression {
-	b := &builder{cols: cols, now: time.Now().UTC()}
+// Where is buildWhere for an expression Parse validated against s. Values
+// are converted to what the column stores by the field's kind.
+func Where(n *Node, s Schema) dbx.Expression {
+	b := &builder{schema: s, now: time.Now().UTC()}
 	return b.where(n)
 }
 
 type builder struct {
-	cols Columns
-	now  time.Time
-	n    int
+	schema Schema
+	now    time.Time
+	n      int
 }
 
 func (b *builder) where(n *Node) dbx.Expression {
@@ -386,11 +384,8 @@ func (b *builder) param() string {
 }
 
 func (b *builder) leaf(n *Node) dbx.Expression {
-	col := n.Field
-	if c, ok := b.cols[col]; ok {
-		col = c
-	}
-	col = "[[" + col + "]]"
+	col := "[[" + n.Field + "]]"
+	kind := b.schema[n.Field].Kind
 	var value any
 	_ = json.Unmarshal(n.Value, &value)
 
@@ -404,7 +399,7 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 	case "in", "notIn":
 		values := value.([]any)
 		for i, v := range values {
-			values[i] = b.scalar(n.Field, n.Operator, v)
+			values[i] = b.scalar(kind, n.Operator, v)
 		}
 		if n.Operator == "in" {
 			return dbx.In(col, values...)
@@ -412,9 +407,8 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 		return dbx.And(dbx.NewExp(col+" != ''"), dbx.NotIn(col, values...))
 	}
 
-	ops := map[string]string{"eq": "=", "neq": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
 	p := b.param()
-	exp := dbx.NewExp(col+" "+ops[n.Operator]+" {:"+p+"}", dbx.Params{p: b.scalar(n.Field, n.Operator, value)})
+	exp := dbx.NewExp(col+" "+sqlOperators[n.Operator]+" {:"+p+"}", dbx.Params{p: b.scalar(kind, n.Operator, value)})
 	if n.Operator == "eq" {
 		return exp
 	}
@@ -424,31 +418,25 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 
 // scalar converts a value to what the column stores: booleans as 0/1, and
 // dates and durations in PocketBase's datetime format.
-func (b *builder) scalar(field, operator string, v any) any {
-	switch x := v.(type) {
-	case bool:
-		if x {
+func (b *builder) scalar(kind Kind, operator string, v any) any {
+	switch kind {
+	case Boolean:
+		if v == true {
 			return 1
 		}
 		return 0
-	case string:
-		if !dateFieldRe.MatchString(field) {
-			return x
+	case Date:
+		s := v.(string)
+		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
+			dt, _ := types.ParseDateTime(FromDuration(b.now, s))
+			return dt.String()
 		}
-		if slices.Contains(rangeOperators, operator) && IsDuration(x) {
-			return mustDateTime(FromDuration(b.now, x))
+		if dt, err := types.ParseDateTime(s); err == nil && !dt.IsZero() {
+			return dt.String()
 		}
-		if t, err := types.ParseDateTime(x); err == nil && !t.IsZero() {
-			return t.String()
-		}
-		return x
+		return s
 	}
 	return v
-}
-
-func mustDateTime(t time.Time) string {
-	dt, _ := types.ParseDateTime(t)
-	return dt.String()
 }
 
 // match is the iLike and like patterns, with instr and substr so the

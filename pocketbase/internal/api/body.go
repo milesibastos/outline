@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Body is a request body that remembers which keys were sent and which were
@@ -31,7 +34,7 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 	if err != nil {
 		return nil, InvalidRequestError("could not read the request body")
 	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return b, nil
 	}
 	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
@@ -104,6 +107,31 @@ func (b Body) Required(key string) (string, error) {
 	return v, nil
 }
 
+// ID returns a key that must be a uuid or a urlId slug (zodIdType).
+func (b Body) ID(key string) (string, error) {
+	id, err := b.Required(key)
+	if err != nil {
+		return "", err
+	}
+	if u, s := urls.ParseID(id); u == "" && s == "" {
+		return "", ValidationError("%s: Must be a valid UUID or slug", key)
+	}
+	return id, nil
+}
+
+// UUID returns a key that must be a uuid (z.uuid()), in canonical form.
+func (b Body) UUID(key string) (string, error) {
+	raw, err := b.Required(key)
+	if err != nil {
+		return "", err
+	}
+	id, ok := urls.CanonicalUUID(raw)
+	if !ok {
+		return "", ValidationError("%s: Invalid UUID", key)
+	}
+	return id, nil
+}
+
 // OneOf returns a string key that must be one of values when it is set.
 func (b Body) OneOf(key string, values ...string) (string, bool, error) {
 	v, ok, err := Get[string](b, key)
@@ -120,16 +148,17 @@ func (b Body) OneOf(key string, values ...string) (string, bool, error) {
 
 // Pagination is the Node server's pagination middleware state.
 type Pagination struct {
-	Offset   int    `json:"offset"`
-	Limit    int    `json:"limit"`
-	NextPath string `json:"nextPath,omitempty"`
+	Offset   int
+	Limit    int
+	NextPath string
 }
 
 // Paginate reads limit and offset from the query string or body, with the
 // defaults and limits of server/routes/api/middlewares/pagination.ts.
 func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
+	q := e.Request.URL.Query()
 	read := func(key string, fallback int) (int, error) {
-		raw := e.Request.URL.Query().Get(key)
+		raw := q.Get(key)
 		if raw == "" && b.Set(key) {
 			raw = strings.Trim(string(b[key]), `"`)
 		}
@@ -158,7 +187,6 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 	case offset < 0:
 		return Pagination{}, InvalidRequestError("Pagination offset must be greater than or equal to 0")
 	}
-	q := e.Request.URL.Query()
 	q.Set("limit", strconv.Itoa(limit))
 	q.Set("offset", strconv.Itoa(limit+offset))
 	return Pagination{

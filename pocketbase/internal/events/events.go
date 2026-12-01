@@ -21,7 +21,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -91,20 +90,8 @@ var namespaces = map[string]string{
 
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options. Collections already registered on the app are skipped, so
-// each package registers the collections it writes without double events.
+// event options. Register each collection once.
 func Register(app core.App, pub Publisher, collections ...string) {
-	collections = slices.DeleteFunc(slices.Clone(collections), func(name string) bool {
-		key := "events.registered." + name
-		if app.Store().Has(key) {
-			return true
-		}
-		app.Store().Set(key, true)
-		return false
-	})
-	if len(collections) == 0 {
-		return
-	}
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
 	} {
@@ -175,7 +162,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 
 	// Like insertEvent, a document, collection or team is its own parent.
-	switch namespace {
+	// This depends on the model, not on the event's namespace: a membership
+	// event is named collections.add_user but its parent is its collection.
+	switch rec.Collection().Name {
 	case "documents":
 		ev.DocumentID = rec.Id
 	case "collections":

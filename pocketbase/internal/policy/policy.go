@@ -192,7 +192,8 @@ func (a *Actor) isOwnerIfPersonal(c *Collection) bool {
 	return !c.IsPersonal() || a.isPersonalCollectionOwner(c)
 }
 
-var allPermissions = []string{PermissionRead, PermissionReadWrite, PermissionAdmin}
+// Permissions are the membership permissions, weakest first.
+var Permissions = []string{PermissionRead, PermissionReadWrite, PermissionAdmin}
 
 // CollectionAbility is cancan's can() for an action on a collection.
 func CollectionAbility(a *Actor, action string, c *Collection) Ability {
@@ -230,7 +231,7 @@ func (ev *evaluator) collectionCondition(action string, c *Collection) any {
 			return a.isPersonalCollectionOwner(c)
 		}
 		if c.IsPrivate() || a.IsGuest() {
-			return includesMembership(ms, allPermissions...)
+			return includesMembership(ms, Permissions...)
 		}
 		return true
 
@@ -346,7 +347,7 @@ func (ev *evaluator) documentCondition(action string, d *Document) any {
 	switch action {
 	case "read":
 		return and(a.inTeam(d.Record), or(
-			includesMembership(ms, allPermissions...),
+			includesMembership(ms, Permissions...),
 			and(d.IsDraft(), a.ID() == d.GetString("createdById")),
 			// Drafts are not shared through the collection.
 			and(!d.IsDraft(), canCollection("readDocument")),

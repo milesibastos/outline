@@ -50,7 +50,7 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 	for _, c := range cs {
 		archivers = append(archivers, c.GetString("archivedById"))
 	}
-	users, err := byID(p.App, "users", archivers)
+	users, err := ByID(p.App, "users", archivers)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (p *Presenter) collectionData(ctx context.Context, c *core.Record) (any, er
 	}
 	description := c.GetString("description")
 	if description == "" {
-		return emptyDoc, nil
+		return content.EmptyDoc, nil
 	}
 	return p.Content.MarkdownToProsemirror(ctx, description)
 }
@@ -153,7 +153,7 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 			importIDs = append(importIDs, d.GetString("importId"))
 		}
 	}
-	userRecs, err := byID(p.App, "users", userIDs)
+	userRecs, err := ByID(p.App, "users", userIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -165,11 +165,11 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 	if err != nil {
 		return nil, err
 	}
-	collections, err := byID(p.App, "collections", collectionIDs)
+	collections, err := ByID(p.App, "collections", collectionIDs)
 	if err != nil {
 		return nil, err
 	}
-	imports, err := byID(p.App, "file_operations", importIDs)
+	imports, err := ByID(p.App, "file_operations", importIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -299,9 +299,6 @@ func (p *Presenter) documentData(ctx context.Context, d *core.Record) (content.D
 	return p.Content.MarkdownToProsemirror(ctx, d.GetString("text"))
 }
 
-// emptyDoc is the ProseMirror data of an empty description.
-var emptyDoc = content.Data(`{"type":"doc","content":[{"type":"paragraph"}]}`)
-
 // rawJSON returns a JSON field's stored bytes, or nil when it is empty.
 func rawJSON(rec *core.Record, field string) content.Data {
 	raw, _ := rec.GetRaw(field).(types.JSONRaw)
@@ -342,9 +339,9 @@ func (p *Presenter) lastViews(docIDs []string) (map[string]any, error) {
 	return out, nil
 }
 
-// byID loads the records of a collection with the given ids, skipping
+// ByID loads the records of a collection with the given ids, skipping
 // empty and repeated ids.
-func byID(app core.App, collection string, ids []string) (map[string]*core.Record, error) {
+func ByID(app core.App, collection string, ids []string) (map[string]*core.Record, error) {
 	out := map[string]*core.Record{}
 	ids = list.NonzeroUniques(ids)
 	if len(ids) == 0 {

@@ -13,19 +13,39 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
 
+// memberKind is a kind of collection membership: a user's or a group's.
+type memberKind struct {
+	table string
+	// key is the member's column.
+	key string
+	// added and removed name the events (collections.add_user).
+	added, removed string
+}
+
+var (
+	userMember  = memberKind{table: usersMembers, key: "userId", added: "add_user", removed: "remove_user"}
+	groupMember = memberKind{table: groupsMembers, key: "groupId", added: "add_group", removed: "remove_group"}
+)
+
 // membershipEvent is the event options of a membership change: it belongs
 // to the collection ("collections.add_user"), as in UserMembership and
-// GroupMembership.insertEvent.
-func membershipEvent(ctx context.Context, name string, data map[string]any) context.Context {
+// GroupMembership.insertEvent. Group events carry the membership's id.
+func membershipEvent(ctx context.Context, k memberKind, name string, m *core.Record, data map[string]any) context.Context {
+	if k == groupMember {
+		if data == nil {
+			data = map[string]any{}
+		}
+		data["membershipId"] = m.Id
+	}
 	return reqctx.WithEvent(ctx, reqctx.EventOptions{Namespace: collectionsName, Name: name, Data: data})
 }
 
-// findMembership returns the membership of key (userId or groupId) on the
+// findMembership returns the membership of a user or group on the
 // collection, or nil.
-func findMembership(app core.App, collection, collectionID, key, id string) (*core.Record, error) {
+func findMembership(app core.App, k memberKind, collectionID, id string) (*core.Record, error) {
 	rec := &core.Record{}
-	err := app.RecordQuery(collection).
-		AndWhere(dbx.HashExp{"outlineCollectionId": collectionID, key: id}).
+	err := app.RecordQuery(k.table).
+		AndWhere(dbx.HashExp{"outlineCollectionId": collectionID, k.key: id}).
 		Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -37,26 +57,29 @@ func findMembership(app core.App, collection, collectionID, key, id string) (*co
 // collection held by a user when no group holds one
 // (UserMembership.validateLastAdminPermission).
 func checkLastManager(app core.App, collectionID string) error {
-	users, err := app.CountRecords(usersMembers, dbx.HashExp{"outlineCollectionId": collectionID, "permission": policy.PermissionAdmin})
+	var counts struct {
+		Users  int `db:"users"`
+		Groups int `db:"groups"`
+	}
+	err := app.DB().NewQuery(`SELECT
+		(SELECT count(*) FROM user_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS users,
+		(SELECT count(*) FROM group_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS groups`).
+		Bind(dbx.Params{"c": collectionID, "p": policy.PermissionAdmin}).One(&counts)
 	if err != nil {
 		return err
 	}
-	groups, err := app.CountRecords(groupsMembers, dbx.HashExp{"outlineCollectionId": collectionID, "permission": policy.PermissionAdmin})
-	if err != nil {
-		return err
-	}
-	if users == 1 && groups == 0 {
+	if counts.Users == 1 && counts.Groups == 0 {
 		return api.ValidationError("At least one user or group must have manage permissions")
 	}
 	return nil
 }
 
-// saveUserMembership creates the user's membership on the collection with
-// the permission, or changes the permission of an existing one, and records
-// collections.add_user. An empty permission keeps an existing one and
-// creates with fallback.
-func saveUserMembership(ctx context.Context, app core.App, collectionID, userID, permission, fallback, actorID string) (*core.Record, error) {
-	m, err := findMembership(app, usersMembers, collectionID, "userId", userID)
+// saveMembership creates the membership of a user or group on the
+// collection with the permission, or changes the permission of an existing
+// one, and records collections.add_user or add_group. An empty permission
+// keeps an existing one and creates with fallback.
+func saveMembership(ctx context.Context, app core.App, k memberKind, collectionID, id, permission, fallback, actorID string) (*core.Record, error) {
+	m, err := findMembership(app, k, collectionID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -64,44 +87,44 @@ func saveUserMembership(ctx context.Context, app core.App, collectionID, userID,
 		if permission == "" || permission == m.GetString("permission") {
 			return m, nil
 		}
-		if m.GetString("permission") == policy.PermissionAdmin {
+		if k == userMember && m.GetString("permission") == policy.PermissionAdmin {
 			if err := checkLastManager(app, collectionID); err != nil {
 				return nil, err
 			}
 		}
 		m.Set("permission", permission)
-		return m, app.SaveWithContext(membershipEvent(ctx, "add_user", map[string]any{"isNew": false}), m)
+		return m, app.SaveWithContext(membershipEvent(ctx, k, k.added, m, map[string]any{"isNew": false}), m)
 	}
 	if permission == "" {
 		permission = fallback
 	}
-	m, err = newRecord(app, usersMembers)
-	if err != nil {
+	if m, err = newRecord(app, k.table); err != nil {
 		return nil, err
 	}
 	m.Load(map[string]any{
 		"outlineCollectionId": collectionID,
-		"userId":              userID,
+		k.key:                 id,
 		"permission":          permission,
 		"createdById":         actorID,
 	})
-	return m, app.SaveWithContext(membershipEvent(ctx, "add_user", map[string]any{"isNew": true}), m)
+	return m, app.SaveWithContext(membershipEvent(ctx, k, k.added, m, map[string]any{"isNew": true}), m)
 }
 
 // grantOwnerAccess gives owners the manage permission (grantOwnerAccess).
 func grantOwnerAccess(ctx context.Context, app core.App, collectionID string, userIDs []string, actorID string) error {
 	for _, id := range userIDs {
-		if _, err := saveUserMembership(ctx, app, collectionID, id, policy.PermissionAdmin, policy.PermissionAdmin, actorID); err != nil {
+		if _, err := saveMembership(ctx, app, userMember, collectionID, id, policy.PermissionAdmin, policy.PermissionAdmin, actorID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// addCreatorMembership gives the creator of a new collection the manage
-// permission, without an event (Collection.onAfterCreate).
-func addCreatorMembership(ctx context.Context, app core.App, c *core.Record) error {
-	existing, err := findMembership(app, usersMembers, c.Id, "userId", c.GetString("createdById"))
+// ensureManager gives a user the manage permission when they have no
+// membership, without an event: the creator of a collection
+// (Collection.onAfterCreate), or the user who makes it private.
+func ensureManager(ctx context.Context, app core.App, collectionID, userID string) error {
+	existing, err := findMembership(app, userMember, collectionID, userID)
 	if err != nil || existing != nil {
 		return err
 	}
@@ -110,10 +133,10 @@ func addCreatorMembership(ctx context.Context, app core.App, c *core.Record) err
 		return err
 	}
 	m.Load(map[string]any{
-		"outlineCollectionId": c.Id,
-		"userId":              c.GetString("createdById"),
+		"outlineCollectionId": collectionID,
+		"userId":              userID,
 		"permission":          policy.PermissionAdmin,
-		"createdById":         c.GetString("createdById"),
+		"createdById":         userID,
 	})
 	return app.SaveWithContext(reqctx.WithoutEvent(ctx), m)
 }

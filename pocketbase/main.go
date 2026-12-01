@@ -11,6 +11,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
@@ -32,7 +33,12 @@ func main() {
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
 	files.Register(app)
-	collections.Register(app, service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")})
+
+	// The API endpoint groups share one sidecar client, job queue and event
+	// publisher, and their writes are audited once.
+	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")}.WithDefaults(app)
+	events.Register(app, deps.Events, collections.Audited...)
+	collections.Register(app, deps)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

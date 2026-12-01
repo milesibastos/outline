@@ -236,8 +236,13 @@ read like Koa's: JSON, a form, or the query string of a GET. Responses keep
 the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
-Writes go through SaveWithContext with event options, so each one is audited
-by events.Register like Outline's insertEvent. Membership events take the
+main.go builds one service.Deps for every group and registers auditing once
+for the collections the groups write (collections.Audited). Writes go
+through SaveWithContext with event options, so each one is audited like
+Outline's insertEvent. Model behavior that every writer needs is a record
+hook, such as Collection.onBeforeSave keeping description and content in
+step; handlers convert content before their transaction, so no sidecar
+call holds SQLite's write lock. Membership events take the
 collection's namespace (collections.add_user), and models whose
 eventNamespace differs from their table keep Outline's name
 (fileOperations.create). Work Outline runs in a queue goes to the job queue

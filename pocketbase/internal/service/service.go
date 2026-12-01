@@ -5,9 +5,12 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -107,7 +110,7 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 
 // authType is "api" for bearer tokens and "app" for the session cookie.
 func authType(e *core.RequestEvent) string {
-	if e.Request.Header.Get("Authorization") != "" {
+	if auth.BearerToken(e) != "" {
 		return "api"
 	}
 	return "app"
@@ -117,4 +120,48 @@ func authType(e *core.RequestEvent) string {
 // name (the record's collection is prefixed, or opts.Namespace when set).
 func (r *Request) Audited(opts reqctx.EventOptions) context.Context {
 	return reqctx.WithEvent(r.Ctx, opts)
+}
+
+// Handler serves one endpoint with the request body read.
+type Handler func(r *Request, b api.Body) error
+
+// Limit is a per-user rate limit: Requests per Window.
+type Limit struct {
+	Requests int
+	Window   time.Duration
+}
+
+// Route is one endpoint of a group, such as "collections.create".
+type Route struct {
+	Name  string
+	Fn    Handler
+	Limit *Limit
+}
+
+// Bind adds routes under /api with the Node server's middleware: the
+// response envelope, a signed-in user, CSRF for cookie sessions and the
+// route's rate limit per user.
+func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
+	g := r.Group("/api").Bind(
+		api.Envelope(),
+		auth.RequireUser(d.Auth),
+		api.RequireCSRFToken(d.SecretKey, auth.SessionCookie),
+	)
+	for _, rt := range routes {
+		route := g.POST("/"+rt.Name, func(e *core.RequestEvent) error {
+			b, err := api.ReadBody(e)
+			if err != nil {
+				return err
+			}
+			return rt.Fn(NewRequest(e, d), b)
+		})
+		if rt.Limit != nil {
+			route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+		}
+	}
+}
+
+func perUser(e *core.RequestEvent) string {
+	user, _ := auth.CurrentUser(e)
+	return "user:" + user.Id
 }

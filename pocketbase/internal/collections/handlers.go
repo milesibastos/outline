@@ -13,12 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/router"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -35,22 +32,52 @@ var (
 	colorRe = regexp.MustCompile(`(?i)(^#[0-9A-F]{6}$)|(^#[0-9A-F]{3}$)`)
 	indexRe = regexp.MustCompile(`^[\x20-\x7E]+$`)
 
-	permissions         = []string{policy.PermissionRead, policy.PermissionReadWrite, policy.PermissionAdmin}
 	templateManagements = []string{policy.PermissionAdmin, policy.PermissionReadWrite}
 	exportFormats       = []string{"json", "outline-markdown", "okf", "html", "textbundle", "pdf", "notion"}
 )
 
-// maxReasonLength is DeprecationValidation.maxReasonLength.
-const maxReasonLength = 1000
+const (
+	// maxReasonLength is DeprecationValidation.maxReasonLength.
+	maxReasonLength = 1000
+	// maxImportNameLength is ImportValidation.maxNameLength.
+	maxImportNameLength = 100
+)
 
-// Register binds the collections.* endpoints.
+// Audited are the collections the endpoints write with audit events. Pass
+// them to events.Register once, with the app's other audited collections.
+var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "pins", "imports", "file_operations"}
+
+// Register binds the collections.* endpoints and the Collection model's
+// save hook. deps must have its defaults filled (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps) {
-	deps = deps.WithDefaults(app)
 	h := &handlers{deps: deps}
-	events.Register(app, deps.Events, collectionsName, documentsName, usersMembers, groupsMembers,
-		"teams", "pins", "imports", "file_operations")
+	app.OnRecordCreate(collectionsName).BindFunc(syncContent(deps.Content))
+	app.OnRecordUpdate(collectionsName).BindFunc(syncContent(deps.Content))
+	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
+	perMinute := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Minute} }
+	routes := []service.Route{
+		{Name: "collections.create", Fn: h.create, Limit: perMinute(25)},
+		{Name: "collections.duplicate", Fn: h.duplicate, Limit: perMinute(25)},
+		{Name: "collections.info", Fn: h.info},
+		{Name: "collections.documents", Fn: h.documents},
+		{Name: "collections.import", Fn: h.importCollection, Limit: perHour(10)},
+		{Name: "collections.add_group", Fn: h.addGroup},
+		{Name: "collections.remove_group", Fn: h.removeGroup},
+		{Name: "collections.group_memberships", Fn: h.groupMemberships},
+		{Name: "collections.add_user", Fn: h.addUser, Limit: perHour(100)},
+		{Name: "collections.remove_user", Fn: h.removeUser},
+		{Name: "collections.memberships", Fn: h.memberships},
+		{Name: "collections.export", Fn: h.export, Limit: perHour(50)},
+		{Name: "collections.export_all", Fn: h.exportAll, Limit: perHour(5)},
+		{Name: "collections.update", Fn: h.update},
+		{Name: "collections.list", Fn: h.list},
+		{Name: "collections.delete", Fn: h.delete},
+		{Name: "collections.archive", Fn: h.archive},
+		{Name: "collections.restore", Fn: h.restore},
+		{Name: "collections.move", Fn: h.move},
+	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		h.bind(se.Router)
+		service.Bind(se.Router, deps, routes)
 		return se.Next()
 	})
 }
@@ -59,109 +86,24 @@ type handlers struct {
 	deps service.Deps
 }
 
-type handlerFunc func(r *service.Request, b api.Body) error
-
-func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
-	g := r.Group("/api").Bind(
-		api.Envelope(),
-		auth.RequireUser(h.deps.Auth),
-		api.RequireCSRFToken(h.deps.SecretKey, auth.SessionCookie),
-	)
-	perUser := func(n int, window time.Duration) *hook.Handler[*core.RequestEvent] {
-		return api.RateLimit(n, window, func(e *core.RequestEvent) string {
-			user, _ := auth.CurrentUser(e)
-			return "user:" + user.Id
-		})
-	}
-	routes := []struct {
-		name  string
-		fn    handlerFunc
-		limit *hook.Handler[*core.RequestEvent]
-	}{
-		{"collections.create", h.create, perUser(25, time.Minute)},
-		{"collections.duplicate", h.duplicate, perUser(25, time.Minute)},
-		{"collections.info", h.info, nil},
-		{"collections.documents", h.documents, nil},
-		{"collections.import", h.importCollection, perUser(10, time.Hour)},
-		{"collections.add_group", h.addGroup, nil},
-		{"collections.remove_group", h.removeGroup, nil},
-		{"collections.group_memberships", h.groupMemberships, nil},
-		{"collections.add_user", h.addUser, perUser(100, time.Hour)},
-		{"collections.remove_user", h.removeUser, nil},
-		{"collections.memberships", h.memberships, nil},
-		{"collections.export", h.export, perUser(50, time.Hour)},
-		{"collections.export_all", h.exportAll, perUser(5, time.Hour)},
-		{"collections.update", h.update, nil},
-		{"collections.list", h.list, nil},
-		{"collections.delete", h.delete, nil},
-		{"collections.archive", h.archive, nil},
-		{"collections.restore", h.restore, nil},
-		{"collections.move", h.move, nil},
-	}
-	for _, rt := range routes {
-		route := g.POST("/"+rt.name, h.wrap(rt.fn))
-		if rt.limit != nil {
-			route.Bind(rt.limit)
-		}
-	}
-}
-
-func (h *handlers) wrap(fn handlerFunc) func(*core.RequestEvent) error {
-	return func(e *core.RequestEvent) error {
-		b, err := api.ReadBody(e)
-		if err != nil {
-			return err
-		}
-		return fn(service.NewRequest(e, h.deps), b)
-	}
-}
-
 // --- helpers ---------------------------------------------------------------
 
-// readID reads the id field: a uuid or a urlId slug (zodIdType).
-func readID(b api.Body, key string) (string, error) {
-	id, err := b.Required(key)
-	if err != nil {
-		return "", err
-	}
-	if u, s := urls.ParseID(id); u == "" && s == "" {
-		return "", api.ValidationError("%s: Must be a valid UUID or slug", key)
-	}
-	return id, nil
-}
-
-// readUUID reads a key that must be a uuid (z.uuid()).
-func readUUID(b api.Body, key string) (string, error) {
-	raw, err := b.Required(key)
-	if err != nil {
-		return "", err
-	}
-	id, ok := urls.CanonicalUUID(raw)
-	if !ok {
-		return "", api.ValidationError("%s: Invalid UUID", key)
-	}
-	return id, nil
-}
-
-// readReason reads a deprecation reason, trimmed. set reports whether it
-// was sent (null included).
-func readReason(b api.Body, key string) (reason string, set bool, err error) {
-	if !b.Has(key) {
-		return "", false, nil
-	}
-	reason, err = b.String(key)
+// readReason reads a deprecation reason, trimmed.
+func readReason(b api.Body, key string) (string, error) {
+	reason, err := b.String(key)
 	reason = strings.TrimSpace(reason)
 	if err == nil && len([]rune(reason)) > maxReasonLength {
 		err = api.ValidationError("%s: Too big: expected string to have <=%d characters", key, maxReasonLength)
 	}
-	return reason, true, err
+	return reason, err
 }
 
-// loadCollection finds a collection for the actor with their memberships.
-// A missing collection is a 404 when rejectOnEmpty, otherwise the
-// authorization error Outline's authorize() gives a null collection.
-func loadCollection(r *service.Request, app core.App, id string, rejectOnEmpty, withDeleted bool) (*policy.Collection, error) {
-	rec, err := Find(app, id, withDeleted)
+// load finds a live collection with the actor's memberships and authorizes
+// the action on it. A missing collection is a 404 when rejectOnEmpty,
+// otherwise the authorization error Outline's authorize() gives a null
+// collection.
+func load(r *service.Request, app core.App, id, action string, rejectOnEmpty bool) (*policy.Collection, error) {
+	rec, err := Find(app, id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +113,11 @@ func loadCollection(r *service.Request, app core.App, id string, rejectOnEmpty, 
 		}
 		return nil, api.AuthorizationError()
 	}
-	return policy.LoadCollection(app, r.Actor, rec)
+	c, err := policy.LoadCollection(app, r.Actor, rec)
+	if err != nil {
+		return nil, err
+	}
+	return c, authorize(r, action, c)
 }
 
 func authorize(r *service.Request, action string, c *policy.Collection) error {
@@ -182,32 +128,36 @@ func authorize(r *service.Request, action string, c *policy.Collection) error {
 }
 
 // respond presents a collection with its policy.
-func (h *handlers) respond(r *service.Request, c *core.Record) error {
-	loaded, err := policy.LoadCollection(r.E.App, r.Actor, c)
-	if err != nil {
-		return err
-	}
-	data, err := r.Present.Collection(r.Ctx, c, present.CollectionOptions{})
+func respond(r *service.Request, c *policy.Collection) error {
+	data, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
 	if err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{
 		"data":     data,
-		"policies": []policy.Policy{policy.CollectionPolicy(r.Actor, loaded)},
+		"policies": []policy.Policy{policy.CollectionPolicy(r.Actor, c)},
 	})
 }
 
+// respondReloaded presents a collection whose memberships the request may
+// have changed.
+func respondReloaded(r *service.Request, rec *core.Record) error {
+	c, err := policy.LoadCollection(r.E.App, r.Actor, rec)
+	if err != nil {
+		return err
+	}
+	return respond(r, c)
+}
+
 // readContent reads description and data, which are exclusive.
-func readContent(b api.Body) (description string, descriptionSet bool, data json.RawMessage, dataSet bool, err error) {
+func readContent(b api.Body) (description string, data json.RawMessage, err error) {
 	if b.Set("description") && b.Set("data") {
-		return "", false, nil, false, api.ValidationError("Only one of description or data may be provided")
+		return "", nil, api.ValidationError("Only one of description or data may be provided")
 	}
-	if descriptionSet = b.Has("description"); descriptionSet {
-		if description, err = b.String("description"); err != nil {
-			return
-		}
+	if description, err = b.String("description"); err != nil {
+		return
 	}
-	if dataSet = b.Has("data"); dataSet && !b.IsNull("data") {
+	if b.Set("data") {
 		data = b["data"]
 		var doc struct {
 			Type string `json:"type"`
@@ -273,6 +223,14 @@ func readOwnerIDs(b api.Body) ([]string, bool, error) {
 	return ids, true, nil
 }
 
+// truncate cuts s to at most n characters.
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
 // --- collections.create ----------------------------------------------------
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
@@ -284,11 +242,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	description, _, data, dataSet, err := readContent(b)
+	description, data, err := readContent(b)
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", permissions...)
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -329,6 +287,10 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if !policy.CanCreateCollection(r.Actor) {
 		return api.AuthorizationError()
 	}
+	fields, err := convertContent(r.Ctx, h.deps.Content, b, description, data)
+	if err != nil {
+		return err
+	}
 
 	var created *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
@@ -348,16 +310,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			"templateManagement": templateManagement,
 			"urlId":              urls.NewURLID(),
 		})
+		c.Load(fields)
 		if commentingSet {
 			c.Set("commenting", commenting)
-		}
-		if dataSet && data != nil {
-			c.Set("content", data)
-		} else {
-			c.Set("description", description)
-		}
-		if err := syncContent(r.Ctx, h.deps.Content, c, !dataSet, dataSet); err != nil {
-			return err
 		}
 		if index != "" {
 			index, err = removeIndexCollision(tx, r.Actor.TeamID(), index, "")
@@ -374,7 +329,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
 			return err
 		}
-		if err := addCreatorMembership(r.Ctx, tx, c); err != nil {
+		if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 
@@ -397,7 +352,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return h.respond(r, created)
+	return respondReloaded(r, created)
 }
 
 // setOwners validates and saves the collection's owners, records their
@@ -432,22 +387,15 @@ func (h *handlers) ownersChanged(r *service.Request, tx core.App, c *core.Record
 	return grantOwnerAccess(r.Ctx, tx, c.Id, added, r.Actor.ID())
 }
 
-func sameSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, x := range a {
-		if !slices.Contains(b, x) {
-			return false
-		}
-	}
-	return true
+// recordEvent records an event on the collection without saving it.
+func (h *handlers) recordEvent(r *service.Request, tx core.App, c *core.Record, opts reqctx.EventOptions) error {
+	return events.Record(r.Audited(opts), tx, h.deps.Events, c, "update", nil)
 }
 
 // --- collections.duplicate -------------------------------------------------
 
 func (h *handlers) duplicate(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
@@ -457,11 +405,8 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	}
 	var duplicated *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, true, false)
+		c, err := load(r, tx, id, "duplicate", true)
 		if err != nil {
-			return err
-		}
-		if err := authorize(r, "duplicate", c); err != nil {
 			return err
 		}
 		if !b.Has("name") {
@@ -505,7 +450,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
 			return err
 		}
-		if err := addCreatorMembership(r.Ctx, tx, d); err != nil {
+		if err := ensureManager(r.Ctx, tx, d.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 		duplicated = d
@@ -520,36 +465,30 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return h.respond(r, duplicated)
+	return respondReloaded(r, duplicated)
 }
 
 // --- collections.info and collections.documents ----------------------------
 
 func (h *handlers) info(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	c, err := loadCollection(r, r.E.App, id, true, false)
+	c, err := load(r, r.E.App, id, "read", true)
 	if err != nil {
 		return err
 	}
-	if err := authorize(r, "read", c); err != nil {
-		return err
-	}
-	return h.respond(r, c.Record)
+	return respond(r, c)
 }
 
 func (h *handlers) documents(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	c, err := loadCollection(r, r.E.App, id, false, false)
+	c, err := load(r, r.E.App, id, "readDocument", false)
 	if err != nil {
-		return err
-	}
-	if err := authorize(r, "readDocument", c); err != nil {
 		return err
 	}
 	structure := present.JSON(c.Record, "documentStructure")
@@ -562,11 +501,11 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 // --- collections.import ----------------------------------------------------
 
 func (h *handlers) importCollection(r *service.Request, b api.Body) error {
-	permission, _, err := b.OneOf("permission", permissions...)
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
 	if err != nil {
 		return err
 	}
-	attachmentID, err := readUUID(b, "attachmentId")
+	attachmentID, err := b.UUID("attachmentId")
 	if err != nil {
 		return err
 	}
@@ -580,59 +519,51 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 	if !policy.CanImportCollection(r.Actor) {
 		return api.AuthorizationError()
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		attachment, err := tx.FindRecordById("attachments", attachmentID)
-		// Attachments are readable by members of their workspace.
-		if err != nil || attachment.GetString("teamId") != r.Actor.TeamID() {
-			return api.AuthorizationError()
-		}
-		integration := "json"
-		if format == "outline-markdown" {
-			integration = "markdown"
-		}
-		input := map[string]any{"externalId": uuid.NewString()}
-		if permission != "" {
-			input["permission"] = permission
-		}
-		imp, err := newRecord(tx, "imports")
-		if err != nil {
-			return err
-		}
-		name := []rune(attachment.GetString("name"))
-		if len(name) > maxImportNameLength {
-			name = name[:maxImportNameLength]
-		}
-		imp.Load(map[string]any{
-			"name":        string(name),
-			"service":     integration,
-			"state":       "created",
-			"input":       []any{input},
-			"scratch":     map[string]any{"storageKey": attachment.GetString("key")},
-			"createdById": r.Actor.ID(),
-			"teamId":      r.Actor.TeamID(),
-		})
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), imp); err != nil {
-			return err
-		}
-		return api.OK(r.E, map[string]any{"success": true})
+	app := r.E.App
+	attachment, err := app.FindRecordById("attachments", attachmentID)
+	// Attachments are readable by members of their workspace.
+	if err != nil || attachment.GetString("teamId") != r.Actor.TeamID() {
+		return api.AuthorizationError()
+	}
+	integration := "json"
+	if format == "outline-markdown" {
+		integration = "markdown"
+	}
+	input := map[string]any{"externalId": uuid.NewString()}
+	if permission != "" {
+		input["permission"] = permission
+	}
+	imp, err := newRecord(app, "imports")
+	if err != nil {
+		return err
+	}
+	imp.Load(map[string]any{
+		"name":        truncate(attachment.GetString("name"), maxImportNameLength),
+		"service":     integration,
+		"state":       "created",
+		"input":       []any{input},
+		"scratch":     map[string]any{"storageKey": attachment.GetString("key")},
+		"createdById": r.Actor.ID(),
+		"teamId":      r.Actor.TeamID(),
 	})
+	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), imp); err != nil {
+		return err
+	}
+	return api.OK(r.E, map[string]any{"success": true})
 }
-
-// maxImportNameLength is ImportValidation.maxNameLength.
-const maxImportNameLength = 100
 
 // --- memberships -----------------------------------------------------------
 
 func (h *handlers) addUser(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	userID, err := readUUID(b, "userId")
+	userID, err := b.UUID("userId")
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", permissions...)
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -644,86 +575,70 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		return api.ValidationError("Owners must have the manage permission")
 	}
 
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
-		if err != nil {
+	var (
+		c       *policy.Collection
+		user, m *core.Record
+		before  []string
+	)
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		var err error
+		if c, err = load(r, tx, id, "manageUsers", false); err != nil {
 			return err
 		}
-		if err := authorize(r, "manageUsers", c); err != nil {
+		if user, err = findTeamUser(tx, r.Actor, userID); err != nil {
 			return err
 		}
-		user, err := findTeamUser(tx, r.Actor, userID)
-		if err != nil {
-			return err
-		}
-		before := c.GetStringSlice("ownerIds")
+		before = c.GetStringSlice("ownerIds")
 
 		if owner {
 			if err := authorize(r, "manageOwners", c); err != nil {
 				return err
 			}
-			if !slices.Contains(before, userID) {
-				if err := h.setOwners(r, tx, c.Record, append(slices.Clone(before), userID)); err != nil {
-					return err
-				}
-			} else if err := grantOwnerAccess(r.Ctx, tx, c.Id, []string{userID}, r.Actor.ID()); err != nil {
-				return err
+			if slices.Contains(before, userID) {
+				err = grantOwnerAccess(r.Ctx, tx, c.Id, []string{userID}, r.Actor.ID())
+			} else {
+				err = h.setOwners(r, tx, c.Record, append(slices.Clone(before), userID))
 			}
-			m, err := findMembership(tx, usersMembers, c.Id, "userId", userID)
 			if err != nil {
 				return err
 			}
-			presented, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
-			if err != nil {
-				return err
-			}
-			return api.OK(r.E, map[string]any{"data": map[string]any{
-				"users":       []any{present.User(user)},
-				"memberships": []any{present.Membership(m)},
-				"collections": []any{presented},
-			}})
+			m, err = findMembership(tx, userMember, c.Id, userID)
+			return err
 		}
-
-		m, err := saveUserMembership(r.Ctx, tx, c.Id, userID, permission, userDefaultPermission(user), r.Actor.ID())
-		if err != nil {
+		if m, err = saveMembership(r.Ctx, tx, userMember, c.Id, userID, permission, userDefaultPermission(user), r.Actor.ID()); err != nil {
 			return err
 		}
 		// Owners must be able to manage the collection, so other access
 		// removes the ownership.
-		if (ownerSet && !owner) || m.GetString("permission") != policy.PermissionAdmin {
-			if err := h.removeOwner(r, tx, c.Record, userID); err != nil {
-				return err
-			}
+		if ownerSet || m.GetString("permission") != policy.PermissionAdmin {
+			return h.removeOwner(r, tx, c.Record, userID)
 		}
-		collections := []any{}
-		if !sameSet(before, c.GetStringSlice("ownerIds")) {
-			presented, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
-			if err != nil {
-				return err
-			}
-			collections = append(collections, presented)
-		}
-		return api.OK(r.E, map[string]any{"data": map[string]any{
-			"users":       []any{present.User(user)},
-			"memberships": []any{present.Membership(m)},
-			"collections": collections,
-		}})
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	collections := []any{}
+	if owner || !sameSet(before, c.GetStringSlice("ownerIds")) {
+		presented, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
+		if err != nil {
+			return err
+		}
+		collections = append(collections, presented)
+	}
+	return api.OK(r.E, map[string]any{"data": map[string]any{
+		"users":       []any{present.User(user)},
+		"memberships": []any{present.Membership(m)},
+		"collections": collections,
+	}})
 }
 
 // removeOwner removes a user from the collection's owners, keeping their
 // access.
 func (h *handlers) removeOwner(r *service.Request, tx core.App, c *core.Record, userID string) error {
 	before := c.GetStringSlice("ownerIds")
-	if !slices.Contains(before, userID) {
-		return nil
-	}
 	after := slices.DeleteFunc(slices.Clone(before), func(id string) bool { return id == userID })
-	c.Set("ownerIds", after)
-	if err := tx.SaveWithContext(r.Ctx, c); err != nil {
-		return err
-	}
-	return h.ownersChanged(r, tx, c, before, after)
+	return h.setOwners(r, tx, c, after)
 }
 
 // findTeamUser finds a user the actor may read: one of their workspace.
@@ -736,26 +651,23 @@ func findTeamUser(app core.App, actor *policy.Actor, id string) (*core.Record, e
 }
 
 func (h *handlers) removeUser(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	userID, err := readUUID(b, "userId")
+	userID, err := b.UUID("userId")
 	if err != nil {
 		return err
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		c, err := load(r, tx, id, "manageUsers", false)
 		if err != nil {
-			return err
-		}
-		if err := authorize(r, "manageUsers", c); err != nil {
 			return err
 		}
 		if _, err := findTeamUser(tx, r.Actor, userID); err != nil {
 			return err
 		}
-		m, err := findMembership(tx, usersMembers, c.Id, "userId", userID)
+		m, err := findMembership(tx, userMember, c.Id, userID)
 		if err != nil {
 			return err
 		}
@@ -767,162 +679,164 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 				return err
 			}
 		}
-		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, "remove_user", nil), m); err != nil {
+		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, userMember, userMember.removed, m, nil), m); err != nil {
 			return err
 		}
-		if err := h.removeOwner(r, tx, c.Record, userID); err != nil {
-			return err
-		}
-		h.disconnect(r, userID)
-		return api.OK(r.E, map[string]any{"success": true})
+		return h.removeOwner(r, tx, c.Record, userID)
 	})
+	if err != nil {
+		return err
+	}
+	h.disconnect(r, []string{userID})
+	return api.OK(r.E, map[string]any{"success": true})
 }
 
-// disconnect closes the collaboration connections of a user whose access
-// may have shrunk. It runs after the response, and failures are logged.
-func (h *handlers) disconnect(r *service.Request, userID string) {
-	if err := h.deps.Collab.Disconnect(r.Ctx, content.DisconnectTarget{UserIDs: []string{userID}}); err != nil {
-		r.E.App.Logger().Warn("Failed to disconnect collaboration", "userId", userID, "error", err)
+// disconnect closes the collaboration connections of users whose access
+// may have shrunk, after the change committed. Failures are logged.
+func (h *handlers) disconnect(r *service.Request, userIDs []string) {
+	if len(userIDs) == 0 {
+		return
+	}
+	if err := h.deps.Collab.Disconnect(r.Ctx, content.DisconnectTarget{UserIDs: userIDs}); err != nil {
+		r.E.App.Logger().Warn("Failed to disconnect collaboration", "userIds", userIDs, "error", err)
 	}
 }
 
 func (h *handlers) memberships(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	page, ms, err := h.pageMemberships(r, b, userMember, "users")
 	if err != nil {
 		return err
 	}
-	query, err := b.String("query")
-	if err != nil {
-		return err
-	}
-	permission, _, err := b.OneOf("permission", permissions...)
-	if err != nil {
-		return err
-	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
-	c, err := loadCollection(r, r.E.App, id, false, false)
-	if err != nil {
-		return err
-	}
-	if err := authorize(r, "read", c); err != nil {
-		return err
-	}
-
-	where := func(q *dbx.SelectQuery) *dbx.SelectQuery {
-		q = q.From(usersMembers+" m").InnerJoin("users u", dbx.NewExp("u.id = m.userId AND u.deletedAt = ''")).
-			Where(dbx.HashExp{"m.outlineCollectionId": c.Id})
-		if permission != "" {
-			q = q.AndWhere(dbx.HashExp{"m.permission": permission})
-		}
-		if query != "" {
-			q = q.AndWhere(dbx.Like("u.name", query))
-		}
-		return q
-	}
-	var total int
-	if err := where(r.E.App.DB().Select("count(*)")).Row(&total); err != nil {
-		return err
-	}
-	var ids []string
-	if err := where(r.E.App.DB().Select("m.id")).OrderBy("m.createdAt DESC").
-		Offset(int64(page.Offset)).Limit(int64(page.Limit)).Column(&ids); err != nil {
-		return err
-	}
-	ms, err := r.E.App.FindRecordsByIds(usersMembers, ids)
-	if err != nil {
-		return err
-	}
-	ms = inOrder(ms, ids)
 	userIDs := make([]string, len(ms))
 	for i, m := range ms {
 		userIDs[i] = m.GetString("userId")
 	}
-	users, err := r.E.App.FindRecordsByIds("users", list.NonzeroUniques(userIDs))
+	users, err := present.ByID(r.E.App, "users", userIDs)
 	if err != nil {
 		return err
-	}
-	byID := map[string]*core.Record{}
-	for _, u := range users {
-		byID[u.Id] = u
 	}
 	memberships := make([]any, len(ms))
 	presentedUsers := make([]any, len(ms))
 	for i, m := range ms {
 		memberships[i] = present.Membership(m)
-		presentedUsers[i] = present.User(byID[m.GetString("userId")])
+		presentedUsers[i] = present.User(users[m.GetString("userId")])
 	}
 	return api.OK(r.E, map[string]any{
-		"pagination": page.Page(total),
+		"pagination": page,
 		"data":       map[string]any{"memberships": memberships, "users": presentedUsers},
 	})
 }
 
-// inOrder sorts records in the order of ids.
-func inOrder(recs []*core.Record, ids []string) []*core.Record {
-	slices.SortFunc(recs, func(a, b *core.Record) int {
-		return slices.Index(ids, a.Id) - slices.Index(ids, b.Id)
+func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
+	page, ms, err := h.pageMemberships(r, b, groupMember, "groups")
+	if err != nil {
+		return err
+	}
+	groupIDs := make([]string, len(ms))
+	for i, m := range ms {
+		groupIDs[i] = m.GetString("groupId")
+	}
+	byID, err := present.ByID(r.E.App, "groups", groupIDs)
+	if err != nil {
+		return err
+	}
+	memberships := make([]any, len(ms))
+	groupRecs := make([]*core.Record, len(ms))
+	for i, m := range ms {
+		memberships[i] = present.GroupMembership(m)
+		groupRecs[i] = byID[m.GetString("groupId")]
+	}
+	groups, err := present.Groups(r.E.App, groupRecs)
+	if err != nil {
+		return err
+	}
+	return api.OK(r.E, map[string]any{
+		"pagination": page,
+		"data":       map[string]any{"groupMemberships": memberships, "groups": groups},
 	})
-	return recs
+}
+
+// pageMemberships reads the collection's memberships of a kind, newest
+// first, filtered by permission and by the member's name (query). members
+// is the users or groups table; deleted members are left out.
+func (h *handlers) pageMemberships(r *service.Request, b api.Body, k memberKind, members string) (map[string]any, []*core.Record, error) {
+	id, err := b.ID("id")
+	if err != nil {
+		return nil, nil, err
+	}
+	query, err := b.String("query")
+	if err != nil {
+		return nil, nil, err
+	}
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	if err != nil {
+		return nil, nil, err
+	}
+	page, err := api.Paginate(r.E, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	app := r.E.App
+	c, err := load(r, app, id, "read", false)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	where := func(q *dbx.SelectQuery) *dbx.SelectQuery {
+		q = q.InnerJoin(members+" member", dbx.NewExp("member.id = [["+k.table+"."+k.key+"]] AND member.deletedAt = ''")).
+			AndWhere(dbx.HashExp{k.table + ".outlineCollectionId": c.Id})
+		if permission != "" {
+			q = q.AndWhere(dbx.HashExp{k.table + ".permission": permission})
+		}
+		if query != "" {
+			q = q.AndWhere(dbx.Like("member.name", query))
+		}
+		return q
+	}
+	var total int
+	if err := where(app.DB().Select("count(*)").From(k.table)).Row(&total); err != nil {
+		return nil, nil, err
+	}
+	var ms []*core.Record
+	err = where(app.RecordQuery(k.table)).OrderBy("[[" + k.table + ".createdAt]] DESC").
+		Offset(int64(page.Offset)).Limit(int64(page.Limit)).All(&ms)
+	if err != nil {
+		return nil, nil, err
+	}
+	return page.Page(total), ms, nil
 }
 
 func (h *handlers) addGroup(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	groupID, err := readUUID(b, "groupId")
+	groupID, err := b.UUID("groupId")
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", permissions...)
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
 	if err != nil {
 		return err
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
+	var m *core.Record
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		c, err := load(r, tx, id, "manageUsers", false)
 		if err != nil {
-			return err
-		}
-		if err := authorize(r, "manageUsers", c); err != nil {
 			return err
 		}
 		if _, err := findTeamGroup(tx, r.Actor, groupID); err != nil {
 			return err
 		}
-		m, err := findMembership(tx, groupsMembers, c.Id, "groupId", groupID)
-		if err != nil {
-			return err
-		}
-		switch {
-		case m == nil:
-			if m, err = newRecord(tx, groupsMembers); err != nil {
-				return err
-			}
-			if permission == "" {
-				permission = policy.PermissionReadWrite
-			}
-			m.Load(map[string]any{
-				"outlineCollectionId": c.Id,
-				"groupId":             groupID,
-				"permission":          permission,
-				"createdById":         r.Actor.ID(),
-			})
-			if err := tx.SaveWithContext(membershipEvent(r.Ctx, "add_group", map[string]any{"membershipId": m.Id, "isNew": true}), m); err != nil {
-				return err
-			}
-		case permission != "" && permission != m.GetString("permission"):
-			m.Set("permission", permission)
-			if err := tx.SaveWithContext(membershipEvent(r.Ctx, "add_group", map[string]any{"membershipId": m.Id, "isNew": false}), m); err != nil {
-				return err
-			}
-		}
-		return api.OK(r.E, map[string]any{"data": map[string]any{
-			"groupMemberships": []any{present.GroupMembership(m)},
-		}})
+		m, err = saveMembership(r.Ctx, tx, groupMember, c.Id, groupID, permission, policy.PermissionReadWrite, r.Actor.ID())
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	return api.OK(r.E, map[string]any{"data": map[string]any{
+		"groupMemberships": []any{present.GroupMembership(m)},
+	}})
 }
 
 // findTeamGroup finds a group the actor may read: one of their workspace.
@@ -935,107 +849,40 @@ func findTeamGroup(app core.App, actor *policy.Actor, id string) (*core.Record, 
 }
 
 func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	groupID, err := readUUID(b, "groupId")
+	groupID, err := b.UUID("groupId")
 	if err != nil {
 		return err
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
+	var members []string
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		c, err := load(r, tx, id, "manageUsers", false)
 		if err != nil {
-			return err
-		}
-		if err := authorize(r, "manageUsers", c); err != nil {
 			return err
 		}
 		if _, err := findTeamGroup(tx, r.Actor, groupID); err != nil {
 			return err
 		}
-		m, err := findMembership(tx, groupsMembers, c.Id, "groupId", groupID)
+		m, err := findMembership(tx, groupMember, c.Id, groupID)
 		if err != nil {
 			return err
 		}
 		if m == nil {
 			return api.InvalidRequestError("This group is not a part of the collection")
 		}
-		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, "remove_group", map[string]any{"membershipId": m.Id}), m); err != nil {
+		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, groupMember, groupMember.removed, m, nil), m); err != nil {
 			return err
 		}
-		if err := h.deps.Collab.Disconnect(r.Ctx, content.DisconnectTarget{GroupID: groupID}); err != nil {
-			r.E.App.Logger().Warn("Failed to disconnect collaboration", "groupId", groupID, "error", err)
-		}
-		return api.OK(r.E, map[string]any{"success": true})
+		return tx.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&members)
 	})
-}
-
-func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
 	if err != nil {
 		return err
 	}
-	query, err := b.String("query")
-	if err != nil {
-		return err
-	}
-	permission, _, err := b.OneOf("permission", permissions...)
-	if err != nil {
-		return err
-	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
-	c, err := loadCollection(r, r.E.App, id, false, false)
-	if err != nil {
-		return err
-	}
-	if err := authorize(r, "read", c); err != nil {
-		return err
-	}
-	where := func(q *dbx.SelectQuery) *dbx.SelectQuery {
-		q = q.From(groupsMembers+" m").InnerJoin("groups g", dbx.NewExp("g.id = m.groupId AND g.deletedAt = ''")).
-			Where(dbx.HashExp{"m.outlineCollectionId": c.Id})
-		if permission != "" {
-			q = q.AndWhere(dbx.HashExp{"m.permission": permission})
-		}
-		if query != "" {
-			q = q.AndWhere(dbx.Like("g.name", query))
-		}
-		return q
-	}
-	var total int
-	if err := where(r.E.App.DB().Select("count(*)")).Row(&total); err != nil {
-		return err
-	}
-	var ids []string
-	if err := where(r.E.App.DB().Select("m.id")).OrderBy("m.createdAt DESC").
-		Offset(int64(page.Offset)).Limit(int64(page.Limit)).Column(&ids); err != nil {
-		return err
-	}
-	ms, err := r.E.App.FindRecordsByIds(groupsMembers, ids)
-	if err != nil {
-		return err
-	}
-	ms = inOrder(ms, ids)
-	memberships := make([]any, len(ms))
-	groups := make([]any, len(ms))
-	for i, m := range ms {
-		memberships[i] = present.GroupMembership(m)
-		g, err := r.E.App.FindRecordById("groups", m.GetString("groupId"))
-		if err != nil {
-			return err
-		}
-		if groups[i], err = present.Group(r.E.App, g); err != nil {
-			return err
-		}
-	}
-	return api.OK(r.E, map[string]any{
-		"pagination": page.Page(total),
-		"data":       map[string]any{"groupMemberships": memberships, "groups": groups},
-	})
+	h.disconnect(r, members)
+	return api.OK(r.E, map[string]any{"success": true})
 }
 
 // --- exports ---------------------------------------------------------------
@@ -1056,7 +903,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if r.Actor.IsViewer() || r.Actor.IsGuest() {
 		return api.AuthorizationError()
 	}
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
@@ -1064,20 +911,15 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
-		if err != nil {
-			return err
-		}
-		if err := authorize(r, "export", c); err != nil {
-			return err
-		}
-		options := map[string]any{"includeAttachments": includeAttachments, "includePrivate": true}
-		if owner := c.GetString("ownerId"); owner != "" {
-			options["personalOwnerId"] = owner
-		}
-		return h.createExport(r, tx, c.Record, c.GetString("name"), format, options)
-	})
+	c, err := load(r, r.E.App, id, "export", false)
+	if err != nil {
+		return err
+	}
+	options := map[string]any{"includePrivate": true}
+	if owner := c.GetString("ownerId"); owner != "" {
+		options["personalOwnerId"] = owner
+	}
+	return h.createExport(r, c.Record, c.GetString("name"), format, includeAttachments, options)
 }
 
 func (h *handlers) exportAll(r *service.Request, b api.Body) error {
@@ -1092,19 +934,18 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return r.E.App.RunInTransaction(func(tx core.App) error {
-		options := map[string]any{"includeAttachments": includeAttachments, "includePrivate": includePrivate}
-		return h.createExport(r, tx, nil, r.Actor.Team.GetString("name"), format, options)
-	})
+	return h.createExport(r, nil, r.Actor.Team.GetString("name"), format, includeAttachments, map[string]any{"includePrivate": includePrivate})
 }
 
 // createExport is FileOperation.createExport. The export task runs from the
-// file_operations.create event.
-func (h *handlers) createExport(r *service.Request, tx core.App, c *core.Record, name, format string, options map[string]any) error {
-	op, err := newRecord(tx, "file_operations")
+// fileOperations.create event, as in FileOperationCreatedProcessor.
+func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
+	app := r.E.App
+	op, err := newRecord(app, "file_operations")
 	if err != nil {
 		return err
 	}
+	options["includeAttachments"] = includeAttachments
 	op.Load(map[string]any{
 		"type":               "export",
 		"state":              "creating",
@@ -1113,13 +954,13 @@ func (h *handlers) createExport(r *service.Request, tx core.App, c *core.Record,
 		"size":               0,
 		"userId":             r.Actor.ID(),
 		"teamId":             r.Actor.TeamID(),
-		"includeAttachments": options["includeAttachments"],
+		"includeAttachments": includeAttachments,
 		"options":            options,
 	})
 	if c != nil {
 		op.Set("outlineCollectionId", c.Id)
 	}
-	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
+	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{
@@ -1130,11 +971,7 @@ func (h *handlers) createExport(r *service.Request, tx core.App, c *core.Record,
 
 // exportKey is FileOperation.getExportKey.
 func exportKey(name, teamID, format string) string {
-	prefix := []rune(name)
-	if len(prefix) > 100 {
-		prefix = prefix[:100]
-	}
-	fileName := strings.ReplaceAll(string(prefix)+"-export."+strings.Replace(format, "outline-", "", 1)+".zip", "#", "")
+	fileName := truncate(name, 100) + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
 	return files.SanitizeKey("uploads/" + teamID + "/" + uuid.NewString() + "/" + fileName)
 }
 
@@ -1159,11 +996,11 @@ func presentFileOperation(op *core.Record, name string, user *core.Record) map[s
 // --- collections.update ----------------------------------------------------
 
 func (h *handlers) update(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b, "deprecatedReason")
+	reason, err := readReason(b, "deprecatedReason")
 	if err != nil {
 		return err
 	}
@@ -1171,7 +1008,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	description, descriptionSet, data, dataSet, err := readContent(b)
+	description, data, err := readContent(b)
 	if err != nil {
 		return err
 	}
@@ -1183,7 +1020,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", permissions...)
+	permission, _, err := b.OneOf("permission", policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -1207,25 +1044,23 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-
-	onlyReason := reasonSet
-	for key := range b {
-		if key != "id" && key != "deprecatedReason" {
-			onlyReason = false
-		}
+	reasonSet := b.Has("deprecatedReason")
+	// "id" is required, so the reason is the only change when it is the
+	// only other key.
+	onlyReason := reasonSet && len(b) == 2
+	contentFields, err := convertContent(r.Ctx, h.deps.Content, b, description, data)
+	if err != nil {
+		return err
 	}
 
 	var updated *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
-		if err != nil {
-			return err
-		}
 		action := "update"
 		if onlyReason {
 			action = "updateDeprecatedReason"
 		}
-		if err := authorize(r, action, c); err != nil {
+		c, err := load(r, tx, id, action, false)
+		if err != nil {
 			return err
 		}
 		if ownersSet {
@@ -1252,24 +1087,8 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		// Making the collection private gives the actor the manage
 		// permission, so someone can still manage it.
 		if b.Has("permission") && permission != policy.PermissionReadWrite && c.GetString("permission") == policy.PermissionReadWrite {
-			existing, err := findMembership(tx, usersMembers, c.Id, "userId", r.Actor.ID())
-			if err != nil {
+			if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 				return err
-			}
-			if existing == nil {
-				m, err := newRecord(tx, usersMembers)
-				if err != nil {
-					return err
-				}
-				m.Load(map[string]any{
-					"outlineCollectionId": c.Id,
-					"userId":              r.Actor.ID(),
-					"permission":          policy.PermissionAdmin,
-					"createdById":         r.Actor.ID(),
-				})
-				if err := tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), m); err != nil {
-					return err
-				}
 			}
 		}
 
@@ -1295,12 +1114,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if b.Has("name") {
 			c.Set("name", strings.TrimSpace(name))
 		}
-		if descriptionSet {
-			c.Set("description", description)
-		}
-		if dataSet {
-			c.Set("content", data)
-		}
+		c.Load(contentFields)
 		if b.Has("icon") {
 			c.Set("icon", icon)
 		}
@@ -1325,9 +1139,6 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 		if templateManagement != "" {
 			c.Set("templateManagement", templateManagement)
-		}
-		if err := syncContent(r.Ctx, h.deps.Content, c.Record, descriptionSet, dataSet); err != nil {
-			return err
 		}
 
 		orig := c.Original()
@@ -1357,12 +1168,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return h.respond(r, updated)
-}
-
-// recordEvent records an event on the collection without saving it.
-func (h *handlers) recordEvent(r *service.Request, tx core.App, c *core.Record, opts reqctx.EventOptions) error {
-	return events.Record(r.Audited(opts), tx, h.deps.Events, c, "update", nil)
+	return respondReloaded(r, updated)
 }
 
 // --- collections.list ------------------------------------------------------
@@ -1377,7 +1183,7 @@ var listFilters = filter.Schema{
 	"permission": {
 		Kind:      filter.String,
 		Operators: []string{"eq", "neq", "in", "notIn", "isNull", "isNotNull"},
-		Values:    permissions,
+		Values:    policy.Permissions,
 	},
 }
 
@@ -1424,23 +1230,19 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		conds = append(conds, dbx.HashExp{"archivedAt": ""})
 	}
 	if combined != nil {
-		conds = append(conds, filter.Where(combined, nil))
+		conds = append(conds, filter.Where(combined, listFilters))
 	}
 
-	app := r.E.App
 	// Admins can restore any archived collection, private ones included, so
 	// they see all of them listed.
 	if r.Actor.IsAdmin() && (includeListOnly || targetsArchived) {
 		conds = append(conds, dbx.HashExp{"teamId": r.Actor.TeamID()},
 			dbx.NewExp("(ownerId = '' OR ownerId = {:user})", dbx.Params{"user": r.Actor.ID()}))
 	} else {
-		ids, err := accessibleIDs(app, r.Actor)
-		if err != nil {
-			return err
-		}
-		conds = append(conds, dbx.HashExp{"teamId": r.Actor.TeamID()}, dbx.In("id", list.ToInterfaceSlice(ids)...))
+		conds = append(conds, policy.AccessibleCollections(r.Actor))
 	}
 
+	app := r.E.App
 	total, err := app.CountRecords(collectionsName, conds...)
 	if err != nil {
 		return err
@@ -1479,24 +1281,38 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 // --- delete, archive, restore and move -------------------------------------
 
+// liveDocuments selects the collection's documents that are neither
+// archived nor deleted.
+func liveDocuments(c *core.Record) dbx.HashExp {
+	return dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
+}
+
+// updateDocuments changes the documents matching where in bulk, as the
+// actor, without their hooks (Document.update with hooks: false).
+func updateDocuments(r *service.Request, tx core.App, where dbx.Expression, params dbx.Params) error {
+	params["lastModifiedById"] = r.Actor.ID()
+	if _, ok := params["updatedAt"]; !ok {
+		params["updatedAt"] = types.NowDateTime().String()
+	}
+	_, err := tx.DB().Update(documentsName, params, where).Execute()
+	return err
+}
+
 func (h *handlers) delete(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b, "reason")
+	reason, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
+		c, err := load(r, tx, id, "delete", false)
 		if err != nil {
 			return err
 		}
-		if err := authorize(r, "delete", c); err != nil {
-			return err
-		}
-		if reasonSet {
+		if b.Has("reason") {
 			c.Set("deprecatedReason", reason)
 		}
 		if err := lastCollectionCheck(tx, c.GetString("teamId")); err != nil {
@@ -1505,7 +1321,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if err := deleteDocuments(r, tx, c.Record); err != nil {
 			return err
 		}
-		c.Set("deletedAt", now())
+		c.Set("deletedAt", types.NowDateTime())
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c.Record)
 	})
 	if err != nil {
@@ -1515,99 +1331,72 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 }
 
 // deleteDocuments soft-deletes the collection's documents that are not
-// archived, and removes their pins (Collection.deleteDocuments).
+// archived, and removes the pins of the published ones
+// (Collection.deleteDocuments).
 func deleteDocuments(r *service.Request, tx core.App, c *core.Record) error {
-	where := dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
-	var published []string
-	err := tx.DB().Select("id").From(documentsName).Where(where).
-		AndWhere(dbx.NewExp("publishedAt != ''")).Column(&published)
+	where := liveDocuments(c)
+	var pins []*core.Record
+	err := tx.RecordQuery("pins").AndWhere(dbx.NewExp(`[[documentId]] IN (
+		SELECT id FROM documents WHERE outlineCollectionId = {:collection}
+		AND archivedAt = '' AND deletedAt = '' AND publishedAt != ''
+	)`, dbx.Params{"collection": c.Id})).All(&pins)
 	if err != nil {
 		return err
 	}
-	if len(published) > 0 {
-		var pins []*core.Record
-		if err := tx.RecordQuery("pins").AndWhere(dbx.In("documentId", list.ToInterfaceSlice(published)...)).All(&pins); err != nil {
+	for _, pin := range pins {
+		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
 			return err
 		}
-		for _, pin := range pins {
-			if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
-				return err
-			}
-		}
 	}
-	stamp := now().String()
-	_, err = tx.DB().Update(documentsName, dbx.Params{
-		"lastModifiedById": r.Actor.ID(),
-		"deletedById":      r.Actor.ID(),
-		"deletedAt":        stamp,
-		"updatedAt":        stamp,
-	}, where).Execute()
-	return err
+	stamp := types.NowDateTime().String()
+	return updateDocuments(r, tx, where, dbx.Params{"deletedById": r.Actor.ID(), "deletedAt": stamp, "updatedAt": stamp})
 }
 
 func (h *handlers) archive(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b, "reason")
+	reason, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}
-	var archived *core.Record
+	var c *policy.Collection
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, true, false)
-		if err != nil {
+		if c, err = load(r, tx, id, "archive", true); err != nil {
 			return err
 		}
-		if err := authorize(r, "archive", c); err != nil {
-			return err
-		}
-		if reasonSet {
+		if b.Has("reason") {
 			c.Set("deprecatedReason", reason)
 		}
-		archivedAt := now()
-		c.Set("archivedAt", archivedAt)
-		c.Set("archivedById", r.Actor.ID())
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "archive"}), c.Record); err != nil {
+		archivedAt := types.NowDateTime().String()
+		// The documents are selected before the collection is archived.
+		if err := updateDocuments(r, tx, liveDocuments(c.Record), dbx.Params{"archivedAt": archivedAt, "updatedAt": archivedAt}); err != nil {
 			return err
 		}
-		archived = c.Record
-		_, err = tx.DB().Update(documentsName, dbx.Params{
-			"lastModifiedById": r.Actor.ID(),
-			"archivedAt":       archivedAt.String(),
-			"updatedAt":        archivedAt.String(),
-		}, dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}).Execute()
-		return err
+		c.Set("archivedAt", archivedAt)
+		c.Set("archivedById", r.Actor.ID())
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "archive"}), c.Record)
 	})
 	if err != nil {
 		return err
 	}
-	return h.respond(r, archived)
+	return respond(r, c)
 }
 
 func (h *handlers) restore(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	var restored *core.Record
+	var c *policy.Collection
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, true, false)
-		if err != nil {
-			return err
-		}
-		if err := authorize(r, "restore", c); err != nil {
+		if c, err = load(r, tx, id, "restore", true); err != nil {
 			return err
 		}
 		// Documents archived with the collection come back with it.
-		_, err = tx.DB().Update(documentsName, dbx.Params{
-			"lastModifiedById": r.Actor.ID(),
-			"archivedAt":       "",
-			"deprecatedReason": "",
-			"updatedAt":        now().String(),
-		}, dbx.HashExp{"teamId": r.Actor.TeamID(), "outlineCollectionId": c.Id, "archivedAt": c.GetString("archivedAt"), "deletedAt": ""}).Execute()
-		if err != nil {
+		archivedWith := dbx.HashExp{"teamId": r.Actor.TeamID(), "outlineCollectionId": c.Id, "archivedAt": c.GetString("archivedAt"), "deletedAt": ""}
+		if err := updateDocuments(r, tx, archivedWith, dbx.Params{"archivedAt": "", "deprecatedReason": ""}); err != nil {
 			return err
 		}
 		c.Set("archivedAt", "")
@@ -1618,17 +1407,16 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 		} else if index != "" {
 			c.Set("index", index)
 		}
-		restored = c.Record
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), c.Record)
 	})
 	if err != nil {
 		return err
 	}
-	return h.respond(r, restored)
+	return respond(r, c)
 }
 
 func (h *handlers) move(r *service.Request, b api.Body) error {
-	id, err := readID(b, "id")
+	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
@@ -1637,11 +1425,8 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := loadCollection(r, tx, id, false, false)
+		c, err := load(r, tx, id, "move", false)
 		if err != nil {
-			return err
-		}
-		if err := authorize(r, "move", c); err != nil {
 			return err
 		}
 		if index, err = removeIndexCollision(tx, c.GetString("teamId"), index, c.Id); err != nil {

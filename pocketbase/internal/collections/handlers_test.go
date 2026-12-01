@@ -60,7 +60,9 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	f := &fixture{app: app, collab: &content.Stub{}, jobs: &jobs{}, published: &published{}}
-	collections.Register(app, service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published})
+	deps := service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published}
+	events.Register(app, deps.Events, collections.Audited...)
+	collections.Register(app, deps)
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
@@ -302,6 +304,18 @@ func TestMoveAndGroups(t *testing.T) {
 	}
 	member.Post("/api/collections.remove_group", map[string]any{"id": b["id"], "groupId": group.Id}).Expect(t, http.StatusOK)
 	f.as(t, f.other).Post("/api/collections.info", map[string]any{"id": b["id"]}).Expect(t, http.StatusForbidden)
+	// The sidecar knows no groups, so the group's members are disconnected.
+	if last := f.collab.Disconnected[len(f.collab.Disconnected)-1]; !slices.Equal(last.UserIDs, []string{f.other.Id}) {
+		t.Fatalf("expected the group's members to be disconnected, got %+v", last)
+	}
+	// Membership events belong to their collection.
+	ev := &core.Record{}
+	if err := f.app.RecordQuery("events").AndWhere(dbx.HashExp{"name": "collections.add_group"}).One(ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.GetString("outlineCollectionId") != b["id"] {
+		t.Fatalf("expected the event on collection %v, got %q", b["id"], ev.GetString("outlineCollectionId"))
+	}
 	if !f.published.has("collections.add_group") || !f.published.has("collections.remove_group") {
 		t.Fatalf("expected group events, got %v", f.published.events)
 	}

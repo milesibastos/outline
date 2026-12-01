@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
+	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -23,12 +24,22 @@ var defaults = func() map[string]map[string]any {
 }()
 
 // New returns a new record of collection whose fields start at Outline's
-// column defaults, as a row inserted in Postgres would. Use it instead of
-// core.NewRecord for Outline's collections.
+// column defaults, as a row inserted in Postgres would, and whose uuid is
+// set, as Sequelize sets it on build, so it can be referenced before the
+// record is saved. Use it instead of core.NewRecord for Outline's
+// collections.
 func New(collection *core.Collection) *core.Record {
 	record := core.NewRecord(collection)
+	record.Id = uuid.NewString()
 	for name, value := range defaults[collection.Name] {
 		record.Set(name, value)
 	}
 	return record
+}
+
+// IsNull reports whether a field holds Outline's NULL: PocketBase stores
+// it as "" in text and date fields, and as "" or null in JSON fields.
+func IsNull(r *core.Record, field string) bool {
+	raw := r.GetString(field)
+	return raw == "" || raw == "null"
 }

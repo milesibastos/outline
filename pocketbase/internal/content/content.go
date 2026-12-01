@@ -82,10 +82,13 @@ type Collaboration interface {
 	Disconnect(ctx context.Context, target DisconnectTarget) error
 }
 
-// DisconnectTarget selects the connections to close.
+// EmptyDoc is the ProseMirror data of empty markdown.
+var EmptyDoc = Data(`{"type":"doc","content":[{"type":"paragraph"}]}`)
+
+// DisconnectTarget selects the connections to close. The sidecar knows
+// no group memberships, so a group's change passes its members as UserIDs.
 type DisconnectTarget struct {
 	UserIDs      []string `json:"userIds,omitempty"`
-	GroupID      string   `json:"groupId,omitempty"`
 	CollectionID string   `json:"collectionId,omitempty"`
 	DocumentIDs  []string `json:"documentIds,omitempty"`
 }
