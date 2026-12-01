@@ -296,7 +296,7 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 
 			// SetRaw, as Set ignores autodate fields (createdAt, updatedAt).
 			f := t.fields[i]
-			prepared, err := f.PrepareValue(record, convert(t.columns[i], v))
+			prepared, err := f.PrepareValue(record, convert(t.name(), t.columns[i], v))
 			if err != nil {
 				return n, fmt.Errorf("%s.%s: %w", t.name(), f.GetName(), err)
 			}
@@ -343,16 +343,33 @@ func insertSQL(table string, cols, keys []string) string {
 	return fmt.Sprintf("INSERT INTO {{%s}} (%s) VALUES (%s)", table, strings.Join(quoted, ", "), strings.Join(params, ", "))
 }
 
+// binaryEncodings lists binary columns that the Go server reads in another
+// encoding than standard base64.
+var binaryEncodings = map[string]*base64.Encoding{
+	// internal/auth's passkey sign-in reads the COSE public key as base64url
+	// without padding, like the credential id.
+	"user_passkeys.credentialPublicKey": base64.RawURLEncoding,
+}
+
+// binaryEncoding returns the encoding a binary column is stored in.
+func binaryEncoding(table, column string) *base64.Encoding {
+	if enc, ok := binaryEncodings[table+"."+column]; ok {
+		return enc
+	}
+	return base64.StdEncoding
+}
+
 // convert turns a value read by selectQuery into what the field expects:
-// JSON text stays raw JSON and binary columns are base64 encoded.
-func convert(c sourceColumn, v any) any {
+// JSON text stays raw JSON and binary columns are base64 encoded (see
+// binaryEncoding).
+func convert(table string, c sourceColumn, v any) any {
 	if isJSON(c) {
 		if s, ok := v.(string); ok {
 			return types.JSONRaw(s)
 		}
 	}
 	if b, ok := v.([]byte); ok {
-		return base64.StdEncoding.EncodeToString(b)
+		return binaryEncoding(table, c.Name).EncodeToString(b)
 	}
 	return v
 }

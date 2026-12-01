@@ -3,7 +3,6 @@ package pgimport
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -165,12 +164,13 @@ func verifyBinary(ctx context.Context, src pgx.Tx, db dbx.Builder, table, column
 	}
 	defer got.Close()
 	bad := 0
+	enc := binaryEncoding(table, column)
 	var value string
 	for got.Next() {
 		if err := got.Scan(&id, &value); err != nil {
 			return err
 		}
-		raw, err := base64.StdEncoding.DecodeString(value)
+		raw, err := enc.DecodeString(value)
 		h := sha256.Sum256(raw)
 		if err != nil || string(want[id]) != string(h[:]) {
 			bad++
