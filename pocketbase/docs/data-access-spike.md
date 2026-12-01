@@ -91,7 +91,8 @@ indexes as well so any other writer is held to it. Empty relations are
 stored as `''`, which compares equal, so this also stops two home-screen pins
 of the same document. Each unique index starts with the columns of an
 existing one (`stars_user_id_document_id`, `pins_team_id`,
-`reactions_comment_id`), which it replaces.
+`reactions_comment_id`), which it replaces. The migration first deletes
+duplicates already in the table, keeping the first row of each group.
 
 ## Model hooks
 

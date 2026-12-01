@@ -1,10 +1,12 @@
 package auth_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -28,14 +30,20 @@ type identity struct {
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
 	Name          string `json:"name"`
+	Nickname      string `json:"nickname,omitempty"`
 }
 
 // fakeIdP is a minimal OIDC provider: /authorize signs in whoever is set as
 // next, /token checks the PKCE verifier, /userinfo returns the identity.
 type fakeIdP struct {
 	*httptest.Server
-	mu         sync.Mutex
-	next       identity
+	mu   sync.Mutex
+	next identity
+	// sparse makes /userinfo return only "sub", as ADFS does; the rest is
+	// in the id_token.
+	sparse bool
+	// refresh is the refresh token /token returns, if any.
+	refresh    string
 	codes      map[string]identity
 	challenges map[string]string
 	tokens     map[string]identity
@@ -80,10 +88,16 @@ func newIdP(t *testing.T) *fakeIdP {
 		delete(idp.codes, code)
 		token := "token-" + code
 		idp.tokens[token] = who
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		claims, _ := json.Marshal(who)
+		res := map[string]any{
 			"access_token": token, "token_type": "Bearer", "expires_in": 3600,
-		})
+			"id_token": "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(claims) + ".",
+		}
+		if idp.refresh != "" {
+			res["refresh_token"] = idp.refresh
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		idp.mu.Lock()
@@ -94,6 +108,10 @@ func newIdP(t *testing.T) *fakeIdP {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if idp.sparse {
+			_ = json.NewEncoder(w).Encode(map[string]string{"sub": who.Sub})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(who)
 	})
 	idp.Server = httptest.NewServer(mux)
@@ -119,17 +137,8 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	}
 
 	idp := newIdP(t)
-	if err := auth.ConfigureProviders(app, []core.OAuth2ProviderConfig{{
-		Name:         "oidc",
-		ClientId:     "outline",
-		ClientSecret: "secret",
-		AuthURL:      idp.URL + "/authorize",
-		TokenURL:     idp.URL + "/token",
-		UserInfoURL:  idp.URL + "/userinfo",
-		DisplayName:  "Acme SSO",
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	e := &env{t: t, app: app, idp: idp}
+	e.configureOIDC(nil)
 
 	auth.Register(app, cfg)
 	router, err := apis.NewRouter(app)
@@ -144,9 +153,26 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return &env{t: t, app: app, idp: idp, srv: srv}
+	e.srv = httptest.NewServer(mux)
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+// configureOIDC points the oidc provider at the fake IdP, with extra settings.
+func (e *env) configureOIDC(extra map[string]any) {
+	e.t.Helper()
+	if err := auth.ConfigureProviders(e.app, []core.OAuth2ProviderConfig{{
+		Name:         "oidc",
+		ClientId:     "outline",
+		ClientSecret: "secret",
+		AuthURL:      e.idp.URL + "/authorize",
+		TokenURL:     e.idp.URL + "/token",
+		UserInfoURL:  e.idp.URL + "/userinfo",
+		DisplayName:  "Acme SSO",
+		Extra:        extra,
+	}}); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // browser is an HTTP client with its own cookies that follows redirects
@@ -154,6 +180,15 @@ func setup(t *testing.T, cfg auth.Config) *env {
 type browser struct {
 	*http.Client
 	env *env
+	// base is the origin requests go to; the test server when empty.
+	base string
+}
+
+func (b *browser) url(path string) string {
+	if b.base != "" {
+		return b.base + path
+	}
+	return b.env.srv.URL + path
 }
 
 func (e *env) browser() *browser {
@@ -170,14 +205,43 @@ func (e *env) browser() *browser {
 	}}
 }
 
+// cloudBrowser is a browser for a cloud-hosted app at app.outline.test, with
+// workspaces at <subdomain>.outline.test, all served by the test server.
+func (e *env) cloudBrowser() *browser {
+	jar, _ := cookiejar.New(nil)
+	dialer := &net.Dialer{}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasSuffix(strings.Split(addr, ":")[0], "outline.test") {
+			addr = e.srv.Listener.Addr().String()
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}}
+	return &browser{env: e, base: "http://app.outline.test", Client: &http.Client{
+		Jar:       jar,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if strings.HasSuffix(req.URL.Hostname(), "outline.test") && !strings.HasPrefix(req.URL.Path, "/auth/") {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}}
+}
+
 // signIn runs the whole sign-in as who and returns where the app sent the
 // browser afterwards.
 func (b *browser) signIn(who identity) string {
 	b.env.t.Helper()
+	return b.signInAt(b.url(""), who)
+}
+
+// signInAt is signIn started from the given origin.
+func (b *browser) signInAt(origin string, who identity) string {
+	b.env.t.Helper()
 	b.env.idp.mu.Lock()
 	b.env.idp.next = who
 	b.env.idp.mu.Unlock()
-	res, err := b.Get(b.env.srv.URL + "/auth/oidc")
+	res, err := b.Get(origin + "/auth/oidc")
 	if err != nil {
 		b.env.t.Fatal(err)
 	}
@@ -190,7 +254,12 @@ func (b *browser) signIn(who identity) string {
 
 func (b *browser) post(path string) (int, map[string]any) {
 	b.env.t.Helper()
-	res, err := b.Post(b.env.srv.URL+path, "application/json", strings.NewReader("{}"))
+	return b.postTo(b.url(path))
+}
+
+func (b *browser) postTo(u string) (int, map[string]any) {
+	b.env.t.Helper()
+	res, err := b.Post(u, "application/json", strings.NewReader("{}"))
 	if err != nil {
 		b.env.t.Fatal(err)
 	}
@@ -257,6 +326,25 @@ func TestFirstSignInCreatesWorkspaceAndSession(t *testing.T) {
 	providerHost, _ := url.Parse(e.idp.URL)
 	if n := count(t, e.app, "authentication_providers", dbx.HashExp{"name": "oidc", "providerId": providerHost.Hostname()}); n != 1 {
 		t.Fatalf("expected the OIDC host as the provider id, got %d providers", n)
+	}
+
+	// Account emails match ignoring case.
+	if found, err := e.app.FindAuthRecordByEmail(auth.AccountsCollection, "ADA@acme.com"); err != nil || found.Id != account.Id {
+		t.Fatalf("expected the account by email in another case, got %v", err)
+	}
+
+	// New records get the Node server's defaults.
+	user, err := e.app.FindFirstRecordByData("users", "email", "ada@acme.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := e.app.FindRecordById("teams", user.GetString("teamId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !team.GetBool("passkeysEnabled") || len(user.GetString("jwtSecret")) != 128 || user.GetString("language") != "en_US" {
+		t.Fatalf("unexpected defaults: passkeysEnabled=%v jwtSecret=%d language=%q",
+			team.GetBool("passkeysEnabled"), len(user.GetString("jwtSecret")), user.GetString("language"))
 	}
 
 	// Signing in again reuses everything.
@@ -542,6 +630,16 @@ func TestPocketBaseAuthEndpointIsClosed(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"provider": "oidc", "code": loc.Query().Get("code"), "codeVerifier": verifier, "redirectURL": "http://x/cb",
 	})
+
+	// It stays closed even with the collection's OAuth2 switch on.
+	accounts, err := e.app.FindCollectionByNameOrId(auth.AccountsCollection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts.OAuth2.Enabled = true
+	if err := e.app.Save(accounts); err != nil {
+		t.Fatal(err)
+	}
 	res, err = http.Post(e.srv.URL+"/api/collections/accounts/auth-with-oauth2", "application/json", strings.NewReader(string(body)))
 	if err != nil {
 		t.Fatal(err)
@@ -552,5 +650,172 @@ func TestPocketBaseAuthEndpointIsClosed(t *testing.T) {
 	}
 	if n := count(t, e.app, core.CollectionNameExternalAuths, nil); n != links {
 		t.Fatalf("expected no new linked identity, got %d (was %d)", n, links)
+	}
+}
+
+func TestUnverifiedEmailCanSignUp(t *testing.T) {
+	e := setup(t, auth.Config{})
+	b := e.browser()
+	if loc := b.signIn(identity{Sub: "u-1", Email: "u@acme.com", EmailVerified: false, Name: "U"}); loc != "/home" {
+		t.Fatalf("expected /home, got %q", loc)
+	}
+	if status, data := b.info(); status != http.StatusOK || field(data, "user", "email") != "u@acme.com" {
+		t.Fatalf("auth.info: %d %v", status, data)
+	}
+}
+
+func TestDeletedUserCanSignInAgain(t *testing.T) {
+	e := setup(t, auth.Config{})
+	e.browser().signIn(ada)
+	bob := identity{Sub: "bob-1", Email: "bob@acme.com", EmailVerified: true, Name: "Bob"}
+	e.browser().signIn(bob)
+	user, err := e.app.FindFirstRecordByData("users", "email", "bob@acme.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Set("deletedAt", "2026-12-01 00:00:00.000Z")
+	if err := e.app.Save(user); err != nil {
+		t.Fatal(err)
+	}
+
+	b := e.browser()
+	if loc := b.signIn(bob); loc != "/home" {
+		t.Fatalf("expected /home, got %q", loc)
+	}
+	if _, data := b.info(); field(data, "user", "id") == user.Id {
+		t.Fatalf("expected a new user, got the deleted one")
+	}
+}
+
+func TestCloudHostedSignIn(t *testing.T) {
+	e := setup(t, auth.Config{CloudHosted: true, URL: "http://app.outline.test"})
+
+	// The first sign-in, from the app's host, creates a workspace and ends
+	// on its subdomain with a working session.
+	b := e.cloudBrowser()
+	if loc := b.signIn(ada); loc != "http://acme.outline.test/home" {
+		t.Fatalf("expected the workspace's home, got %q", loc)
+	}
+	if status, _ := b.postTo("http://acme.outline.test/api/auth.info"); status != http.StatusOK {
+		t.Fatalf("auth.info on the workspace: %d", status)
+	}
+
+	// A sign-in started on the workspace's subdomain finishes too.
+	b = e.cloudBrowser()
+	if loc := b.signInAt("http://acme.outline.test", ada); loc != "http://acme.outline.test/home" {
+		t.Fatalf("expected the workspace's home, got %q", loc)
+	}
+
+	// A workspace without the provider does not get it connected.
+	teams, _ := e.app.FindCollectionByNameOrId("teams")
+	two := core.NewRecord(teams)
+	two.Load(map[string]any{"name": "Two", "subdomain": "two"})
+	if err := e.app.Save(two); err != nil {
+		t.Fatal(err)
+	}
+	loc := e.cloudBrowser().signInAt("http://two.outline.test", identity{Sub: "eve-1", Email: "eve@evil.com", EmailVerified: true, Name: "Eve"})
+	if loc != "/?notice=invalid-authentication" {
+		t.Fatalf("expected invalid-authentication, got %q", loc)
+	}
+	if n := count(t, e.app, "authentication_providers", dbx.HashExp{"teamId": two.Id}); n != 0 {
+		t.Fatalf("expected no provider for the workspace, got %d", n)
+	}
+}
+
+func TestSubdomainIsNormalized(t *testing.T) {
+	for email, subdomain := range map[string]string{"ada@ACME.com": "acme", "ada@my_corp.com": "mycorp", "ada@ab.io": "team", "ada@app.io": "team"} {
+		e := setup(t, auth.Config{})
+		if loc := e.browser().signIn(identity{Sub: "ada-1", Email: email, EmailVerified: true, Name: "Ada"}); loc != "/home" {
+			t.Fatalf("%s: expected /home, got %q", email, loc)
+		}
+		if n := count(t, e.app, "teams", dbx.HashExp{"subdomain": subdomain}); n != 1 {
+			t.Fatalf("%s: expected subdomain %q", email, subdomain)
+		}
+	}
+}
+
+func TestGoogleEmailMatch(t *testing.T) {
+	e := setup(t, auth.Config{})
+	e.browser().signIn(ada)
+	team, err := e.app.FindFirstRecordByFilter("teams", "id != ''")
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, _ := e.app.FindCollectionByNameOrId("authentication_providers")
+	google := core.NewRecord(providers)
+	google.Load(map[string]any{"name": "google", "providerId": "acme.com", "enabled": true, "teamId": team.Id})
+	if err := e.app.Save(google); err != nil {
+		t.Fatal(err)
+	}
+	users, _ := e.app.FindCollectionByNameOrId("users")
+	invite := core.NewRecord(users)
+	invite.Load(map[string]any{"teamId": team.Id, "email": "dan@gmail.com", "name": "Dan", "role": "member"})
+	if err := e.app.Save(invite); err != nil {
+		t.Fatal(err)
+	}
+
+	// A personal account has no Workspace domain, so it signs in to an
+	// existing user by email alone.
+	gmail := func(sub, email string) auth.Profile {
+		return auth.Profile{Provider: "google", ProviderDisplayName: "Google", Subject: sub, Email: email, EmailVerified: true, Name: "Gmail"}
+	}
+	result, err := auth.Provision(e.app, auth.Config{}, team.Id, gmail("g-dan", "dan@gmail.com"), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.Id != invite.Id {
+		t.Fatalf("expected the invited user, got %s", result.User.Id)
+	}
+	if n := count(t, e.app, "user_authentications", dbx.HashExp{"userId": invite.Id}); n != 0 {
+		t.Fatalf("expected no user authentication for an email match, got %d", n)
+	}
+
+	// Without a matching user or allowed domains it is refused.
+	if _, err := auth.Provision(e.app, auth.Config{}, team.Id, gmail("g-eve", "eve@gmail.com"), "127.0.0.1"); err == nil {
+		t.Fatal("expected a personal account without a user to be refused")
+	}
+}
+
+func TestOIDCClaimsAndTokens(t *testing.T) {
+	e := setup(t, auth.Config{})
+	e.configureOIDC(map[string]any{"scopes": "openid email groups", "usernameClaim": "nickname"})
+
+	// The configured scopes are requested.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := noFollow.Get(e.srv.URL + "/auth/oidc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if loc, _ := url.Parse(res.Header.Get("Location")); loc.Query().Get("scope") != "openid email groups" {
+		t.Fatalf("expected the configured scopes, got %q", loc.Query().Get("scope"))
+	}
+
+	// Userinfo holds only "sub": the email comes from the id_token and the
+	// name from the configured claim.
+	e.idp.mu.Lock()
+	e.idp.sparse = true
+	e.idp.refresh = "refresh-1"
+	e.idp.mu.Unlock()
+	nick := identity{Sub: "nick-1", Email: "nick@acme.com", EmailVerified: true, Nickname: "Nick"}
+	b := e.browser()
+	if loc := b.signIn(nick); loc != "/home" {
+		t.Fatalf("expected /home, got %q", loc)
+	}
+	if _, data := b.info(); field(data, "user", "email") != "nick@acme.com" || field(data, "user", "name") != "Nick" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+
+	// A later sign-in without a refresh token keeps the stored one.
+	e.idp.mu.Lock()
+	e.idp.refresh = ""
+	e.idp.mu.Unlock()
+	e.browser().signIn(nick)
+	stored, err := e.app.FindFirstRecordByData("user_authentications", "providerId", "nick-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.GetString("refreshToken") != "refresh-1" {
+		t.Fatalf("expected the refresh token to be kept, got %q", stored.GetString("refreshToken"))
 	}
 }

@@ -44,14 +44,18 @@ type Config struct {
 	// AppName names a workspace created by an OIDC sign-in. Defaults to
 	// "Outline".
 	AppName string
+	// DefaultLanguage is a new user's language when the provider gives none.
+	// Defaults to "en_US".
+	DefaultLanguage string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
 func ConfigFromEnv() Config {
 	return Config{
-		URL:         strings.TrimRight(os.Getenv("URL"), "/"),
-		CloudHosted: os.Getenv("DEPLOYMENT") == "hosted",
-		AppName:     os.Getenv("APP_NAME"),
+		URL:             strings.TrimRight(os.Getenv("URL"), "/"),
+		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
+		AppName:         os.Getenv("APP_NAME"),
+		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
 	}
 }
 
@@ -67,11 +71,24 @@ func Register(app core.App, cfg Config) {
 	if cfg.AppName == "" {
 		cfg.AppName = "Outline"
 	}
+	if cfg.DefaultLanguage == "" {
+		cfg.DefaultLanguage = "en_US"
+	}
 	h := &handlers{cfg: cfg}
+
+	// PocketBase's own OAuth2 sign-in would link identities and create
+	// accounts outside Outline's rules, so it stays closed even if the
+	// collection's OAuth2 switch is turned on in the dashboard.
+	app.OnRecordAuthWithOAuth2Request(AccountsCollection).BindFunc(func(e *core.RecordAuthWithOAuth2RequestEvent) error {
+		return e.ForbiddenError("Sign in through /auth/{provider} instead.", nil)
+	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := ConfigureProviders(se.App, ProvidersFromEnv(os.Getenv)); err != nil {
 			return err
+		}
+		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
+			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
@@ -135,6 +152,7 @@ func (h *handlers) start(e *core.RequestEvent, name string) error {
 		Value:    base64.RawURLEncoding.EncodeToString(raw),
 		Path:     "/auth/",
 		MaxAge:   int(stateMaxAge.Seconds()),
+		Domain:   cookieDomain(h.cfg, requestHost(e)),
 		HttpOnly: true,
 		Secure:   h.secure(e),
 		SameSite: http.SameSiteLaxMode,
@@ -144,8 +162,10 @@ func (h *handlers) start(e *core.RequestEvent, name string) error {
 
 func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	st, err := readState(e)
+
 	// The state cookie is single use.
-	e.SetCookie(&http.Cookie{Name: stateCookie, Path: "/auth/", MaxAge: -1})
+	domain := cookieDomain(h.cfg, requestHost(e))
+	e.SetCookie(&http.Cookie{Name: stateCookie, Path: "/auth/", Domain: domain, MaxAge: -1})
 	if err != nil {
 		return h.fail(e, errAuth("Missing or expired sign-in state"))
 	}
@@ -174,6 +194,9 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	if err != nil {
 		return h.fail(e, errAuth("Failed to fetch the OAuth2 user"))
 	}
+	if name == "oidc" {
+		mergeIDTokenClaims(provider, authUser, token)
+	}
 	profile, err := profileFrom(name, provider, authUser, h.cfg.AppName)
 	if err != nil {
 		return h.fail(e, err)
@@ -188,7 +211,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		teamID = team.Id
 	}
 
-	result, err := Provision(e.App, teamID, profile, e.RealIP())
+	result, err := Provision(e.App, h.cfg, teamID, profile, e.RealIP())
 	if err != nil {
 		return h.fail(e, err)
 	}
@@ -202,20 +225,26 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		Name:     SessionCookie,
 		Value:    sessionToken,
 		Path:     "/",
+		Domain:   domain,
 		Expires:  expires,
 		HttpOnly: true,
 		Secure:   h.secure(e),
 		SameSite: http.SameSiteLaxMode,
 	})
+
 	// A hint for the login page, as in the Node server.
 	e.SetCookie(&http.Cookie{
 		Name:     "lastSignedIn",
 		Value:    name,
 		Path:     "/",
+		Domain:   domain,
 		Expires:  time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
 		SameSite: http.SameSiteStrictMode,
 	})
-	return e.Redirect(http.StatusFound, "/home")
+
+	// When cloud hosted, sign-in finishes on the URL setting's host, so
+	// send the browser on to the workspace.
+	return e.Redirect(http.StatusFound, teamURL(h.cfg, result.Team)+"/home")
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {
@@ -329,7 +358,7 @@ func (h *handlers) signOut(e *core.RequestEvent) error {
 	if err := e.App.Save(e.Auth); err != nil {
 		return err
 	}
-	e.SetCookie(&http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1})
+	e.SetCookie(&http.Cookie{Name: SessionCookie, Value: "", Path: "/", Domain: cookieDomain(h.cfg, requestHost(e)), MaxAge: -1})
 	return e.JSON(http.StatusOK, map[string]any{"success": true})
 }
 

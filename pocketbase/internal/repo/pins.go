@@ -37,9 +37,12 @@ type Pin struct {
 // PinRepository reads and writes pins.
 type PinRepository interface {
 	Get(ctx context.Context, id string) (*Pin, error)
-	// List lists a destination's pins by index, in byte order.
+
+	// List lists a destination's pins by index, in byte order, with pins
+	// without an index last.
 	List(ctx context.Context, teamID, collectionID string, page Page) ([]*Pin, error)
 	Count(ctx context.Context, teamID, collectionID string) (int, error)
+
 	// FindOrCreate returns the pin of the document in the same destination,
 	// or creates it from p. index is called only when creating and p.Index
 	// is empty. The create fails with ErrPinLimit when the destination is
@@ -47,6 +50,64 @@ type PinRepository interface {
 	FindOrCreate(ctx context.Context, p Pin, index func() (string, error)) (*Pin, error)
 	Update(ctx context.Context, p *Pin) error
 	Delete(ctx context.Context, p *Pin) error
+}
+
+// CreatePin pins a document to a collection, or to the home screen when
+// collectionID is empty, at the end unless an index is given
+// (server/commands/pinCreator.ts).
+func (s *Store) CreatePin(ctx context.Context, documentID, collectionID, index string) (*Pin, error) {
+	actor, _ := reqctx.ActorFrom(ctx)
+	ctx = audited(ctx)
+	var pin *Pin
+	err := s.InTx(func(tx *Store) error {
+		var err error
+		pin, err = tx.Pins().FindOrCreate(ctx, Pin{
+			DocumentID: documentID, CollectionID: collectionID, TeamID: actor.TeamID,
+			CreatedByID: actor.UserID, Index: index,
+		}, func() (string, error) {
+			// after the last pin: the highest index, and the oldest among equals
+			last, err := edgeIndex(tx.app, "pins", destination(actor.TeamID, collectionID),
+				"[[index]] DESC", "[[updatedAt]] ASC")
+			if err != nil {
+				return "", err
+			}
+			return fractional.Between(last, "")
+		})
+		return err
+	})
+	return pin, err
+}
+
+// UpdatePin moves a pin (pins.update).
+func (s *Store) UpdatePin(ctx context.Context, id, index string) (*Pin, error) {
+	ctx = audited(ctx)
+	var pin *Pin
+	err := s.InTx(func(tx *Store) error {
+		var err error
+		if pin, err = tx.teamPin(ctx, id); err != nil {
+			return err
+		}
+
+		// Like Sequelize's save, an unchanged pin is neither written nor audited.
+		if pin.Index == index {
+			return nil
+		}
+		pin.Index = index
+		return tx.Pins().Update(ctx, pin)
+	})
+	return pin, err
+}
+
+// DeletePin unpins a document (pins.delete).
+func (s *Store) DeletePin(ctx context.Context, id string) error {
+	ctx = audited(ctx)
+	return s.InTx(func(tx *Store) error {
+		pin, err := tx.teamPin(ctx, id)
+		if err != nil {
+			return err
+		}
+		return tx.Pins().Delete(ctx, pin)
+	})
 }
 
 type pinRepo struct{ app core.App }
@@ -66,7 +127,7 @@ func (r *pinRepo) Get(ctx context.Context, id string) (*Pin, error) {
 
 func (r *pinRepo) List(ctx context.Context, teamID, collectionID string, page Page) ([]*Pin, error) {
 	q := r.app.RecordQuery("pins").AndWhere(destination(teamID, collectionID)).
-		OrderBy("[[index]] ASC", "[[updatedAt]] DESC").Offset(int64(page.Offset))
+		OrderBy(indexLast, "[[index]] ASC", "[[updatedAt]] DESC").Offset(int64(page.Offset))
 	if page.Limit > 0 {
 		q.Limit(int64(page.Limit))
 	}
@@ -161,32 +222,6 @@ func checkPinLimit(e *core.RecordEvent) error {
 	return e.Next()
 }
 
-// CreatePin pins a document to a collection, or to the home screen when
-// collectionID is empty, at the end unless an index is given
-// (server/commands/pinCreator.ts).
-func (s *Store) CreatePin(ctx context.Context, documentID, collectionID, index string) (*Pin, error) {
-	actor, _ := reqctx.ActorFrom(ctx)
-	ctx = audited(ctx)
-	var pin *Pin
-	err := s.InTx(func(tx *Store) error {
-		var err error
-		pin, err = tx.Pins().FindOrCreate(ctx, Pin{
-			DocumentID: documentID, CollectionID: collectionID, TeamID: actor.TeamID,
-			CreatedByID: actor.UserID, Index: index,
-		}, func() (string, error) {
-			// after the last pin: the highest index, and the oldest among equals
-			last, err := edgeIndex(tx.app, "pins", destination(actor.TeamID, collectionID),
-				"[[index]] DESC", "[[updatedAt]] ASC")
-			if err != nil {
-				return "", err
-			}
-			return fractional.Between(last, "")
-		})
-		return err
-	})
-	return pin, err
-}
-
 // teamPin reads a pin of the actor's team, a stand-in for the pin policies.
 func (s *Store) teamPin(ctx context.Context, id string) (*Pin, error) {
 	actor, _ := reqctx.ActorFrom(ctx)
@@ -198,31 +233,4 @@ func (s *Store) teamPin(ctx context.Context, id string) (*Pin, error) {
 		return nil, ErrForbidden
 	}
 	return pin, nil
-}
-
-// UpdatePin moves a pin (pins.update).
-func (s *Store) UpdatePin(ctx context.Context, id, index string) (*Pin, error) {
-	ctx = audited(ctx)
-	var pin *Pin
-	err := s.InTx(func(tx *Store) error {
-		var err error
-		if pin, err = tx.teamPin(ctx, id); err != nil {
-			return err
-		}
-		pin.Index = index
-		return tx.Pins().Update(ctx, pin)
-	})
-	return pin, err
-}
-
-// DeletePin unpins a document (pins.delete).
-func (s *Store) DeletePin(ctx context.Context, id string) error {
-	ctx = audited(ctx)
-	return s.InTx(func(tx *Store) error {
-		pin, err := tx.teamPin(ctx, id)
-		if err != nil {
-			return err
-		}
-		return tx.Pins().Delete(ctx, pin)
-	})
 }

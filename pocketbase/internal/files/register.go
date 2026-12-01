@@ -1,11 +1,3 @@
-// Package files ports Outline's file storage (server/storage/files and the
-// attachments and files API routes) to PocketBase.
-//
-// Files are stored in PocketBase's filesystem under their Outline storage
-// keys, so PocketBase's storage settings (local disk or S3) apply to them.
-// Attachment metadata stays in the "attachments" collection, and the
-// attachments.* and files.* endpoints keep the request and response shapes of
-// the Node server so the existing web client can upload and download files.
 package files
 
 import (

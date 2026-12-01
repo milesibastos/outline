@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -21,10 +24,7 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	if !cfg.CloudHosted {
 		q = q.OrderBy("createdAt DESC")
 	} else {
-		base := ""
-		if u, err := url.Parse(cfg.URL); err == nil {
-			base = strings.ToLower(u.Hostname())
-		}
+		base := baseDomain(cfg)
 		switch {
 		case host == "" || host == base:
 			return nil, nil
@@ -44,4 +44,96 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 		return nil, err
 	}
 	return team, nil
+}
+
+// baseDomain is getBaseDomain in shared/utils/domains.ts: the host of the
+// URL setting without a reserved first label, so "app.example.com" gives
+// "example.com" and workspaces live at "<subdomain>.example.com".
+func baseDomain(cfg Config) string {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if first, rest, ok := strings.Cut(host, "."); ok && slices.Contains(reservedSubdomains, first) {
+		return rest
+	}
+	return host
+}
+
+// cookieDomain is getCookieDomain in shared/utils/domains.ts. When cloud
+// hosted, cookies set on the base domain or on a workspace subdomain are
+// shared by all of them, since sign-in finishes on the URL setting's host
+// rather than the workspace's. It returns "" for a host-only cookie.
+func cookieDomain(cfg Config, host string) string {
+	if !cfg.CloudHosted {
+		return ""
+	}
+	base := baseDomain(cfg)
+	if base == "" || (host != base && !strings.HasSuffix(host, "."+base)) {
+		return ""
+	}
+	return base
+}
+
+// teamURL is Team.url for a workspace on a subdomain when cloud hosted, eg
+// "https://acme.example.com". It returns "" otherwise, where the workspace is
+// served from the URL setting's host.
+func teamURL(cfg Config, team *core.Record) string {
+	subdomain := team.GetString("subdomain")
+	base := baseDomain(cfg)
+	if !cfg.CloudHosted || subdomain == "" || base == "" {
+		return ""
+	}
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return ""
+	}
+	host := subdomain + "." + base
+	if port := u.Port(); port != "" {
+		host += ":" + port
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+}
+
+// tldSuffix matches a trailing top-level domain, as in Team.findAvailableSubdomain.
+var tldSuffix = regexp.MustCompile(`(?i)\s*\.[a-z]{2,}\s*$`)
+
+// normalizeSubdomain makes a requested subdomain valid the way
+// Team.findAvailableSubdomain does: without a trailing top-level domain, then
+// slugified to lowercase letters, digits and single dashes. One shorter than
+// three characters, or a reserved one, becomes "team".
+func normalizeSubdomain(requested string) string {
+	isSeparator := func(r rune) bool { return r == '-' || unicode.IsSpace(r) }
+	keep := func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}
+
+	var words []string
+	for _, word := range strings.FieldsFunc(strings.ToLower(tldSuffix.ReplaceAllString(requested, "")), isSeparator) {
+		if word = strings.Map(keep, word); word != "" {
+			words = append(words, word)
+		}
+	}
+	slug := strings.Join(words, "-")
+	if len(slug) < 3 || slices.Contains(reservedSubdomains, slug) {
+		return "team"
+	}
+	return slug
+}
+
+// reservedSubdomains is RESERVED_SUBDOMAINS in shared/utils/domains.ts.
+var reservedSubdomains = []string{
+	"about", "account", "admin", "advertising", "api", "app", "assets",
+	"archive", "beta", "billing", "blog", "cache", "cdn", "code", "community",
+	"dashboard", "developer", "developers", "forum", "help", "home", "http",
+	"https", "imap", "localhost", "mail", "marketing", "mcp", "mobile",
+	"multiplayer", "new", "news", "newsletter", "ns1", "ns2", "ns3", "ns4",
+	"password", "profile", "realtime", "sandbox", "script", "scripts", "setup",
+	"signin", "signup", "site", "smtp", "support", "status", "static", "stats",
+	"test", "update", "updates", "ws", "wss", "web", "websockets", "www",
+	"www1", "www2", "www3", "www4",
 }

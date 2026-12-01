@@ -3,12 +3,15 @@
 //
 // It is run by hand against a database migrated to the latest Outline schema:
 //
-//	go run ./cmd/schemagen -dsn postgres://localhost/outline > migrations/outline_collections.json
+//	go run ./cmd/schemagen -dsn postgres://localhost/outline \
+//	  -out migrations/outline_collections.json -defaults records/defaults.json
 //
-// The mapping rules are documented in README.md.
+// The mapping rules are documented in the package comment of the module root
+// (doc.go).
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -17,6 +20,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -29,11 +33,6 @@ var renamedColumns = map[string]string{
 	// "collectionId" is a reserved dynamic field on every PocketBase record.
 	core.FieldNameCollectionId: "outlineCollectionId",
 }
-
-// plainIDTables keep their foreign keys as plain uuid text instead of
-// relations. PocketBase blanks a relation when its target is deleted, which
-// would erase who did what in the audit log.
-var plainIDTables = map[string]bool{"events": true}
 
 // Size limits for unbounded columns. PocketBase applies small defaults
 // (5000 characters, 1MB of JSON) when these are left at zero.
@@ -54,9 +53,14 @@ type column struct {
 	UdtName   string
 	MaxLength *int32
 	Nullable  bool
-	// Set when the column is a single-column foreign key.
-	FKTable *string
-	Cascade *bool
+
+	// Set when the column is a single-column foreign key. OnDelete is
+	// pg_constraint.confdeltype: 'c' cascade, 'n' set null, 'a' no action...
+	FKTable  *string
+	OnDelete *string
+
+	// The column's DEFAULT expression, if any.
+	Default *string
 }
 
 type index struct {
@@ -77,8 +81,16 @@ type enumValue struct {
 	Label string
 }
 
+type checkConstraint struct {
+	Table      string
+	Name       string
+	Definition string
+}
+
 func main() {
 	dsn := flag.String("dsn", "postgres://postgres@localhost:5432/outline", "Postgres connection string")
+	out := flag.String("out", "", "file to write the collections to, once generated; stdout if empty")
+	defaultsOut := flag.String("defaults", "", "file to write the column defaults to, for the records package")
 	flag.Parse()
 
 	ctx := context.Background()
@@ -91,18 +103,22 @@ func main() {
 	columns, err := query[column](ctx, conn, `
 		SELECT c.table_name, c.column_name, c.data_type, c.udt_name,
 		       c.character_maximum_length, c.is_nullable = 'YES',
-		       fk.dst, fk.cascade
+		       fk.dst, fk.on_delete, c.column_default
 		FROM information_schema.columns c
 		LEFT JOIN (
 		  SELECT src.relname AS src, a.attname AS col, dst.relname AS dst,
-		         con.confdeltype = 'c' AS cascade
+		         con.confdeltype::text AS on_delete
 		  FROM pg_constraint con
 		  JOIN pg_class src ON src.oid = con.conrelid
 		  JOIN pg_class dst ON dst.oid = con.confrelid
 		  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
 		  WHERE con.contype = 'f' AND cardinality(con.conkey) = 1
 		) fk ON fk.src = c.table_name AND fk.col = c.column_name
+		JOIN information_schema.tables t
+		  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
 		WHERE c.table_schema = 'public' AND c.table_name <> 'SequelizeMeta'
+		  -- Views (backlinks, collection_users, ...) are not collections.
+		  AND t.table_type = 'BASE TABLE'
 		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {
 		log.Fatal(err)
@@ -141,10 +157,28 @@ func main() {
 		enums[e.Type] = append(enums[e.Type], e.Label)
 	}
 
+	// PocketBase collections cannot express CHECK constraints, so they are
+	// enforced by the validators in the checks package instead. List them
+	// so a new one is not missed.
+	checks, err := query[checkConstraint](ctx, conn, `
+		SELECT t.relname, con.conname, pg_get_constraintdef(con.oid)
+		FROM pg_constraint con
+		JOIN pg_class t ON t.oid = con.conrelid
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE con.contype = 'c' AND n.nspname = 'public'
+		ORDER BY t.relname, con.conname`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, c := range checks {
+		log.Printf("CHECK constraint %s on %s must be enforced in Go: %s", c.Name, c.Table, c.Definition)
+	}
+
 	// Columns arrive ordered by table, so collections keep that order.
 	var collections []*core.Collection
 	byName := map[string]*core.Collection{}
 	nullable := map[string]map[string]bool{}
+	defaults := map[string]map[string]any{}
 	for _, c := range columns {
 		coll := byName[c.Table]
 		if coll == nil {
@@ -157,8 +191,16 @@ func main() {
 		if c.Name == "id" {
 			continue
 		}
-		if f := toField(c, enums); f != nil {
-			coll.Fields.Add(f)
+		f := toField(c, enums)
+		if f == nil {
+			continue
+		}
+		coll.Fields.Add(f)
+		if value, ok := defaultValue(c); ok {
+			if defaults[c.Table] == nil {
+				defaults[c.Table] = map[string]any{}
+			}
+			defaults[c.Table][f.GetName()] = value
 		}
 	}
 
@@ -171,10 +213,31 @@ func main() {
 		}
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	// Encode in memory and write only once everything succeeded, so a failed
+	// run never leaves a truncated file behind.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(collections); err != nil {
 		log.Fatal(err)
+	}
+	if *out == "" {
+		_, err = os.Stdout.Write(buf.Bytes())
+	} else {
+		err = os.WriteFile(*out, buf.Bytes(), 0o644)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if *defaultsOut != "" {
+		data, err := json.MarshalIndent(defaults, "", "  ")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := os.WriteFile(*defaultsOut, append(data, '\n'), 0o644); err != nil {
+			log.Fatal(err)
+		}
 	}
 }
 
@@ -216,12 +279,17 @@ func fieldName(col string) string {
 func toField(c column, enums map[string][]string) core.Field {
 	name := fieldName(c.Name)
 
-	if c.FKTable != nil && !plainIDTables[c.Table] {
+	// PocketBase blanks an optional relation when its target is deleted, where
+	// Postgres refuses the delete of a row that a NO ACTION or RESTRICT key
+	// still points to. Such keys stay plain uuid text, so the id survives,
+	// like who did what in the audit log.
+	restrict := c.OnDelete != nil && (*c.OnDelete == "a" || *c.OnDelete == "r")
+	if c.FKTable != nil && !(c.Nullable && restrict) {
 		return &core.RelationField{
 			Name:          name,
 			CollectionId:  collectionID(*c.FKTable),
 			MaxSelect:     1,
-			CascadeDelete: *c.Cascade,
+			CascadeDelete: *c.OnDelete == "c",
 			Required:      !c.Nullable,
 		}
 	}
@@ -262,8 +330,49 @@ func toField(c column, enums map[string][]string) core.Field {
 	return nil
 }
 
+var stringDefaultRe = regexp.MustCompile(`^'((?:[^']|'')*)'::`)
+
+// defaultValue translates a column's DEFAULT expression into the value a new
+// record starts with. Generated ids, NULL and expressions such as now() have
+// no value.
+func defaultValue(c column) (any, bool) {
+	if c.Default == nil || c.Name == "id" || strings.HasPrefix(*c.Default, "NULL::") {
+		return nil, false
+	}
+	d := *c.Default
+	if m := stringDefaultRe.FindStringSubmatch(d); m != nil {
+		d = strings.ReplaceAll(m[1], "''", "'")
+	}
+
+	switch c.DataType {
+	case "boolean":
+		if d == "true" || d == "false" {
+			return d == "true", true
+		}
+	case "integer", "bigint", "smallint", "double precision", "numeric", "real":
+		if n, err := strconv.ParseFloat(d, 64); err == nil {
+			return n, true
+		}
+	case "character varying", "text", "USER-DEFINED":
+		if stringDefaultRe.MatchString(*c.Default) {
+			return d, true
+		}
+	case "ARRAY":
+		if strings.Contains(d, "ARRAY[]") {
+			return []any{}, true
+		}
+	case "jsonb", "json":
+		var value any
+		if err := json.Unmarshal([]byte(d), &value); err == nil {
+			return value, true
+		}
+	}
+	log.Printf("skipped default of %s.%s: %s", c.Table, c.Name, *c.Default)
+	return nil, false
+}
+
 var (
-	castRe  = regexp.MustCompile(`::[a-z_]+(?: (?:precision|varying))?(?:\[\])?`)
+	castRe  = regexp.MustCompile(`::(?:"[^"]+"|[a-z_]+(?: (?:precision|varying|with(?:out)? time zone))?)(?:\[\])?`)
 	anyRe   = regexp.MustCompile(`= ANY \(\(?ARRAY\[(.*?)\]\)?\)`)
 	identRe = regexp.MustCompile(`"(\w+)"`)
 	nullRep = strings.NewReplacer(" IS NOT NULL", " != ''", " IS NULL", " = ''")
@@ -292,7 +401,7 @@ func toIndex(idx index, nullable map[string]bool) (string, bool) {
 		where := castRe.ReplaceAllString(idx.Predicate, "")
 		where = anyRe.ReplaceAllString(where, "IN ($1)")
 		where = nullRep.Replace(where)
-		if strings.ContainsAny(where, "{}[]") {
+		if strings.ContainsAny(where, "{}[]") || strings.Contains(where, "::") {
 			return "", false
 		}
 		conds = append(conds, identRe.ReplaceAllStringFunc(where, func(s string) string {

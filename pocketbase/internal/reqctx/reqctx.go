@@ -23,17 +23,17 @@ type Actor struct {
 type EventOptions struct {
 	// Name overrides the event name; the namespace is prefixed automatically.
 	Name string
+
 	// Data is extra data stored and published with the event.
 	Data map[string]any
+
 	// UserID is the user the event is about; defaults to the record's userId.
 	UserID string
+
 	// SkipPersist publishes the event without writing it to the events
 	// collection (Outline's `persist: false`).
 	SkipPersist bool
 }
-
-type actorKey struct{}
-type eventKey struct{}
 
 // WithActor returns a context that carries the actor.
 func WithActor(ctx context.Context, a Actor) context.Context {
@@ -65,3 +65,14 @@ func EventFrom(ctx context.Context) (EventOptions, bool) {
 	}
 	return *opts, true
 }
+
+// EventDisabled reports whether WithoutEvent marked the context's writes as
+// not audited, as opposed to the context carrying no choice at all.
+func EventDisabled(ctx context.Context) bool {
+	opts, ok := ctx.Value(eventKey{}).(*EventOptions)
+	return ok && opts == nil
+}
+
+type actorKey struct{}
+
+type eventKey struct{}
