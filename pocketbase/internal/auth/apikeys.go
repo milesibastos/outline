@@ -279,7 +279,8 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 	}
 
 	var keys []*core.Record
-	err := q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction)).
+	// Keys made within the same millisecond keep the order they were made in.
+	err := q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction), "[[apiKeys.rowid]] "+direction).
 		Offset(int64(body.Offset)).Limit(int64(body.Limit)).All(&keys)
 	if err != nil {
 		return err
