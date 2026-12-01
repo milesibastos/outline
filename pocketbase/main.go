@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -23,6 +24,8 @@ func main() {
 	migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{
 		Automigrate: isGoRun,
 	})
+
+	files.Register(app)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

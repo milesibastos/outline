@@ -1,0 +1,73 @@
+package files
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAttachmentKey(t *testing.T) {
+	key := AttachmentKey("id", "../../etc/pass#wd?.txt", "user")
+	if key != "uploads/user/id/....etcpasswd.txt" {
+		t.Fatalf("key = %q", key)
+	}
+	long := AttachmentKey("id", strings.Repeat("a", 300), "user")
+	if len(long) != len("uploads/user/id/")+maximumFileNameLength {
+		t.Fatalf("file name not truncated: %d", len(long))
+	}
+	if got := SanitizeKey("uploads//./../user/id/a b.png"); got != "uploads/user/id/a b.png" {
+		t.Fatalf("SanitizeKey = %q", got)
+	}
+}
+
+func TestParseKey(t *testing.T) {
+	p := ParseKey("avatars/user/id/me.png")
+	if p.Bucket != "avatars" || p.UserID != "user" || p.ID != "id" || p.FileName != "me.png" || !p.IsPublicBucket {
+		t.Fatalf("unexpected %+v", p)
+	}
+	p = ParseKey("uploads/user/id")
+	if p.FileName != "" || p.IsPublicBucket {
+		t.Fatalf("unexpected %+v", p)
+	}
+}
+
+func TestPresets(t *testing.T) {
+	c := Config{UploadMaxSize: 10, ImportMaxSize: 20, WorkspaceImportMaxSize: 30, DefaultACL: "private"}
+	if c.ACL(PresetAvatar) != "public-read" || c.ACL(PresetDocumentAttachment) != "private" {
+		t.Fatal("unexpected ACLs")
+	}
+	if c.MaxUploadSize(PresetImport) != 20 || c.MaxUploadSize(PresetWorkspaceImport) != 30 ||
+		c.MaxUploadSize(PresetEmoji) != emojiMaxFileSize || c.MaxUploadSize(PresetAvatar) != 10 {
+		t.Fatal("unexpected limits")
+	}
+	now := time.Now()
+	if !Expiry(PresetDocumentAttachment, now).IsZero() || !Expiry(PresetImport, now).Equal(now.Add(24*time.Hour)) {
+		t.Fatal("unexpected expiry")
+	}
+}
+
+func TestConfigFromEnv(t *testing.T) {
+	t.Setenv("FILE_STORAGE_UPLOAD_MAX_SIZE", "")
+	t.Setenv("AWS_S3_UPLOAD_MAX_SIZE", "123")
+	t.Setenv("MAXIMUM_IMPORT_SIZE", "456")
+	t.Setenv("URL", "https://docs.example.com/")
+	c := ConfigFromEnv()
+	if c.UploadMaxSize != 123 || c.ImportMaxSize != 456 || c.WorkspaceImportMaxSize != 456 {
+		t.Fatalf("unexpected sizes %+v", c)
+	}
+	if c.URL != "https://docs.example.com" || c.KeyPrefix != "outline" || c.DefaultACL != "private" {
+		t.Fatalf("unexpected config %+v", c)
+	}
+	t.Setenv("FILE_STORAGE_PREFIX", "")
+	if ConfigFromEnv().KeyPrefix != "" {
+		t.Fatal("an empty FILE_STORAGE_PREFIX should disable the prefix")
+	}
+}
+
+func TestHumanBytes(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 Bytes", 1000: "1000 Bytes", 1024: "1 KB", 1536: "1.5 KB", 26214400: "25 MB"} {
+		if got := humanBytes(n); got != want {
+			t.Errorf("humanBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

@@ -1,0 +1,496 @@
+package files_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/files"
+	_ "github.com/milesibastos/outline/pocketbase/migrations"
+)
+
+const secret = "test-secret"
+
+type env struct {
+	t       *testing.T
+	app     core.App
+	storage *files.Storage
+	cfg     files.Config
+	handler http.Handler
+
+	team, otherTeam                *core.Record
+	owner, colleague, admin, alien *core.Record
+	doc, otherDoc                  *core.Record
+}
+
+// newEnv boots a PocketBase app with Outline's schema and the files package,
+// resolving the request's actor from an X-Test-User header.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
+	if err := app.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RunAllMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.ResetBootstrapState() })
+
+	e := &env{t: t, app: app}
+	e.cfg = files.Config{
+		SecretKey:     secret,
+		URL:           "https://outline.test",
+		KeyPrefix:     "outline",
+		UploadMaxSize: 1000,
+		ImportMaxSize: 5000,
+		ResolveActor: func(re *core.RequestEvent) (*files.Actor, error) {
+			id := re.Request.Header.Get("X-Test-User")
+			if id == "" {
+				return nil, nil
+			}
+			u, err := re.App.FindRecordById("users", id)
+			if err != nil {
+				return nil, nil
+			}
+			return &files.Actor{ID: u.Id, TeamID: u.GetString("teamId"), IsAdmin: u.GetString("role") == "admin"}, nil
+		},
+	}
+	e.storage = files.RegisterWithConfig(app, e.cfg)
+
+	e.team = e.save("teams", map[string]any{"name": "Acme"})
+	e.otherTeam = e.save("teams", map[string]any{"name": "Other"})
+	e.owner = e.user(e.team, "owner@acme.test", "member")
+	e.colleague = e.user(e.team, "colleague@acme.test", "member")
+	e.admin = e.user(e.team, "admin@acme.test", "admin")
+	e.alien = e.user(e.otherTeam, "alien@other.test", "admin")
+	e.doc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc1", "teamId": e.team.Id, "createdById": e.owner.Id, "lastModifiedById": e.owner.Id})
+	e.otherDoc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc2", "teamId": e.otherTeam.Id, "createdById": e.alien.Id, "lastModifiedById": e.alien.Id})
+
+	r, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	se := &core.ServeEvent{App: app, Router: r}
+	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if e.handler, err = r.BuildMux(); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) save(collection string, data map[string]any) *core.Record {
+	e.t.Helper()
+	c, err := e.app.FindCollectionByNameOrId(collection)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	r := core.NewRecord(c)
+	r.Load(data)
+	if err := e.app.Save(r); err != nil {
+		e.t.Fatalf("save %s: %v", collection, err)
+	}
+	return r
+}
+
+func (e *env) user(team *core.Record, email, role string) *core.Record {
+	return e.save("users", map[string]any{"name": email, "email": email, "teamId": team.Id, "role": role})
+}
+
+type response struct {
+	*httptest.ResponseRecorder
+	json map[string]any
+}
+
+func (e *env) do(req *http.Request, actor *core.Record) response {
+	e.t.Helper()
+	if actor != nil {
+		req.Header.Set("X-Test-User", actor.Id)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	res := response{ResponseRecorder: rec}
+	if strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		_ = json.Unmarshal(rec.Body.Bytes(), &res.json)
+	}
+	return res
+}
+
+func (e *env) post(path string, body map[string]any, actor *core.Record) response {
+	e.t.Helper()
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	return e.do(req, actor)
+}
+
+func (e *env) get(path string, actor *core.Record, headers ...string) response {
+	e.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	return e.do(req, actor)
+}
+
+// upload posts content to files.create with the form fields from
+// attachments.create.
+func (e *env) upload(form map[string]any, content []byte, actor *core.Record) response {
+	e.t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range form {
+		_ = w.WriteField(k, v.(string))
+	}
+	fw, _ := w.CreateFormFile("file", "upload.bin")
+	_, _ = fw.Write(content)
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/files.create", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return e.do(req, actor)
+}
+
+// createAttachment calls attachments.create and fails the test unless it
+// succeeds.
+func (e *env) createAttachment(body map[string]any, actor *core.Record) (attachment, form map[string]any) {
+	e.t.Helper()
+	res := e.post("/api/attachments.create", body, actor)
+	if res.Code != http.StatusOK {
+		e.t.Fatalf("attachments.create: %d %s", res.Code, res.Body)
+	}
+	data := res.json["data"].(map[string]any)
+	return data["attachment"].(map[string]any), data["form"].(map[string]any)
+}
+
+func expectStatus(t *testing.T, res response, status int, errID string) {
+	t.Helper()
+	if res.Code != status {
+		t.Fatalf("expected %d, got %d: %s", status, res.Code, res.Body)
+	}
+	if errID != "" && res.json["error"] != errID {
+		t.Fatalf("expected error %q, got %s", errID, res.Body)
+	}
+}
+
+func TestUploadAndDownload(t *testing.T) {
+	e := newEnv(t)
+	content := []byte("hello, outline")
+
+	attachment, form := e.createAttachment(map[string]any{
+		"name": "notes.txt", "contentType": "text/plain", "size": 100, "documentId": e.doc.Id,
+	}, e.owner)
+
+	id := attachment["id"].(string)
+	key := form["key"].(string)
+	if want := "uploads/" + e.owner.Id + "/" + id + "/notes.txt"; key != want {
+		t.Fatalf("key = %q, want %q", key, want)
+	}
+	if attachment["url"] != "/api/attachments.redirect?id="+id {
+		t.Fatalf("unexpected url %v", attachment["url"])
+	}
+	if form["acl"] != "private" || form["sig"] == "" {
+		t.Fatalf("unexpected form %v", form)
+	}
+
+	// A signature for another key is rejected.
+	other := map[string]any{"key": "uploads/x/y/z.txt", "sig": form["sig"]}
+	expectStatus(t, e.upload(other, content, nil), http.StatusUnauthorized, "authentication_required")
+
+	// The signed upload needs no session.
+	expectStatus(t, e.upload(form, content, nil), http.StatusOK, "")
+
+	// The declared size is corrected to the real one.
+	rec, _ := e.app.FindRecordById("attachments", id)
+	if rec.GetInt("size") != len(content) {
+		t.Fatalf("size = %d, want %d", rec.GetInt("size"), len(content))
+	}
+
+	// A second upload to the same key is refused.
+	expectStatus(t, e.upload(form, content, nil), http.StatusBadRequest, "validation_error")
+
+	// Private files: workspace members who own it, admins, and signed URLs.
+	path := files.URLForKey(key)
+	res := e.get(path, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+	if res.Body.String() != string(content) {
+		t.Fatalf("body = %q", res.Body)
+	}
+	if res.Header().Get("Content-Type") != "text/plain" || res.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("unexpected headers %v", res.Header())
+	}
+	if !strings.HasPrefix(res.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("text should download, got %q", res.Header().Get("Content-Disposition"))
+	}
+	expectStatus(t, e.get(path, e.admin), http.StatusOK, "")
+	expectStatus(t, e.get(path, e.colleague), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.get(path, e.alien), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.get(path, nil), http.StatusUnauthorized, "authentication_required")
+
+	// Range requests.
+	res = e.get(path, e.owner, "Range", "bytes=0-4")
+	expectStatus(t, res, http.StatusPartialContent, "")
+	if res.Body.String() != "hello" {
+		t.Fatalf("range body = %q", res.Body)
+	}
+
+	// attachments.redirect sends workspace members to a signed URL.
+	res = e.get("/api/attachments.redirect?id="+id, e.colleague)
+	expectStatus(t, res, http.StatusFound, "")
+	loc, _ := url.Parse(res.Header().Get("Location"))
+	if loc.Host != "outline.test" || loc.Path != "/api/files.get" || loc.Query().Get("sig") == "" {
+		t.Fatalf("unexpected redirect %q", loc)
+	}
+	if cc := res.Header().Get("Cache-Control"); cc != "max-age=150, immutable" {
+		t.Fatalf("Cache-Control = %q", cc)
+	}
+	rec, _ = e.app.FindRecordById("attachments", id)
+	if rec.GetDateTime("lastAccessedAt").IsZero() {
+		t.Fatal("lastAccessedAt was not set")
+	}
+	expectStatus(t, e.get("/api/attachments.redirect?id="+id, e.alien), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.get("/api/attachments.redirect?id="+id, nil), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.post("/api/attachments.redirect", map[string]any{"id": id}, e.owner), http.StatusFound, "")
+
+	// The signed URL works without a session.
+	res = e.get(loc.RequestURI(), nil)
+	expectStatus(t, res, http.StatusOK, "")
+	if res.Body.String() != string(content) {
+		t.Fatalf("signed body = %q", res.Body)
+	}
+	// An upload signature cannot be used to download.
+	expectStatus(t, e.get("/api/files.get?sig="+url.QueryEscape(form["sig"].(string)), nil),
+		http.StatusUnauthorized, "authentication_required")
+	expectStatus(t, e.get("/api/files.get?sig=garbage", nil), http.StatusUnauthorized, "authentication_required")
+}
+
+func TestUploadRejectsOversizedFiles(t *testing.T) {
+	e := newEnv(t)
+
+	// Larger than the preset limit.
+	res := e.post("/api/attachments.create", map[string]any{"name": "big.bin", "size": 1001}, e.owner)
+	expectStatus(t, res, http.StatusBadRequest, "validation_error")
+	if !strings.Contains(res.json["message"].(string), "maximum size is 1000 Bytes") {
+		t.Fatalf("unexpected message %v", res.json["message"])
+	}
+	// Imports have their own limit.
+	e.createAttachment(map[string]any{"name": "import.zip", "size": 4000, "preset": "import"}, e.owner)
+
+	// Larger than declared: the attachment is discarded.
+	attachment, form := e.createAttachment(map[string]any{"name": "a.bin", "size": 3}, e.owner)
+	expectStatus(t, e.upload(form, []byte("four"), nil), http.StatusBadRequest, "validation_error")
+	if _, err := e.app.FindRecordById("attachments", attachment["id"].(string)); err == nil {
+		t.Fatal("attachment should have been deleted")
+	}
+}
+
+func TestSessionUpload(t *testing.T) {
+	e := newEnv(t)
+	_, form := e.createAttachment(map[string]any{"name": "a.txt", "size": 5}, e.owner)
+	delete(form, "sig")
+
+	expectStatus(t, e.upload(form, []byte("hello"), nil), http.StatusUnauthorized, "authentication_required")
+	expectStatus(t, e.upload(form, []byte("hello"), e.colleague), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.upload(form, []byte("hello"), e.owner), http.StatusOK, "")
+}
+
+func TestCreateValidation(t *testing.T) {
+	e := newEnv(t)
+	cases := []struct {
+		name   string
+		body   map[string]any
+		actor  *core.Record
+		status int
+		errID  string
+	}{
+		{"anonymous", map[string]any{"name": "a", "size": 1}, nil, 401, "authentication_required"},
+		{"missing name", map[string]any{"size": 1}, e.owner, 400, "validation_error"},
+		{"missing size", map[string]any{"name": "a"}, e.owner, 400, "validation_error"},
+		{"bad preset", map[string]any{"name": "a", "size": 1, "preset": "nope"}, e.owner, 400, "validation_error"},
+		{"bad avatar type", map[string]any{"name": "a.gif", "size": 1, "preset": "avatar", "contentType": "image/gif"}, e.owner, 400, "validation_error"},
+		{"bad emoji type", map[string]any{"name": "a.svg", "size": 1, "preset": "emoji", "contentType": "image/svg+xml"}, e.owner, 400, "validation_error"},
+		{"workspace import by member", map[string]any{"name": "a.zip", "size": 1, "preset": "workspaceImport"}, e.owner, 403, "authorization_error"},
+		{"other workspace's document", map[string]any{"name": "a", "size": 1, "documentId": e.otherDoc.Id}, e.owner, 403, "authorization_error"},
+		{"unknown document", map[string]any{"name": "a", "size": 1, "documentId": "6f1c7a1e-0000-4000-8000-000000000000"}, e.owner, 403, "authorization_error"},
+		{"workspace import by admin", map[string]any{"name": "a.zip", "size": 1, "preset": "workspaceImport"}, e.admin, 200, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			expectStatus(t, e.post("/api/attachments.create", c.body, c.actor), c.status, c.errID)
+		})
+	}
+
+	// Imports expire after a day.
+	attachment, _ := e.createAttachment(map[string]any{"name": "a.zip", "size": 1, "preset": "import"}, e.owner)
+	rec, _ := e.app.FindRecordById("attachments", attachment["id"].(string))
+	if exp := rec.GetDateTime("expiresAt").Time(); exp.Before(time.Now().Add(23*time.Hour)) || exp.After(time.Now().Add(25*time.Hour)) {
+		t.Fatalf("unexpected expiresAt %v", exp)
+	}
+}
+
+func TestPublicAvatar(t *testing.T) {
+	e := newEnv(t)
+	attachment, form := e.createAttachment(map[string]any{
+		"name": "me.png", "size": 4, "preset": "avatar", "contentType": "image/png",
+	}, e.owner)
+	if form["acl"] != "public-read" {
+		t.Fatalf("acl = %v", form["acl"])
+	}
+	key := form["key"].(string)
+	// attachments.create always answers with the redirect URL, like Outline;
+	// listings link public attachments straight to storage.
+	if attachment["url"] != "/api/attachments.redirect?id="+attachment["id"].(string) {
+		t.Fatalf("unexpected url %v", attachment["url"])
+	}
+	listed := e.post("/api/attachments.list", map[string]any{}, e.owner).json["data"].([]any)
+	if url := listed[0].(map[string]any)["url"]; url != files.URLForKey(key) {
+		t.Fatalf("public attachments should link to storage, got %v", url)
+	}
+	// Public-read attachments redirect anonymous visitors too.
+	res := e.get("/api/attachments.redirect?id="+attachment["id"].(string), nil)
+	expectStatus(t, res, http.StatusFound, "")
+	expectStatus(t, e.upload(form, []byte("\x89PNG"), nil), http.StatusOK, "")
+
+	res = e.get(files.URLForKey(key), nil)
+	expectStatus(t, res, http.StatusOK, "")
+	if !strings.HasPrefix(res.Header().Get("Content-Disposition"), "inline") {
+		t.Fatalf("images should display inline, got %q", res.Header().Get("Content-Disposition"))
+	}
+	res = e.get(files.URLForKey(key)+"&download=1", nil)
+	if !strings.HasPrefix(res.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("download=1 should force a download, got %q", res.Header().Get("Content-Disposition"))
+	}
+}
+
+func TestDeleteRemovesFile(t *testing.T) {
+	e := newEnv(t)
+	attachment, form := e.createAttachment(map[string]any{"name": "a.txt", "size": 5, "documentId": e.doc.Id}, e.owner)
+	id, key := attachment["id"].(string), form["key"].(string)
+	expectStatus(t, e.upload(form, []byte("hello"), nil), http.StatusOK, "")
+
+	expectStatus(t, e.post("/api/attachments.delete", map[string]any{"id": id}, e.colleague), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.post("/api/attachments.delete", map[string]any{"id": id}, e.alien), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.post("/api/attachments.delete", map[string]any{"id": "nope"}, e.owner), http.StatusBadRequest, "validation_error")
+
+	res := e.post("/api/attachments.delete", map[string]any{"id": id}, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+	if res.json["success"] != true || res.json["ok"] != true {
+		t.Fatalf("unexpected body %s", res.Body)
+	}
+	if exists, _ := e.storage.Exists(key); exists {
+		t.Fatal("file should have been deleted with its attachment")
+	}
+	expectStatus(t, e.post("/api/attachments.delete", map[string]any{"id": id}, e.owner), http.StatusNotFound, "not_found")
+}
+
+func TestList(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"a.txt", "b.txt"} {
+		e.createAttachment(map[string]any{"name": name, "size": 1, "documentId": e.doc.Id}, e.owner)
+	}
+	e.createAttachment(map[string]any{"name": "c.txt", "size": 1}, e.owner)
+	e.createAttachment(map[string]any{"name": "d.txt", "size": 1}, e.colleague)
+
+	res := e.post("/api/attachments.list", map[string]any{}, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+	if total := res.json["pagination"].(map[string]any)["total"]; total != float64(3) {
+		t.Fatalf("total = %v", total)
+	}
+
+	res = e.post("/api/attachments.list", map[string]any{"documentId": e.doc.Id, "limit": 1}, e.owner)
+	data := res.json["data"].([]any)
+	if len(data) != 1 || res.json["pagination"].(map[string]any)["total"] != float64(2) {
+		t.Fatalf("unexpected page %s", res.Body)
+	}
+
+	// Admins can list another member's uploads; members only see their own.
+	res = e.post("/api/attachments.list", map[string]any{"userId": e.colleague.Id}, e.admin)
+	if n := len(res.json["data"].([]any)); n != 1 {
+		t.Fatalf("admin saw %d attachments", n)
+	}
+	res = e.post("/api/attachments.list", map[string]any{"userId": e.colleague.Id}, e.owner)
+	if total := res.json["pagination"].(map[string]any)["total"]; total != float64(3) {
+		t.Fatalf("member filter should be ignored, total = %v", total)
+	}
+}
+
+func TestDeleteExpiredAttachments(t *testing.T) {
+	e := newEnv(t)
+	expired, form := e.createAttachment(map[string]any{"name": "old.zip", "size": 3, "preset": "import"}, e.owner)
+	expectStatus(t, e.upload(form, []byte("zip"), nil), http.StatusOK, "")
+	kept, _ := e.createAttachment(map[string]any{"name": "keep.txt", "size": 3}, e.owner)
+
+	n, err := files.DeleteExpiredAttachments(e.app, time.Now().Add(25*time.Hour), 100)
+	if err != nil || n != 1 {
+		t.Fatalf("deleted %d, err %v", n, err)
+	}
+	if _, err := e.app.FindRecordById("attachments", expired["id"].(string)); err == nil {
+		t.Fatal("expired attachment should be gone")
+	}
+	if exists, _ := e.storage.Exists(form["key"].(string)); exists {
+		t.Fatal("expired file should be gone")
+	}
+	if _, err := e.app.FindRecordById("attachments", kept["id"].(string)); err != nil {
+		t.Fatal("attachment without expiry should be kept")
+	}
+}
+
+func TestStorage(t *testing.T) {
+	e := newEnv(t)
+	s := e.storage
+
+	if err := s.StoreReader("public/a/b/c.txt", strings.NewReader("abc"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if size, err := s.Size("public/a/b/c.txt"); err != nil || size != 3 {
+		t.Fatalf("size %d, err %v", size, err)
+	}
+	if err := s.Move("public/a/b/c.txt", "public/a/b/d.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, _ := s.Exists("public/a/b/c.txt"); exists {
+		t.Fatal("source should be gone after move")
+	}
+	data, err := s.Read("public/a/b/d.txt")
+	if err != nil || string(data) != "abc" {
+		t.Fatalf("read %q, err %v", data, err)
+	}
+	if err := s.Delete("public/a/b/missing.txt"); err != nil {
+		t.Fatalf("deleting a missing file should succeed: %v", err)
+	}
+
+	// Files are kept under the prefix in PocketBase's filesystem.
+	fs, _ := e.app.NewFilesystem()
+	defer fs.Close()
+	if exists, _ := fs.Exists("outline/public/a/b/d.txt"); !exists {
+		t.Fatal("expected file under the outline/ prefix")
+	}
+
+	for _, key := range []string{"", "/etc/passwd", "uploads/../secret", "uploads/./a", "uploads//a", `uploads\a`} {
+		if err := s.Store(key, []byte("x")); err == nil {
+			t.Errorf("key %q should be rejected", key)
+		}
+	}
+
+	// files.get refuses traversal keys outright.
+	expectStatus(t, e.get("/api/files.get?key=public/../uploads/x", nil), http.StatusBadRequest, "validation_error")
+	expectStatus(t, e.get("/api/files.get?key=public/a/b/nothing.txt", nil), http.StatusNotFound, "not_found")
+	expectStatus(t, e.get("/api/files.get", nil), http.StatusBadRequest, "validation_error")
+
+	res := e.get("/api/files.get?key=public/a/b/d.txt", nil)
+	expectStatus(t, res, http.StatusOK, "")
+	if body, _ := io.ReadAll(res.Body); string(body) != "abc" {
+		t.Fatalf("body %q", body)
+	}
+}
