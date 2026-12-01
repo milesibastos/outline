@@ -293,13 +293,7 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 // its sign-in recorded. With emailMatchOnly the user is matched by email
 // alone and no authentication is recorded.
 func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (*core.Record, error) {
-	now := types.NowDateTime()
-	signedIn := map[string]any{
-		"lastActiveAt":   now,
-		"lastActiveIp":   ip,
-		"lastSignedInAt": now,
-		"lastSignedInIp": ip,
-	}
+	signedIn := signedInFields(ip)
 
 	// Someone has signed in with this identity before. External ids are only
 	// unique within one kind of provider, so match on the provider name too.
@@ -420,6 +414,18 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 	return user, tx.Save(auth)
 }
 
+// signedInFields are the user fields a sign-in from ip updates
+// (User.updateSignedIn).
+func signedInFields(ip string) map[string]any {
+	now := types.NowDateTime()
+	return map[string]any{
+		"lastActiveAt":   now,
+		"lastActiveIp":   ip,
+		"lastSignedInAt": now,
+		"lastSignedInIp": ip,
+	}
+}
+
 // setTokens keeps the provider's tokens on the workspace's authentication,
 // as Outline uses them later (eg group sync). PocketBase itself does not
 // store them.
@@ -445,16 +451,21 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		return nil, err
 	}
 
-	external, err := tx.FindFirstExternalAuthByExpr(dbx.HashExp{
-		"collectionRef": accounts.Id,
-		"provider":      p.Provider,
-		"providerId":    p.Subject,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	if err != nil {
-		return nil, err
+	// A sign-in without a provider identity, such as an email link, has no
+	// Subject and is linked through the user or the email alone.
+	var external *core.ExternalAuth
+	if p.Subject != "" {
+		external, err = tx.FindFirstExternalAuthByExpr(dbx.HashExp{
+			"collectionRef": accounts.Id,
+			"provider":      p.Provider,
+			"providerId":    p.Subject,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	linked := user.GetString("accountId")
@@ -496,7 +507,7 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		return nil, err
 	}
 
-	if external == nil {
+	if external == nil && p.Subject != "" {
 		external = core.NewExternalAuth(tx)
 		external.SetCollectionRef(accounts.Id)
 		external.SetRecordRef(account.Id)

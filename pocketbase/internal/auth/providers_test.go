@@ -141,7 +141,7 @@ func TestSlackSignIn(t *testing.T) {
 
 	// A Slack error is a failed sign-in.
 	slack.set("/users.identity", map[string]any{"ok": false, "error": "invalid_auth"})
-	if loc := e.browser().signInWith("slack"); loc != "/?notice=auth-error" {
+	if loc := e.browser().signInWith("slack"); loc != "/?notice=auth-error&description=Failed+to+fetch+the+OAuth2+user" {
 		t.Fatalf("expected an auth error, got %q", loc)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -22,14 +23,22 @@ type outbox struct {
 	sent []*core.MailerEvent
 }
 
+// last waits for an email, as they are sent in the background.
 func (o *outbox) last(t *testing.T) *core.MailerEvent {
 	t.Helper()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if len(o.sent) == 0 {
-		t.Fatal("expected an email")
+	for range 100 {
+		o.mu.Lock()
+		n := len(o.sent)
+		o.mu.Unlock()
+		if n > 0 {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			return o.sent[n-1]
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return o.sent[len(o.sent)-1]
+	t.Fatal("expected an email")
+	return nil
 }
 
 func (o *outbox) count() int {
@@ -56,19 +65,6 @@ func (e *env) enableEmail() *outbox {
 		return nil
 	})
 	return o
-}
-
-func (b *browser) postJSON(path, body string) (int, map[string]any) {
-	b.env.t.Helper()
-	res, err := b.Post(b.url(path), "application/json", strings.NewReader(body))
-	if err != nil {
-		b.env.t.Fatal(err)
-	}
-	defer res.Body.Close()
-	raw, _ := io.ReadAll(res.Body)
-	data := map[string]any{}
-	_ = json.Unmarshal(raw, &data)
-	return res.StatusCode, data
 }
 
 var linkPattern = regexp.MustCompile(`https?://\S+/auth/email\.callback\?\S+`)
@@ -117,7 +113,7 @@ func TestEmailSignIn(t *testing.T) {
 	}
 
 	// Someone without a user gets the same answer and no email.
-	if status, data := b.postJSON("/auth/email", `{"email":"nobody@acme.com"}`); status != 200 || data["success"] != true {
+	if status, data := b.postBody("/auth/email", `{"email":"nobody@acme.com"}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
 	if box.count() != 0 {
@@ -125,11 +121,11 @@ func TestEmailSignIn(t *testing.T) {
 	}
 
 	// A user with a provider is sent to it.
-	if _, data := b.postJSON("/auth/email", `{"email":"ADA@acme.com"}`); !strings.HasSuffix(data["redirect"].(string), "/auth/oidc") {
+	if _, data := b.postBody("/auth/email", `{"email":"ADA@acme.com"}`); !strings.HasSuffix(data["redirect"].(string), "/auth/oidc") {
 		t.Fatalf("expected a redirect to OIDC, got %v", data)
 	}
 
-	if status, data := b.postJSON("/auth/email", `{"email":"bob@acme.com"}`); status != 200 || data["success"] != true {
+	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com"}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
 	sent := box.last(t)
@@ -159,21 +155,19 @@ func TestEmailSignIn(t *testing.T) {
 
 	// A forged token is refused. The callback allows five requests a
 	// minute from an address, and opening a link takes two.
-	res, err := e.browser().PostForm(e.srv.URL+"/auth/email.callback", url.Values{"token": {"abc"}, "follow": {"true"}})
-	if err != nil {
-		t.Fatal(err)
+	forged := func() *http.Response {
+		res, err := e.browser().PostForm(e.srv.URL+"/auth/email.callback", url.Values{"token": {"abc"}, "follow": {"true"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res
 	}
-	res.Body.Close()
-	if loc := res.Header.Get("Location"); !strings.HasPrefix(loc, "/?notice=auth-error") {
+	if loc := forged().Header.Get("Location"); !strings.HasPrefix(loc, "/?notice=auth-error") {
 		t.Fatalf("expected a forged token to be refused, got %q", loc)
 	}
-	res, err = e.browser().PostForm(e.srv.URL+"/auth/email.callback", url.Values{"token": {"abc"}, "follow": {"true"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("expected the rate limit, got %d", res.StatusCode)
+	if status := forged().StatusCode; status != http.StatusTooManyRequests {
+		t.Fatalf("expected the rate limit, got %d", status)
 	}
 }
 
@@ -183,7 +177,7 @@ func TestEmailSignInDisabled(t *testing.T) {
 
 	// Without SMTP email sign-in is off.
 	b := e.browser()
-	if status, data := b.postJSON("/auth/email", `{"email":"ada@acme.com"}`); status != http.StatusForbidden || data["error"] != "authorization_error" {
+	if status, data := b.postBody("/auth/email", `{"email":"ada@acme.com"}`); status != http.StatusForbidden || data["error"] != "authorization_error" {
 		t.Fatalf("expected an authorization error, got %d %v", status, data)
 	}
 	if _, data := b.post("/api/auth.config"); strings.Contains(jsonString(data), `"id":"email"`) {
@@ -197,11 +191,11 @@ func TestEmailSignInDisabled(t *testing.T) {
 	if err := e.app.Save(team); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := b.postJSON("/auth/email", `{"email":"ada@acme.com"}`); status != http.StatusForbidden {
+	if status, _ := b.postBody("/auth/email", `{"email":"ada@acme.com"}`); status != http.StatusForbidden {
 		t.Fatalf("expected an authorization error, got %d", status)
 	}
 
-	if status, data := b.postJSON("/auth/email", `{"email":"not an email"}`); status != http.StatusBadRequest {
+	if status, data := b.postBody("/auth/email", `{"email":"not an email"}`); status != http.StatusBadRequest {
 		t.Fatalf("expected a validation error, got %d %v", status, data)
 	}
 }

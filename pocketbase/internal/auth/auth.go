@@ -272,7 +272,11 @@ func (h *handlers) fail(e *core.RequestEvent, err error) error {
 		e.App.Logger().Error("Sign-in failed", "error", err)
 		authErr = errAuth("")
 	}
-	return e.Redirect(http.StatusFound, "/?notice="+url.QueryEscape(authErr.Notice()))
+	location := "/?notice=" + url.QueryEscape(authErr.Notice())
+	if authErr.ID == "auth_error" && authErr.Message != "" {
+		location += "&description=" + url.QueryEscape(authErr.Message)
+	}
+	return e.Redirect(http.StatusFound, location)
 }
 
 func readState(e *core.RequestEvent) (*oauthState, error) {
