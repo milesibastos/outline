@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -39,6 +40,8 @@ func main() {
 	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")}.WithDefaults(app)
 	events.Register(app, deps.Events, collections.Audited...)
 	collections.Register(app, deps)
+	// Copies an existing Outline Postgres database into this one.
+	app.RootCmd.AddCommand(pgimport.NewCommand(app))
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
