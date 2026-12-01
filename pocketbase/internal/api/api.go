@@ -117,3 +117,34 @@ func OK(e *core.RequestEvent, body map[string]any) error {
 	body["ok"] = true
 	return e.JSON(http.StatusOK, body)
 }
+
+// Pagination is the offset and limit of a list route, as the pagination
+// middleware in the Node server. Embed it in the route's body.
+type Pagination struct {
+	Offset int `json:"offset"`
+	Limit  int `json:"limit"`
+}
+
+// Check fills in the default limit and refuses values out of range.
+func (p *Pagination) Check() error {
+	if p.Limit == 0 {
+		p.Limit = 25
+	}
+	if p.Limit < 0 || p.Limit > 100 {
+		return InvalidRequestError("Pagination limit must be between 1 and 100")
+	}
+	if p.Offset < 0 {
+		return InvalidRequestError("Pagination offset must be greater than or equal to 0")
+	}
+	return nil
+}
+
+// Response is the pagination field of a list answer, with the path of the
+// next page.
+func (p Pagination) Response(path string) map[string]any {
+	return map[string]any{
+		"offset":   p.Offset,
+		"limit":    p.Limit,
+		"nextPath": fmt.Sprintf("%s?limit=%d&offset=%d", path, p.Limit, p.Offset+p.Limit),
+	}
+}

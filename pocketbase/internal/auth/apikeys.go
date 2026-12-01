@@ -159,9 +159,9 @@ func normalizeScope(scope string) string {
 	}
 }
 
-// registerAPIKeys adds apiKeys.create, apiKeys.list and apiKeys.delete.
-func (h *handlers) registerAPIKeys(r *router.Router[*core.RequestEvent]) {
-	g := r.Group("/api").Bind(api.Envelope(), RequireUser(h.cfg), api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie))
+// registerAPIKeys adds apiKeys.create, apiKeys.list and apiKeys.delete to
+// the signed-in /api group.
+func (h *handlers) registerAPIKeys(g *router.RouterGroup[*core.RequestEvent]) {
 	byUser := func(e *core.RequestEvent) string {
 		user, _ := CurrentUser(e)
 		return user.Id
@@ -232,20 +232,13 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		Query     string `json:"query"`
 		Sort      string `json:"sort"`
 		Direction string `json:"direction"`
-		Offset    int    `json:"offset"`
-		Limit     int    `json:"limit"`
+		api.Pagination
 	}
 	if err := e.BindBody(&body); err != nil {
 		return api.ValidationError("Invalid request body")
 	}
-	if body.Limit == 0 {
-		body.Limit = 25
-	}
-	if body.Limit < 0 || body.Limit > 100 {
-		return api.InvalidRequestError("Pagination limit must be between 1 and 100")
-	}
-	if body.Offset < 0 {
-		return api.InvalidRequestError("Pagination offset must be greater than or equal to 0")
+	if err := body.Check(); err != nil {
+		return err
 	}
 	sort := body.Sort
 	if sort == "" {
@@ -302,12 +295,8 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		data[i] = presentAPIKey(key, owners[key.GetString("userId")])
 	}
 	return api.OK(e, map[string]any{
-		"pagination": map[string]any{
-			"offset":   body.Offset,
-			"limit":    body.Limit,
-			"nextPath": fmt.Sprintf("/api/apiKeys.list?limit=%d&offset=%d", body.Limit, body.Offset+body.Limit),
-		},
-		"data": data,
+		"pagination": body.Response("/api/apiKeys.list"),
+		"data":       data,
 	})
 }
 

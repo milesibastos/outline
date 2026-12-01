@@ -109,14 +109,20 @@ func Register(app core.App, cfg Config) {
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
 		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg), RequireAppSession())
-		h.registerAPIKeys(se.Router)
+		h.registerPasskeys(se.Router, byIP)
+
+		// RPC routes for signed-in users.
+		signedIn := se.Router.Group("/api").Bind(api.Envelope(), RequireUser(cfg), api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
+		h.registerAPIKeys(signedIn)
+		h.registerPasskeyAPI(signedIn)
 
 		return se.Next()
 	})
 }
 
 type handlers struct {
-	cfg Config
+	cfg        Config
+	challenges challenges
 }
 
 func (h *handlers) authRoute(e *core.RequestEvent) error {
@@ -354,6 +360,15 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	if emailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
 	}
+	if team != nil && team.GetBool("passkeysEnabled") {
+		has, err := teamHasPasskeys(e.App, team.Id)
+		if err != nil {
+			return err
+		}
+		if has {
+			list = append(list, providerConfig{ID: "passkeys", Name: "Passkeys", AuthURL: "/auth/passkeys"})
+		}
+	}
 	data["providers"] = list
 	return e.JSON(http.StatusOK, map[string]any{"data": data})
 }
@@ -397,11 +412,15 @@ func (h *handlers) baseURL(e *core.RequestEvent) string {
 	if h.cfg.URL != "" {
 		return h.cfg.URL
 	}
-	scheme := "http"
+	return requestScheme(e) + "://" + e.Request.Host
+}
+
+// requestScheme is the scheme the request was made with, behind a proxy too.
+func requestScheme(e *core.RequestEvent) string {
 	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
+		return "https"
 	}
-	return scheme + "://" + e.Request.Host
+	return "http"
 }
 
 func (h *handlers) secure(e *core.RequestEvent) bool {
