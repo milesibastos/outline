@@ -1,0 +1,6450 @@
+[
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2063623452",
+        "max": 255,
+        "name": "status",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date1105713005",
+        "name": "respondedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2351076035",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "responderId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_378541920",
+    "indexes": [
+      "CREATE INDEX `access_requests_document_id` ON `access_requests` (\"documentId\")",
+      "CREATE UNIQUE INDEX `access_requests_document_id_user_id_pending` ON `access_requests` (\"documentId\", \"userId\") WHERE ((status) = 'pending')",
+      "CREATE INDEX `access_requests_team_id` ON `access_requests` (\"teamId\")",
+      "CREATE INDEX `access_requests_user_id` ON `access_requests` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "access_requests",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 104857600,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1554180325",
+        "max": 255,
+        "name": "secret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1689669068",
+        "max": 36,
+        "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text3518522040",
+        "max": 255,
+        "name": "hash",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text623534969",
+        "max": 4,
+        "name": "last4",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json11490771",
+        "maxSize": 52428800,
+        "name": "scope",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_441824284",
+    "indexes": [
+      "CREATE UNIQUE INDEX `apiKeys_hash_key` ON `apiKeys` (hash) WHERE \"hash\" != ''",
+      "CREATE UNIQUE INDEX `apiKeys_secret_key` ON `apiKeys` (secret) WHERE \"secret\" != ''",
+      "CREATE INDEX `api_keys_user_id_deleted_at` ON `apiKeys` (\"userId\", \"deletedAt\")"
+    ],
+    "listRule": null,
+    "name": "apiKeys",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2324736937",
+        "max": 4096,
+        "name": "key",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3563894552",
+        "max": 255,
+        "name": "contentType",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number4156564586",
+        "name": "size",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "text3162533138",
+        "max": 255,
+        "name": "acl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date3830270292",
+        "name": "lastAccessedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      }
+    ],
+    "id": "pbc_1204091606",
+    "indexes": [
+      "CREATE INDEX `attachments_created_at` ON `attachments` (\"createdAt\")",
+      "CREATE INDEX `attachments_document_id` ON `attachments` (\"documentId\")",
+      "CREATE INDEX `attachments_expires_at` ON `attachments` (\"expiresAt\")",
+      "CREATE INDEX `attachments_team_id` ON `attachments` (\"teamId\")"
+    ],
+    "listRule": null,
+    "name": "attachments",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1044722854",
+        "max": 255,
+        "name": "providerId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool1358543748",
+        "name": "enabled",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "json3846545605",
+        "maxSize": 52428800,
+        "name": "settings",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_949116649",
+    "indexes": [
+      "CREATE UNIQUE INDEX `authentication_providers_providerId_teamId_uk` ON `authentication_providers` (\"providerId\", \"teamId\")"
+    ],
+    "listRule": null,
+    "name": "authentication_providers",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3785202386",
+        "max": 255,
+        "name": "service",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1597481275",
+        "max": 104857600,
+        "name": "token",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json81060656",
+        "maxSize": 52428800,
+        "name": "scopes",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text1769204838",
+        "max": 104857600,
+        "name": "refreshToken",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text3927763390",
+        "max": 255,
+        "name": "clientId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1918606840",
+        "max": 104857600,
+        "name": "clientSecret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_3640456547",
+    "indexes": [
+      "CREATE INDEX `authentications_team_id_service` ON `authentications` (\"teamId\", service)"
+    ],
+    "listRule": null,
+    "name": "authentications",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1689669068",
+        "max": 36,
+        "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1278932032",
+        "max": 36,
+        "name": "reverseDocumentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1192288845",
+    "indexes": [],
+    "listRule": null,
+    "name": "backlinks",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2943419687",
+        "max": 36,
+        "name": "outlineCollectionId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3984689328",
+        "max": 36,
+        "name": "groupId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2001557894",
+        "max": 36,
+        "name": "createdById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3762918058",
+        "max": 255,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_38322566",
+    "indexes": [],
+    "listRule": null,
+    "name": "collection_groups",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2943419687",
+        "max": 36,
+        "name": "outlineCollectionId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1689669068",
+        "max": 36,
+        "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3762918058",
+        "max": 255,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2001557894",
+        "max": 36,
+        "name": "createdById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_1400577466",
+    "indexes": [],
+    "listRule": null,
+    "name": "collection_users",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 104857600,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1843675174",
+        "max": 104857600,
+        "name": "description",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text3629289297",
+        "max": 36,
+        "name": "teamId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2001557894",
+        "max": 36,
+        "name": "createdById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text479171580",
+        "max": 255,
+        "name": "urlId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json1290862960",
+        "maxSize": 52428800,
+        "name": "documentStructure",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text1716930793",
+        "max": 104857600,
+        "name": "color",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1704208859",
+        "max": 104857600,
+        "name": "icon",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json1361375778",
+        "maxSize": 52428800,
+        "name": "sort",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "bool2927750248",
+        "name": "sharing",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text2155046657",
+        "max": 104857600,
+        "name": "index",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3762918058",
+        "max": 255,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2744374011",
+        "max": 104857600,
+        "name": "state",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2449246462",
+        "hidden": false,
+        "id": "relation2836225303",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "importId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json4274335913",
+        "maxSize": 52428800,
+        "name": "content",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "date1099083232",
+        "name": "archivedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation3335066228",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "archivedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2023091484",
+        "hidden": false,
+        "id": "relation3373115995",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "apiImportId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "bool247931724",
+        "name": "commenting",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "json2348093271",
+        "maxSize": 52428800,
+        "name": "sourceMetadata",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text3235660084",
+        "max": 255,
+        "name": "templateManagement",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3225221041",
+        "max": 104857600,
+        "name": "deprecatedReason",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation3764321573",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "ownerId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json1357530545",
+        "maxSize": 52428800,
+        "name": "ownerIds",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_3542471662",
+    "indexes": [
+      "CREATE UNIQUE INDEX `atlases_urlId_key` ON `collections` (\"urlId\") WHERE \"urlId\" != ''",
+      "CREATE INDEX `collections_api_import_id` ON `collections` (\"apiImportId\")",
+      "CREATE INDEX `collections_archived_at` ON `collections` (\"archivedAt\")",
+      "CREATE INDEX `collections_import_id` ON `collections` (\"importId\")",
+      "CREATE UNIQUE INDEX `collections_owner_id_team_id` ON `collections` (\"ownerId\", \"teamId\") WHERE (\"ownerId\" != '')",
+      "CREATE INDEX `collections_team_id_deleted_at` ON `collections` (\"teamId\", \"deletedAt\")"
+    ],
+    "listRule": null,
+    "name": "collections",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2918445923",
+        "maxSize": 52428800,
+        "name": "data",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_1604228650",
+        "hidden": false,
+        "id": "relation1433184487",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "parentCommentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "date2892703397",
+        "name": "resolvedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation833429109",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "resolvedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "json947093427",
+        "maxSize": 52428800,
+        "name": "reactions",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_1604228650",
+    "indexes": [
+      "CREATE INDEX `comments_created_at` ON `comments` (\"createdAt\")",
+      "CREATE INDEX `comments_document_id` ON `comments` (\"documentId\")",
+      "CREATE INDEX `comments_parent_comment_id` ON `comments` (\"parentCommentId\")"
+    ],
+    "listRule": null,
+    "name": "comments",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "date2862495610",
+        "name": "date",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "number3884439329",
+        "name": "viewCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "number4259121527",
+        "name": "viewerCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "number1057733009",
+        "name": "commentCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "number1635157450",
+        "name": "reactionCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "number2516101506",
+        "name": "revisionCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "number4093414324",
+        "name": "editorCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "select3317178062",
+        "maxSelect": 1,
+        "name": "period",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "day",
+          "week"
+        ]
+      }
+    ],
+    "id": "pbc_2234515741",
+    "indexes": [
+      "CREATE UNIQUE INDEX `document_insights_document_id_date_period` ON `document_insights` (\"documentId\", date, period)",
+      "CREATE INDEX `document_insights_team_id_date` ON `document_insights` (\"teamId\", date)"
+    ],
+    "listRule": null,
+    "name": "document_insights",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text479171580",
+        "max": 104857600,
+        "name": "urlId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text724990059",
+        "max": 104857600,
+        "name": "title",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text999008199",
+        "max": 104857600,
+        "name": "text",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation2906628854",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "parentDocumentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation487207298",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "lastModifiedById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "number2516101506",
+        "name": "revisionCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json517974212",
+        "maxSize": 52428800,
+        "name": "collaboratorIds",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "date3085063276",
+        "name": "publishedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text3459875360",
+        "max": 36,
+        "name": "pinnedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date1099083232",
+        "name": "archivedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "bool1359753843",
+        "name": "isWelcome",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text1671764062",
+        "max": 255,
+        "name": "editorVersion",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number3206337475",
+        "name": "version",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "bool2539659139",
+        "name": "template",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text3072004847",
+        "max": 36,
+        "name": "templateId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2804502878",
+        "maxSize": 52428800,
+        "name": "previousTitles",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text2744374011",
+        "max": 104857600,
+        "name": "state",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool2501445618",
+        "name": "fullWidth",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2449246462",
+        "hidden": false,
+        "id": "relation2836225303",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "importId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "bool544953314",
+        "name": "insightsEnabled",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "json2348093271",
+        "maxSize": 52428800,
+        "name": "sourceMetadata",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json4274335913",
+        "maxSize": 52428800,
+        "name": "content",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text3458754147",
+        "max": 104857600,
+        "name": "summary",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1704208859",
+        "max": 255,
+        "name": "icon",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1716930793",
+        "max": 255,
+        "name": "color",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2023091484",
+        "hidden": false,
+        "id": "relation3373115995",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "apiImportId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3571151285",
+        "max": 2,
+        "name": "language",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number2041648383",
+        "name": "popularityScore",
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation3018681909",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "deletedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json3912345333",
+        "maxSize": 52428800,
+        "name": "preferences",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text3225221041",
+        "max": 104857600,
+        "name": "deprecatedReason",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json1357530545",
+        "maxSize": 52428800,
+        "name": "ownerIds",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "number2573863899",
+        "name": "stateGeneration",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      }
+    ],
+    "id": "pbc_2729472648",
+    "indexes": [
+      "CREATE INDEX `documents_active_popularity_score` ON `documents` (id) WHERE (\"popularityScore\" \u003e (0))",
+      "CREATE INDEX `documents_api_import_id` ON `documents` (\"apiImportId\")",
+      "CREATE INDEX `documents_archived_at` ON `documents` (\"archivedAt\")",
+      "CREATE INDEX `documents_collection_id` ON `documents` (\"outlineCollectionId\")",
+      "CREATE INDEX `documents_created_by_id` ON `documents` (\"createdById\")",
+      "CREATE INDEX `documents_deleted_by_id` ON `documents` (\"deletedById\") WHERE (\"deletedAt\" != '')",
+      "CREATE INDEX `documents_import_id` ON `documents` (\"importId\")",
+      "CREATE INDEX `documents_last_modified_by_id` ON `documents` (\"lastModifiedById\")",
+      "CREATE INDEX `documents_parent_document_id_atlas_id_deleted_at` ON `documents` (\"parentDocumentId\", \"outlineCollectionId\", \"deletedAt\")",
+      "CREATE INDEX `documents_published_at` ON `documents` (\"publishedAt\")",
+      "CREATE INDEX `documents_team_id` ON `documents` (\"teamId\", \"deletedAt\")",
+      "CREATE INDEX `documents_updated_at` ON `documents` (\"updatedAt\")",
+      "CREATE UNIQUE INDEX `documents_urlId_key` ON `documents` (\"urlId\")"
+    ],
+    "listRule": null,
+    "name": "documents",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_1204091606",
+        "hidden": false,
+        "id": "relation3531810734",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "attachmentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_3547321725",
+    "indexes": [
+      "CREATE INDEX `emojis_attachment_id` ON `emojis` (\"attachmentId\")",
+      "CREATE INDEX `emojis_created_by_id` ON `emojis` (\"createdById\")",
+      "CREATE UNIQUE INDEX `emojis_team_id_name` ON `emojis` (\"teamId\", name)"
+    ],
+    "listRule": null,
+    "name": "emojis",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2918445923",
+        "maxSize": 52428800,
+        "name": "data",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1842063794",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "actorId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3293379105",
+        "max": 36,
+        "name": "modelId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2783163181",
+        "max": 255,
+        "name": "ip",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json539015229",
+        "maxSize": 52428800,
+        "name": "changes",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text4083864720",
+        "max": 255,
+        "name": "authType",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_1401378634",
+    "indexes": [
+      "CREATE INDEX `events_actor_id` ON `events` (\"actorId\")",
+      "CREATE INDEX `events_created_at` ON `events` (\"createdAt\")",
+      "CREATE INDEX `events_document_id` ON `events` (\"documentId\")",
+      "CREATE INDEX `events_name` ON `events` (name)",
+      "CREATE INDEX `events_team_id_collection_id` ON `events` (\"teamId\", \"outlineCollectionId\")",
+      "CREATE INDEX `events_user_id` ON `events` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "events",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2809179246",
+        "max": 255,
+        "name": "externalId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_4033689968",
+        "hidden": false,
+        "id": "relation3984689328",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "groupId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_949116649",
+        "hidden": false,
+        "id": "relation3862109333",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "authenticationProviderId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "date3305090970",
+        "name": "lastSyncedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2230232729",
+    "indexes": [
+      "CREATE UNIQUE INDEX `external_groups_authentication_provider_id_external_id` ON `external_groups` (\"authenticationProviderId\", \"externalId\")"
+    ],
+    "listRule": null,
+    "name": "external_groups",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "select2744374011",
+        "maxSelect": 1,
+        "name": "state",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "creating",
+          "uploading",
+          "complete",
+          "error",
+          "expired"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "select2363381545",
+        "maxSelect": 1,
+        "name": "type",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "import",
+          "export"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "text2324736937",
+        "max": 4096,
+        "name": "key",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text4101391790",
+        "max": 4096,
+        "name": "url",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number4156564586",
+        "name": "size",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text1574812785",
+        "max": 255,
+        "name": "error",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3736761055",
+        "max": 255,
+        "name": "format",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool3891844879",
+        "name": "includeAttachments",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "json3493198471",
+        "maxSize": 52428800,
+        "name": "options",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_2449246462",
+    "indexes": [
+      "CREATE INDEX `file_operations_document_id` ON `file_operations` (\"documentId\")",
+      "CREATE INDEX `file_operations_type_state` ON `file_operations` (type, state)"
+    ],
+    "listRule": null,
+    "name": "file_operations",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_4033689968",
+        "hidden": false,
+        "id": "relation3984689328",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "groupId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3762918058",
+        "max": 255,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_139842478",
+        "hidden": false,
+        "id": "relation3994376928",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "sourceId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_139842478",
+    "indexes": [
+      "CREATE INDEX `group_permissions_collection_id_group_id` ON `group_permissions` (\"outlineCollectionId\", \"groupId\")",
+      "CREATE INDEX `group_permissions_deleted_at` ON `group_permissions` (\"deletedAt\")",
+      "CREATE INDEX `group_permissions_document_id` ON `group_permissions` (\"documentId\")",
+      "CREATE INDEX `group_permissions_document_id_group_id_sourced` ON `group_permissions` (\"documentId\", \"groupId\") WHERE ((\"sourceId\" != '') AND (\"deletedAt\" = ''))",
+      "CREATE INDEX `group_permissions_group_id` ON `group_permissions` (\"groupId\")",
+      "CREATE INDEX `group_permissions_source_id` ON `group_permissions` (\"sourceId\")"
+    ],
+    "listRule": null,
+    "name": "group_permissions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_4033689968",
+        "hidden": false,
+        "id": "relation3984689328",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "groupId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "select3762918058",
+        "maxSelect": 1,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "admin",
+          "member"
+        ]
+      }
+    ],
+    "id": "pbc_1152355982",
+    "indexes": [
+      "CREATE INDEX `group_users_user_id` ON `group_users` (\"userId\")",
+      "CREATE UNIQUE INDEX `group_users_pkey` ON `group_users` (\"groupId\", \"userId\")"
+    ],
+    "listRule": null,
+    "name": "group_users",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text2809179246",
+        "max": 255,
+        "name": "externalId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool1042916015",
+        "name": "disableMentions",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text1843675174",
+        "max": 104857600,
+        "name": "description",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1704208859",
+        "max": 255,
+        "name": "icon",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1716930793",
+        "max": 255,
+        "name": "color",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_4033689968",
+    "indexes": [
+      "CREATE INDEX `groups_external_id` ON `groups` (\"externalId\")",
+      "CREATE INDEX `groups_team_id` ON `groups` (\"teamId\")"
+    ],
+    "listRule": null,
+    "name": "groups",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2744374011",
+        "max": 255,
+        "name": "state",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json3626513111",
+        "maxSize": 52428800,
+        "name": "input",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json3437106334",
+        "maxSize": 52428800,
+        "name": "output",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2023091484",
+        "hidden": false,
+        "id": "relation2836225303",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "importId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text1574812785",
+        "max": 255,
+        "name": "error",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2982008523",
+        "max": 255,
+        "name": "phase",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_3171797593",
+    "indexes": [
+      "CREATE INDEX `import_tasks_import_id` ON `import_tasks` (\"importId\")",
+      "CREATE INDEX `import_tasks_pending_created_at` ON `import_tasks` (\"createdAt\", id) WHERE ((state) IN ('created', 'in_progress'))",
+      "CREATE INDEX `import_tasks_state_import_id` ON `import_tasks` (state, \"importId\")"
+    ],
+    "listRule": null,
+    "name": "import_tasks",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3785202386",
+        "max": 255,
+        "name": "service",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2744374011",
+        "max": 255,
+        "name": "state",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json3626513111",
+        "maxSize": 52428800,
+        "name": "input",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "number3196688366",
+        "name": "documentCount",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2083417258",
+        "hidden": false,
+        "id": "relation2332815407",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "integrationId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1574812785",
+        "max": 255,
+        "name": "error",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2420464247",
+        "maxSize": 52428800,
+        "name": "scratch",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_2023091484",
+    "indexes": [
+      "CREATE INDEX `imports_service_team_id` ON `imports` (service, \"teamId\")",
+      "CREATE INDEX `imports_state_team_id` ON `imports` (state, \"teamId\")"
+    ],
+    "listRule": null,
+    "name": "imports",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2363381545",
+        "max": 255,
+        "name": "type",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3785202386",
+        "max": 255,
+        "name": "service",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3640456547",
+        "hidden": false,
+        "id": "relation1763137698",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "authenticationId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json1401378634",
+        "maxSize": 52428800,
+        "name": "events",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json3846545605",
+        "maxSize": 52428800,
+        "name": "settings",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "json371405258",
+        "maxSize": 52428800,
+        "name": "issueSources",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_2083417258",
+    "indexes": [
+      "CREATE INDEX `integrations_service_type_createdAt` ON `integrations` (service, type, \"createdAt\")",
+      "CREATE INDEX `integrations_team_id_type_service` ON `integrations` (\"teamId\", type, service)"
+    ],
+    "listRule": null,
+    "name": "integrations",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1842063794",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "actorId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1001261735",
+        "max": 255,
+        "name": "event",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date4292101074",
+        "name": "viewedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date415713548",
+        "name": "emailedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_1604228650",
+        "hidden": false,
+        "id": "relation1720763381",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "commentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2310087301",
+        "hidden": false,
+        "id": "relation539972152",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "revisionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "date1099083232",
+        "name": "archivedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text76815099",
+        "max": 36,
+        "name": "membershipId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2918445923",
+        "maxSize": 52428800,
+        "name": "data",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_4033689968",
+        "hidden": false,
+        "id": "relation3984689328",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "groupId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_378541920",
+        "hidden": false,
+        "id": "relation1615296243",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "accessRequestId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2449246462",
+        "hidden": false,
+        "id": "relation2573528413",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "fileOperationId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_1610658003",
+    "indexes": [
+      "CREATE INDEX `notifications_access_request_id` ON `notifications` (\"accessRequestId\")",
+      "CREATE INDEX `notifications_created_at` ON `notifications` (\"createdAt\")",
+      "CREATE INDEX `notifications_document_id_user_id` ON `notifications` (\"documentId\", \"userId\")",
+      "CREATE INDEX `notifications_event` ON `notifications` (event)",
+      "CREATE INDEX `notifications_file_operation_id` ON `notifications` (\"fileOperationId\") WHERE (\"fileOperationId\" != '')",
+      "CREATE INDEX `notifications_team_id_user_id` ON `notifications` (\"teamId\", \"userId\")"
+    ],
+    "listRule": null,
+    "name": "notifications",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text619540434",
+        "max": 255,
+        "name": "accessTokenHash",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date165163965",
+        "name": "accessTokenExpiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text4282629972",
+        "max": 255,
+        "name": "refreshTokenHash",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2684396456",
+        "name": "refreshTokenExpiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "json11490771",
+        "maxSize": 52428800,
+        "name": "scope",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_332300545",
+        "hidden": false,
+        "id": "relation1948567008",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "oauthClientId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text3533721235",
+        "max": 36,
+        "name": "grantId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_2092353375",
+    "indexes": [
+      "CREATE UNIQUE INDEX `oauth_authentications_accessTokenHash_key` ON `oauth_authentications` (\"accessTokenHash\")",
+      "CREATE INDEX `oauth_authentications_grant_id` ON `oauth_authentications` (\"grantId\")",
+      "CREATE INDEX `oauth_authentications_oauth_client_id` ON `oauth_authentications` (\"oauthClientId\")",
+      "CREATE UNIQUE INDEX `oauth_authentications_refreshTokenHash_key` ON `oauth_authentications` (\"refreshTokenHash\")",
+      "CREATE INDEX `oauth_authentications_user_id` ON `oauth_authentications` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "oauth_authentications",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text4200524975",
+        "max": 255,
+        "name": "authorizationCodeHash",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2193176249",
+        "max": 255,
+        "name": "codeChallenge",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3365600819",
+        "max": 255,
+        "name": "codeChallengeMethod",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json11490771",
+        "maxSize": 52428800,
+        "name": "scope",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_332300545",
+        "hidden": false,
+        "id": "relation1948567008",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "oauthClientId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1849537980",
+        "max": 1024,
+        "name": "redirectUri",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text3533721235",
+        "max": 36,
+        "name": "grantId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_2560913860",
+    "indexes": [
+      "CREATE INDEX `oauth_authorization_codes_grant_id` ON `oauth_authorization_codes` (\"grantId\")",
+      "CREATE INDEX `oauth_authorization_codes_oauth_client_id` ON `oauth_authorization_codes` (\"oauthClientId\")"
+    ],
+    "listRule": null,
+    "name": "oauth_authorization_codes",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1843675174",
+        "max": 255,
+        "name": "description",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text186419512",
+        "max": 255,
+        "name": "developerName",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3467072537",
+        "max": 1024,
+        "name": "developerUrl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text742587758",
+        "max": 1024,
+        "name": "avatarUrl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3927763390",
+        "max": 1024,
+        "name": "clientId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1918606840",
+        "max": 104857600,
+        "name": "clientSecret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool1748787223",
+        "name": "published",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json3652652313",
+        "maxSize": 52428800,
+        "name": "redirectUris",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1176728137",
+        "max": 255,
+        "name": "clientType",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1473241745",
+        "max": 255,
+        "name": "registrationAccessTokenHash",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date877244690",
+        "name": "metadataExpiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      }
+    ],
+    "id": "pbc_332300545",
+    "indexes": [
+      "CREATE UNIQUE INDEX `oauth_clients_clientId_key` ON `oauth_clients` (\"clientId\")",
+      "CREATE UNIQUE INDEX `oauth_clients_registrationAccessTokenHash_key` ON `oauth_clients` (\"registrationAccessTokenHash\") WHERE \"registrationAccessTokenHash\" != ''",
+      "CREATE INDEX `oauth_clients_team_id` ON `oauth_clients` (\"teamId\")"
+    ],
+    "listRule": null,
+    "name": "oauth_clients",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text2155046657",
+        "max": 255,
+        "name": "index",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1058007424",
+    "indexes": [
+      "CREATE INDEX `pins_collection_id` ON `pins` (\"outlineCollectionId\")",
+      "CREATE INDEX `pins_team_id` ON `pins` (\"teamId\")"
+    ],
+    "listRule": null,
+    "name": "pins",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3058431538",
+        "max": 255,
+        "name": "emoji",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_1604228650",
+        "hidden": false,
+        "id": "relation1720763381",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "commentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_947093427",
+    "indexes": [
+      "CREATE INDEX `reactions_comment_id` ON `reactions` (\"commentId\")",
+      "CREATE INDEX `reactions_emoji_user_id` ON `reactions` (emoji, \"userId\")"
+    ],
+    "listRule": null,
+    "name": "reactions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1278932032",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "reverseDocumentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "select2363381545",
+        "maxSelect": 1,
+        "name": "type",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "backlink",
+          "similar"
+        ]
+      }
+    ],
+    "id": "pbc_3455608999",
+    "indexes": [
+      "CREATE INDEX `backlinks_reverse_document_id` ON `relationships` (\"reverseDocumentId\")",
+      "CREATE INDEX `relationships_document_id_type` ON `relationships` (\"documentId\", type)"
+    ],
+    "listRule": null,
+    "name": "relationships",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text724990059",
+        "max": 104857600,
+        "name": "title",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text999008199",
+        "max": 104857600,
+        "name": "text",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1671764062",
+        "max": 255,
+        "name": "editorVersion",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number3206337475",
+        "name": "version",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "json4274335913",
+        "maxSize": 52428800,
+        "name": "content",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text1704208859",
+        "max": 255,
+        "name": "icon",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1716930793",
+        "max": 255,
+        "name": "color",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "json517974212",
+        "maxSize": 52428800,
+        "name": "collaboratorIds",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json2348093271",
+        "maxSize": 52428800,
+        "name": "sourceMetadata",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      }
+    ],
+    "id": "pbc_2310087301",
+    "indexes": [
+      "CREATE INDEX `revisions_created_at` ON `revisions` (\"createdAt\")",
+      "CREATE INDEX `revisions_document_id` ON `revisions` (\"documentId\")",
+      "CREATE INDEX `revisions_user_id` ON `revisions` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "revisions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "select1602912115",
+        "maxSelect": 1,
+        "name": "source",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "slack",
+          "app",
+          "api",
+          "oauth",
+          "mcp"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "text616412651",
+        "max": 255,
+        "name": "query",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number2678318100",
+        "name": "results",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2422174076",
+        "hidden": false,
+        "id": "relation3830970067",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "shareId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "number848901969",
+        "name": "score",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "text3671935525",
+        "max": 104857600,
+        "name": "answer",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number2254405824",
+        "name": "duration",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      }
+    ],
+    "id": "pbc_120170728",
+    "indexes": [
+      "CREATE INDEX `search_queries_created_at` ON `search_queries` (\"createdAt\")",
+      "CREATE INDEX `search_queries_team_id` ON `search_queries` (\"teamId\")",
+      "CREATE INDEX `search_queries_user_id_created_at` ON `search_queries` (\"userId\", \"createdAt\")"
+    ],
+    "listRule": null,
+    "name": "search_queries",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2422174076",
+        "hidden": false,
+        "id": "relation3830970067",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "shareId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3885137012",
+        "max": 255,
+        "name": "email",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3044014138",
+        "max": 255,
+        "name": "emailFingerprint",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1554180325",
+        "max": 64,
+        "name": "secret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3842390946",
+        "max": 45,
+        "name": "ipAddress",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date3291632782",
+        "name": "confirmedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2672379808",
+        "name": "unsubscribedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date1005039488",
+        "name": "lastNotifiedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_1454033435",
+    "indexes": [
+      "CREATE INDEX `share_subscriptions_document_id` ON `share_subscriptions` (\"documentId\")",
+      "CREATE INDEX `share_subscriptions_ip_address` ON `share_subscriptions` (\"ipAddress\")",
+      "CREATE INDEX `share_subscriptions_share_id_confirmed_at` ON `share_subscriptions` (\"shareId\", \"confirmedAt\") WHERE (\"unsubscribedAt\" = '')",
+      "CREATE UNIQUE INDEX `share_subscriptions_share_id_document_id_email_fingerprint` ON `share_subscriptions` (\"shareId\", \"documentId\", \"emailFingerprint\")"
+    ],
+    "listRule": null,
+    "name": "share_subscriptions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date3313754188",
+        "name": "revokedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation3424016573",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "revokedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "bool1748787223",
+        "name": "published",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "date3830270292",
+        "name": "lastAccessedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "bool161210520",
+        "name": "includeChildDocuments",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "number300981383",
+        "name": "views",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "text479171580",
+        "max": 255,
+        "name": "urlId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2812878347",
+        "max": 255,
+        "name": "domain",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool4049600719",
+        "name": "allowIndexing",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "bool2435756340",
+        "name": "showLastUpdated",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "bool3124766154",
+        "name": "showTOC",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "bool913688673",
+        "name": "allowSubscriptions",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text724990059",
+        "max": 255,
+        "name": "title",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text4274196812",
+        "max": 4096,
+        "name": "iconUrl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      }
+    ],
+    "id": "pbc_2422174076",
+    "indexes": [
+      "CREATE INDEX `shares_collection_id_not_revoked` ON `shares` (\"outlineCollectionId\") WHERE (\"revokedAt\" = '')",
+      "CREATE INDEX `shares_document_id_not_revoked` ON `shares` (\"documentId\") WHERE (\"revokedAt\" = '')",
+      "CREATE UNIQUE INDEX `shares_domain_key` ON `shares` (domain) WHERE \"domain\" != ''",
+      "CREATE UNIQUE INDEX `shares_urlId_teamId_not_revoked_uk` ON `shares` (\"urlId\", \"teamId\") WHERE (\"revokedAt\" = '') AND \"urlId\" != ''"
+    ],
+    "listRule": null,
+    "name": "shares",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text2155046657",
+        "max": 255,
+        "name": "index",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_18726956",
+    "indexes": [
+      "CREATE INDEX `stars_document_id_user_id` ON `stars` (\"documentId\", \"userId\")",
+      "CREATE INDEX `stars_user_id_document_id` ON `stars` (\"userId\", \"documentId\")"
+    ],
+    "listRule": null,
+    "name": "stars",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1001261735",
+        "max": 255,
+        "name": "event",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_74942977",
+    "indexes": [
+      "CREATE INDEX `subscriptions_document_id` ON `subscriptions` (\"documentId\")",
+      "CREATE INDEX `subscriptions_event_collection_id` ON `subscriptions` (event, \"outlineCollectionId\") WHERE (\"deletedAt\" = '')",
+      "CREATE INDEX `subscriptions_event_document_id` ON `subscriptions` (event, \"documentId\") WHERE (\"deletedAt\" = '')",
+      "CREATE UNIQUE INDEX `subscriptions_user_id_collection_id_event` ON `subscriptions` (\"userId\", \"outlineCollectionId\", event) WHERE \"outlineCollectionId\" != ''",
+      "CREATE UNIQUE INDEX `subscriptions_user_id_document_id_event` ON `subscriptions` (\"userId\", \"documentId\", event) WHERE \"documentId\" != ''"
+    ],
+    "listRule": null,
+    "name": "subscriptions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_1929563818",
+    "indexes": [
+      "CREATE UNIQUE INDEX `team_domains_team_id_name` ON `team_domains` (\"teamId\", name)"
+    ],
+    "listRule": null,
+    "name": "team_domains",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "text742587758",
+        "max": 4096,
+        "name": "avatarUrl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "bool2927750248",
+        "name": "sharing",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text3252000302",
+        "max": 255,
+        "name": "subdomain",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool2076355336",
+        "name": "documentEmbeds",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "bool3400597615",
+        "name": "guestSignin",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text2812878347",
+        "max": 255,
+        "name": "domain",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json378673280",
+        "maxSize": 52428800,
+        "name": "signupQueryParams",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text782077771",
+        "max": 255,
+        "name": "defaultUserRole",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1751778473",
+        "max": 36,
+        "name": "defaultCollectionId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool2110923388",
+        "name": "memberCollectionCreate",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "bool1918020310",
+        "name": "inviteRequired",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "json3912345333",
+        "maxSize": 52428800,
+        "name": "preferences",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "date62379531",
+        "name": "suspendedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "bool2276275225",
+        "name": "memberTeamCreate",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "number1937448600",
+        "name": "approximateTotalAttachmentsSize",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "json3265960606",
+        "maxSize": 52428800,
+        "name": "previousSubdomains",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text1843675174",
+        "max": 104857600,
+        "name": "description",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool2893780105",
+        "name": "passkeysEnabled",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "json184893882",
+        "maxSize": 52428800,
+        "name": "flags",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text2738984259",
+        "max": 104857600,
+        "name": "guidanceMCP",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_2529305176",
+    "indexes": [
+      "CREATE UNIQUE INDEX `teams_domain_key` ON `teams` (domain) WHERE \"domain\" != ''",
+      "CREATE UNIQUE INDEX `teams_subdomain_key` ON `teams` (subdomain) WHERE \"subdomain\" != ''"
+    ],
+    "listRule": null,
+    "name": "teams",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_949116649",
+        "hidden": false,
+        "id": "relation3862109333",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "authenticationProviderId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text889886754",
+        "max": 104857600,
+        "name": "accessToken",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1769204838",
+        "max": 104857600,
+        "name": "refreshToken",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json81060656",
+        "maxSize": 52428800,
+        "name": "scopes",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text1044722854",
+        "max": 255,
+        "name": "providerId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date730627375",
+        "name": "expiresAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2001389533",
+        "name": "lastValidatedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      }
+    ],
+    "id": "pbc_3391134188",
+    "indexes": [
+      "CREATE INDEX `user_authentications_providerId_createdAt` ON `user_authentications` (\"providerId\", \"createdAt\")",
+      "CREATE UNIQUE INDEX `user_authentications_providerId_userId_uk` ON `user_authentications` (\"providerId\", \"userId\")",
+      "CREATE INDEX `user_authentications_user_id` ON `user_authentications` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "user_authentications",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 104857600,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3236859723",
+        "max": 104857600,
+        "name": "userAgent",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1513536666",
+        "max": 104857600,
+        "name": "credentialId",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text307079450",
+        "max": 104857600,
+        "name": "credentialPublicKey",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3692245775",
+        "max": 104857600,
+        "name": "aaguid",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number3240268920",
+        "name": "counter",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "json3351144933",
+        "maxSize": 52428800,
+        "name": "transports",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_2721092392",
+    "indexes": [
+      "CREATE UNIQUE INDEX `user_passkeys_credentialId_key` ON `user_passkeys` (\"credentialId\")",
+      "CREATE INDEX `user_passkeys_user_id` ON `user_passkeys` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "user_passkeys",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_3542471662",
+        "hidden": false,
+        "id": "relation2943419687",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "outlineCollectionId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation1689669068",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "userId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text3762918058",
+        "max": 255,
+        "name": "permission",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2729472648",
+        "hidden": false,
+        "id": "relation1588932565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "documentId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text2155046657",
+        "max": 255,
+        "name": "index",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2230715898",
+        "hidden": false,
+        "id": "relation3994376928",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "sourceId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      }
+    ],
+    "id": "pbc_2230715898",
+    "indexes": [
+      "CREATE INDEX `user_permissions_collection_id_user_id` ON `user_permissions` (\"outlineCollectionId\", \"userId\")",
+      "CREATE INDEX `user_permissions_document_id_user_id` ON `user_permissions` (\"documentId\", \"userId\")",
+      "CREATE INDEX `user_permissions_source_id` ON `user_permissions` (\"sourceId\")",
+      "CREATE INDEX `user_permissions_user_id` ON `user_permissions` (\"userId\")"
+    ],
+    "listRule": null,
+    "name": "user_permissions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text3885137012",
+        "max": 255,
+        "name": "email",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 104857600,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text2067414869",
+        "max": 104857600,
+        "name": "jwtSecret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text742587758",
+        "max": 4096,
+        "name": "avatarUrl",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation3163869906",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "suspendedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "date62379531",
+        "name": "suspendedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date2455564630",
+        "name": "lastActiveAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1575534407",
+        "max": 255,
+        "name": "lastActiveIp",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date877262683",
+        "name": "lastSignedInAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text4227709258",
+        "max": 255,
+        "name": "lastSignedInIp",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "date3417960307",
+        "name": "lastSigninEmailSentAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text3571151285",
+        "max": 255,
+        "name": "language",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json184893882",
+        "maxSize": 52428800,
+        "name": "flags",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "cascadeDelete": false,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation4007134565",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "invitedById",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "json3912345333",
+        "maxSize": 52428800,
+        "name": "preferences",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json2103814489",
+        "maxSize": 52428800,
+        "name": "notificationSettings",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "select1466534506",
+        "maxSelect": 1,
+        "name": "role",
+        "presentable": false,
+        "system": false,
+        "type": "select",
+        "values": [
+          "admin",
+          "member",
+          "viewer",
+          "guest"
+        ]
+      },
+      {
+        "hidden": false,
+        "id": "text922858135",
+        "max": 255,
+        "name": "timezone",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_344172009",
+    "indexes": [
+      "CREATE INDEX `users_email` ON `users` (email)",
+      "CREATE INDEX `users_team_id` ON `users` (\"teamId\")"
+    ],
+    "listRule": null,
+    "name": "users",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1588932565",
+        "max": 36,
+        "name": "documentId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "text1689669068",
+        "max": 36,
+        "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number2245608546",
+        "name": "count",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date1121466736",
+        "name": "lastEditingAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      }
+    ],
+    "id": "pbc_300981383",
+    "indexes": [
+      "CREATE INDEX `views_document_id_user_id` ON `views` (\"documentId\", \"userId\")",
+      "CREATE INDEX `views_user_id_updated_at` ON `views` (\"userId\", \"updatedAt\")"
+    ],
+    "listRule": null,
+    "name": "views",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_261635350",
+        "hidden": false,
+        "id": "relation2745982024",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "webhookSubscriptionId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text2063623452",
+        "max": 255,
+        "name": "status",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "number1143199486",
+        "name": "statusCode",
+        "onlyInt": true,
+        "presentable": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "hidden": false,
+        "id": "json4225498170",
+        "maxSize": 52428800,
+        "name": "requestBody",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "json2329170529",
+        "maxSize": 52428800,
+        "name": "requestHeaders",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "text721577821",
+        "max": 104857600,
+        "name": "responseBody",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json2868295349",
+        "maxSize": 52428800,
+        "name": "responseHeaders",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      }
+    ],
+    "id": "pbc_914486061",
+    "indexes": [
+      "CREATE INDEX `webhook_deliveries_createdAt` ON `webhook_deliveries` (\"createdAt\")",
+      "CREATE INDEX `webhook_deliveries_webhook_subscription_id` ON `webhook_deliveries` (\"webhookSubscriptionId\")"
+    ],
+    "listRule": null,
+    "name": "webhook_deliveries",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  },
+  {
+    "createRule": null,
+    "deleteRule": null,
+    "fields": [
+      {
+        "autogeneratePattern": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        "id": "text3208210256",
+        "max": 36,
+        "min": 36,
+        "name": "id",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "primaryKey": true,
+        "required": true,
+        "system": true,
+        "type": "text"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_2529305176",
+        "hidden": false,
+        "id": "relation3629289297",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "teamId",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "cascadeDelete": true,
+        "collectionId": "pbc_344172009",
+        "hidden": false,
+        "id": "relation2001557894",
+        "maxSelect": 1,
+        "minSelect": 0,
+        "name": "createdById",
+        "presentable": false,
+        "required": true,
+        "system": false,
+        "type": "relation"
+      },
+      {
+        "hidden": false,
+        "id": "text4101391790",
+        "max": 1024,
+        "name": "url",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "bool1358543748",
+        "name": "enabled",
+        "presentable": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
+        "hidden": false,
+        "id": "text1579384326",
+        "max": 255,
+        "name": "name",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      },
+      {
+        "hidden": false,
+        "id": "json1401378634",
+        "maxSize": 52428800,
+        "name": "events",
+        "presentable": false,
+        "system": false,
+        "type": "json"
+      },
+      {
+        "hidden": false,
+        "id": "autodate2261412156",
+        "name": "createdAt",
+        "onCreate": true,
+        "onUpdate": false,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "autodate3175243278",
+        "name": "updatedAt",
+        "onCreate": true,
+        "onUpdate": true,
+        "presentable": false,
+        "system": false,
+        "type": "autodate"
+      },
+      {
+        "hidden": false,
+        "id": "date2598124290",
+        "name": "deletedAt",
+        "presentable": false,
+        "system": false,
+        "type": "date"
+      },
+      {
+        "hidden": false,
+        "id": "text1554180325",
+        "max": 104857600,
+        "name": "secret",
+        "presentable": false,
+        "system": false,
+        "type": "text"
+      }
+    ],
+    "id": "pbc_261635350",
+    "indexes": [
+      "CREATE INDEX `webhook_subscriptions_team_id_enabled` ON `webhook_subscriptions` (\"teamId\", enabled)"
+    ],
+    "listRule": null,
+    "name": "webhook_subscriptions",
+    "system": false,
+    "type": "base",
+    "updateRule": null,
+    "viewRule": null
+  }
+]
