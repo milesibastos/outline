@@ -43,7 +43,7 @@ migrations instead.
 | --- | --- |
 | table | base collection, same name (`users` replaces PocketBase's starter auth collection) |
 | `id uuid` | `id` text field holding a uuid; new ids are random v4 uuids |
-| uuid with a single-column foreign key | `relation` field, `cascadeDelete` when the key is `ON DELETE CASCADE`, required when `NOT NULL` |
+| uuid with a single-column foreign key | `relation` field, `cascadeDelete` when the key is `ON DELETE CASCADE`, required when `NOT NULL`; plain uuid `text` in `events`, so the audit log survives deletions |
 | other uuid | `text`, max 36 |
 | `varchar(n)` / `text` | `text`, max `n` / 100MB |
 | `jsonb`, `json`, arrays | `json`, max 50MB |
