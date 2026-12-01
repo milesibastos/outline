@@ -1,9 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
 import { toError } from "@shared/utils/error";
 import Logger from "@server/logging/Logger";
+import { safeEqual } from "@server/utils/crypto";
 import type { HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
@@ -92,7 +92,6 @@ export class Api {
       "collaboration.disconnect": (body) => {
         const scope: AuthorizationScope = {
           userIds: optionalStrings(body, "userIds"),
-          groupId: optionalString(body, "groupId"),
           collectionId: optionalString(body, "collectionId"),
           documentIds: optionalStrings(body, "documentIds"),
         };
@@ -131,7 +130,7 @@ export class Api {
       send(res, 200, await route(await readBody(req)));
     } catch (err) {
       const error = toError(err) as Error & { status?: number; id?: string };
-      const status = err instanceof RequestError ? err.status : error.status;
+      const status = error.status;
       if (status && status < 500) {
         return send(res, status, {
           error: error.id ?? "validation_error",
@@ -144,9 +143,7 @@ export class Api {
   };
 
   private isAuthorized(req: IncomingMessage) {
-    const given = Buffer.from(req.headers.authorization ?? "");
-    const expected = Buffer.from(`Bearer ${this.secret}`);
-    return given.length === expected.length && timingSafeEqual(given, expected);
+    return safeEqual(req.headers.authorization, `Bearer ${this.secret}`);
   }
 }
 

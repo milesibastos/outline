@@ -17,6 +17,7 @@ import {
   parseDocumentName,
 } from "@shared/collaboration/documentName";
 import { toError } from "@shared/utils/error";
+import { getHostname } from "@shared/utils/urls";
 import { Minute } from "@shared/utils/time";
 import Logger from "@server/logging/Logger";
 import type { Backend } from "../Backend";
@@ -29,16 +30,12 @@ const minimumResetVersion = "17.1.0";
 /**
  * Describes which connections are affected by an access change. A connection
  * is closed only when it matches every property provided, so an empty scope
- * matches all of them.
+ * matches all of them. Unlike the Node server's, it has no groupId: the Go
+ * server passes the group's members as userIds.
  */
 export interface AuthorizationScope {
   /** Restrict to connections belonging to one of these users. */
   userIds?: string[];
-  /**
-   * Restrict to connections belonging to members of this group. Membership is
-   * not known here, so this narrows nothing and the other properties decide.
-   */
-  groupId?: string;
   /** Restrict to connections for documents in this collection. */
   collectionId?: string;
   /** Restrict to connections for these documents. */
@@ -76,7 +73,7 @@ export class AuthenticationExtension implements Extension {
       auth = await this.backend.authenticate(
         token,
         parts.documentId,
-        hostname(requestHeaders.host)
+        getHostname(`http://${requestHeaders.host}`) ?? ""
       );
     } catch (err) {
       if (err instanceof BackendError && err.status < 500) {
@@ -138,52 +135,16 @@ export class AuthenticationExtension implements Extension {
    * has not is refused by `onAuthenticate`.
    *
    * @param scope The connections that may be affected by the change.
-   * @returns The number of connections closed.
-   * @throws {Error} If the scope is empty, which would match every connection.
    */
-  disconnect(scope: AuthorizationScope): number {
-    if (!Object.values(scope).some((value) => value !== undefined)) {
-      throw new Error("An authorization scope must not be empty");
-    }
-    if (!this.instance) {
-      return 0;
-    }
-
-    const affected: Connection[] = [];
-    for (const [documentName, document] of this.instance.documents) {
-      const documentId = parseDocumentName(documentName)?.documentId;
-      if (
-        !documentId ||
-        (scope.documentIds && !scope.documentIds.includes(documentId))
-      ) {
-        continue;
-      }
-
-      for (const connection of document.getConnections()) {
-        const context: SidecarContext = connection.context;
-        const userId = context.user?.id;
-        if (
-          !userId ||
-          (scope.userIds && !scope.userIds.includes(userId)) ||
-          (scope.collectionId && context.collectionId !== scope.collectionId)
-        ) {
-          continue;
-        }
-        affected.push(connection);
-      }
-    }
-
-    if (affected.length) {
-      Logger.info(
-        "multiplayer",
-        `Closing ${affected.length} connections to authorize them again`,
-        scope
-      );
-      for (const connection of affected) {
-        connection.close(AuthorizationChanged);
-      }
-    }
-    return affected.length;
+  disconnect(scope: AuthorizationScope) {
+    this.closeWhere(
+      (documentId, context) =>
+        (!scope.documentIds || scope.documentIds.includes(documentId)) &&
+        (!scope.userIds ||
+          (!!context.user && scope.userIds.includes(context.user.id))) &&
+        (!scope.collectionId || context.collectionId === scope.collectionId),
+      "to authorize them again"
+    );
   }
 
   /**
@@ -191,27 +152,44 @@ export class AuthenticationExtension implements Extension {
    * expired. The client reconnects and must present a token that is valid.
    */
   disconnectExpired() {
-    if (!this.instance) {
-      return;
-    }
-
     const now = new Date();
-    const expired: Connection[] = [];
-    for (const document of this.instance.documents.values()) {
+    this.closeWhere(
+      (_documentId, context) => !!context.expiresAt && context.expiresAt <= now,
+      "with an expired token"
+    );
+  }
+
+  /**
+   * Close the authenticated connections that match a condition, with
+   * AuthorizationChanged so that their clients reconnect.
+   *
+   * @param matches Whether a connection to a document must close.
+   * @param reason Why they close, for the log.
+   */
+  private closeWhere(
+    matches: (documentId: string, context: SidecarContext) => boolean,
+    reason: string
+  ) {
+    const affected: Connection[] = [];
+    for (const [documentName, document] of this.instance?.documents ?? []) {
+      const documentId = parseDocumentName(documentName)?.documentId;
+      if (!documentId) {
+        continue;
+      }
       for (const connection of document.getConnections()) {
         const context: SidecarContext = connection.context;
-        if (context.expiresAt && context.expiresAt <= now) {
-          expired.push(connection);
+        if (context.user && matches(documentId, context)) {
+          affected.push(connection);
         }
       }
     }
 
-    if (expired.length) {
+    if (affected.length) {
       Logger.info(
         "multiplayer",
-        `Closing ${expired.length} connections with an expired token`
+        `Closing ${affected.length} connections ${reason}`
       );
-      for (const connection of expired) {
+      for (const connection of affected) {
         connection.close(AuthorizationChanged);
       }
     }
@@ -220,21 +198,4 @@ export class AuthenticationExtension implements Extension {
   private instance?: Hocuspocus;
 
   private expiryInterval?: NodeJS.Timeout;
-}
-
-/**
- * Returns the hostname of a Host header, without its port.
- *
- * @param host The Host header.
- * @returns The hostname, or an empty string.
- */
-function hostname(host: string | undefined): string {
-  if (!host) {
-    return "";
-  }
-  try {
-    return new URL(`http://${host}`).hostname;
-  } catch {
-    return "";
-  }
 }

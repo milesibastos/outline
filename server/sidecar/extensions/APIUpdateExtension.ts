@@ -9,7 +9,6 @@ import { DocumentReset } from "@shared/collaboration/CloseEvents";
 import { parseDocumentName } from "@shared/collaboration/documentName";
 import Logger from "@server/logging/Logger";
 import type { Backend } from "../Backend";
-import { stateToYDoc } from "../content";
 
 /**
  * Brings open rooms up to date with changes the Go server saved outside of
@@ -36,52 +35,43 @@ export class APIUpdateExtension implements Extension {
    * current one.
    *
    * @param documentId The id of the document that changed.
-   * @returns The number of rooms that were open for the document.
    */
-  async reload(documentId: string): Promise<number> {
+  async reload(documentId: string): Promise<void> {
     const loaded = Array.from(this.instance?.documents ?? []).filter(
       ([documentName]) =>
         parseDocumentName(documentName)?.documentId === documentId
     );
     if (!loaded.length) {
-      return 0;
+      return;
     }
 
     const stored = await this.backend.load(documentId);
-    const storedDoc = stored.state ? stateToYDoc(stored.state) : undefined;
+    const storedState = Buffer.from(stored.state, "base64");
 
-    try {
-      for (const [documentName, document] of loaded) {
-        // A room of an earlier generation has state that must not merge into
-        // the current state, so its clients must connect again.
-        if (
-          parseDocumentName(documentName)?.stateGeneration !==
-          stored.stateGeneration
-        ) {
-          document
-            .getConnections()
-            .forEach((connection) => connection.close(DocumentReset));
-          continue;
-        }
-
-        if (!storedDoc) {
-          Logger.warn(`Document ${documentId} has no state in database`);
-          continue;
-        }
-
-        const update = Y.encodeStateAsUpdate(
-          storedDoc,
-          Y.encodeStateVector(document)
-        );
-        Y.applyUpdate(document, update);
-        Logger.info("multiplayer", `Applied API update to document`, {
-          documentId,
-          updateSize: update.length,
-        });
+    for (const [documentName, document] of loaded) {
+      // A room of an earlier generation has state that must not merge into
+      // the current state, so its clients must connect again.
+      if (
+        parseDocumentName(documentName)?.stateGeneration !==
+        stored.stateGeneration
+      ) {
+        document
+          .getConnections()
+          .forEach((connection) => connection.close(DocumentReset));
+        continue;
       }
-    } finally {
-      storedDoc?.destroy();
+
+      if (!stored.state) {
+        Logger.warn(`Document ${documentId} has no state in database`);
+        continue;
+      }
+
+      const update = Y.diffUpdate(storedState, Y.encodeStateVector(document));
+      Y.applyUpdate(document, update);
+      Logger.info("multiplayer", `Applied API update to document`, {
+        documentId,
+        updateSize: update.length,
+      });
     }
-    return loaded.length;
   }
 }

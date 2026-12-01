@@ -26,8 +26,10 @@ export interface Authentication {
 export interface StoredDocument {
   /** The collaborative state, base64 encoded, or empty. */
   state: string;
-  content: ProsemirrorData | null;
-  text: string;
+  /** The content, only sent when there is no state. */
+  content?: ProsemirrorData | null;
+  /** The Markdown text, only sent when there is no state. */
+  text?: string;
   stateGeneration: number;
 }
 
@@ -107,13 +109,15 @@ export class Backend {
    * @param documentId The id of the document.
    * @param stateGeneration The generation the state is for.
    * @param state The state, base64 encoded.
-   * @returns The state the document has now, which may be another's.
+   * @returns Whether the state was saved, and if not, the state the document
+   * has now, which the room must use instead.
    */
   initialize(documentId: string, stateGeneration: number, state: string) {
-    return this.post<{ state: string; stateGeneration: number }>(
-      "collaboration.initialize",
-      { documentId, stateGeneration, state }
-    );
+    return this.post<{
+      initialized: boolean;
+      state?: string;
+      stateGeneration: number;
+    }>("collaboration.initialize", { documentId, stateGeneration, state });
   }
 
   /**

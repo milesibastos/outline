@@ -88,13 +88,13 @@ describe("AuthenticationExtension", () => {
     const extension = new AuthenticationExtension({} as Backend);
     await extension.onConfigure({ instance } as never);
 
-    expect(
-      extension.disconnect({ userIds: ["ada"], documentIds: ["one"] })
-    ).toBe(1);
+    extension.disconnect({ userIds: ["ada"], documentIds: ["one"] });
     expect(ada.close).toHaveBeenCalledWith(AuthorizationChanged);
-    expect(extension.disconnect({ collectionId: "b" })).toBe(1);
+    expect(other.close).not.toHaveBeenCalled();
+    expect(bob.close).not.toHaveBeenCalled();
+
+    extension.disconnect({ collectionId: "b" });
     expect(bob.close).toHaveBeenCalled();
-    expect(() => extension.disconnect({})).toThrow();
     await extension.onDestroy({} as never);
   });
 });

@@ -27,9 +27,10 @@ func main() {
 		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
-	auth.Register(app, auth.ConfigFromEnv())
+	authCfg := auth.ConfigFromEnv()
+	auth.Register(app, authCfg)
 	files.Register(app)
-	collab.Register(app, collab.ConfigFromEnv())
+	collab.Register(app, collab.ConfigFromEnv(authCfg))
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

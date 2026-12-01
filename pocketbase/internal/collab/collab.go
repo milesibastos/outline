@@ -22,13 +22,13 @@ package collab
 import (
 	"crypto/subtle"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
@@ -39,9 +39,9 @@ type Access struct {
 	Update bool
 }
 
-// Authorizer decides what user may do with doc. user is a record of the users
-// collection and doc one of documents, deleted or not.
-type Authorizer func(app core.App, user, doc *core.Record) (Access, error)
+// Authorizer decides what user, of the workspace team, may do with doc. doc
+// is a record of documents, deleted or not.
+type Authorizer func(app core.App, user, team, doc *core.Record) (Access, error)
 
 // Config holds the settings of the sidecar connection.
 type Config struct {
@@ -61,40 +61,34 @@ type Config struct {
 	Publisher events.Publisher
 }
 
-// DefaultSidecarURL is where the sidecar listens unless SIDECAR_URL says
-// otherwise.
-const DefaultSidecarURL = "http://127.0.0.1:3002"
-
-// ConfigFromEnv reads Config from the environment.
-func ConfigFromEnv() Config {
-	return Config{
-		Secret:     os.Getenv("SIDECAR_SECRET"),
-		SidecarURL: strings.TrimRight(os.Getenv("SIDECAR_URL"), "/"),
-		Auth:       auth.ConfigFromEnv(),
-	}
+// ConfigFromEnv reads Config from the environment, with the sidecar address
+// and secret the content client uses.
+func ConfigFromEnv(authCfg auth.Config) Config {
+	sidecar := content.SidecarFromEnv()
+	return Config{Secret: sidecar.Secret, SidecarURL: sidecar.URL, Auth: authCfg}
 }
 
 // DefaultAuthorize applies Outline's document policies. Like
 // Document.findByPk in the Node server, it refuses deleted documents.
-func DefaultAuthorize(app core.App, user, doc *core.Record) (Access, error) {
+func DefaultAuthorize(app core.App, user, team, doc *core.Record) (Access, error) {
 	if !doc.GetDateTime("deletedAt").IsZero() {
 		return Access{}, nil
 	}
-	read, err := policy.CanReadDocument(app, user, doc)
-	if err != nil || !read {
-		return Access{}, err
-	}
-	update, err := policy.CanUpdateDocument(app, user, doc)
+	actor := policy.NewActor(user, team)
+	d, err := policy.LoadDocument(app, actor, doc)
 	if err != nil {
 		return Access{}, err
 	}
-	return Access{Read: true, Update: update}, nil
+	return Access{
+		Read:   policy.CanDocument(actor, "read", d),
+		Update: policy.CanDocument(actor, "update", d),
+	}, nil
 }
 
 // Register adds the internal routes and the /collaboration proxy to app.
 func Register(app core.App, cfg Config) {
 	if cfg.SidecarURL == "" {
-		cfg.SidecarURL = DefaultSidecarURL
+		cfg.SidecarURL = content.SidecarFromEnv().URL
 	}
 	if cfg.Authorize == nil {
 		cfg.Authorize = DefaultAuthorize

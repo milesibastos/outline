@@ -84,7 +84,6 @@ describe("Api", () => {
     await post("collaboration.disconnect", { userIds: ["user"] });
     expect(disconnect).toHaveBeenCalledWith({
       userIds: ["user"],
-      groupId: undefined,
       collectionId: undefined,
       documentIds: undefined,
     });

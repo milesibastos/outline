@@ -9,6 +9,7 @@ import { EditorVersionExtension } from "@server/collaboration/EditorVersionExten
 import LoggerExtension from "@server/collaboration/LoggerExtension";
 import env from "@server/env";
 import Logger from "@server/logging/Logger";
+import onupgrade, { rejectUpgrade } from "@server/onupgrade";
 import { Api } from "./Api";
 import { Backend } from "./Backend";
 import type { SidecarEnv } from "./env";
@@ -68,6 +69,7 @@ export function createSidecar(config: SidecarEnv) {
     Logger.warn("WebSocket server error", { message: error.message });
   });
 
+  onupgrade(server);
   server.on("upgrade", (req, socket, head) => {
     const documentName = new URL(req.url ?? "/", "http://localhost").pathname
       .slice(collaborationPath.length)
@@ -75,7 +77,7 @@ export function createSidecar(config: SidecarEnv) {
       .pop();
 
     if (!req.url?.startsWith(collaborationPath) || !documentName) {
-      socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+      rejectUpgrade(socket);
       return;
     }
 
@@ -92,7 +94,6 @@ export function createSidecar(config: SidecarEnv) {
 
   return {
     server,
-    hocuspocus,
     /** Stops accepting connections and saves every open room. */
     async close() {
       wss.clients.forEach((client) => client.terminate());

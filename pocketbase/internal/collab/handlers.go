@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
 
@@ -60,7 +62,7 @@ func (h *handlers) authenticate(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	access, err := h.cfg.Authorize(e.App, s.User, doc)
+	access, err := h.cfg.Authorize(e.App, s.User, s.Team, doc)
 	if err != nil {
 		return err
 	}
@@ -104,12 +106,16 @@ func (h *handlers) load(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	return e.JSON(http.StatusOK, map[string]any{
+	res := map[string]any{
 		"state":           doc.GetString("state"),
-		"content":         rawContent(doc),
-		"text":            doc.GetString("text"),
 		"stateGeneration": doc.GetInt("stateGeneration"),
-	})
+	}
+	// A room is built from its state when there is one.
+	if doc.GetString("state") == "" {
+		res["content"] = present.JSON(doc, "content")
+		res["text"] = doc.GetString("text")
+	}
+	return e.JSON(http.StatusOK, res)
 }
 
 type initializeRequest struct {
@@ -121,7 +127,8 @@ type initializeRequest struct {
 // initialize saves the first collaborative state of a document, built by the
 // sidecar from its content, unless the document gained state in the meantime.
 // It answers with the state the document has now, which the room must use so
-// that every client merges into the same history. Like PersistenceExtension
+// that every client merges into the same history: initialized is false and
+// state holds the other state when it lost. Like PersistenceExtension
 // it changes nothing else, so no hooks run and updatedAt stays.
 func (h *handlers) initialize(e *core.RequestEvent) error {
 	var req initializeRequest
@@ -132,11 +139,14 @@ func (h *handlers) initialize(e *core.RequestEvent) error {
 		return fail(e, http.StatusBadRequest, "validation_error", "state must be base64")
 	}
 
-	_, err := e.App.DB().NewQuery(
+	result, err := e.App.DB().NewQuery(
 		"UPDATE documents SET state = {:state} WHERE id = {:id} AND state = '' AND stateGeneration = {:generation}",
 	).Bind(dbx.Params{"state": req.State, "id": req.DocumentID, "generation": req.StateGeneration}).Execute()
 	if err != nil {
 		return err
+	}
+	if n, _ := result.RowsAffected(); n == 1 {
+		return e.JSON(http.StatusOK, map[string]any{"initialized": true, "stateGeneration": req.StateGeneration})
 	}
 
 	var row struct {
@@ -151,7 +161,7 @@ func (h *handlers) initialize(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	return e.JSON(http.StatusOK, map[string]any{"state": row.State, "stateGeneration": row.StateGeneration})
+	return e.JSON(http.StatusOK, map[string]any{"initialized": false, "state": row.State, "stateGeneration": row.StateGeneration})
 }
 
 type storeRequest struct {
@@ -183,8 +193,7 @@ func (h *handlers) store(e *core.RequestEvent) error {
 	if _, err := base64.StdEncoding.DecodeString(req.State); err != nil {
 		return fail(e, http.StatusBadRequest, "validation_error", "state must be base64")
 	}
-	var content any
-	if err := json.Unmarshal(req.Content, &content); err != nil {
+	if !json.Valid(req.Content) {
 		return fail(e, http.StatusBadRequest, "validation_error", "content must be JSON")
 	}
 
@@ -203,11 +212,8 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			return nil
 		}
 
-		var current any
-		if raw := rawContent(doc); raw != nil {
-			_ = json.Unmarshal(raw, &current)
-		}
-		if reflect.DeepEqual(current, content) {
+		current, _ := present.JSON(doc, "content").(json.RawMessage)
+		if sameJSON(current, req.Content) {
 			return nil
 		}
 
@@ -309,13 +315,18 @@ func (h *handlers) view(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{"ok": true})
 }
 
-// rawContent returns the document's content JSON, or nil when it has none.
-func rawContent(doc *core.Record) json.RawMessage {
-	raw, _ := doc.GetRaw("content").(types.JSONRaw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
+// sameJSON reports whether two JSON documents hold the same value. The
+// sidecar sends canonical content and it is stored verbatim, so unchanged
+// content is usually byte for byte the same.
+func sameJSON(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
 	}
-	return json.RawMessage(raw)
+	if a == nil || b == nil {
+		return false
+	}
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // newerVersion returns the greater of two editor versions (x.y.z), either of

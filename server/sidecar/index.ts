@@ -2,6 +2,7 @@
 import { toError } from "@shared/utils/error";
 import { Environment } from "@server/env";
 import Logger from "@server/logging/Logger";
+import { ShutdownHelper, ShutdownOrder } from "@server/utils/ShutdownHelper";
 import { readEnv } from "./env";
 import { createSidecar } from "./server";
 
@@ -25,18 +26,11 @@ async function main() {
     `Collaboration sidecar listening on http://${config.host}:${config.port}, using ${config.serverUrl}`
   );
 
-  let stopping = false;
-  const stop = async () => {
-    if (stopping) {
-      return;
-    }
-    stopping = true;
-    Logger.info("lifecycle", "Stopping collaboration sidecar");
-    await sidecar.close();
-    process.exit(0);
-  };
-  process.on("SIGTERM", () => void stop());
-  process.on("SIGINT", () => void stop());
+  ShutdownHelper.add("collaboration", ShutdownOrder.normal, () =>
+    sidecar.close()
+  );
+  process.once("SIGTERM", () => ShutdownHelper.execute());
+  process.once("SIGINT", () => ShutdownHelper.execute());
 }
 
 main().catch((err) => {

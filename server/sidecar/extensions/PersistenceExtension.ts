@@ -13,12 +13,6 @@ import { DocumentValidation } from "@shared/validations";
 import Logger from "@server/logging/Logger";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import type { Backend } from "../Backend";
-import {
-  encodeState,
-  prosemirrorToMarkdown,
-  stateToYDoc,
-  yDocToContent,
-} from "../content";
 import type { SidecarContext } from "../types";
 
 /**
@@ -37,8 +31,11 @@ export class PersistenceExtension implements Extension {
   /** The number of consecutive persistence failures, keyed by document name. */
   private persistFailureCounts = new Map<string, number>();
 
-  /** The users who edited each room since its last save, last editor last. */
-  private editors = new WeakMap<Y.Doc, string[]>();
+  /**
+   * The users who edited each room since its last save, in edit order with
+   * the last editor last.
+   */
+  private editors = new WeakMap<Y.Doc, Set<string>>();
 
   constructor(private backend: Backend) {}
 
@@ -63,33 +60,33 @@ export class PersistenceExtension implements Extension {
       throw DocumentReset;
     }
 
-    if (stored.state) {
-      Logger.info("multiplayer", `Document ${documentId} is in database state`);
-      return stateToYDoc(stored.state);
+    let state = stored.state;
+    if (!state) {
+      // The first state is saved at once, so that every client merges into
+      // the same history even if the room unloads before anyone edits.
+      Logger.info(
+        "multiplayer",
+        `Document ${documentId} is not in state, creating from content`
+      );
+      const ydoc = ProsemirrorHelper.toYDoc(
+        stored.content ?? stored.text ?? ""
+      );
+      state = ProsemirrorHelper.toState(ydoc).toString("base64");
+      ydoc.destroy();
+      const saved = await this.backend.initialize(
+        documentId,
+        stateGeneration,
+        state
+      );
+      if (saved.stateGeneration !== stateGeneration) {
+        throw DocumentReset;
+      }
+      state = saved.state ?? state;
     }
 
-    // The first state is saved at once, so that every client merges into the
-    // same history even if the room unloads before anyone edits.
-    Logger.info(
-      "multiplayer",
-      `Document ${documentId} is not in state, creating from content`
-    );
-    const ydoc = ProsemirrorHelper.toYDoc(stored.content ?? stored.text);
-    const state = encodeState(ydoc);
-    const saved = await this.backend.initialize(
-      documentId,
-      stateGeneration,
-      state
-    );
-    if (saved.stateGeneration !== stateGeneration) {
-      ydoc.destroy();
-      throw DocumentReset;
-    }
-    if (saved.state !== state) {
-      ydoc.destroy();
-      return stateToYDoc(saved.state);
-    }
-    return ydoc;
+    // Applied to the room itself rather than returned, which Hocuspocus would
+    // encode and apply again.
+    Y.applyUpdate(document, Buffer.from(state, "base64"));
   }
 
   /**
@@ -108,17 +105,17 @@ export class PersistenceExtension implements Extension {
       const context: SidecarContext | undefined = origin?.context;
       const userId = context?.user?.id;
       if (userId) {
-        const editors = this.editors.get(document) ?? [];
-        this.editors.set(document, [
-          ...editors.filter((id) => id !== userId),
-          userId,
-        ]);
+        const editors = this.editors.get(document) ?? new Set<string>();
+        // Moves the user to the end.
+        editors.delete(userId);
+        editors.add(userId);
+        this.editors.set(document, editors);
       }
     });
   }
 
   /**
-   * Persist the pending document snapshot with its editors.
+   * Persist the room with its editors.
    *
    * @param data the document and connection requesting persistence.
    */
@@ -138,30 +135,29 @@ export class PersistenceExtension implements Extension {
       return;
     }
 
-    // Capture the content and its editors before yielding. Edits received
-    // during the request belong to a subsequent save.
-    const editors = this.editors.get(document) ?? [];
+    // Everything up to the request runs without yielding, so the room can be
+    // read directly. Edits received during the request belong to a later save.
+    const editors = [...(this.editors.get(document) ?? [])];
     this.editors.delete(document);
-    const snapshot = new Y.Doc();
-    Y.applyUpdate(snapshot, Y.encodeStateAsUpdate(document));
 
     try {
-      const content = yDocToContent(snapshot);
+      const node = ProsemirrorHelper.fromYDoc(document);
+      const content = ProsemirrorHelper.toCanonicalJSON(node);
+      // Users recorded by the editor's permanent user data, read without
+      // PermanentUserData, which would observe the room.
       const permanentUserIds = Array.from(
-        new Y.PermanentUserData(snapshot).clients.values()
+        document.getMap<unknown>("users").keys()
       );
-      let state = encodeState(snapshot);
+      let state = Y.encodeStateAsUpdate(document);
       let flattened = false;
 
       // State over the maximum length can not be saved. Edit history can make
       // the state much larger than the content, so replace it with new state
       // built from the content, which starts a new generation.
-      if (
-        Buffer.byteLength(state, "base64") > DocumentValidation.maxStateLength
-      ) {
+      if (state.length > DocumentValidation.maxStateLength) {
         const flat = ProsemirrorHelper.flatten(content);
         if (flat.length <= DocumentValidation.maxStateLength) {
-          state = flat.toString("base64");
+          state = flat;
           flattened = true;
         }
       }
@@ -169,9 +165,9 @@ export class PersistenceExtension implements Extension {
       const { reset } = await this.backend.store({
         documentId: parts.documentId,
         stateGeneration: parts.stateGeneration,
-        state,
+        state: Buffer.from(state).toString("base64"),
         content,
-        text: prosemirrorToMarkdown(content),
+        text: ProsemirrorHelper.toMarkdown(node),
         flattened,
         collaboratorIds: [
           ...permanentUserIds.filter((id) => !editors.includes(id)),
@@ -201,11 +197,11 @@ export class PersistenceExtension implements Extension {
         // Restore the flag and editors so that a subsequent store retries.
         this.persistFailureCounts.set(documentName, failures);
         this.unsavedDocumentNames.add(documentName);
-        const later = this.editors.get(document) ?? [];
-        this.editors.set(document, [
-          ...editors.filter((id) => !later.includes(id)),
-          ...later,
-        ]);
+        const later = this.editors.get(document) ?? new Set<string>();
+        this.editors.set(
+          document,
+          new Set([...editors.filter((id) => !later.has(id)), ...later])
+        );
       }
 
       Logger.error("Unable to persist document", toError(err), {
@@ -214,8 +210,6 @@ export class PersistenceExtension implements Extension {
         failures,
         giveUp,
       });
-    } finally {
-      snapshot.destroy();
     }
   }
 }

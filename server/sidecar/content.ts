@@ -1,12 +1,12 @@
 import { Node } from "prosemirror-model";
-import { yDocToProsemirrorJSON } from "y-prosemirror";
 import * as Y from "yjs";
 import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
-import type { HeadingPrefixStyle, ProsemirrorData } from "@shared/types";
+import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
-import { parser, schema, serializer } from "@server/editor";
+import { parser, schema } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
+import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 
 /**
@@ -25,72 +25,21 @@ export interface DocumentSource {
 }
 
 /** Options for HTML output. */
-export interface HTMLOptions {
-  /** A title to include. */
-  title?: string;
-  /** Whether to include style tags (default: true). */
-  includeStyles?: boolean;
-  /** Whether to include the Mermaid renderer (default: false). */
-  includeMermaid?: boolean;
-  /** Whether to include the doctype and head (default: true). */
-  includeHead?: boolean;
-  /** Whether to center the content (default: true). */
-  centered?: boolean;
-  /** The base URL for relative links. */
-  baseUrl?: string;
-  /** The style of prefix displayed before headings. */
-  headingPrefix?: HeadingPrefixStyle;
-}
+export type HTMLOptions = Omit<ProsemirrorHTMLOptions, "changes" | "cspNonce">;
 
 /**
- * Returns a Y.Doc holding the given base64 encoded state.
+ * Runs fn with a Y.Doc holding the given base64 encoded state, then destroys
+ * the Y.Doc.
  *
  * @param state The collaborative state, base64 encoded.
- * @returns A new Y.Doc, which the caller must destroy.
+ * @param fn What to do with the Y.Doc.
+ * @returns What fn returns.
  */
-export function stateToYDoc(state: string): Y.Doc {
+function withState<T>(state: string, fn: (ydoc: Y.Doc) => T): T {
   const ydoc = new Y.Doc();
-  Y.applyUpdate(ydoc, Buffer.from(state, "base64"));
-  return ydoc;
-}
-
-/**
- * Returns the state of a Y.Doc, base64 encoded.
- *
- * @param ydoc The Y.Doc to encode.
- * @returns The state, base64 encoded.
- */
-export function encodeState(ydoc: Y.Doc): string {
-  return Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString("base64");
-}
-
-/**
- * Returns the content of a collaborative document. It is round-tripped
- * through the schema so the JSON is canonical: the raw y-prosemirror output
- * has empty `attrs: {}` on marks, properties in another order and
- * undefined-valued attrs, which would otherwise look like edits.
- *
- * @param ydoc The collaborative document.
- * @returns The content as ProseMirror JSON.
- */
-export function yDocToContent(ydoc: Y.Doc): ProsemirrorData {
-  return JSON.parse(
-    JSON.stringify(
-      Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default")).toJSON()
-    )
-  ) as ProsemirrorData;
-}
-
-/**
- * Returns the content of base64 encoded collaborative state.
- *
- * @param state The collaborative state, base64 encoded.
- * @returns The content as ProseMirror JSON.
- */
-export function stateToProsemirror(state: string): ProsemirrorData {
-  const ydoc = stateToYDoc(state);
   try {
-    return yDocToContent(ydoc);
+    Y.applyUpdate(ydoc, Buffer.from(state, "base64"));
+    return fn(ydoc);
   } finally {
     ydoc.destroy();
   }
@@ -109,14 +58,19 @@ export function toNode(source: DocumentSource): Node {
     return Node.fromJSON(schema, source.content);
   }
   if (source.state) {
-    const ydoc = stateToYDoc(source.state);
-    try {
-      return Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default"));
-    } finally {
-      ydoc.destroy();
-    }
+    return withState(source.state, (ydoc) => ProsemirrorHelper.fromYDoc(ydoc));
   }
   return parser.parse(source.text ?? "") ?? Node.fromJSON(schema, {});
+}
+
+/**
+ * Returns the content of base64 encoded collaborative state.
+ *
+ * @param state The collaborative state, base64 encoded.
+ * @returns The content as ProseMirror JSON.
+ */
+export function stateToProsemirror(state: string): ProsemirrorData {
+  return ProsemirrorHelper.toCanonicalJSON(toNode({ state }));
 }
 
 /**
@@ -134,7 +88,8 @@ export function markdownToProsemirror(markdown: string): ProsemirrorData {
  * lossy and meant for export.
  *
  * @param content The ProseMirror content.
- * @param options.title A title to prepend as a level 1 heading.
+ * @param options.title A title to prepend as a level 1 heading, with any
+ * emoji icon already in front of it.
  * @param options.commonMark Whether to write portable CommonMark.
  * @returns The Markdown.
  */
@@ -142,10 +97,7 @@ export function prosemirrorToMarkdown(
   content: ProsemirrorData,
   options: { title?: string; commonMark?: boolean } = {}
 ): string {
-  const text = serializer
-    .serialize(toNode({ content }), { commonMark: options.commonMark })
-    .replace(/(^|\n)\\(\n|$)/g, "\n\n")
-    .trim();
+  const text = ProsemirrorHelper.toMarkdown(toNode({ content }), options);
   return options.title !== undefined ? `# ${options.title}\n\n${text}` : text;
 }
 

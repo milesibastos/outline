@@ -115,7 +115,7 @@ export class DocumentHelper {
       if (source instanceof Uint8Array) {
         const ydoc = new Y.Doc();
         Y.applyUpdate(ydoc, source);
-        node = Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default"));
+        node = ProsemirrorHelper.fromYDoc(ydoc);
       } else {
         node = Node.fromJSON(schema, source);
       }
@@ -313,10 +313,7 @@ export class DocumentHelper {
       Fragment.fromArray(sectionNodes)
     );
 
-    return serializer
-      .serialize(sectionDoc)
-      .replace(/(^|\n)\\(\n|$)/g, "\n\n")
-      .trim();
+    return ProsemirrorHelper.toMarkdown(sectionDoc);
   }
 
   /**
@@ -390,10 +387,9 @@ export class DocumentHelper {
       node = Node.fromJSON(schema, data);
     }
 
-    const text = serializer
-      .serialize(node, { commonMark: options?.commonMark })
-      .replace(/(^|\n)\\(\n|$)/g, "\n\n")
-      .trim();
+    const text = ProsemirrorHelper.toMarkdown(node, {
+      commonMark: options?.commonMark,
+    });
 
     if (
       (document instanceof Collection ||

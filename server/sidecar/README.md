@@ -23,13 +23,13 @@ SIDECAR_SECRET=... POCKETBASE_URL=http://127.0.0.1:8090 yarn start:sidecar
 Run the Go server with the same `SIDECAR_SECRET`, and `SIDECAR_URL` pointing at
 the sidecar if it is not on the default address.
 
-| Variable | Default | |
-| --- | --- | --- |
-| `SIDECAR_SECRET` | (required) | Shared with the Go server. Both directions send it as a bearer token. |
-| `SIDECAR_PORT` | `3002` | |
-| `SIDECAR_HOST` | `127.0.0.1` | Keep it private: only the Go server should reach it. |
-| `POCKETBASE_URL` | `http://127.0.0.1:8090` | The Go server. |
-| `COLLABORATION_MAX_CLIENTS_PER_DOCUMENT`, `RATE_LIMITER_COLLABORATION_REQUESTS`, `RATE_LIMITER_DURATION_WINDOW` | as in Outline | Connection limits, read through `server/env.ts`. |
+| Variable                                                                                                        | Default                 |                                                                       |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------- |
+| `SIDECAR_SECRET`                                                                                                | (required)              | Shared with the Go server. Both directions send it as a bearer token. |
+| `SIDECAR_PORT`                                                                                                  | `3002`                  |                                                                       |
+| `SIDECAR_HOST`                                                                                                  | `127.0.0.1`             | Keep it private: only the Go server should reach it.                  |
+| `POCKETBASE_URL`                                                                                                | `http://127.0.0.1:8090` | The Go server.                                                        |
+| `COLLABORATION_MAX_CLIENTS_PER_DOCUMENT`, `RATE_LIMITER_COLLABORATION_REQUESTS`, `RATE_LIMITER_DURATION_WINDOW` | as in Outline           | Connection limits, read through `server/env.ts`.                      |
 
 The sidecar skips the rest of `server/env.ts`'s checks, which require a
 database, Redis and URLs it does not use.
@@ -70,27 +70,30 @@ Every route is `POST /<route>` with a JSON body and
 an error status with `{error, message}` (`400 validation_error` for bad input).
 Content is ProseMirror JSON and state is base64-encoded Y.js.
 
-| Route | Body | Response |
-| --- | --- | --- |
-| `markdown.toProsemirror` | `{markdown}` | `{content}` |
-| `prosemirror.toMarkdown` | `{content, title?, commonMark?}` | `{markdown}` |
-| `prosemirror.toPlainText` | `{content}` | `{text}` |
-| `prosemirror.toHTML` | `{content, title?, includeStyles?, includeHead?, includeMermaid?, centered?, baseUrl?, headingPrefix?}` | `{html}` |
-| `prosemirror.toState` | `{content}` | `{state}` |
-| `state.toProsemirror` | `{state}` | `{content}` |
-| `prosemirror.diff` | `{before?, after, ...HTML options}` | `{html}` |
-| `documents.applyUpdate` | `{state?, content?, text?, markdown, editMode?, findText?, actorId?}` | `{content, text, state?}` |
-| `collaboration.reload` | `{documentId}` | `{ok}` |
-| `collaboration.disconnect` | `{userIds?, groupId?, collectionId?, documentIds?}` | `{ok}` |
+| Route                      | Body                                                                                                    | Response                  |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `markdown.toProsemirror`   | `{markdown}`                                                                                            | `{content}`               |
+| `prosemirror.toMarkdown`   | `{content, title?, commonMark?}`                                                                        | `{markdown}`              |
+| `prosemirror.toPlainText`  | `{content}`                                                                                             | `{text}`                  |
+| `prosemirror.toHTML`       | `{content, title?, includeStyles?, includeHead?, includeMermaid?, centered?, baseUrl?, headingPrefix?}` | `{html}`                  |
+| `prosemirror.toState`      | `{content}`                                                                                             | `{state}`                 |
+| `state.toProsemirror`      | `{state}`                                                                                               | `{content}`               |
+| `prosemirror.diff`         | `{before?, after, ...HTML options}`                                                                     | `{html}`                  |
+| `documents.applyUpdate`    | `{state?, content?, text?, markdown, editMode?, findText?, actorId?}`                                   | `{content, text, state?}` |
+| `collaboration.reload`     | `{documentId}`                                                                                          | `{ok}`                    |
+| `collaboration.disconnect` | `{userIds?, collectionId?, documentIds?}`                                                               | `{ok}`                    |
 
 `documents.applyUpdate` is `DocumentHelper.applyMarkdownToDocument`: `editMode`
 is `replace` (default), `append`, `prepend` or `patch` (with `findText`). The
 returned `state` carries the edit as one Y.js change, so after saving it the Go
 server calls `collaboration.reload` and open editors receive it.
 
-`collaboration.disconnect` replaces `AuthenticationExtension.invalidate`. Group
-membership is not known here, so `groupId` closes every connection the other
-properties match; clients that kept access reconnect at once.
+`collaboration.disconnect` replaces `AuthenticationExtension.invalidate`. A
+connection closes when it matches every property given, and its client
+reconnects at once if it kept access. Group membership is not known here, so
+for a group change the Go server passes the group's members as `userIds`.
+`collectionId` matches the collection the document was in when the connection
+was authorized.
 
 `GET /_health` answers `{ok: true}` without the secret.
 

@@ -1,12 +1,8 @@
 import isEqual from "fast-deep-equal";
 import { uniq } from "es-toolkit/compat";
-import { Node } from "prosemirror-model";
-import { yDocToProsemirrorJSON } from "y-prosemirror";
 import * as Y from "yjs";
-import type { ProsemirrorData } from "@shared/types";
 import { toError } from "@shared/utils/error";
 import { DocumentValidation } from "@shared/validations";
-import { schema } from "@server/editor";
 import Logger from "@server/logging/Logger";
 import { Document, Event } from "@server/models";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
@@ -61,16 +57,11 @@ export default async function documentCollaborativeUpdater({
 }: Props): Promise<CollaborativeUpdateResult> {
   const state = Y.encodeStateAsUpdate(ydoc);
 
-  // Round-trip through the schema so the stored JSON is canonical. The raw
-  // y-prosemirror output includes empty `attrs: {}` on every mark, and outputs
-  // properties in a different order - resulting in spurious "edits". The JSON
-  // round-trip additionally drops undefined-valued attrs, which are absent
-  // from previously stored content but present on `Node.toJSON` output.
-  const content = JSON.parse(
-    JSON.stringify(
-      Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default")).toJSON()
-    )
-  ) as ProsemirrorData;
+  // Round-trip through the schema so the stored JSON is canonical, see
+  // toCanonicalJSON.
+  const content = ProsemirrorHelper.toCanonicalJSON(
+    ProsemirrorHelper.fromYDoc(ydoc)
+  );
 
   // extract collaborators from doc user data
   const pud = new Y.PermanentUserData(ydoc);

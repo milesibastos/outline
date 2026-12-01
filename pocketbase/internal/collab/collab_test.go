@@ -227,11 +227,11 @@ func TestLoadAndInitialize(t *testing.T) {
 
 	first := base64.StdEncoding.EncodeToString([]byte("first"))
 	second := base64.StdEncoding.EncodeToString([]byte("second"))
-	if _, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": first}, secret); data["state"] != first {
+	if _, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": first}, secret); data["initialized"] != true {
 		t.Fatalf("initialize: %v", data)
 	}
 	// The first state wins.
-	if _, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": second}, secret); data["state"] != first {
+	if _, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": second}, secret); data["initialized"] != false || data["state"] != first {
 		t.Fatalf("second initialize: %v", data)
 	}
 	if got := e.reload(e.doc); got.GetString("state") != first || !got.GetDateTime("updatedAt").Equal(before.GetDateTime("updatedAt")) {
