@@ -5,9 +5,10 @@ package api
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 
+	validation "github.com/pocketbase/ozzo-validation/v4"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/router"
@@ -58,6 +59,7 @@ var statusIDs = map[int]string{
 func toError(e *core.RequestEvent, err error) *Error {
 	var ae *Error
 	var re *router.ApiError
+	var ve validation.Errors
 	switch {
 	case errors.As(err, &ae):
 		return ae
@@ -65,6 +67,9 @@ func toError(e *core.RequestEvent, err error) *Error {
 		return NotFoundError().(*Error)
 	case errors.Is(err, repo.ErrForbidden):
 		return AuthorizationError().(*Error)
+	case errors.As(err, &ve):
+		// Record validation failures from app.Save are the request's fault.
+		return &Error{http.StatusBadRequest, "validation_error", ve.Error()}
 	case errors.As(err, &re):
 		id, ok := statusIDs[re.Status]
 		if !ok {
@@ -83,20 +88,24 @@ func toError(e *core.RequestEvent, err error) *Error {
 // the ported endpoints.
 func Envelope() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
-		Id:       "outlineApiEnvelope",
-		Priority: math.MinInt + 1, // before any other route middleware
+		Id: "outlineApiEnvelope",
+		// Inside PocketBase's request logger, so the log records the status
+		// written here, and before any other route middleware.
+		Priority: apis.DefaultActivityLoggerMiddlewarePriority + 1,
 		Func: func(e *core.RequestEvent) error {
 			err := e.Next()
-			if err == nil {
-				return nil
-			}
-			if e.Written() {
+			if err == nil || e.Written() {
 				return err
 			}
 			ae := toError(e, err)
-			return e.JSON(ae.Status, map[string]any{
+			if jsonErr := e.JSON(ae.Status, map[string]any{
 				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
-			})
+			}); jsonErr != nil {
+				return jsonErr
+			}
+			// Hand the error on to the request logger. The response is
+			// already written, so PocketBase's error handler leaves it alone.
+			return err
 		},
 	}
 }

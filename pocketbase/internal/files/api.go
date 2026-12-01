@@ -23,7 +23,12 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
-const attachmentsCollection = "attachments"
+const (
+	attachmentsCollection = "attachments"
+	// uploadTimeout is how long files.create may take to receive an upload,
+	// as in the Node server.
+	uploadTimeout = 30 * time.Minute
+)
 
 // presetContentTypes restricts the content types of some presets.
 var presetContentTypes = map[Preset][]string{
@@ -61,8 +66,10 @@ func (h *handlers) requireActor(e *core.RequestEvent) (*Actor, error) {
 	return actor, nil
 }
 
-func (h *handlers) authorizeDocument(actor *Actor, documentID string) error {
-	ok, err := h.cfg.CanUpdateDocument(h.app, actor, documentID)
+// authorizeDocument checks can for the document, answering with an
+// authorization error when it is denied.
+func (h *handlers) authorizeDocument(can DocumentAuthorizer, actor *Actor, documentID string) error {
+	ok, err := can(h.app, actor, documentID)
 	if err != nil {
 		return err
 	}
@@ -72,8 +79,18 @@ func (h *handlers) authorizeDocument(actor *Actor, documentID string) error {
 	return nil
 }
 
+// canonicalUUID returns s in the lowercase, hyphenated form ids are stored in,
+// and whether s is a UUID in that layout (in any letter case), like z.uuid().
+func canonicalUUID(s string) (string, bool) {
+	if len(s) != 36 || uuid.Validate(s) != nil {
+		return "", false
+	}
+	return strings.ToLower(s), true
+}
+
 func (h *handlers) findAttachment(id string) (*core.Record, error) {
-	if uuid.Validate(id) != nil {
+	id, ok := canonicalUUID(id)
+	if !ok {
 		return nil, api.ValidationError("id: must be a valid uuid")
 	}
 	rec, err := h.app.FindRecordById(attachmentsCollection, id)
@@ -114,13 +131,25 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	if body.Offset < 0 {
 		return api.ValidationError("offset: must be 0 or more")
 	}
+	var ok bool
+	if body.UserID != "" {
+		if body.UserID, ok = canonicalUUID(body.UserID); !ok {
+			return api.ValidationError("userId: must be a valid uuid")
+		}
+	}
+	if body.DocumentID != "" {
+		if body.DocumentID, ok = canonicalUUID(body.DocumentID); !ok {
+			return api.ValidationError("documentId: must be a valid uuid")
+		}
+	}
 
 	where := dbx.HashExp{"teamId": actor.TeamID, "userId": actor.ID}
 	if body.UserID != "" && actor.IsAdmin {
 		where["userId"] = body.UserID
 	}
 	if body.DocumentID != "" {
-		if err := h.authorizeDocument(actor, body.DocumentID); err != nil {
+		// Listing only needs to read the document, as in the Node server.
+		if err := h.authorizeDocument(h.cfg.CanReadDocument, actor, body.DocumentID); err != nil {
 			return err
 		}
 		where["documentId"] = body.DocumentID
@@ -178,11 +207,16 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	if body.Size == nil || *body.Size < 0 {
 		return api.ValidationError("size: must be a non-negative integer")
 	}
-	if body.ID != "" && uuid.Validate(body.ID) != nil {
-		return api.ValidationError("id: must be a valid uuid")
+	var ok bool
+	if body.ID != "" {
+		if body.ID, ok = canonicalUUID(body.ID); !ok {
+			return api.ValidationError("id: must be a valid uuid")
+		}
 	}
-	if body.DocumentID != "" && uuid.Validate(body.DocumentID) != nil {
-		return api.ValidationError("documentId: must be a valid uuid")
+	if body.DocumentID != "" {
+		if body.DocumentID, ok = canonicalUUID(body.DocumentID); !ok {
+			return api.ValidationError("documentId: must be a valid uuid")
+		}
 	}
 	if body.ContentType == "" {
 		body.ContentType = "application/octet-stream"
@@ -195,7 +229,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	}
 
 	if body.DocumentID != "" {
-		if err := h.authorizeDocument(actor, body.DocumentID); err != nil {
+		if err := h.authorizeDocument(h.cfg.CanUpdateDocument, actor, body.DocumentID); err != nil {
 			return err
 		}
 	}
@@ -220,6 +254,13 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	key := AttachmentKey(id, *body.Name, actor.ID)
 	acl := h.cfg.ACL(body.Preset)
 
+	// Sign before saving, so a missing SECRET_KEY leaves no attachment
+	// without a way to upload its file.
+	sig, err := h.cfg.SignUpload(key)
+	if err != nil {
+		return err
+	}
+
 	collection, err := h.app.FindCachedCollectionByNameOrId(attachmentsCollection)
 	if err != nil {
 		return err
@@ -240,11 +281,6 @@ func (h *handlers) create(e *core.RequestEvent) error {
 		if _, findErr := h.app.FindRecordById(attachmentsCollection, id); findErr == nil {
 			return api.ValidationError("An attachment with this id already exists")
 		}
-		return err
-	}
-
-	sig, err := h.cfg.SignUpload(key)
-	if err != nil {
 		return err
 	}
 
@@ -287,7 +323,7 @@ func (h *handlers) delete(e *core.RequestEvent) error {
 		return err
 	}
 	if docID := rec.GetString("documentId"); docID != "" {
-		if err := h.authorizeDocument(actor, docID); err != nil {
+		if err := h.authorizeDocument(h.cfg.CanUpdateDocument, actor, docID); err != nil {
 			return err
 		}
 	}
@@ -366,7 +402,19 @@ func (h *handlers) touch(rec *core.Record) error {
 // --- files.create ----------------------------------------------------------
 
 func (h *handlers) upload(e *core.RequestEvent) error {
+	// Large imports can take longer than PocketBase's five-minute server
+	// timeouts; the Node server allows uploads 30 minutes. Not every
+	// ResponseWriter supports deadlines (httptest), so errors are ignored.
+	rc := http.NewResponseController(e.Response)
+	deadline := time.Now().Add(uploadTimeout)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+
 	if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
+		// A body without a Content-Length only hits the limit while reading.
+		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+			return apis.ErrRequestEntityTooLarge
+		}
 		return api.ValidationError("Request must be multipart/form-data")
 	}
 	key := e.Request.FormValue("key")
@@ -503,13 +551,17 @@ func (h *handlers) get(e *core.RequestEvent) error {
 	hdr.Set("Content-Type", contentType)
 	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fileName}))
 
-	// Serve opens the file before writing anything, so a missing file can
-	// still get a 404 without the long-lived caching headers.
+	// Serve opens the file before writing anything, so a missing file or a
+	// storage error can still be answered without the file's headers, which
+	// would otherwise cache the error as immutable under the file's type.
 	err := h.storage.Serve(e.Response, e.Request, key, fileName)
+	if err == nil || e.Written() {
+		return err
+	}
+	for _, name := range []string{"Cache-Control", "Content-Type", "Content-Disposition", "Content-Security-Policy"} {
+		hdr.Del(name)
+	}
 	if errors.Is(err, filesystem.ErrNotFound) {
-		for _, name := range []string{"Cache-Control", "Content-Type", "Content-Disposition", "Content-Security-Policy"} {
-			hdr.Del(name)
-		}
 		return api.NotFoundError()
 	}
 	return err
@@ -517,8 +569,16 @@ func (h *handlers) get(e *core.RequestEvent) error {
 
 // --- helpers ---------------------------------------------------------------
 
+// isPrivate reports whether reading the attachment needs authorization. Only
+// public ACLs are readable by anyone: other S3 ACLs, such as
+// "authenticated-read" or "bucket-owner-full-control", kept files private in
+// the bucket, and files.get now serves every file itself.
 func isPrivate(rec *core.Record) bool {
-	return rec.GetString("acl") == "private"
+	switch rec.GetString("acl") {
+	case "public-read", "public-read-write":
+		return false
+	}
+	return true
 }
 
 func redirectURL(id string) string {

@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"errors"
+
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 )
@@ -8,16 +10,24 @@ import (
 // OptionalUser is RequireUser for routes that also serve anonymous requests,
 // such as signed file downloads: it loads the session's user and workspace
 // for CurrentUser when there is a valid session, and otherwise lets the
-// request through with CurrentUser returning nil.
+// request through with CurrentUser returning nil. Errors other than a missing
+// or rejected session, such as a failing database, are returned rather than
+// treating a signed-in request as anonymous.
 func OptionalUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineOptionalUser",
 		Func: func(e *core.RequestEvent) error {
-			if user, team, account, err := sessionUser(e, cfg); err == nil {
-				e.Auth = account
-				e.Set(userKey, user)
-				e.Set(teamKey, team)
+			user, team, account, err := sessionUser(e, cfg)
+			if err != nil {
+				var authErr *Error
+				if !errors.As(err, &authErr) {
+					return err
+				}
+				return e.Next()
 			}
+			e.Auth = account
+			e.Set(userKey, user)
+			e.Set(teamKey, team)
 			return e.Next()
 		},
 	}

@@ -100,6 +100,11 @@ cleanup of expired import uploads. Errors use Outline's
 | `FILE_STORAGE_UPLOAD_MAX_SIZE`, `FILE_STORAGE_IMPORT_MAX_SIZE`, `FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE` | Size limits, with the Node server's fallbacks. |
 | `AWS_S3_ACL` | ACL of non-avatar attachments (default `private`). |
 
+File names in new keys are capped at 234 bytes rather than the Node server's
+255, so that PocketBase's local storage, which writes through a temporary
+`<name>.<hex>.tmp` file, can store them. Only `public-read` attachments are
+served without authorization; any other ACL is treated as private.
+
 Requests are attributed to the workspace user of the Outline session from
 `internal/auth`, read by `auth.OptionalUser` so signed and public downloads
 still work without one (override with `files.Config.ResolveActor`).

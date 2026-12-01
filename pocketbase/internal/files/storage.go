@@ -1,6 +1,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -63,15 +64,23 @@ func (s *Storage) Store(key string, content []byte) error {
 	})
 }
 
-// StoreReader streams r to key.
+// StoreReader streams r to key. When reading r fails, the write is aborted
+// and any file already at key is kept.
 func (s *Storage) StoreReader(key string, r io.Reader, contentType string) error {
 	return s.withFS(key, func(fs *filesystem.System, path string) error {
+		// Closing a writer commits what was written so far; cancelling its
+		// context first makes the drivers discard it instead.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		fs.SetContext(ctx)
+
 		w, err := fs.NewWriter(path, &blob.WriterOptions{ContentType: contentType})
 		if err != nil {
 			return err
 		}
 		if _, err := io.Copy(w, r); err != nil {
-			w.Close()
+			cancel()
+			_ = w.Close()
 			return err
 		}
 		return w.Close()

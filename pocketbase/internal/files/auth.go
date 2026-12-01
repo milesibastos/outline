@@ -50,6 +50,19 @@ func DefaultCanUpdateDocument(app core.App, actor *Actor, documentID string) (bo
 		doc.GetDateTime("archivedAt").IsZero(), nil
 }
 
+// DefaultCanReadDocument allows reading any document in the actor's workspace
+// that is not deleted, archived ones included.
+//
+// Like DefaultCanUpdateDocument, it does not check collection memberships or
+// per-document permissions yet.
+func DefaultCanReadDocument(app core.App, actor *Actor, documentID string) (bool, error) {
+	doc, err := app.FindRecordById("documents", documentID)
+	if err != nil {
+		return false, nil
+	}
+	return doc.GetString("teamId") == actor.TeamID && doc.GetDateTime("deletedAt").IsZero(), nil
+}
+
 // canManageAttachment mirrors server/policies/attachment.ts: members of the
 // attachment's workspace who uploaded it, or workspace admins.
 func canManageAttachment(actor *Actor, attachment *core.Record) bool {

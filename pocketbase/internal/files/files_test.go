@@ -3,13 +3,17 @@ package files_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/pocketbase/pocketbase"
@@ -317,6 +321,79 @@ func TestBodyLimitUsesOutlineErrors(t *testing.T) {
 	if res.json["ok"] != false {
 		t.Fatalf("unexpected body %s", res.Body)
 	}
+
+	// Without a Content-Length the limit is only hit while reading the form.
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range form {
+		_ = w.WriteField(k, v.(string))
+	}
+	fw, _ := w.CreateFormFile("file", "upload.bin")
+	_, _ = fw.Write(make([]byte, 2<<20))
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/files.create", io.MultiReader(&buf))
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	expectStatus(t, e.do(req, nil), http.StatusRequestEntityTooLarge, "payload_too_large")
+}
+
+func TestUnusualFileNames(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"", "...", strings.Repeat("é", 128), strings.Repeat("a", 300)} {
+		attachment, form := e.createAttachment(map[string]any{"name": name, "size": 3}, e.owner)
+		expectStatus(t, e.upload(form, []byte("abc"), nil), http.StatusOK, "")
+		res := e.get(files.URLForKey(form["key"].(string)), e.owner)
+		expectStatus(t, res, http.StatusOK, "")
+		if res.Body.String() != "abc" {
+			t.Fatalf("%q: body = %q", name, res.Body)
+		}
+		if name == "" && attachment["name"] != "file" {
+			t.Fatalf("empty name presented as %v", attachment["name"])
+		}
+	}
+}
+
+func TestIDsAreCanonical(t *testing.T) {
+	e := newEnv(t)
+	upper := "6F1C7A1E-0000-4000-8000-00000000000A"
+	attachment, _ := e.createAttachment(map[string]any{"id": upper, "name": "a", "size": 1, "documentId": strings.ToUpper(e.doc.Id)}, e.owner)
+	if attachment["id"] != strings.ToLower(upper) || attachment["documentId"] != e.doc.Id {
+		t.Fatalf("ids were not lowercased: %v", attachment)
+	}
+	expectStatus(t, e.get("/api/attachments.redirect?id="+upper, e.owner), http.StatusFound, "")
+
+	for _, id := range []string{"{6f1c7a1e-0000-4000-8000-000000000001}", "6f1c7a1e000040008000000000000001"} {
+		res := e.post("/api/attachments.create", map[string]any{"id": id, "name": "a", "size": 1}, e.owner)
+		expectStatus(t, res, http.StatusBadRequest, "validation_error")
+	}
+
+	// Record validation failures are the request's fault, not internal errors.
+	res := e.post("/api/attachments.create", map[string]any{"name": "a", "size": 1, "contentType": strings.Repeat("a", 300)}, e.owner)
+	expectStatus(t, res, http.StatusBadRequest, "validation_error")
+}
+
+func TestCreateWithoutSecretKeepsNoRecord(t *testing.T) {
+	e := newEnvWith(t, func(c *files.Config) { c.SecretKey = "" })
+	res := e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner)
+	expectStatus(t, res, http.StatusInternalServerError, "internal_server_error")
+	if n, _ := e.app.CountRecords("attachments"); n != 0 {
+		t.Fatalf("%d attachments left without a signed upload", n)
+	}
+}
+
+// TestNonPublicACLsArePrivate covers S3 ACLs other than "private" that kept
+// files private in the bucket.
+func TestNonPublicACLsArePrivate(t *testing.T) {
+	e := newEnvWith(t, func(c *files.Config) { c.DefaultACL = "bucket-owner-full-control" })
+	attachment, form := e.createAttachment(map[string]any{"name": "a.txt", "size": 3}, e.owner)
+	expectStatus(t, e.upload(form, []byte("abc"), nil), http.StatusOK, "")
+
+	expectStatus(t, e.get(files.URLForKey(form["key"].(string)), nil), http.StatusUnauthorized, "authentication_required")
+	expectStatus(t, e.get("/api/attachments.redirect?id="+attachment["id"].(string), nil), http.StatusForbidden, "authorization_error")
+	listed := e.post("/api/attachments.list", map[string]any{}, e.owner).json["data"].([]any)
+	if url := listed[0].(map[string]any)["url"]; url != "/api/attachments.redirect?id="+attachment["id"].(string) {
+		t.Fatalf("private attachments should link to the redirect, got %v", url)
+	}
 }
 
 // TestSignInSession uses the default actor resolver, which reads the Outline
@@ -488,6 +565,19 @@ func TestList(t *testing.T) {
 	if total := res.total(); total != float64(3) {
 		t.Fatalf("member filter should be ignored, total = %v", total)
 	}
+
+	// Listing needs read access only, so archived documents still list.
+	e.doc.Set("archivedAt", time.Now())
+	if err := e.app.Save(e.doc); err != nil {
+		t.Fatal(err)
+	}
+	res = e.post("/api/attachments.list", map[string]any{"documentId": e.doc.Id}, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+	if total := res.total(); total != float64(2) {
+		t.Fatalf("archived document total = %v", total)
+	}
+	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": e.otherDoc.Id}, e.owner), http.StatusForbidden, "authorization_error")
+	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": "nope"}, e.owner), http.StatusBadRequest, "validation_error")
 }
 
 func TestDeleteExpiredAttachments(t *testing.T) {
@@ -535,6 +625,20 @@ func TestStorage(t *testing.T) {
 		t.Fatalf("deleting a missing file should succeed: %v", err)
 	}
 
+	// A failed read aborts the write and keeps the file already there.
+	if err := s.StoreReader("public/a/b/d.txt", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(errors.New("boom"))), "text/plain"); err == nil {
+		t.Fatal("expected the read error")
+	}
+	if data, _ := s.Read("public/a/b/d.txt"); string(data) != "abc" {
+		t.Fatalf("existing file changed to %q", data)
+	}
+	if err := s.StoreReader("public/a/b/e.txt", iotest.ErrReader(errors.New("boom")), "text/plain"); err == nil {
+		t.Fatal("expected the read error")
+	}
+	if exists, _ := s.Exists("public/a/b/e.txt"); exists {
+		t.Fatal("a failed write should leave no file")
+	}
+
 	// Files are kept under the prefix in PocketBase's filesystem.
 	fs, _ := e.app.NewFilesystem()
 	defer fs.Close()
@@ -561,5 +665,21 @@ func TestStorage(t *testing.T) {
 	expectStatus(t, res, http.StatusOK, "")
 	if body, _ := io.ReadAll(res.Body); string(body) != "abc" {
 		t.Fatalf("body %q", body)
+	}
+
+	// Storage errors are not cached as the file: corrupt the local driver's
+	// metadata so that opening the file fails with something other than
+	// "not found".
+	if err := s.Store("public/a/b/broken.png", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	attrs := filepath.Join(e.app.DataDir(), "storage", "outline", "public", "a", "b", "broken.png.attrs")
+	if err := os.WriteFile(attrs, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = e.get("/api/files.get?key=public/a/b/broken.png", nil)
+	expectStatus(t, res, http.StatusInternalServerError, "internal_server_error")
+	if cc, ct := res.Header().Get("Cache-Control"), res.Header().Get("Content-Type"); strings.Contains(cc, "immutable") || ct != "application/json" {
+		t.Fatalf("error served with Cache-Control %q and Content-Type %q", cc, ct)
 	}
 }

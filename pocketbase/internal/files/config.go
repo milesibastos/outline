@@ -45,23 +45,28 @@ type Config struct {
 	// CanUpdateDocument reports whether actor may attach files to the
 	// document. Defaults to DefaultCanUpdateDocument.
 	CanUpdateDocument DocumentAuthorizer
+
+	// CanReadDocument reports whether actor may list the document's
+	// attachments. Defaults to DefaultCanReadDocument.
+	CanReadDocument DocumentAuthorizer
 }
 
 // ConfigFromEnv builds a Config from Outline's environment variables, with
 // the same defaults and fallbacks as server/env.ts.
 func ConfigFromEnv() Config {
-	upload := firstInt(0, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE")
 	prefix, ok := os.LookupEnv("FILE_STORAGE_PREFIX")
 	if !ok {
 		prefix = "outline"
 	}
+	// The import limits fall back to FILE_STORAGE_UPLOAD_MAX_SIZE but not to
+	// AWS_S3_UPLOAD_MAX_SIZE, as in server/env.ts.
 	c := Config{
 		SecretKey:              os.Getenv("SECRET_KEY"),
 		URL:                    strings.TrimRight(os.Getenv("URL"), "/"),
 		KeyPrefix:              prefix,
-		UploadMaxSize:          upload,
-		ImportMaxSize:          firstInt(0, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
-		WorkspaceImportMaxSize: firstInt(0, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
+		UploadMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE"),
+		ImportMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
+		WorkspaceImportMaxSize: firstInt(defaultMaxSize, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
 		Auth:                   auth.ConfigFromEnv(),
 	}
@@ -74,7 +79,7 @@ func ConfigFromEnv() Config {
 func (c *Config) withDefaults() {
 	c.KeyPrefix = strings.Trim(c.KeyPrefix, "/")
 	if c.UploadMaxSize <= 0 {
-		c.UploadMaxSize = 1000000
+		c.UploadMaxSize = defaultMaxSize
 	}
 	if c.ImportMaxSize <= 0 {
 		c.ImportMaxSize = c.UploadMaxSize
@@ -91,7 +96,13 @@ func (c *Config) withDefaults() {
 	if c.CanUpdateDocument == nil {
 		c.CanUpdateDocument = DefaultCanUpdateDocument
 	}
+	if c.CanReadDocument == nil {
+		c.CanReadDocument = DefaultCanReadDocument
+	}
 }
+
+// defaultMaxSize is the Node server's default upload limit in bytes.
+const defaultMaxSize = 1000000
 
 // maxFileSize is the largest file any preset accepts.
 func (c Config) maxFileSize() int64 {
