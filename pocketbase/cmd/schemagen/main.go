@@ -30,6 +30,11 @@ var renamedColumns = map[string]string{
 	core.FieldNameCollectionId: "outlineCollectionId",
 }
 
+// plainIDTables keep their foreign keys as plain uuid text instead of
+// relations. PocketBase blanks a relation when its target is deleted, which
+// would erase who did what in the audit log.
+var plainIDTables = map[string]bool{"events": true}
+
 // Size limits for unbounded columns. PocketBase applies small defaults
 // (5000 characters, 1MB of JSON) when these are left at zero.
 const (
@@ -211,7 +216,7 @@ func fieldName(col string) string {
 func toField(c column, enums map[string][]string) core.Field {
 	name := fieldName(c.Name)
 
-	if c.FKTable != nil {
+	if c.FKTable != nil && !plainIDTables[c.Table] {
 		return &core.RelationField{
 			Name:          name,
 			CollectionId:  collectionID(*c.FKTable),
