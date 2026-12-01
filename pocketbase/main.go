@@ -11,6 +11,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -39,6 +40,7 @@ func main() {
 	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")}.WithDefaults(app)
 	events.Register(app, deps.Events, collections.Audited...)
 	collections.Register(app, deps)
+	documents.Register(app, deps)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

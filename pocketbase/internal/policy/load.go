@@ -26,9 +26,11 @@ const (
 
 // teamPreferenceDefaults are the TeamPreferenceDefaults the policies read.
 var teamPreferenceDefaults = map[string]any{
-	"personalDocs":     true,
-	"viewersCanExport": true,
-	"commenting":       CommentingMembers,
+	"personalDocs":            true,
+	"viewersCanExport":        true,
+	"commenting":              CommentingMembers,
+	"membersCanDeleteAccount": true,
+	"emailDisplay":            "members",
 }
 
 // communityFeatures are the features of the Community plan, the plan every

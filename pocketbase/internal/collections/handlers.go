@@ -1239,7 +1239,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		conds = append(conds, dbx.HashExp{"teamId": r.Actor.TeamID()},
 			dbx.NewExp("(ownerId = '' OR ownerId = {:user})", dbx.Params{"user": r.Actor.ID()}))
 	} else {
-		conds = append(conds, policy.AccessibleCollections(r.Actor))
+		conds = append(conds, policy.AccessibleCollections(r.Actor, false))
 	}
 
 	app := r.E.App

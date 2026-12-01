@@ -200,3 +200,35 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 func (p Pagination) Page(total int) map[string]any {
 	return map[string]any{"offset": p.Offset, "limit": p.Limit, "nextPath": p.NextPath, "total": total}
 }
+
+// Info is the pagination of endpoints that do not count their results:
+// no total.
+func (p Pagination) Info() map[string]any {
+	return map[string]any{"offset": p.Offset, "limit": p.Limit, "nextPath": p.NextPath}
+}
+
+// PageQuery is paginateQuery. The web app's requests (x-client-version)
+// fetch one extra row to tell whether a next page exists and skip the
+// count; other clients get the exact total.
+func PageQuery[T any](e *core.RequestEvent, p Pagination, find func(offset, limit int) ([]T, error), count func() (int, error)) ([]T, map[string]any, error) {
+	if e.Request.Header.Get("x-client-version") != "" {
+		results, err := find(p.Offset, p.Limit+1)
+		if err != nil {
+			return nil, nil, err
+		}
+		total := p.Offset + len(results)
+		if len(results) > p.Limit {
+			results = results[:p.Limit]
+		}
+		return results, p.Page(total), nil
+	}
+	results, err := find(p.Offset, p.Limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	total, err := count()
+	if err != nil {
+		return nil, nil, err
+	}
+	return results, p.Page(total), nil
+}
