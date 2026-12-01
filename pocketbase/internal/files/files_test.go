@@ -337,6 +337,18 @@ func TestBodyLimitUsesOutlineErrors(t *testing.T) {
 	expectStatus(t, e.do(req, nil), http.StatusRequestEntityTooLarge, "payload_too_large")
 }
 
+func TestCreateIsRateLimited(t *testing.T) {
+	e := newEnv(t)
+	for range 25 {
+		res := e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner)
+		expectStatus(t, res, http.StatusOK, "")
+	}
+	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner),
+		http.StatusTooManyRequests, "rate_limit_exceeded")
+	// Each user has their own budget.
+	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.colleague), http.StatusOK, "")
+}
+
 func TestUnusualFileNames(t *testing.T) {
 	e := newEnv(t)
 	for _, name := range []string{"", "...", strings.Repeat("é", 128), strings.Repeat("a", 300)} {
@@ -430,6 +442,63 @@ func TestSignInSession(t *testing.T) {
 	if userID := res.json["data"].(map[string]any)["attachment"].(map[string]any)["userId"]; userID != e.owner.Id {
 		t.Fatalf("attachment created for %v, want %s", userID, e.owner.Id)
 	}
+
+	// A session cookie needs the CSRF token from the cookie set on safe
+	// requests, echoed in the X-CSRF-Token header.
+	session := &http.Cookie{Name: auth.SessionCookie, Value: token}
+	withCookies := func(method, path string, body []byte, cookies ...*http.Cookie) *http.Request {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		return req
+	}
+	expectStatus(t, e.do(withCookies(http.MethodPost, "/api/attachments.create", b, session), nil), http.StatusForbidden, "csrf_error")
+
+	res = e.do(withCookies(http.MethodGet, "/api/files.get?key=public/x/y/z.txt", nil), nil)
+	var csrf *http.Cookie
+	for _, c := range res.Result().Cookies() {
+		if c.Name == "csrfToken" {
+			csrf = c
+		}
+	}
+	if csrf == nil || csrf.HttpOnly {
+		t.Fatalf("expected a readable CSRF cookie, got %v", res.Result().Cookies())
+	}
+	req = withCookies(http.MethodPost, "/api/attachments.create", b, session, csrf)
+	expectStatus(t, e.do(req, nil), http.StatusForbidden, "csrf_error")
+	req = withCookies(http.MethodPost, "/api/attachments.create", b, session, csrf)
+	req.Header.Set("X-CSRF-Token", csrf.Value+"0")
+	expectStatus(t, e.do(req, nil), http.StatusForbidden, "csrf_error")
+	req = withCookies(http.MethodPost, "/api/attachments.create", b, session, csrf)
+	req.Header.Set("X-CSRF-Token", csrf.Value)
+	res = e.do(req, nil)
+	expectStatus(t, res, http.StatusOK, "")
+
+	// Signed uploads are authorized by the signature, not the cookie, so the
+	// web client's upload with cookies needs no token. Session uploads do.
+	form := res.json["data"].(map[string]any)["form"].(map[string]any)
+	sig := form["sig"]
+	delete(form, "sig")
+	uploadReq := func() *http.Request {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		for k, v := range form {
+			_ = w.WriteField(k, v.(string))
+		}
+		fw, _ := w.CreateFormFile("file", "a.txt")
+		_, _ = fw.Write([]byte("hello"))
+		_ = w.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/files.create", &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		req.AddCookie(session)
+		req.AddCookie(csrf)
+		return req
+	}
+	expectStatus(t, e.do(uploadReq(), nil), http.StatusForbidden, "csrf_error")
+	form["sig"] = sig
+	expectStatus(t, e.do(uploadReq(), nil), http.StatusOK, "")
 
 	// An invalid session is anonymous rather than an error on optional routes.
 	req = httptest.NewRequest(http.MethodGet, "/api/files.get?key=public/x/y/z.txt", nil)

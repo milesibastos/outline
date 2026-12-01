@@ -16,6 +16,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 // Register wires Outline's file storage into app, configured from the
@@ -46,6 +48,9 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 		if os.Getenv("AWS_S3_UPLOAD_METHOD") == "put" {
 			se.App.Logger().Warn(`AWS_S3_UPLOAD_METHOD="put" is not supported with PocketBase storage; uploads use "post"`)
 		}
+		// The web client reads the CSRF token from this cookie and sends it
+		// with every change it makes through a session cookie.
+		se.Router.Bind(api.AttachCSRFToken(cfg.SecretKey))
 		h.bind(se.Router)
 		return se.Next()
 	})

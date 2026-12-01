@@ -45,14 +45,30 @@ type handlers struct {
 
 func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.cfg.Auth))
+	csrf := api.RequireCSRFToken(h.cfg.SecretKey, auth.SessionCookie)
 	g.POST("/attachments.list", h.list)
-	g.POST("/attachments.create", h.create)
-	g.POST("/attachments.delete", h.delete)
+	// 25 requests per minute per user or IP address, as in the Node server.
+	g.POST("/attachments.create", h.create).Bind(csrf, api.RateLimit(25, time.Minute, h.rateLimitKey))
+	g.POST("/attachments.delete", h.delete).Bind(csrf)
 	g.GET("/attachments.redirect", h.redirect)
 	g.POST("/attachments.redirect", h.redirect)
 	g.GET("/files.get", h.get)
 	// Uploads up to the largest preset limit, plus room for the form fields.
-	g.POST("/files.create", h.upload).Bind(apis.BodyLimit(h.cfg.maxFileSize() + 1<<20))
+	// Session uploads check the CSRF token in the handler: signed uploads are
+	// authorized by their signature, not the cookie.
+	g.POST("/files.create", h.upload).Bind(
+		apis.BodyLimit(h.cfg.maxFileSize()+1<<20),
+		api.RateLimit(25, time.Minute, h.rateLimitKey),
+	)
+}
+
+// rateLimitKey identifies the caller for rate limits: the user when there is
+// one, otherwise the IP address.
+func (h *handlers) rateLimitKey(e *core.RequestEvent) string {
+	if actor, err := h.cfg.ResolveActor(e); err == nil && actor != nil {
+		return "user:" + actor.ID
+	}
+	return "ip:" + e.RealIP()
 }
 
 func (h *handlers) requireActor(e *core.RequestEvent) (*Actor, error) {
@@ -438,6 +454,9 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	} else {
 		var err error
 		if actor, err = h.requireActor(e); err != nil {
+			return err
+		}
+		if err := api.VerifyCSRFToken(e, h.cfg.SecretKey, auth.SessionCookie); err != nil {
 			return err
 		}
 	}
