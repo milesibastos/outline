@@ -81,7 +81,7 @@ on `documents.title`) with [SQLite FTS5](https://sqlite.org/fts5.html).
 | `ts_rank(...)` with weights A=1, C=0.2, D=0.1 | `bm25(_documents_fts, 10.0, 2.0, 1.0)` and `bm25(_collections_fts, 10.0, 2.0)`; lower is better, so `ORDER BY` ascending |
 | `ts_headline(...)` | `snippet()` / `highlight()` |
 | `documents_title_idx` (`gin_trgm_ops`) for `title ILIKE '%x%'` | `_documents_title_trgm(title)` with `tokenize='trigram'`, used by `LIKE`/`GLOB` with 3+ characters |
-| `documents_tsvectorupdate` / `atlases_tsvectorupdate` triggers | `_<table>_fts_ai`, `_ad` and `_au` triggers; `_au` fires only on changes to the indexed columns |
+| `documents_tsvectorupdate` / `atlases_tsvectorupdate` triggers | insert, delete and update triggers per FTS5 table; updates reindex only when an indexed column's value changes |
 
 How it fits together, for each searched table:
 
@@ -91,9 +91,12 @@ How it fits together, for each searched table:
 - `_<table>_search` is a view over that map and the table that shapes the
   indexed text. The FTS5 tables use it as external content, so the text is
   not stored twice and `snippet()` can read it back.
-- Triggers on the table keep the map and the FTS5 tables in step. Postgres
-  indexed every row, deleted and archived ones included; so does this, and
-  queries filter on `deletedAt`, `archivedAt` and so on as before.
+- Triggers on the table keep the map and the FTS5 tables in step. They read
+  the indexed text from the view, which is its only definition: BEFORE
+  triggers remove the old entry while the row still holds it, AFTER
+  triggers add the new one. Postgres indexed every row, deleted and archived
+  ones included; so does this, and queries filter on `deletedAt`,
+  `archivedAt` and so on as before.
 
 A document search looks like this:
 
@@ -118,9 +121,9 @@ Differences to handle in the Go search provider:
   common words through bm25 instead.
 - **Stemming.** Porter (FTS5) and Snowball (Postgres) stem a few words
   differently.
-- **Popularity boost.** Multiply as before, but invert: bm25 is negative,
-  so `bm25(...) * (1 + 0.25 * ln(1 + popularityScore))` keeps "smaller is
-  better".
+- **Popularity boost.** Multiply as before. bm25 is negative, so
+  `bm25(...) * (1 + 0.25 * ln(1 + popularityScore))` still sorts best first
+  in ascending order.
 - **Column filters.** `title:foo` or `{title previousTitles}:foo` restrict a
   term to columns, as setweight labels could.
 

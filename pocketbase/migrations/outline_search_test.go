@@ -1,7 +1,7 @@
 package migrations_test
 
 import (
-	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -9,38 +9,29 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 )
 
-// searchDocuments returns the titles of documents matching an FTS5 query,
-// best match first, ranked like Outline's ts_rank weights (A=1, C=0.2, D=0.1).
-func searchDocuments(t *testing.T, app core.App, query string) []string {
+// expectRows runs a query that returns one column and compares its values.
+func expectRows(t *testing.T, app core.App, sql string, params dbx.Params, want ...string) {
 	t.Helper()
-	var rows []struct {
-		Title string `db:"title"`
+	var got []string
+	if err := app.DB().NewQuery(sql).Bind(params).Column(&got); err != nil {
+		t.Fatalf("%v\n%s", err, sql)
 	}
-	err := app.DB().NewQuery(`
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v\n%s %v", got, want, sql, params)
+	}
+}
+
+// expectTitles checks the titles of documents matching an FTS5 query, best
+// match first, ranked like Outline's ts_rank weights (A=1, C=0.2, D=0.1).
+func expectTitles(t *testing.T, app core.App, query string, want ...string) {
+	t.Helper()
+	expectRows(t, app, `
 		SELECT d.title FROM _documents_fts f
 		JOIN _documents_search_ids m ON m.rid = f.rowid
 		JOIN documents d ON d.id = m.id
 		WHERE _documents_fts MATCH {:q}
-		ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0), d.title`).
-		Bind(dbx.Params{"q": query}).All(&rows)
-	if err != nil {
-		t.Fatalf("search %q: %v", query, err)
-	}
-	titles := []string{}
-	for _, r := range rows {
-		titles = append(titles, r.Title)
-	}
-	return titles
-}
-
-func expectTitles(t *testing.T, app core.App, query string, want ...string) {
-	t.Helper()
-	if want == nil {
-		want = []string{}
-	}
-	if got := searchDocuments(t, app, query); !reflect.DeepEqual(got, want) {
-		t.Fatalf("search %q: got %v, want %v", query, got, want)
-	}
+		ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0), d.title`,
+		dbx.Params{"q": query}, want...)
 }
 
 // checkIntegrity asks FTS5 to compare each index with its content view.
@@ -55,34 +46,48 @@ func checkIntegrity(t *testing.T, app core.App) {
 	}
 }
 
+type fixture struct {
+	team, user, coll *core.Record
+}
+
+func seed(t *testing.T, app core.App, collection map[string]any) fixture {
+	t.Helper()
+	var f fixture
+	f.team = save(t, app, "teams", map[string]any{"name": "Acme"})
+	f.user = save(t, app, "users", map[string]any{
+		"name": "Ada", "email": "ada@example.com", "teamId": f.team.Id,
+	})
+	collection["teamId"] = f.team.Id
+	collection["createdById"] = f.user.Id
+	f.coll = save(t, app, "collections", collection)
+	return f
+}
+
+func (f fixture) newDoc(t *testing.T, app core.App, title, text string, previousTitles ...string) *core.Record {
+	t.Helper()
+	data := map[string]any{
+		// Outline generates urlId in a model hook; it is unique.
+		"urlId": security.RandomString(10),
+		"title": title, "text": text, "teamId": f.team.Id,
+		"outlineCollectionId": f.coll.Id,
+		"createdById":         f.user.Id, "lastModifiedById": f.user.Id,
+	}
+	if previousTitles != nil {
+		data["previousTitles"] = previousTitles
+	}
+	return save(t, app, "documents", data)
+}
+
 func TestOutlineSearch(t *testing.T) {
 	app := newApp(t)
 
-	team := save(t, app, "teams", map[string]any{"name": "Acme"})
-	user := save(t, app, "users", map[string]any{
-		"name": "Ada", "email": "ada@example.com", "teamId": team.Id,
-	})
-	coll := save(t, app, "collections", map[string]any{
+	f := seed(t, app, map[string]any{
 		"name": "Engineering handbook", "description": "How we ship software",
-		"teamId": team.Id, "createdById": user.Id,
 	})
-	newDoc := func(title, text string, previousTitles []string) *core.Record {
-		data := map[string]any{
-			// Outline generates urlId in a model hook; it is unique.
-			"urlId": security.RandomString(10),
-			"title": title, "text": text, "teamId": team.Id,
-			"outlineCollectionId": coll.Id,
-			"createdById":         user.Id, "lastModifiedById": user.Id,
-		}
-		if previousTitles != nil {
-			data["previousTitles"] = previousTitles
-		}
-		return save(t, app, "documents", data)
-	}
 
-	deploy := newDoc("Deploying", "We deploy every afternoon after the tests pass.", nil)
-	newDoc("Onboarding", "New hires shadow a deploy in their first week.", []string{"Welcome"})
-	newDoc("Café menu", "", nil)
+	deploy := f.newDoc(t, app, "Deploying", "We deploy every afternoon after the tests pass.")
+	f.newDoc(t, app, "Onboarding", "New hires shadow a deploy in their first week.", "Welcome")
+	f.newDoc(t, app, "Café menu", "")
 
 	// Porter stemming, like Postgres's 'english' configuration; a title
 	// match outranks a text match.
@@ -106,42 +111,32 @@ func TestOutlineSearch(t *testing.T) {
 	expectTitles(t, app, "previousTitles:deploy", "Releasing")
 	checkIntegrity(t, app)
 
+	// Saving without changing an indexed column leaves the index alone.
+	deploy.Set("popularityScore", 3)
+	if err := app.Save(deploy); err != nil {
+		t.Fatal(err)
+	}
+	expectTitles(t, app, "releasing", "Releasing")
+	checkIntegrity(t, app)
+
 	// The trigram index answers substring matches on titles.
-	var trgm []string
-	if err := app.DB().NewQuery(`
+	expectRows(t, app, `
 		SELECT d.title FROM _documents_title_trgm f
 		JOIN _documents_search_ids m ON m.rid = f.rowid
 		JOIN documents d ON d.id = m.id
-		WHERE f.title LIKE '%leas%'`).Column(&trgm); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(trgm, []string{"Releasing"}) {
-		t.Fatalf("trigram: got %v", trgm)
-	}
+		WHERE f.title LIKE '%leas%'`, nil, "Releasing")
 
 	// snippet() reads the text back through the content view.
-	var snippet string
-	if err := app.DB().NewQuery(`
+	expectRows(t, app, `
 		SELECT snippet(_documents_fts, 2, '[', ']', '…', 4) FROM _documents_fts
-		WHERE _documents_fts MATCH 'afternoon'`).Row(&snippet); err != nil {
-		t.Fatal(err)
-	}
-	if snippet != "We deploy every [afternoon]…" {
-		t.Fatalf("snippet: got %q", snippet)
-	}
+		WHERE _documents_fts MATCH 'afternoon'`, nil, "We deploy every [afternoon]…")
 
 	// Collections are searched by name and description.
-	var collNames []string
-	if err := app.DB().NewQuery(`
+	expectRows(t, app, `
 		SELECT c.name FROM _collections_fts f
 		JOIN _collections_search_ids m ON m.rid = f.rowid
 		JOIN collections c ON c.id = m.id
-		WHERE _collections_fts MATCH 'shipping'`).Column(&collNames); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(collNames, []string{"Engineering handbook"}) {
-		t.Fatalf("collections: got %v", collNames)
-	}
+		WHERE _collections_fts MATCH 'shipping'`, nil, "Engineering handbook")
 
 	// A schema change made through PocketBase keeps the triggers working.
 	docs, err := app.FindCollectionByNameOrId("documents")
@@ -152,7 +147,7 @@ func TestOutlineSearch(t *testing.T) {
 	if err := app.Save(docs); err != nil {
 		t.Fatal(err)
 	}
-	newDoc("Incident review", "Postmortems are blameless.", nil)
+	f.newDoc(t, app, "Incident review", "Postmortems are blameless.")
 	expectTitles(t, app, "postmortem", "Incident review")
 
 	// VACUUM may renumber PocketBase's own rowids, but not the search map's.
@@ -167,18 +162,12 @@ func TestOutlineSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectTitles(t, app, "releasing")
-	if err := app.Delete(team); err != nil {
+	if err := app.Delete(f.team); err != nil {
 		t.Fatal(err)
 	}
 	expectTitles(t, app, "postmortem")
 	checkIntegrity(t, app)
-	var left int
-	if err := app.DB().NewQuery(`SELECT count(*) FROM _documents_search_ids`).Row(&left); err != nil {
-		t.Fatal(err)
-	}
-	if left != 0 {
-		t.Fatalf("expected an empty search map, got %d rows", left)
-	}
+	expectRows(t, app, `SELECT id FROM _documents_search_ids`, nil)
 }
 
 func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
@@ -188,28 +177,13 @@ func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	if _, err := runner.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	var tables int
-	if err := app.DB().NewQuery(
-		`SELECT count(*) FROM sqlite_master WHERE name LIKE '\_%search%' ESCAPE '\' OR name LIKE '\_%fts%' ESCAPE '\' OR name LIKE '\_%trgm%' ESCAPE '\'`).
-		Row(&tables); err != nil {
-		t.Fatal(err)
-	}
-	if tables != 0 {
-		t.Fatalf("expected the down migration to remove the search objects, %d left", tables)
-	}
+	// The down migration removes every search table, view and trigger.
+	expectRows(t, app, `
+		SELECT name FROM sqlite_master
+		WHERE name GLOB '_*search*' OR name GLOB '_*fts*' OR name GLOB '_*trgm*'`, nil)
 
-	team := save(t, app, "teams", map[string]any{"name": "Acme"})
-	user := save(t, app, "users", map[string]any{
-		"name": "Ada", "email": "ada@example.com", "teamId": team.Id,
-	})
-	coll := save(t, app, "collections", map[string]any{
-		"name": "Engineering", "teamId": team.Id, "createdById": user.Id,
-	})
-	save(t, app, "documents", map[string]any{
-		"title": "Existing", "text": "Written before search existed.",
-		"teamId": team.Id, "outlineCollectionId": coll.Id,
-		"createdById": user.Id, "lastModifiedById": user.Id,
-	})
+	f := seed(t, app, map[string]any{"name": "Engineering"})
+	f.newDoc(t, app, "Existing", "Written before search existed.")
 
 	if _, err := runner.Up(); err != nil {
 		t.Fatal(err)
