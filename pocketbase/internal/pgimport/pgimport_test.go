@@ -163,6 +163,13 @@ func TestImport(t *testing.T) {
 		if updated := user.GetDateTime("updatedAt").Time(); !updated.Equal(seedTime.Truncate(time.Millisecond)) {
 			t.Errorf("updatedAt = %v, want it kept", updated)
 		}
+		passkey, err := app.FindRecordById("user_passkeys", ids.passkey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := passkey.GetString("credentialPublicKey"), base64.RawURLEncoding.EncodeToString(passkeyKey); got != want {
+			t.Errorf("credentialPublicKey = %q, want base64url %q", got, want)
+		}
 		var groupUsers int64
 		if err := app.DB().NewQuery("SELECT COUNT(*) FROM group_users WHERE length(id) = 36").Row(&groupUsers); err != nil || groupUsers == 0 {
 			t.Errorf("group_users ids: %d, %v", groupUsers, err)
@@ -284,7 +291,11 @@ func copyDatabase(t *testing.T, ctx context.Context, dsn string) string {
 
 var seedTime = time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
 
+// passkeyKey is a public key whose base64 and base64url encodings differ.
+var passkeyKey = []byte{0xfb, 0xff, 0xbf, 1}
+
 type seeded struct {
+	passkey  string
 	teams    []string
 	users    []string
 	document string
@@ -298,7 +309,7 @@ func seed(t *testing.T, ctx context.Context, conn *pgx.Conn) seeded {
 	teams := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
 	users := []string{uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()}
 	providers := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
-	ids := seeded{teams: teams, users: users, document: uuid.NewString(), state: []byte{0, 1, 2, 255, 'y', 'j', 's'}}
+	ids := seeded{passkey: uuid.NewString(), teams: teams, users: users, document: uuid.NewString(), state: []byte{0, 1, 2, 255, 'y', 'j', 's'}}
 	ago := func(h int) time.Time { return seedTime.Add(-time.Duration(h) * time.Hour) }
 
 	overrides := map[string][]map[string]any{
@@ -340,6 +351,7 @@ func seed(t *testing.T, ctx context.Context, conn *pgx.Conn) seeded {
 		"collections": {{"permission": nil}, {"permission": nil}, {"permission": nil}},
 		// oauth_clients_check: a client of a workspace has no https client id.
 		"oauth_clients": {{"clientId": "client-0"}, {"clientId": "client-1"}, {"clientId": "client-2"}},
+		"user_passkeys": {{"id": ids.passkey, "credentialPublicKey": passkeyKey}},
 	}
 	seedTables(t, ctx, conn, overrides)
 	return ids

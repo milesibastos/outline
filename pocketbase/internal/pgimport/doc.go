@@ -21,8 +21,10 @@ left out.
   - Values are converted by the collection's fields, as described under "How
     the schema is mapped" in doc.go: collectionId goes to
     outlineCollectionId, NULL becomes the empty value, arrays and jsonb
-    become JSON, binary columns (documents.state, encrypted tokens, passkey
-    keys) are base64 encoded, and timestamps keep millisecond precision.
+    become JSON, binary columns (documents.state, encrypted tokens) are
+    base64 encoded, and timestamps keep millisecond precision. Passkey
+    public keys are base64url encoded without padding instead, as
+    internal/auth reads them (binaryEncodings in import.go).
     createdAt and updatedAt keep their values.
   - group_users, which has no id in Postgres, gets generated ids.
   - Records are inserted directly, without validation or hooks, since
