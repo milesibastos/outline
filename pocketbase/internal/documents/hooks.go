@@ -3,6 +3,7 @@ package documents
 import (
 	"slices"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -37,6 +38,9 @@ func bindHooks(app core.App, deps service.Deps) {
 			return err
 		}
 		if err := checkParentDocument(e.App, d, orig); err != nil {
+			return err
+		}
+		if err := onDestroy(e); err != nil {
 			return err
 		}
 		if err := updateStructure(e); err != nil {
@@ -96,44 +100,83 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 	if parent == "" || parent == orig.GetString("parentDocumentId") {
 		return nil
 	}
-	if parent == d.Id {
-		return api.ValidationError("infinite loop detected, cannot nest a document inside itself")
-	}
-	children, err := childDocumentIDs(app, d.Id, "", false)
+	nested, err := isDescendant(app, d.Id, parent)
 	if err != nil {
 		return err
 	}
-	if slices.Contains(children, parent) {
+	if nested {
 		return api.ValidationError("infinite loop detected, cannot nest a document inside itself")
 	}
 	return nil
 }
 
-// inStructure reports whether the document appears in its collection's
-// structure: published, not archived and in a collection. Templates are
-// never published into the structure.
-func inStructure(d *core.Record) bool {
-	return d.GetString("publishedAt") != "" && d.GetString("archivedAt") == "" && d.GetString("outlineCollectionId") != ""
-}
-
-// liveCollection returns the document's collection unless it is deleted.
-func liveCollection(app core.App, d *core.Record) (*core.Record, error) {
-	return records.FindByPk(app, "collections", d.GetString("outlineCollectionId"), false)
-}
-
-// updateStructure is updateCollectionStructure: a new title, icon or color
-// of a document in the structure is written to its node.
-func updateStructure(e *core.RecordEvent) error {
+// onDestroy is what ParanoidModel and Document's BeforeDestroy hooks do
+// when a document is soft-deleted: deletedById records the actor, and the
+// document's pins are removed.
+func onDestroy(e *core.RecordEvent) error {
 	d, orig := e.Record, e.Record.Original()
-	if !inStructure(d) || (d.GetString("title") == orig.GetString("title") &&
-		d.GetString("icon") == orig.GetString("icon") && d.GetString("color") == orig.GetString("color")) {
+	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
 		return nil
 	}
-	c, err := liveCollection(e.App, d)
+	actor, ok := reqctx.ActorFrom(e.Context)
+	if ok && d.GetString("deletedById") == "" {
+		d.Set("deletedById", actor.UserID)
+	}
+	var pins []*core.Record
+	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": d.Id}).All(&pins); err != nil {
+		return err
+	}
+	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{})
+	for _, pin := range pins {
+		if err := e.App.DeleteWithContext(ctx, pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// inStructure reports whether the document appears in its collection's
+// structure: published, not archived or deleted, and in a collection.
+func inStructure(d *core.Record) bool {
+	return d.GetString("publishedAt") != "" && d.GetString("archivedAt") == "" && d.GetString("deletedAt") == "" &&
+		d.GetString("outlineCollectionId") != ""
+}
+
+// editStructure applies edit to the structure of the document's live
+// collection, and saves it when edit reports a change.
+func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []Node) ([]Node, bool)) error {
+	c, err := records.FindByPk(e.App, "collections", collectionID, false)
 	if err != nil || c == nil {
 		return err
 	}
-	return saveStructure(e.Context, e.App, c, replaceNode(structureOf(c), d))
+	nodes, changed := edit(structureOf(c))
+	if !changed {
+		return nil
+	}
+	return saveStructure(e.Context, e.App, c, nodes)
+}
+
+// updateStructure is updateCollectionStructure: a new title, icon or color
+// of a document in the structure is written to its node, and a document
+// that leaves the structure (archived, deleted or unpublished) is removed
+// from it with its subtree. Moves, restores and publishing, which choose
+// the position, add documents to the structure themselves.
+func updateStructure(e *core.RecordEvent) error {
+	d, orig := e.Record, e.Record.Original()
+	collectionID := orig.GetString("outlineCollectionId")
+	switch {
+	case inStructure(orig) && !inStructure(d):
+		return editStructure(e, collectionID, func(nodes []Node) ([]Node, bool) {
+			nodes, removed, _ := removeNode(nodes, d.Id)
+			return nodes, removed != nil
+		})
+	case inStructure(d) && (d.GetString("title") != orig.GetString("title") ||
+		d.GetString("icon") != orig.GetString("icon") || d.GetString("color") != orig.GetString("color")):
+		return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {
+			return nodes, replaceNode(nodes, d)
+		})
+	}
+	return nil
 }
 
 // addToStructure is addDocumentToCollectionStructure: a document created
@@ -143,14 +186,11 @@ func addToStructure(e *core.RecordEvent) error {
 	if !inStructure(d) {
 		return nil
 	}
-	c, err := liveCollection(e.App, d)
-	if err != nil || c == nil {
-		return err
-	}
-	nodes := structureOf(c)
-	if containsNode(nodes, d.Id) {
-		return nil
-	}
-	first := 0
-	return saveStructure(e.Context, e.App, c, insertNode(nodes, d.GetString("parentDocumentId"), shallowNode(d, nil), &first))
+	return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {
+		if findNode(nodes, d.Id) != nil {
+			return nodes, false
+		}
+		first := 0
+		return insertNode(nodes, d.GetString("parentDocumentId"), shallowNode(d, nil), &first), true
+	})
 }

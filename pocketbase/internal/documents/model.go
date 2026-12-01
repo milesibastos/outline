@@ -25,23 +25,23 @@ func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
 
 // load is Document.findByPk with the actor's memberships followed by
 // authorize(): a missing document is the authorization error Outline gives
-// a null document.
-func load(r *service.Request, id, action string) (*policy.Document, error) {
-	rec, err := Find(r.E.App, id, false)
+// a null document. Deleted documents are found only with withDeleted.
+func load(r *service.Request, app core.App, id, action string, withDeleted bool) (*policy.Document, error) {
+	rec, err := Find(app, id, withDeleted)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
 		return nil, api.AuthorizationError()
 	}
-	d, err := policy.LoadDocument(r.E.App, r.Actor, rec)
+	docs, err := policy.LoadDocuments(app, r.Actor, []*core.Record{rec}, withDeleted)
 	if err != nil {
 		return nil, err
 	}
-	if !policy.CanDocument(r.Actor, action, d) {
+	if !policy.CanDocument(r.Actor, action, docs[0]) {
 		return nil, api.AuthorizationError()
 	}
-	return d, nil
+	return docs[0], nil
 }
 
 var (
@@ -160,29 +160,4 @@ type inValues struct {
 func (e inValues) Build(db *dbx.DB, params dbx.Params) string {
 	in := dbx.In(e.column, list.ToInterfaceSlice(e.values)...).Build(db, params)
 	return dbx.NewExp(strings.ReplaceAll(e.text, "{in}", in), e.params).Build(db, params)
-}
-
-// findNode returns the node of a document in a collection's
-// documentStructure, or nil.
-func findNode(c *core.Record, documentID string) map[string]any {
-	var nodes []any
-	_ = c.UnmarshalJSONField("documentStructure", &nodes)
-	var find func(nodes []any) map[string]any
-	find = func(nodes []any) map[string]any {
-		for _, raw := range nodes {
-			n, _ := raw.(map[string]any)
-			if n == nil {
-				continue
-			}
-			if n["id"] == documentID {
-				return n
-			}
-			children, _ := n["children"].([]any)
-			if found := find(children); found != nil {
-				return found
-			}
-		}
-		return nil
-	}
-	return find(nodes)
 }

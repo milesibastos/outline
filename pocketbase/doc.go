@@ -264,11 +264,13 @@ for the shares endpoints.
 The Document model's hooks are record hooks on documents (bindHooks in
 internal/documents): every save fills the urlId, counts a revision, keeps
 previousTitles and collaboratorIds, refuses to nest a document inside its
-own subtree, and keeps the collection's documentStructure in step with the
-document's title, icon and color. Archiving, deleting, unpublishing,
-restoring and moving edit the structure themselves, as Outline's model
-methods do; descendants are updated with plain SQL where Outline uses
-Document.update without hooks.
+own subtree, removes the pins of a document being deleted, and keeps the
+collection's documentStructure in step: a document leaving it (archived,
+deleted, unpublished) is removed, and a new title, icon or color reaches
+its node. Moves, restores and publishing place documents in the structure
+themselves, as they choose the position. Descendants of an archived,
+deleted, restored or moved document are updated in bulk without the save
+hooks, where Outline saves each one.
 
 # Sign-in
 

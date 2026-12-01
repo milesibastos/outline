@@ -191,10 +191,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return err
 		}
 		indexed = c.Id
-		var nodes []struct {
-			ID string `json:"id"`
-		}
-		_ = c.UnmarshalJSONField("documentStructure", &nodes)
+		nodes := structureOf(c.Record)
 		indexLen = len(nodes)
 		if direction == "DESC" {
 			slices.Reverse(nodes)
@@ -508,7 +505,7 @@ func (h *handlers) insights(r *service.Request, b api.Body) error {
 	if b.Set("startDate") && b.Set("endDate") && start.After(end) {
 		return api.ValidationError("startDate must be on or before endDate")
 	}
-	d, err := load(r, id, "listViews")
+	d, err := load(r, r.E.App, id, "listViews", false)
 	if err != nil {
 		return err
 	}
@@ -573,7 +570,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, id, "read")
+	d, err := load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
@@ -633,7 +630,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, id, "read")
+	d, err := load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
@@ -644,7 +641,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 			Direction string `json:"direction"`
 		}
 		_ = d.Collection.UnmarshalJSONField("sort", &sort)
-		if node := findNode(d.Collection.Record, d.Id); node != nil {
+		if node := findNode(structureOf(d.Collection.Record), d.Id); node != nil {
 			tree = sortTree(node, sort.Field, sort.Direction)
 		}
 	}
@@ -652,32 +649,24 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 }
 
 // sortTree is sortNavigationNodes for a node's children: kept in index
-// order, or naturally sorted by another field at every level.
-func sortTree(n map[string]any, field, direction string) map[string]any {
-	if field == "index" || field == "" {
+// order, or naturally sorted by title at every level.
+func sortTree(n *Node, field, direction string) *Node {
+	if field != "title" {
 		return n
 	}
-	var walk func(nodes []any) []any
-	walk = func(nodes []any) []any {
-		out := slices.Clone(nodes)
-		slices.SortStableFunc(out, func(a, b any) int {
-			x, _ := a.(map[string]any)[field].(string)
-			y, _ := b.(map[string]any)[field].(string)
-			c := natural.Compare(x, y)
+	var walk func(nodes []Node)
+	walk = func(nodes []Node) {
+		slices.SortStableFunc(nodes, func(a, b Node) int {
+			c := natural.Compare(a.Title, b.Title)
 			if direction == "desc" {
 				c = -c
 			}
 			return c
 		})
-		for _, child := range out {
-			if m, ok := child.(map[string]any); ok {
-				children, _ := m["children"].([]any)
-				m["children"] = walk(children)
-			}
+		for i := range nodes {
+			walk(nodes[i].Children)
 		}
-		return out
 	}
-	children, _ := n["children"].([]any)
-	n["children"] = walk(children)
+	walk(n.Children)
 	return n
 }

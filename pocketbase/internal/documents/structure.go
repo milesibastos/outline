@@ -3,7 +3,6 @@ package documents
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -43,51 +42,50 @@ func shallowNode(d *core.Record, children []Node) Node {
 // published descendants, loaded one level at a time. Archived descendants
 // are included with includeArchived.
 func navigationNode(app core.App, d *core.Record, includeArchived bool) (Node, error) {
-	root := shallowNode(d, nil)
-	// Nodes are filled through pointers into a map, then copied into the
-	// tree bottom-up, as Node holds its children by value.
-	type entry struct {
-		node   Node
-		parent string
+	type row struct {
+		ID, Title, URLID, Icon, Color, Parent string
 	}
+	byParent := map[string][]row{}
 	visited := map[string]bool{d.Id: true}
-	var order []string
-	entries := map[string]*entry{}
-	parents := []string{d.Id}
-	for len(parents) > 0 {
-		var children []*core.Record
-		q := app.RecordQuery(documentsName).
-			AndWhere(dbx.HashExp{"teamId": d.GetString("teamId")}).
+	for parents := []string{d.Id}; len(parents) > 0; {
+		var rows []row
+		q := app.DB().Select("id", "title", "urlId AS urlid", "icon", "color", "parentDocumentId AS parent").
+			From(documentsName).
+			Where(dbx.HashExp{"teamId": d.GetString("teamId")}).
 			AndWhere(dbx.In("parentDocumentId", list.ToInterfaceSlice(parents)...)).
 			AndWhere(isPublished).
 			OrderBy("createdAt ASC")
 		if !includeArchived {
 			q.AndWhere(dbx.HashExp{"archivedAt": ""})
 		}
-		if err := q.All(&children); err != nil {
-			return root, err
+		if err := q.All(&rows); err != nil {
+			return Node{}, err
 		}
 		parents = nil
-		for _, c := range children {
-			if visited[c.Id] {
-				continue
+		for _, c := range rows {
+			if !visited[c.ID] {
+				visited[c.ID] = true
+				byParent[c.Parent] = append(byParent[c.Parent], c)
+				parents = append(parents, c.ID)
 			}
-			visited[c.Id] = true
-			entries[c.Id] = &entry{node: shallowNode(c, nil), parent: c.GetString("parentDocumentId")}
-			order = append(order, c.Id)
-			parents = append(parents, c.Id)
 		}
 	}
-	// Deepest first, so each child is complete when it joins its parent.
-	for i := len(order) - 1; i >= 0; i-- {
-		e := entries[order[i]]
-		if p, ok := entries[e.parent]; ok {
-			p.node.Children = append([]Node{e.node}, p.node.Children...)
-		} else {
-			root.Children = append([]Node{e.node}, root.Children...)
+	var build func(id string) []Node
+	build = func(id string) []Node {
+		children := make([]Node, 0, len(byParent[id]))
+		for _, c := range byParent[id] {
+			n := Node{ID: c.ID, Title: c.Title, URL: urls.DocumentPath(c.Title, c.URLID), Children: build(c.ID)}
+			if c.Icon != "" {
+				n.Icon = &c.Icon
+			}
+			if c.Color != "" {
+				n.Color = &c.Color
+			}
+			children = append(children, n)
 		}
+		return children
 	}
-	return root, nil
+	return shallowNode(d, build(d.Id)), nil
 }
 
 // structureOf returns the collection's documentStructure.
@@ -107,113 +105,104 @@ func saveStructure(ctx context.Context, app core.App, c *core.Record, nodes []No
 	return app.SaveWithContext(reqctx.WithoutEvent(ctx), c)
 }
 
-// containsNode reports whether a node of the structure has the id
-// (Collection.getDocumentTree is not null).
-func containsNode(nodes []Node, id string) bool {
-	for _, n := range nodes {
-		if n.ID == id || containsNode(n.Children, id) {
-			return true
+// findNode returns the node of a document in the structure, or nil
+// (Collection.getDocumentTree).
+func findNode(nodes []Node, id string) *Node {
+	for i := range nodes {
+		if nodes[i].ID == id {
+			return &nodes[i]
+		}
+		if found := findNode(nodes[i].Children, id); found != nil {
+			return found
 		}
 	}
-	return false
+	return nil
+}
+
+// replaceNode is Collection.updateDocument: the document's node takes its
+// current title, url, icon and color, keeping its children. It reports
+// whether the document was in the structure.
+func replaceNode(nodes []Node, d *core.Record) bool {
+	n := findNode(nodes, d.Id)
+	if n == nil {
+		return false
+	}
+	*n = shallowNode(d, n.Children)
+	return true
 }
 
 // removeNode is Collection.removeDocumentInStructure without the save: it
 // returns the structure without the document, and the node removed with
 // its index among its siblings.
 func removeNode(nodes []Node, id string) ([]Node, *Node, int) {
-	var removed *Node
-	index := 0
-	var walk func(nodes []Node) []Node
-	walk = func(nodes []Node) []Node {
-		out := make([]Node, 0, len(nodes))
-		for i, n := range nodes {
-			n.Children = walk(n.Children)
-			if n.ID == id {
-				if removed == nil {
-					removed, index = &n, i
-				}
-				continue
-			}
-			out = append(out, n)
+	for i := range nodes {
+		if nodes[i].ID == id {
+			removed := nodes[i]
+			return slices.Delete(nodes, i, i+1), &removed, i
 		}
-		return out
+		children, removed, index := removeNode(nodes[i].Children, id)
+		if removed != nil {
+			nodes[i].Children = children
+			return nodes, removed, index
+		}
 	}
-	return walk(nodes), removed, index
+	return nodes, nil, 0
 }
 
 // insertNode is the placement of Collection.addDocumentToStructure: node
-// goes under parentID, or at the root when parentID is empty, at index, or
-// appended when index is nil.
+// goes under parentID, or at the root when parentID is empty or not in the
+// structure, at index, or appended when index is nil.
 func insertNode(nodes []Node, parentID string, node Node, index *int) []Node {
 	place := func(siblings []Node) []Node {
 		at := len(siblings)
 		if index != nil {
 			at = min(max(*index, 0), len(siblings))
 		}
-		return slices.Insert(slices.Clone(siblings), at, node)
+		return slices.Insert(siblings, at, node)
 	}
 	if parentID == "" {
 		return place(nodes)
 	}
-	var walk func(nodes []Node) []Node
-	walk = func(nodes []Node) []Node {
-		out := slices.Clone(nodes)
-		for i := range out {
-			if out[i].ID == parentID {
-				out[i].Children = place(out[i].Children)
-			} else {
-				out[i].Children = walk(out[i].Children)
-			}
-		}
-		return out
+	if parent := findNode(nodes, parentID); parent != nil {
+		parent.Children = place(parent.Children)
 	}
-	return walk(nodes)
-}
-
-// replaceNode is Collection.updateDocument: the document's node takes its
-// current title, url, icon and color, keeping its children.
-func replaceNode(nodes []Node, d *core.Record) []Node {
-	out := slices.Clone(nodes)
-	for i := range out {
-		if out[i].ID == d.Id {
-			out[i] = shallowNode(d, out[i].Children)
-		} else {
-			out[i].Children = replaceNode(out[i].Children, d)
-		}
-	}
-	return out
+	return nodes
 }
 
 // childDocumentIDs is Document.findAllChildDocumentIds: the ids of the
-// document's descendants, breadth-first, matching where (raw SQL on the
-// documents table, or empty). Deleted descendants are left out unless
-// withDeleted.
-func childDocumentIDs(app core.App, id, where string, withDeleted bool) ([]string, error) {
-	conds := []string{}
-	if !withDeleted {
-		conds = append(conds, "documents.deletedAt = ''")
-	}
+// document's live descendants, breadth-first, matching where (raw SQL on
+// the documents table, or empty) at every level.
+func childDocumentIDs(app core.App, id, where string) ([]string, error) {
+	filter := "documents.deletedAt = ''"
 	if where != "" {
-		conds = append(conds, where)
-	}
-	filter := ""
-	if len(conds) > 0 {
-		filter = strings.Join(conds, " AND ")
-	}
-	anchor, recursive := "", ""
-	if filter != "" {
-		anchor, recursive = " AND ("+filter+")", " WHERE ("+filter+")"
+		filter += " AND (" + where + ")"
 	}
 	var ids []string
 	err := app.DB().NewQuery(`
 		WITH RECURSIVE children AS (
 			SELECT documents.id, 1 AS depth FROM documents
-			WHERE documents.parentDocumentId = {:parent}` + anchor + `
+			WHERE documents.parentDocumentId = {:parent} AND ` + filter + `
 			UNION ALL
 			SELECT documents.id, children.depth + 1 FROM documents
-			INNER JOIN children ON documents.parentDocumentId = children.id` + recursive + `
+			INNER JOIN children ON documents.parentDocumentId = children.id
+			WHERE ` + filter + `
 		)
 		SELECT id FROM children ORDER BY depth`).Bind(dbx.Params{"parent": id}).Column(&ids)
 	return ids, err
+}
+
+// isDescendant reports whether the document is an ancestor of id, walking
+// up from id.
+func isDescendant(app core.App, documentID, id string) (bool, error) {
+	var found []string
+	err := app.DB().NewQuery(`
+		WITH RECURSIVE ancestors AS (
+			SELECT id, parentDocumentId FROM documents WHERE id = {:id}
+			UNION
+			SELECT documents.id, documents.parentDocumentId FROM documents
+			INNER JOIN ancestors ON documents.id = ancestors.parentDocumentId
+		)
+		SELECT id FROM ancestors WHERE id = {:document} LIMIT 1`).
+		Bind(dbx.Params{"id": id, "document": documentID}).Column(&found)
+	return len(found) > 0, err
 }
