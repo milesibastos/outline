@@ -141,9 +141,6 @@ type Route struct {
 	Role string
 }
 
-// roleRanks orders the roles, as UserRoleHelper.isRoleLower.
-var roleRanks = map[string]int{policy.RoleGuest: 0, policy.RoleViewer: 1, policy.RoleMember: 2, policy.RoleAdmin: 3}
-
 // Bind adds routes under /api with the Node server's middleware: the
 // response envelope, a signed-in user, CSRF for cookie sessions and the
 // route's rate limit per user.
@@ -156,7 +153,7 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	for _, rt := range routes {
 		route := g.POST("/"+rt.Name, func(e *core.RequestEvent) error {
 			if rt.Role != "" {
-				if user, _ := auth.CurrentUser(e); roleRanks[user.GetString("role")] < roleRanks[rt.Role] {
+				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
 					return api.RoleRequiredError(rt.Role)
 				}
 			}

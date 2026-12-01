@@ -52,8 +52,8 @@ type Field struct {
 	Column string
 	// Match builds the condition of a field that is not a plain column, such
 	// as an array membership. It gets the values of an eq or in condition,
-	// so its Operators must be limited to those. The values are validated
-	// against Kind, so uuids may be written into the SQL.
+	// so its Operators must be limited to those. Bind the values as
+	// parameters, as dbx.In does.
 	Match func(values []string) dbx.Expression
 }
 

@@ -4,47 +4,23 @@
 package documents
 
 import (
-	"database/sql"
-	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 const documentsName = "documents"
 
-// Find is Document.findByPk: id is a uuid or a "slug-urlId". Deleted
-// documents are found only with withDeleted. It returns nil when there is
-// no such document.
+// Find is Document.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
-	uuidID, urlID := urls.ParseID(id)
-	q := app.RecordQuery(documentsName)
-	switch {
-	case uuidID != "":
-		q.AndWhere(dbx.HashExp{"id": uuidID})
-	case urlID != "":
-		q.AndWhere(dbx.HashExp{"urlId": urlID})
-	default:
-		return nil, nil
-	}
-	if !withDeleted {
-		q.AndWhere(dbx.HashExp{"deletedAt": ""})
-	}
-	rec := &core.Record{}
-	if err := q.Limit(1).One(rec); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return rec, nil
+	return records.FindByPk(app, documentsName, id, withDeleted)
 }
 
 // load is Document.findByPk with the actor's memberships followed by
@@ -68,9 +44,13 @@ func load(r *service.Request, id, action string) (*policy.Document, error) {
 	return d, nil
 }
 
-// published is the Document default scope's condition: published, not a
-// template and not a trial import.
-var published = dbx.NewExp("[[documents.publishedAt]] != '' AND [[documents.template]] = 0 AND json_extract([[documents.sourceMetadata]], '$.trial') IS NULL")
+var (
+	isPublished = dbx.NewExp("[[documents.publishedAt]] != ''")
+	// listable leaves out templates and trial imports.
+	listable = dbx.NewExp("[[documents.template]] = 0 AND json_extract([[documents.sourceMetadata]], '$.trial') IS NULL")
+	// published is the Document default scope (publishedWhere).
+	published = dbx.And(isPublished, listable)
+)
 
 // query is a findAllWithCtx / countWithCtx: documents the actor can read
 // that match where.
@@ -114,17 +94,22 @@ func (q query) count(r *service.Request) (int, error) {
 }
 
 // sortColumns are the columns documents can be sorted by
-// (DocumentsSortParamsSchema), index aside.
-var sortColumns = map[string]bool{"createdAt": true, "updatedAt": true, "publishedAt": true, "title": true, "popularityScore": true}
+// (DocumentsSortParamsSchema), and listSortColumns adds the collection's
+// structure order (index), which only documents.list implements.
+var (
+	sortColumns     = map[string]bool{"createdAt": true, "updatedAt": true, "publishedAt": true, "title": true, "popularityScore": true}
+	listSortColumns = map[string]bool{"createdAt": true, "updatedAt": true, "publishedAt": true, "title": true, "popularityScore": true, "index": true}
+)
 
-// readSort reads sort and direction. Direction is DESC unless ASC is sent.
-func readSort(b api.Body, allowed map[string]bool, fallback string) (sort, direction string, err error) {
+// readSort reads sort, updatedAt by default, and direction, DESC unless
+// ASC is sent.
+func readSort(b api.Body, allowed map[string]bool) (sort, direction string, err error) {
 	sort, err = b.String("sort")
 	if err != nil {
 		return "", "", err
 	}
 	if sort == "" {
-		sort = fallback
+		sort = "updatedAt"
 	}
 	if !allowed[sort] {
 		return "", "", api.ValidationError("sort: Invalid input")
@@ -136,62 +121,68 @@ func readSort(b api.Body, allowed map[string]bool, fallback string) (sort, direc
 	return sort, direction, err
 }
 
+// nullable are the sort columns that hold NULL (stored as "").
+var nullable = map[string]bool{"publishedAt": true, "archivedAt": true, "deletedAt": true}
+
 // orderBy is ORDER BY column direction with Postgres's NULL order: NULLs
-// (stored as "") last ascending and first descending. Titles compare
-// without case, closer to Postgres's collation than SQLite's bytes.
+// last ascending and first descending. Titles compare without case, closer
+// to Postgres's collation than SQLite's bytes. Columns that are never NULL
+// order plainly, so their indexes serve the sort.
 func orderBy(table, column, direction string) []string {
 	col := "[[" + table + "." + column + "]]"
-	switch column {
-	case "title":
+	switch {
+	case column == "title":
 		return []string{col + " COLLATE NOCASE " + direction}
-	case "popularityScore":
-		return []string{col + " " + direction}
+	case nullable[column]:
+		return []string{col + " = '' " + direction, col + " " + direction}
 	}
-	return []string{col + " = '' " + direction, col + " " + direction}
+	return []string{col + " " + direction}
 }
 
-// draftVisible is draftVisibilityClauses: a draft is visible to its creator
-// and to users with a membership on it.
+// readable is a published document, or a draft the user may see
+// (draftVisibilityClauses): their own, or one they are a member of.
+func readable(userID string) dbx.Expression {
+	return dbx.Or(isPublished, draftVisible(userID))
+}
+
 func draftVisible(userID string) dbx.Expression {
 	return dbx.Or(dbx.HashExp{"documents.createdById": userID}, policy.MembershipDocuments(userID))
 }
 
-// quoteIDs writes validated uuids as a SQL list.
-func quoteIDs(ids []string) string {
-	return "'" + strings.Join(ids, "','") + "'"
+// inValues is an expression whose text holds "{in}", each replaced by
+// "column IN (values)" with the values bound as parameters.
+type inValues struct {
+	text, column string
+	values       []string
+	params       dbx.Params
 }
 
-// navigationNode is a node of a collection's documentStructure.
-type navigationNode struct {
-	ID       string            `json:"id"`
-	Children []json.RawMessage `json:"children"`
+func (e inValues) Build(db *dbx.DB, params dbx.Params) string {
+	in := dbx.In(e.column, list.ToInterfaceSlice(e.values)...).Build(db, params)
+	return dbx.NewExp(strings.ReplaceAll(e.text, "{in}", in), e.params).Build(db, params)
 }
 
-// structure returns the collection's documentStructure (structureFor).
-func structure(c *core.Record) []json.RawMessage {
-	var nodes []json.RawMessage
+// findNode returns the node of a document in a collection's
+// documentStructure, or nil.
+func findNode(c *core.Record, documentID string) map[string]any {
+	var nodes []any
 	_ = c.UnmarshalJSONField("documentStructure", &nodes)
-	return nodes
-}
-
-// documentTree is Collection.getDocumentTree: the node of a document in
-// the structure, with its children sorted like the collection, or nil.
-func documentTree(c *core.Record, documentID string) json.RawMessage {
-	var find func(nodes []json.RawMessage) json.RawMessage
-	find = func(nodes []json.RawMessage) json.RawMessage {
+	var find func(nodes []any) map[string]any
+	find = func(nodes []any) map[string]any {
 		for _, raw := range nodes {
-			var n navigationNode
-			if json.Unmarshal(raw, &n) != nil {
+			n, _ := raw.(map[string]any)
+			if n == nil {
 				continue
 			}
-			if n.ID == documentID {
-				return raw
+			if n["id"] == documentID {
+				return n
 			}
-			if found := find(n.Children); found != nil {
+			children, _ := n["children"].([]any)
+			if found := find(children); found != nil {
 				return found
 			}
 		}
 		return nil
 	}
-	return find(structure(c))
+	return find(nodes)
 }

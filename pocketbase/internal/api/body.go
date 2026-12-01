@@ -132,6 +132,14 @@ func (b Body) UUID(key string) (string, error) {
 	return id, nil
 }
 
+// OptionalUUID returns a uuid key, or "" when it is not set or null.
+func (b Body) OptionalUUID(key string) (string, error) {
+	if !b.Set(key) {
+		return "", nil
+	}
+	return b.UUID(key)
+}
+
 // OneOf returns a string key that must be one of values when it is set.
 func (b Body) OneOf(key string, values ...string) (string, bool, error) {
 	v, ok, err := Get[string](b, key)

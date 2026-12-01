@@ -4,11 +4,16 @@
 package records
 
 import (
+	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 //go:embed defaults.json
@@ -42,4 +47,32 @@ func New(collection *core.Collection) *core.Record {
 func IsNull(r *core.Record, field string) bool {
 	raw := r.GetString(field)
 	return raw == "" || raw == "null"
+}
+
+// FindByPk is Sequelize's findByPk for Outline's models with url slugs
+// (collections and documents): id is a uuid or a "slug-urlId". Deleted
+// records are found only with withDeleted. It returns nil when there is no
+// such record.
+func FindByPk(app core.App, table, id string, withDeleted bool) (*core.Record, error) {
+	uuidID, urlID := urls.ParseID(id)
+	q := app.RecordQuery(table)
+	switch {
+	case uuidID != "":
+		q.AndWhere(dbx.HashExp{"id": uuidID})
+	case urlID != "":
+		q.AndWhere(dbx.HashExp{"urlId": urlID})
+	default:
+		return nil, nil
+	}
+	if !withDeleted {
+		q.AndWhere(dbx.HashExp{"deletedAt": ""})
+	}
+	rec := &core.Record{}
+	if err := q.Limit(1).One(rec); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return rec, nil
 }

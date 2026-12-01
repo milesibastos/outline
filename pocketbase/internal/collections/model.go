@@ -17,7 +17,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/natural"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -34,31 +33,9 @@ const (
 // defaultSort is the sort of a new collection, the model's default.
 var defaultSort = map[string]any{"field": "title", "direction": "asc"}
 
-// Find is Collection.findByPk: id is a uuid or a "slug-urlId". Deleted
-// collections are found only with withDeleted. It returns nil when there
-// is no such collection.
+// Find is Collection.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
-	uuidID, urlID := urls.ParseID(id)
-	q := app.RecordQuery(collectionsName)
-	switch {
-	case uuidID != "":
-		q.AndWhere(dbx.HashExp{"id": uuidID})
-	case urlID != "":
-		q.AndWhere(dbx.HashExp{"urlId": urlID})
-	default:
-		return nil, nil
-	}
-	if !withDeleted {
-		q.AndWhere(dbx.HashExp{"deletedAt": ""})
-	}
-	rec := &core.Record{}
-	if err := q.Limit(1).One(rec); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return rec, nil
+	return records.FindByPk(app, collectionsName, id, withDeleted)
 }
 
 // convertContent returns the description and content fields for a request

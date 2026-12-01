@@ -102,6 +102,11 @@ func (f *fixture) setStructure(t *testing.T, c *core.Record, docs ...*core.Recor
 	}
 }
 
+func withField(r *core.Record, field string, value any) *core.Record {
+	r.Set(field, value)
+	return r
+}
+
 func titles(items []map[string]any) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
@@ -173,6 +178,21 @@ func TestList(t *testing.T) {
 	if !slices.Equal(got, []string{"Beta"}) {
 		t.Fatalf("createdById filter returned %v", got)
 	}
+	// userId matches collaborators, and ownerIds document owners.
+	if err := f.app.Save(withField(a, "collaboratorIds", []string{f.member.Id, f.other.Id})); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Save(withField(b, "ownerIds", []string{f.other.Id})); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]string{"userId": "Alpha", "ownerIds": "Beta"} {
+		filters = []map[string]any{{"field": field, "operator": "in", "value": []string{f.other.Id, f.viewer.Id}}}
+		got = titles(member.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK).List())
+		if !slices.Equal(got, []string{want}) {
+			t.Fatalf("%s filter returned %v", field, got)
+		}
+	}
+
 	filters = []map[string]any{{"field": "collectionId", "operator": "eq", "value": f.closed.Id}}
 	member.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusForbidden)
 	member.Post("/api/documents.list", map[string]any{"filters": filters, "userId": f.member.Id}).Expect(t, http.StatusBadRequest)
