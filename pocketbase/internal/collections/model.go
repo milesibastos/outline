@@ -197,9 +197,9 @@ func lastCollectionCheck(app core.App, teamID string) error {
 	return nil
 }
 
-// validateOwners is validateOwnerIds: added owners must be active admins or
-// members of the actor's workspace. It returns the de-duplicated ids.
-func validateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
+// ValidateOwners is validateOwnerIds: at most maxOwners unique owners, and
+// the added ones must be active members or admins of the actor's workspace.
+func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
 	ids := list.ToUniqueStringSlice(ownerIDs)
 	if len(ids) > maxOwners {
 		return nil, api.ValidationError("There can be at most %d owners", maxOwners)
@@ -221,9 +221,9 @@ func validateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []stri
 	return ids, nil
 }
 
-// ownerEvents records add_owner and remove_owner events for a change of
+// OwnerEvents records add_owner and remove_owner events for a change of
 // ownerIds, like Collection.publishOwnerEvents.
-func ownerEvents(before, after []string) []reqctx.EventOptions {
+func OwnerEvents(before, after []string) []reqctx.EventOptions {
 	var out []reqctx.EventOptions
 	for _, id := range list.SubtractSlice(after, before) {
 		out = append(out, reqctx.EventOptions{Name: "add_owner", UserID: id})

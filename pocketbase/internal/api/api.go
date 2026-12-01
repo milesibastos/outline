@@ -48,6 +48,15 @@ func RoleRequiredError(role string) error {
 	return &Error{http.StatusForbidden, "authorization_error", strings.ToUpper(role[:1]) + role[1:] + " role required"}
 }
 
+// DocumentConflictError is a document update that lost a race with another
+// change to the document.
+func DocumentConflictError(msg string) error {
+	if msg == "" {
+		msg = "Document has been modified since the provided revision"
+	}
+	return &Error{http.StatusConflict, "document_conflict", msg}
+}
+
 func NotFoundError() error {
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }

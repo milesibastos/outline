@@ -34,23 +34,16 @@ func writeDocument(r *service.Request, id, action string, withDeleted bool, writ
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, docID, "read", false)
-	if err != nil {
-		return err
-	}
-	data, err := r.Present.Document(r.Ctx, d, present.DocumentOptions{})
-	if err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{"data": data, "policies": policy.DocumentPolicies(r.Actor, []*policy.Document{d})})
+	return respondDocument(r, docID, false)
 }
 
-// readReason reads the optional deprecation reason.
-func readReason(b api.Body) (reason string, set bool, err error) {
-	if !b.Has("reason") {
+// readReason reads an optional deprecation reason, set when sent (null
+// as "").
+func readReason(b api.Body, key string) (reason string, set bool, err error) {
+	if !b.Has(key) {
 		return "", false, nil
 	}
-	reason, err = collections.ReadReason(b, "reason")
+	reason, err = collections.ReadReason(b, key)
 	return reason, err == nil, err
 }
 
@@ -91,7 +84,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b)
+	reason, reasonSet, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}
@@ -128,7 +121,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b)
+	reason, reasonSet, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}

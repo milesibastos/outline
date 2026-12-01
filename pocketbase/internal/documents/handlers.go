@@ -39,6 +39,8 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.unpublish", Fn: h.unpublish, Limit: perMinute(100)},
 		{Name: "documents.restore", Fn: h.restore, Limit: perMinute(100), Role: policy.RoleMember},
 		{Name: "documents.move", Fn: h.move, Limit: perMinute(100)},
+		{Name: "documents.create", Fn: h.create, Limit: perMinute(25)},
+		{Name: "documents.update", Fn: h.update, Limit: perMinute(100)},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)

@@ -262,15 +262,28 @@ documents.info answers for ids and urlId slugs only; shared links wait
 for the shares endpoints.
 
 The Document model's hooks are record hooks on documents (bindHooks in
-internal/documents): every save fills the urlId, counts a revision, keeps
-previousTitles and collaboratorIds, refuses to nest a document inside its
-own subtree, removes the pins of a document being deleted, and keeps the
-collection's documentStructure in step: a document leaving it (archived,
-deleted, unpublished) is removed, and a new title, icon or color reaches
-its node. Moves, restores and publishing place documents in the structure
-themselves, as they choose the position. Descendants of an archived,
-deleted, restored or moved document are updated in bulk without the save
-hooks, where Outline saves each one.
+internal/documents): every save fills the urlId and version, limits the
+title to 100 characters, counts a revision, keeps previousTitles and
+collaboratorIds, refuses to nest a document inside its own subtree, removes
+the pins of a document being deleted, records owner changes
+(documents.add_owner), and keeps the collection's documentStructure in
+step: a document leaving it (archived, deleted, unpublished) is removed,
+and a new title, icon or color reaches its node. Moves, restores and
+publishing place documents in the structure themselves, as they choose the
+position. Descendants of an archived, deleted, restored or moved document
+are updated in bulk without the save hooks, where Outline saves each one.
+Hooks on user_permissions and group_permissions copy a document's
+membership to its published descendants (sourceId), as UserMembership and
+GroupMembership do.
+
+documents.create and documents.update send text to the sidecar
+(content.Converter.ApplyUpdate) before their transaction. The update
+transaction then refuses, with Outline's document_conflict error, to save
+text over a document whose state or content changed meanwhile, as well as
+a stale lastRevision; editors are told to reload new state after the
+commit. Creating from a template or into a personal collection that does
+not exist yet is refused until templates and personal collections are
+ported.
 
 # Sign-in
 

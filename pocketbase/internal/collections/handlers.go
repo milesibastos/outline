@@ -169,7 +169,8 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 	return
 }
 
-func readColor(b api.Body) (string, error) {
+// ReadColor reads an optional hex color (ValidateColor).
+func ReadColor(b api.Body) (string, error) {
 	color, err := b.String("color")
 	if err == nil && color != "" && !colorRe.MatchString(color) {
 		err = api.ValidationError("color: Must be a hex value (please use format #FFFFFF)")
@@ -205,7 +206,8 @@ func readSort(b api.Body) (map[string]any, bool, error) {
 	return map[string]any{"field": sort.Field, "direction": sort.Direction}, true, nil
 }
 
-func readOwnerIDs(b api.Body) ([]string, bool, error) {
+// ReadOwnerIDs reads the optional ownerIds: at most maxOwners uuids.
+func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	ids, ok, err := api.Get[[]string](b, "ownerIds")
 	if err != nil || !ok {
 		return nil, false, err
@@ -238,7 +240,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	color, err := readColor(b)
+	color, err := ReadColor(b)
 	if err != nil {
 		return err
 	}
@@ -280,7 +282,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if !ok {
 		templateManagement = policy.PermissionAdmin
 	}
-	ownerIDs, _, err := readOwnerIDs(b)
+	ownerIDs, _, err := ReadOwnerIDs(b)
 	if err != nil {
 		return err
 	}
@@ -359,7 +361,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 // events and gives the new owners the manage permission.
 func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ownerIDs []string) error {
 	before := c.GetStringSlice("ownerIds")
-	ids, err := validateOwners(tx, r.Actor, ownerIDs, before)
+	ids, err := ValidateOwners(tx, r.Actor, ownerIDs, before)
 	if err != nil {
 		return err
 	}
@@ -376,7 +378,7 @@ func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ow
 // ownersChanged records owner events and grants new owners access.
 func (h *handlers) ownersChanged(r *service.Request, tx core.App, c *core.Record, before, after []string) error {
 	var added []string
-	for _, opts := range ownerEvents(before, after) {
+	for _, opts := range OwnerEvents(before, after) {
 		if err := h.recordEvent(r, tx, c, opts); err != nil {
 			return err
 		}
@@ -924,7 +926,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	color, err := readColor(b)
+	color, err := ReadColor(b)
 	if err != nil {
 		return err
 	}
@@ -952,7 +954,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	ownerIDs, ownersSet, err := readOwnerIDs(b)
+	ownerIDs, ownersSet, err := ReadOwnerIDs(b)
 	if err != nil {
 		return err
 	}
@@ -1006,7 +1008,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 
 		before := c.GetStringSlice("ownerIds")
 		if ownersSet {
-			ids, err := validateOwners(tx, r.Actor, ownerIDs, before)
+			ids, err := ValidateOwners(tx, r.Actor, ownerIDs, before)
 			if err != nil {
 				return err
 			}

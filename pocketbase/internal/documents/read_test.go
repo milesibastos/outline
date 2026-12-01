@@ -25,6 +25,8 @@ type fixture struct {
 	// open is a collection every member can edit, closed a private one
 	// only admin belongs to.
 	open, closed *core.Record
+	// stub is the sidecar, which records collaboration reloads.
+	stub *content.Stub
 }
 
 func setup(t *testing.T) *fixture {
@@ -35,7 +37,7 @@ func setup(t *testing.T) *fixture {
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
-	f := &fixture{app: app}
+	f := &fixture{app: app, stub: stub}
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
