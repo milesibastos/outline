@@ -1,0 +1,214 @@
+package repo
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+)
+
+// Reaction is a user's emoji reaction to a comment.
+type Reaction struct {
+	ID        string
+	Emoji     string
+	UserID    string
+	CommentID string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// CommentReaction is one entry of the reactions summary cached on a comment
+// (comments.reactions), which the app renders without loading reactions.
+type CommentReaction struct {
+	Emoji   string   `json:"emoji"`
+	UserIDs []string `json:"userIds"`
+}
+
+// ReactionRepository reads and writes reactions.
+type ReactionRepository interface {
+	// Find returns the user's reaction with the emoji on the comment.
+	Find(ctx context.Context, commentID, userID, emoji string) (*Reaction, error)
+	// ListByComment lists a comment's reactions, newest first.
+	ListByComment(ctx context.Context, commentID string, page Page) ([]*Reaction, error)
+	FindOrCreate(ctx context.Context, r Reaction) (*Reaction, bool, error)
+	Delete(ctx context.Context, r *Reaction) error
+}
+
+type reactionRepo struct{ app core.App }
+
+const reactionFilter = "commentId = {:c} && userId = {:u} && emoji = {:e}"
+
+func (r *reactionRepo) Find(ctx context.Context, commentID, userID, emoji string) (*Reaction, error) {
+	rec, err := r.app.FindFirstRecordByFilter("reactions", reactionFilter,
+		dbx.Params{"c": commentID, "u": userID, "e": emoji})
+	if err != nil {
+		return nil, notFound("reaction", emoji, err)
+	}
+	return toReaction(rec), nil
+}
+
+func (r *reactionRepo) ListByComment(ctx context.Context, commentID string, page Page) ([]*Reaction, error) {
+	recs, err := r.app.FindRecordsByFilter("reactions", "commentId = {:c}", "-createdAt",
+		page.Limit, page.Offset, dbx.Params{"c": commentID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Reaction, len(recs))
+	for i, rec := range recs {
+		out[i] = toReaction(rec)
+	}
+	return out, nil
+}
+
+func (r *reactionRepo) FindOrCreate(ctx context.Context, in Reaction) (*Reaction, bool, error) {
+	rec, err := r.app.FindFirstRecordByFilter("reactions", reactionFilter,
+		dbx.Params{"c": in.CommentID, "u": in.UserID, "e": in.Emoji})
+	if err == nil {
+		return toReaction(rec), false, nil
+	}
+	if !isNoRows(err) {
+		return nil, false, err
+	}
+	if rec, err = newRecord(r.app, "reactions"); err != nil {
+		return nil, false, err
+	}
+	rec.Set("emoji", in.Emoji)
+	rec.Set("userId", in.UserID)
+	rec.Set("commentId", in.CommentID)
+	if err := r.app.SaveWithContext(ctx, rec); err != nil {
+		return nil, false, err
+	}
+	return toReaction(rec), true, nil
+}
+
+func (r *reactionRepo) Delete(ctx context.Context, in *Reaction) error {
+	rec, err := r.app.FindRecordById("reactions", in.ID)
+	if err != nil {
+		return notFound("reaction", in.ID, err)
+	}
+	return r.app.DeleteWithContext(ctx, rec)
+}
+
+func toReaction(rec *core.Record) *Reaction {
+	return &Reaction{
+		ID:        rec.Id,
+		Emoji:     rec.GetString("emoji"),
+		UserID:    rec.GetString("userId"),
+		CommentID: rec.GetString("commentId"),
+		CreatedAt: rec.GetDateTime("createdAt").Time(),
+		UpdatedAt: rec.GetDateTime("updatedAt").Time(),
+	}
+}
+
+// AddReaction reacts to a comment as the actor (comments.add_reaction). The
+// reaction's own event is published but not stored, as in Outline.
+func (s *Store) AddReaction(ctx context.Context, commentID, emoji string) error {
+	actor, _ := reqctx.ActorFrom(ctx)
+	ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{SkipPersist: true})
+	return s.InTx(func(tx *Store) error {
+		_, _, err := tx.Reactions().FindOrCreate(ctx, Reaction{
+			CommentID: commentID, UserID: actor.UserID, Emoji: emoji,
+		})
+		return err
+	})
+}
+
+// RemoveReaction removes the actor's reaction (comments.remove_reaction).
+// Like Outline, which destroys it without `WithCtx`, it writes no reaction
+// event; the comment's remove_reaction event is still written.
+func (s *Store) RemoveReaction(ctx context.Context, commentID, emoji string) error {
+	actor, _ := reqctx.ActorFrom(ctx)
+	return s.InTx(func(tx *Store) error {
+		r, err := tx.Reactions().Find(ctx, commentID, actor.UserID, emoji)
+		if err != nil {
+			return err
+		}
+		return tx.Reactions().Delete(reqctx.WithoutEvent(ctx), r)
+	})
+}
+
+// updateCommentCache is the port of Reaction's AfterCreate and AfterDestroy
+// hooks. Outline reads the comment with `lock: NO_KEY_UPDATE` so that two
+// reactions at once cannot both write a summary missing the other; here
+// e.App is the transaction holding the only write slot, which gives the same
+// guarantee.
+//
+// The summary is written with a plain UPDATE rather than a record save:
+// Outline saves it `silent`, leaving updatedAt alone, and PocketBase's
+// autodate field has no such switch. The comment's audit event is then
+// written explicitly.
+func updateCommentCache(e *core.RecordEvent, pub events.Publisher, add bool) error {
+	commentID := e.Record.GetString("commentId")
+	emoji := e.Record.GetString("emoji")
+	userID := e.Record.GetString("userId")
+
+	comment, err := e.App.FindRecordById("comments", commentID)
+	if err != nil {
+		if isNoRows(err) {
+			return nil // the comment is being deleted, and its reactions with it
+		}
+		return err
+	}
+
+	var before []CommentReaction
+	if err := comment.UnmarshalJSONField("reactions", &before); err != nil {
+		return err
+	}
+	after := applyReaction(before, emoji, userID, add)
+
+	if _, err := e.App.NonconcurrentDB().Update("comments",
+		dbx.Params{"reactions": jsonString(after)}, dbx.HashExp{"id": commentID}).
+		WithContext(e.Context).Execute(); err != nil {
+		return err
+	}
+
+	// Outline saves the comment with saveWithCtx, which always writes an
+	// event, even when the reaction itself is destroyed without one. Writes
+	// with no actor, such as the cascade when a user is deleted (which
+	// Postgres does without running hooks at all), keep the summary right
+	// but write no event.
+	if _, ok := reqctx.ActorFrom(e.Context); !ok {
+		return nil
+	}
+	name := "remove_reaction"
+	if add {
+		name = "add_reaction"
+	}
+	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{Name: name, Data: map[string]any{"emoji": emoji}})
+	comment.Set("reactions", after)
+	return events.Record(ctx, e.App, pub, comment, "update", &events.Changes{
+		Attributes: map[string]any{"reactions": after},
+		Previous:   map[string]any{"reactions": before},
+	})
+}
+
+func applyReaction(in []CommentReaction, emoji, userID string, add bool) []CommentReaction {
+	out := make([]CommentReaction, 0, len(in)+1)
+	found := false
+	for _, r := range in {
+		r.UserIDs = slices.Clone(r.UserIDs)
+		if r.Emoji == emoji {
+			found = true
+			if add {
+				if !slices.Contains(r.UserIDs, userID) {
+					r.UserIDs = append(r.UserIDs, userID)
+				}
+			} else {
+				r.UserIDs = slices.DeleteFunc(r.UserIDs, func(id string) bool { return id == userID })
+				if len(r.UserIDs) == 0 {
+					continue
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	if add && !found {
+		out = append(out, CommentReaction{Emoji: emoji, UserIDs: []string{userID}})
+	}
+	return out
+}

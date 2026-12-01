@@ -19,6 +19,9 @@ go test ./...
   endpoints (see [File storage](#file-storage)).
 - `cmd/schemagen/`: generates `outline_collections.json` from a Postgres
   database migrated with Outline's Sequelize migrations.
+- `internal/repo`, `internal/events`, `internal/reqctx`,
+  `internal/fractional`: data access for stars, pins and reactions, with
+  their hooks and audit events. See `docs/data-access-spike.md`.
 
 ## Regenerating the collections
 
