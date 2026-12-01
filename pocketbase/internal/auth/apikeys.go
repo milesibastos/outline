@@ -1,10 +1,7 @@
 package auth
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -42,25 +39,23 @@ func isAPIKey(token string) bool {
 	return apiKeyBody.MatchString(strings.Replace(token, apiKeyPrefix, "", 1))
 }
 
-func hashAPIKey(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
 // apiKeySession loads the user an API key belongs to, checking the key
-// has not expired and its scope covers the route.
+// has not expired. The session keeps the key's scope for authorize.
 func apiKeySession(e *core.RequestEvent, token string) (*session, error) {
-	key, err := e.App.FindFirstRecordByFilter(apiKeysCollection,
-		"deletedAt = '' && (hash = {:hash} || secret = {:secret})",
-		dbx.Params{"hash": hashAPIKey(token), "secret": token})
+	// The literal conditions match the partial unique indexes on hash and
+	// secret, so SQLite searches both instead of scanning the table.
+	key := &core.Record{}
+	err := e.App.RecordQuery(apiKeysCollection).
+		AndWhere(dbx.NewExp("([[hash]] != '' AND [[hash]] = {:hash}) OR ([[secret]] != '' AND [[secret]] = {:secret})",
+			dbx.Params{"hash": security.SHA256(token), "secret": token})).
+		AndWhere(dbx.HashExp{"deletedAt": ""}).
+		Limit(1).
+		One(key)
 	if err != nil {
 		return nil, errAuthentication("Invalid API key")
 	}
 	if expires := key.GetDateTime("expiresAt"); !expires.IsZero() && expires.Time().Before(time.Now()) {
 		return nil, errAuthentication("API key is expired")
-	}
-	if scope := apiKeyScope(key); scope != nil && !canAccess(e.Request.URL.Path, scope) {
-		return nil, errAuthorization("API key does not have access to this resource")
 	}
 
 	user, err := e.App.FindRecordById("users", key.GetString("userId"))
@@ -85,15 +80,14 @@ func apiKeySession(e *core.RequestEvent, token string) (*session, error) {
 			e.App.Logger().Warn("Could not update the API key's lastActiveAt", "id", key.Id, "error", err)
 		}
 	}
-	return &session{user: user, team: team, account: account, authType: AuthTypeAPI}, nil
+	return &session{user: user, team: team, account: account, authType: AuthTypeAPI, scope: apiKeyScope(key)}, nil
 }
 
 // apiKeyScope is a key's scope, or nil for a key without one, which may
 // reach every route.
 func apiKeyScope(key *core.Record) []string {
-	raw, _ := key.Get("scope").(types.JSONRaw)
 	var scope []string
-	if err := json.Unmarshal(raw, &scope); err != nil {
+	if err := key.UnmarshalJSONField("scope", &scope); err != nil {
 		return nil
 	}
 	return scope
@@ -129,8 +123,6 @@ func canAccess(path string, scopes []string) bool {
 	if slices.Contains(scopes, "*") {
 		return true
 	}
-	path, _, _ = strings.Cut(path, "?")
-	path, _, _ = strings.Cut(path, "#")
 	resource := path[strings.LastIndex(path, "/")+1:]
 	namespace, method, _ := strings.Cut(resource, ".")
 	method, _, _ = strings.Cut(method, ".")
@@ -218,7 +210,7 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 	key.Load(map[string]any{
 		"name":      body.Name,
 		"userId":    user.Id,
-		"hash":      hashAPIKey(value),
+		"hash":      security.SHA256(value),
 		"last4":     value[len(value)-4:],
 		"expiresAt": body.ExpiresAt,
 		"scope":     scope,
@@ -293,17 +285,21 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		return err
 	}
 
-	owners := map[string]*core.Record{actor.Id: actor}
+	ids := make([]string, len(keys))
+	for i, key := range keys {
+		ids[i] = key.GetString("userId")
+	}
+	users, err := e.App.FindRecordsByIds("users", slices.Compact(slices.Sorted(slices.Values(ids))))
+	if err != nil {
+		return err
+	}
+	owners := make(map[string]*core.Record, len(users))
+	for _, u := range users {
+		owners[u.Id] = u
+	}
 	data := make([]map[string]any, len(keys))
 	for i, key := range keys {
-		owner, ok := owners[key.GetString("userId")]
-		if !ok {
-			if owner, err = e.App.FindRecordById("users", key.GetString("userId")); err != nil {
-				return err
-			}
-			owners[owner.Id] = owner
-		}
-		data[i] = presentAPIKey(key, owner)
+		data[i] = presentAPIKey(key, owners[key.GetString("userId")])
 	}
 	return api.OK(e, map[string]any{
 		"pagination": map[string]any{
@@ -316,7 +312,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 }
 
 func (h *handlers) apiKeysDelete(e *core.RequestEvent) error {
-	actor, _ := CurrentUser(e)
+	actor, team := CurrentUser(e)
 	var body struct {
 		ID string `json:"id"`
 	}
@@ -332,7 +328,7 @@ func (h *handlers) apiKeysDelete(e *core.RequestEvent) error {
 			return err
 		}
 		owner, err := tx.FindRecordById("users", key.GetString("userId"))
-		if err != nil || !canManageAPIKey(tx, actor, owner) {
+		if err != nil || !canManageAPIKey(actor, owner, team) {
 			return api.AuthorizationError()
 		}
 		key.Set("deletedAt", types.NowDateTime())
@@ -395,8 +391,9 @@ func canListUserAPIKeys(actor, owner *core.Record) bool {
 		(actor.GetString("role") == "admin" || owner.Id == actor.Id)
 }
 
-// canManageAPIKey is the read, update and delete policy on API keys.
-func canManageAPIKey(tx core.App, actor, owner *core.Record) bool {
+// canManageAPIKey is the read, update and delete policy on API keys. team
+// is the actor's workspace.
+func canManageAPIKey(actor, owner, team *core.Record) bool {
 	if owner.GetString("teamId") != actor.GetString("teamId") {
 		return false
 	}
@@ -406,6 +403,5 @@ func canManageAPIKey(tx core.App, actor, owner *core.Record) bool {
 	if owner.Id != actor.Id {
 		return false
 	}
-	team, err := tx.FindRecordById("teams", actor.GetString("teamId"))
-	return err == nil && membersCanCreateAPIKeys(team)
+	return membersCanCreateAPIKeys(team)
 }

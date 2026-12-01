@@ -1,8 +1,6 @@
 package auth_test
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,14 +22,7 @@ func (e *env) call(token, path, body string) (int, map[string]any) {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer res.Body.Close()
-	raw, _ := io.ReadAll(res.Body)
-	data := map[string]any{}
-	_ = json.Unmarshal(raw, &data)
-	return res.StatusCode, data
+	return decode(e.t, res, err)
 }
 
 // sessionToken returns the browser's session cookie, to send as a bearer
@@ -86,12 +77,8 @@ func TestAPIKeys(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
 	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: key})
 	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected a key in the cookie to be refused, got %d", res.StatusCode)
+	if status, _ := decode(t, res, err); status != http.StatusUnauthorized {
+		t.Fatalf("expected a key in the cookie to be refused, got %d", status)
 	}
 
 	// A key cannot make keys or sign out.
@@ -170,33 +157,27 @@ func TestAPIKeysList(t *testing.T) {
 	e.createKey(adaSession, `{"name":"Ada two"}`)
 	bobKey := e.createKey(bobSession, `{"name":"Bob one"}`)
 
-	names := func(data map[string]any) []string {
+	names := func(data map[string]any) string {
 		var out []string
 		list, _ := data["data"].([]any)
 		for _, item := range list {
 			out = append(out, item.(map[string]any)["name"].(string))
 		}
-		return out
+		return strings.Join(out, ",")
 	}
 
 	// Everyone sees their own keys, newest first.
-	if _, data := e.call(adaSession, "/api/apiKeys.list", "{}"); strings.Join(names(data), ",") != "Ada two,Ada one" {
+	if _, data := e.call(adaSession, "/api/apiKeys.list", "{}"); names(data) != "Ada two,Ada one" {
 		t.Fatalf("unexpected keys for Ada: %v", names(data))
 	}
-	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"query":"one","direction":"ASC"}`); strings.Join(names(data), ",") != "Ada one" {
+	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"query":"one","direction":"ASC"}`); names(data) != "Ada one" {
 		t.Fatalf("unexpected search result: %v", names(data))
 	}
 
 	// An admin can list a member's keys; a member cannot list an admin's.
-	bob, err := e.app.FindFirstRecordByData("users", "email", "bob@acme.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ada, err := e.app.FindFirstRecordByData("users", "email", "ada@acme.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"userId":"`+bob.Id+`"}`); strings.Join(names(data), ",") != "Bob one" {
+	bob := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"})
+	ada := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "ada@acme.com"})
+	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"userId":"`+bob.Id+`"}`); names(data) != "Bob one" {
 		t.Fatalf("unexpected keys for Bob: %v", names(data))
 	}
 	if status, _ := e.call(bobSession, "/api/apiKeys.list", `{"userId":"`+ada.Id+`"}`); status != http.StatusForbidden {

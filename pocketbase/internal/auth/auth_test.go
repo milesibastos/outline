@@ -278,8 +278,14 @@ func (b *browser) postBody(path, body string) (int, map[string]any) {
 func (b *browser) postBodyTo(u, body string) (int, map[string]any) {
 	b.env.t.Helper()
 	res, err := b.Post(u, "application/json", strings.NewReader(body))
+	return decode(b.env.t, res, err)
+}
+
+// decode reads a response's status and JSON body.
+func decode(t *testing.T, res *http.Response, err error) (int, map[string]any) {
+	t.Helper()
 	if err != nil {
-		b.env.t.Fatal(err)
+		t.Fatal(err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)

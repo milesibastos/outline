@@ -62,6 +62,9 @@ func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 		Id: "outlineRequireUser",
 		Func: func(e *core.RequestEvent) error {
 			s, err := sessionUser(e, cfg)
+			if err == nil {
+				err = s.authorize(e)
+			}
 			if err != nil {
 				var authErr *Error
 				if errors.As(err, &authErr) {
@@ -107,6 +110,16 @@ func CurrentAuthType(e *core.RequestEvent) string {
 type session struct {
 	user, team, account *core.Record
 	authType            string
+	// scope is an API key's scope, nil when it may reach every route.
+	scope []string
+}
+
+// authorize refuses a route outside an API key's scope.
+func (s *session) authorize(e *core.RequestEvent) error {
+	if s.scope != nil && !canAccess(e.Request.URL.Path, s.scope) {
+		return errAuthorization("API key does not have access to this resource")
+	}
+	return nil
 }
 
 func (s *session) set(e *core.RequestEvent) {

@@ -17,7 +17,6 @@ func TestCanAccess(t *testing.T) {
 		{"/api/documents.create", []string{"read"}, false},
 		{"/api/documents.list", []string{"documents:read"}, true},
 		{"/api/collections.list", []string{"documents:read"}, false},
-		{"/api/documents.list?x=1#y", []string{"/api/documents.list"}, true},
 		{"/api/documents.info", []string{"/api/documents.list"}, false},
 		{"/api/documents.info", []string{"/api/documents.*"}, true},
 		{"/api/documents.info", []string{"/api/*.info"}, true},
