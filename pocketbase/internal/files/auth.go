@@ -4,6 +4,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
 // Actor is the Outline user making a request.
@@ -34,33 +35,26 @@ func DefaultActorResolver(e *core.RequestEvent) (*Actor, error) {
 	}, nil
 }
 
-// DefaultCanUpdateDocument allows changes to any live document in the actor's
-// workspace.
-//
-// This is narrower than Outline's document policy only in what it does not
-// check yet: collection memberships, per-document permissions and archived or
-// read-only states. Replace it once document policies are ported.
+// DefaultCanUpdateDocument checks Outline's "update" document policy.
 func DefaultCanUpdateDocument(app core.App, actor *Actor, documentID string) (bool, error) {
-	doc, err := app.FindRecordById("documents", documentID)
-	if err != nil {
-		return false, nil
-	}
-	return doc.GetString("teamId") == actor.TeamID &&
-		doc.GetDateTime("deletedAt").IsZero() &&
-		doc.GetDateTime("archivedAt").IsZero(), nil
+	return checkDocument(app, actor, documentID, policy.CanUpdateDocument)
 }
 
-// DefaultCanReadDocument allows reading any document in the actor's workspace
-// that is not deleted, archived ones included.
-//
-// Like DefaultCanUpdateDocument, it does not check collection memberships or
-// per-document permissions yet.
+// DefaultCanReadDocument checks Outline's "read" document policy.
 func DefaultCanReadDocument(app core.App, actor *Actor, documentID string) (bool, error) {
-	doc, err := app.FindRecordById("documents", documentID)
+	return checkDocument(app, actor, documentID, policy.CanReadDocument)
+}
+
+func checkDocument(app core.App, actor *Actor, documentID string, check func(core.App, *core.Record, *core.Record) (bool, error)) (bool, error) {
+	user, err := app.FindRecordById("users", actor.ID)
 	if err != nil {
 		return false, nil
 	}
-	return doc.GetString("teamId") == actor.TeamID && doc.GetDateTime("deletedAt").IsZero(), nil
+	doc, err := app.FindRecordById("documents", documentID)
+	if err != nil || !doc.GetDateTime("deletedAt").IsZero() {
+		return false, nil
+	}
+	return check(app, user, doc)
 }
 
 // canManageAttachment mirrors server/policies/attachment.ts: members of the
