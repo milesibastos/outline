@@ -3,6 +3,7 @@ package migrations
 import (
 	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
+	"github.com/pocketbase/pocketbase/tools/dbutils"
 )
 
 // The "accounts" auth collection holds sign-in identities: one record per
@@ -23,8 +24,22 @@ func init() {
 		accounts.PasswordAuth.Enabled = false
 		accounts.OAuth2.Enabled = false
 		accounts.AuthAlert.Enabled = false
+
 		// Outline's session cookie lasts three months.
 		accounts.AuthToken.Duration = 90 * 24 * 60 * 60
+
+		// A provider may not verify the email, and an unverified email is
+		// never stored on an account, so an account can have none.
+		if email, ok := accounts.Fields.GetByName(core.FieldNameEmail).(*core.EmailField); ok {
+			email.Required = false
+		}
+
+		// Emails are matched ignoring case, so one person signing in as
+		// "Ada@acme.com" and as "ada@acme.com" keeps one account.
+		if idx, ok := dbutils.FindSingleColumnUniqueIndex(accounts.Indexes, core.FieldNameEmail); ok {
+			accounts.RemoveIndex(idx.IndexName)
+		}
+		accounts.AddIndex("idx_accounts_email", true, "`email` COLLATE NOCASE", "`email` != ''")
 		accounts.Fields.Add(
 			&core.TextField{Name: "name", Max: 255},
 			&core.TextField{Name: "avatarUrl", Max: 4096},
@@ -42,8 +57,10 @@ func init() {
 			CollectionId: accounts.Id,
 			MaxSelect:    1,
 		})
-		// An account has at most one user in each workspace.
-		users.AddIndex("users_accountId_teamId_uk", true, "accountId, teamId", "accountId != ''")
+
+		// An account has at most one user in each workspace. Deleted users are
+		// left out, so someone removed from a workspace can join it again.
+		users.AddIndex("users_accountId_teamId_uk", true, "accountId, teamId", "accountId != '' AND deletedAt = ''")
 		return app.Save(users)
 	}, func(app core.App) error {
 		users, err := app.FindCollectionByNameOrId("users")

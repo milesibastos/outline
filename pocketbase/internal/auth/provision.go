@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 )
 
@@ -62,7 +64,7 @@ type Result struct {
 // Nothing is written when the sign-in is refused.
 //
 // teamID is the workspace the request came from, if one could be resolved.
-func Provision(app core.App, teamID string, p Profile, ip string) (*Result, error) {
+func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*Result, error) {
 	var result *Result
 	err := app.RunInTransaction(func(tx core.App) error {
 		// A personal Google account has no Workspace domain, and with no
@@ -84,9 +86,25 @@ func Provision(app core.App, teamID string, p Profile, ip string) (*Result, erro
 			p.ProviderID = id
 		}
 
-		team, provider, isNewTeam, err := provisionTeam(tx, teamID, p)
+		team, provider, isNewTeam, err := provisionTeam(tx, cfg.CloudHosted, teamID, p)
+		emailMatchOnly := false
 		if err != nil {
-			return err
+			// As in accountProvisioner.ts, a provider that allows it can
+			// still sign in to the workspace by matching the email alone,
+			// eg a personal Gmail account invited to a Google Workspace.
+			var authErr *Error
+			if teamID == "" || !providers[p.Provider].allowEmailMatch ||
+				!errors.As(err, &authErr) || authErr.ID != "invalid_authentication" {
+				return err
+			}
+			team, provider, err = teamProvider(tx, teamID, p.Provider)
+			if err != nil {
+				return err
+			}
+			if provider == nil {
+				return authErr
+			}
+			emailMatchOnly = true
 		}
 		if !provider.GetBool("enabled") {
 			return errProviderDisabled()
@@ -95,7 +113,7 @@ func Provision(app core.App, teamID string, p Profile, ip string) (*Result, erro
 			return errTeamSuspended()
 		}
 
-		user, err := provisionUser(tx, team, provider, p, isNewTeam, ip)
+		user, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
 		if err != nil {
 			return err
 		}
@@ -117,8 +135,8 @@ func Provision(app core.App, teamID string, p Profile, ip string) (*Result, erro
 	return result, nil
 }
 
-// provisionTeam is teamProvisioner.ts for a self-hosted deployment.
-func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.Record, isNew bool, err error) {
+// provisionTeam is teamProvisioner.ts.
+func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (team, provider *core.Record, isNew bool, err error) {
 	filter := "name = {:name} && providerId = {:providerId}"
 	params := dbx.Params{"name": p.Provider, "providerId": p.ProviderID}
 	if teamID != "" {
@@ -147,9 +165,16 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 	}
 
 	if teamID != "" {
-		// A workspace exists but has not seen this provider before. In a
-		// self-hosted deployment the provider is connected to it when the
-		// domain is allowed.
+		// A workspace exists but has not seen this provider before. When
+		// cloud hosted that is refused.
+		if cloudHosted {
+			tx.Logger().Error("Authentication provider does not exist for team",
+				"provider", p.Provider, "providerId", p.ProviderID, "teamId", teamID)
+			return nil, nil, false, errInvalidAuthentication("")
+		}
+
+		// In a self-hosted deployment the provider is connected to it when
+		// the domain is allowed.
 		team, err = tx.FindRecordById("teams", teamID)
 		if err != nil {
 			return nil, nil, false, err
@@ -169,10 +194,7 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 	}
 
 	// No workspace yet: create one with this provider.
-	if p.Subdomain == "" {
-		return nil, nil, false, errInvalidAuthentication("A workspace cannot be created from this account")
-	}
-	subdomain, err := availableSubdomain(tx, p.Subdomain)
+	subdomain, err := availableSubdomain(tx, p.Subdomain, cloudHosted)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -194,12 +216,27 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 		"guestSignin":            true,
 		"memberCollectionCreate": true,
 		"memberTeamCreate":       true,
+		"passkeysEnabled":        true,
 	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err
 	}
 	provider, err = createProvider(tx, team.Id, p)
 	return team, provider, true, err
+}
+
+// teamProvider finds a workspace's provider by name alone, preferring an
+// enabled one, for a sign-in that matches by email. It returns nil when the
+// workspace has none or is deleted.
+func teamProvider(tx core.App, teamID, name string) (team, provider *core.Record, err error) {
+	found, err := tx.FindRecordsByFilter("authentication_providers",
+		"name = {:name} && teamId = {:teamId} && teamId.deletedAt = ''", "-enabled", 1, 0,
+		dbx.Params{"name": name, "teamId": teamID})
+	if err != nil || len(found) == 0 {
+		return nil, nil, err
+	}
+	team, err = tx.FindRecordById("teams", teamID)
+	return team, found[0], err
 }
 
 func createProvider(tx core.App, teamID string, p Profile) (*core.Record, error) {
@@ -250,8 +287,9 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 }
 
 // provisionUser is userProvisioner.ts. It returns the workspace user with
-// its sign-in recorded.
-func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTeam bool, ip string) (*core.Record, error) {
+// its sign-in recorded. With emailMatchOnly the user is matched by email
+// alone and no authentication is recorded.
+func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (*core.Record, error) {
 	now := types.NowDateTime()
 	signedIn := map[string]any{
 		"lastActiveAt":   now,
@@ -262,11 +300,15 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 
 	// Someone has signed in with this identity before. External ids are only
 	// unique within one kind of provider, so match on the provider name too.
-	auth, err := tx.FindFirstRecordByFilter("user_authentications",
-		"providerId = {:subject} && userId.teamId = {:teamId} && authenticationProviderId.name = {:name}",
-		dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+	var auth *core.Record
+	if !emailMatchOnly {
+		var err error
+		auth, err = tx.FindFirstRecordByFilter("user_authentications",
+			"providerId = {:subject} && userId.teamId = {:teamId} && authenticationProviderId.name = {:name}",
+			dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 	if auth != nil {
 		user, err := tx.FindRecordById("users", auth.GetString("userId"))
@@ -287,6 +329,7 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 			user.Load(signedIn)
 			return user, tx.Save(user)
 		}
+
 		// The user was deleted: drop the stale authentication and carry on
 		// as a new sign-in (outline/outline#2022).
 		if err := tx.Delete(auth); err != nil {
@@ -312,6 +355,11 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 			p.ProviderDisplayName))
 	}
 
+	// Matching by email alone needs an existing user or allowed domains.
+	if emailMatchOnly && user == nil && len(domains) == 0 {
+		return nil, errInvalidAuthentication("No matching user for email or allowed domain")
+	}
+
 	if user == nil {
 		// An entirely new user.
 		if team.GetBool("inviteRequired") {
@@ -331,12 +379,17 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 		if err != nil {
 			return nil, err
 		}
+		language := p.Language
+		if language == "" {
+			language = cfg.DefaultLanguage
+		}
 		user = core.NewRecord(users)
 		user.Load(map[string]any{
-			"email":    p.Email,
-			"language": p.Language,
-			"role":     role,
-			"teamId":   team.Id,
+			"email":     p.Email,
+			"language":  language,
+			"role":      role,
+			"teamId":    team.Id,
+			"jwtSecret": security.RandomStringWithAlphabet(128, "0123456789abcdef"),
 		})
 	}
 
@@ -347,6 +400,9 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 	user.Load(signedIn)
 	if err := tx.Save(user); err != nil {
 		return nil, err
+	}
+	if emailMatchOnly {
+		return user, nil
 	}
 
 	c, err := tx.FindCachedCollectionByNameOrId("user_authentications")
@@ -366,7 +422,12 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTea
 // store them.
 func setTokens(r *core.Record, p Profile) {
 	r.Set("accessToken", p.AccessToken)
-	r.Set("refreshToken", p.RefreshToken)
+
+	// Providers often return a refresh token only when the person first
+	// consents, so keep the stored one when none came back.
+	if p.RefreshToken != "" {
+		r.Set("refreshToken", p.RefreshToken)
+	}
 	r.Set("scopes", p.Scopes)
 	if !p.Expiry.IsZero() {
 		r.Set("expiresAt", p.Expiry)
@@ -386,7 +447,10 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		"provider":      p.Provider,
 		"providerId":    p.Subject,
 	})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	if err != nil {
 		return nil, err
 	}
 
@@ -511,9 +575,23 @@ func domainAllowedIn(domains []string, domainOrEmail string) bool {
 	return slices.Contains(domains, strings.ToLower(domain))
 }
 
-// availableSubdomain is Team.findAvailableSubdomain.
-func availableSubdomain(tx core.App, subdomain string) (string, error) {
-	candidate := subdomain
+// availableSubdomain is Team.findAvailableSubdomain: the requested subdomain
+// made valid, capped in length, with a number added while it is taken.
+func availableSubdomain(tx core.App, requested string, cloudHosted bool) (string, error) {
+	base := normalizeSubdomain(requested)
+	maxLength := 255
+	if cloudHosted {
+		maxLength = 32
+	}
+	withSuffix := func(suffix string) string {
+		trimmed := base
+		if len(trimmed) > maxLength-len(suffix) {
+			trimmed = trimmed[:maxLength-len(suffix)]
+		}
+		return strings.TrimRight(trimmed, "-") + suffix
+	}
+
+	candidate := withSuffix("")
 	for i := 1; ; i++ {
 		taken, err := tx.CountRecords("teams", dbx.HashExp{"subdomain": candidate})
 		if err != nil {
@@ -522,7 +600,7 @@ func availableSubdomain(tx core.App, subdomain string) (string, error) {
 		if taken == 0 {
 			return candidate, nil
 		}
-		candidate = fmt.Sprintf("%s%d", subdomain, i)
+		candidate = withSuffix(strconv.Itoa(i))
 	}
 }
 
