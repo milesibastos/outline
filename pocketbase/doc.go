@@ -1,0 +1,213 @@
+/*
+Command outline-pocketbase is the Go rewrite of Outline's server, built on
+PocketBase (https://pocketbase.io, v0.40). It is a work in progress: today it
+carries Outline's schema as PocketBase collections. The API, sign-in, file
+storage, search and collaboration follow.
+
+	go run . serve    # http://127.0.0.1:8090/_/
+	go test ./...
+
+# Layout
+
+  - main.go: the PocketBase app.
+  - migrations/: Go migrations. 1764612000_outline_schema.go imports
+    outline_collections.json, which holds all 41 Outline tables.
+    1764612100_outline_search.go adds the SQLite FTS5 search indexes, and
+    1764700000_accounts.go the accounts auth collection for sign-in.
+  - records/: records.New, which creates records with Outline's column
+    defaults, from records/defaults.json.
+  - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
+  - checks/: record validators for Outline's CHECK constraints, which
+    collections cannot express.
+  - cmd/schemagen/: generates outline_collections.json and
+    records/defaults.json from a Postgres database migrated with Outline's
+    Sequelize migrations.
+
+# Regenerating the collections
+
+Migrate a Postgres database with "yarn sequelize db:migrate", then:
+
+	go run ./cmd/schemagen -dsn postgres://user@localhost/outline \
+	  -out migrations/outline_collections.json -defaults records/defaults.json
+
+The files are only written once every query has succeeded. schemagen logs
+the CHECK constraints it finds; add any new one to checks/.
+
+Once the schema starts changing on the Go side, new changes go in new
+migrations instead.
+
+# How the schema is mapped
+
+  - Table: base collection with the same name. users replaces PocketBase's
+    starter auth collection.
+  - View (backlinks, collection_users, collection_groups): dropped. They only
+    alias other tables for old code.
+  - CHECK constraint: record validator in checks/.
+  - Column DEFAULT: value set by records.New.
+  - id uuid: id text field holding a uuid. New ids are random v4 uuids.
+  - uuid with a single-column foreign key: relation field, with
+    cascadeDelete when the key is ON DELETE CASCADE and required when NOT
+    NULL. A nullable key without ON DELETE (NO ACTION or RESTRICT) is plain
+    uuid text instead, such as the keys of the events audit log.
+  - Other uuid: text, max 36.
+  - varchar(n) / text: text, max n / 100MB.
+  - jsonb, json, arrays: json, max 50MB.
+  - bytea (documents.state, encrypted secrets, passkey keys): text, base64
+    encoded.
+  - Enum: select with the enum's values.
+  - createdAt / updatedAt: autodate.
+  - Other timestamps, date: date.
+  - Integers / floats: number (integers with onlyInt).
+  - Boolean: bool.
+  - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
+    (see Search).
+  - Composite primary key (group_users): generated id plus a unique index on
+    the old key.
+
+Collection and field ids are derived from names, so regenerating is stable.
+
+# Things that behave differently
+
+  - collectionId is renamed outlineCollectionId, because PocketBase reserves
+    collectionId on every record. It affects 12 collections.
+  - Empty means an empty string, not NULL. PocketBase stores empty text,
+    dates and relations as empty strings, so a "deletedAt" IS NULL check
+    becomes a comparison with the empty string. Unique indexes skip rows
+    where a nullable column is empty, matching Postgres, where NULLs never
+    collide.
+  - NOT NULL is only enforced on relations. PocketBase's required on a text,
+    number or bool means non-empty, non-zero or true.
+  - Column defaults only apply to records made with records.New. A record
+    from core.NewRecord starts with false, 0 or an empty string.
+  - Optional foreign keys without ON DELETE do not block deletes. Postgres
+    refuses to delete a row that one still points to. PocketBase would clear
+    a relation, so these keys are plain uuid text and keep the id of the
+    deleted row instead, for example documents.createdById,
+    collections.archivedById and shares.revokedById. Check for references
+    before deleting.
+  - All API rules are locked (superusers only). Outline's permission policies
+    will be enforced in Go handlers, not through PocketBase's API.
+  - GIN indexes are dropped: teams.previousSubdomains and documents.ownerIds
+    have no replacement yet. The search vectors and the trigram index on
+    titles are replaced by FTS5 tables (see Search).
+
+# Search
+
+1764612100_outline_search.go replaces Postgres full-text search (the
+searchVector columns, their triggers and GIN indexes, and the trigram index
+on documents.title) with SQLite FTS5 (https://sqlite.org/fts5.html).
+
+  - documents.searchVector, from title (weight A), previousTitles joined with
+    " , " (C) and the first 1,000,000 characters of text (D): the
+    _documents_fts(title, previousTitles, text) table.
+  - collections.searchVector, from name (A) and description (C): the
+    _collections_fts(name, description) table.
+  - to_tsvector('english', ...): tokenize='porter unicode61
+    remove_diacritics 2', which stems with Porter and folds accents.
+  - ts_rank with weights A=1, C=0.2, D=0.1: bm25(_documents_fts, 10.0, 2.0,
+    1.0) and bm25(_collections_fts, 10.0, 2.0). Lower is better, so ORDER BY
+    ascending.
+  - ts_headline: snippet() or highlight().
+  - documents_title_idx (gin_trgm_ops) for title ILIKE '%x%': the
+    _documents_title_trgm(title) table with tokenize='trigram', which
+    LIKE and GLOB use for patterns of 3 or more characters.
+  - The documents_tsvectorupdate and atlases_tsvectorupdate triggers: insert,
+    delete and update triggers for each FTS5 table. Updates reindex only when
+    an indexed column's value changes.
+
+How it fits together, for each searched table:
+
+  - _<table>_search_ids (rid INTEGER PRIMARY KEY, id TEXT UNIQUE) gives each
+    record a stable integer rowid. FTS5 needs integer rowids, and the
+    implicit rowids of PocketBase's tables (text primary key) can change on
+    VACUUM.
+  - _<table>_search is a view over that map and the table that shapes the
+    indexed text. The FTS5 tables use it as external content, so the text is
+    not stored twice and snippet() can read it back.
+  - Triggers on the table keep the map and the FTS5 tables in step. They read
+    the indexed text with the view's own query, generated from the same Go
+    source, but inline rather than through the view: PocketBase drops every
+    view while it switches a field between single and multiple values, and
+    SQLite would then refuse the change. BEFORE triggers remove the old entry
+    while the row still holds it, and AFTER triggers add the new one.
+  - Postgres indexed every row, deleted and archived ones included. So does
+    this, and queries filter on deletedAt, archivedAt and so on as before.
+
+A document search looks like this:
+
+	SELECT d.*, snippet(_documents_fts, 2, '<b>', '</b>', '…', 20) AS context
+	FROM _documents_fts f
+	JOIN _documents_search_ids m ON m.rid = f.rowid
+	JOIN documents d ON d.id = m.id
+	WHERE _documents_fts MATCH {:query}
+	  AND d.teamId = {:teamId} AND d.deletedAt = ''
+	ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
+
+Differences to handle in the Go search provider:
+
+  - Query syntax. to_tsquery and FTS5 MATCH differ (& | ! versus AND OR NOT,
+    :* versus *, <-> versus "phrase"). The provider builds MATCH strings from
+    user input and must quote each term, as bare FTS5 syntax errors on input
+    like foo-bar or a lone double quote.
+  - Stop words. Postgres's english configuration drops stop words. FTS5
+    indexes every word, so a search for "the" matches more, and bm25
+    discounts common words in ranking instead.
+  - Stemming. Porter (FTS5) and Snowball (Postgres) stem a few words
+    differently.
+  - Accents. Postgres's english configuration keeps accents. FTS5 folds
+    them, so "cafe" now also matches "Café".
+  - Popularity boost. Multiply as before. bm25 is negative, so
+    bm25(...) * (1 + 0.25 * ln(1 + popularityScore)) still sorts best first
+    in ascending order.
+  - Column filters. title:foo or {title previousTitles}:foo restrict a term
+    to columns, as setweight labels could.
+
+Constraints this puts on later migrations:
+
+  - SQLite refuses to drop a column that a trigger or view uses. Dropping
+    title, text or previousTitles from documents, or name or description
+    from collections, needs this migration's objects dropped and recreated
+    first. Renames are fine, as SQLite rewrites the triggers and views.
+  - Deleting the documents or collections collection leaves its view, id map
+    and FTS5 tables behind, and SQLite then refuses every later ALTER TABLE
+    in the database. Drop that collection's search objects first, with its
+    downSQL in 1764612100_outline_search.go.
+  - To change what is indexed, add a migration that drops and recreates the
+    objects (downSQL then upSQL). The last statements rebuild the index from
+    existing rows.
+  - If an index is ever suspected to be out of step, rebuild it with
+    INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild'), and check
+    it with INSERT INTO _documents_fts(_documents_fts, rank) VALUES
+    ('integrity-check', 1).
+
+# Sign-in
+
+internal/auth signs people in through PocketBase, while Outline's workspace
+rules stay in Go code ported from accountProvisioner.ts. The package doc has
+the details.
+
+  - Identity is PocketBase's. The accounts auth collection
+    (1764700000_accounts.go) holds one record per person. Provider identities
+    are linked in PocketBase's _externalAuths. The OAuth2 providers are
+    configured on the collection, either in the dashboard or from the Node
+    server's variables (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, OIDC_AUTH_URI, ...),
+    which are saved there at startup.
+  - Workspaces stay Outline's. users keeps one record per workspace and points
+    at its account through users.accountId, because an auth collection cannot
+    hold the same email twice. auth.Provision checks which workspace a
+    sign-in belongs to, allowed domains, invites, roles and disabled
+    providers. It also keeps authentication_providers and
+    user_authentications as the Node server does.
+  - The session is a PocketBase token. After sign-in, the accessToken cookie
+    holds the account's PocketBase auth token with a teamId claim, so a
+    session only opens the workspace it was issued for. Signing out rotates
+    the account's token key. API routes use the auth.RequireUser middleware,
+    and auth.CurrentUser returns the workspace user and workspace.
+  - PocketBase's own auth endpoints are closed for accounts, so no sign-in
+    skips the workspace rules.
+
+The routes keep the Node server's URLs: GET /auth/{google,oidc},
+GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
+(minimal for now) and POST /api/auth.delete.
+*/
+package main
