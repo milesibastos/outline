@@ -30,9 +30,6 @@ var (
 	GroupMember = MemberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group"}
 )
 
-// Removed is the name of the event of a removed membership.
-func (k MemberKind) Removed() string { return k.removed }
-
 // Scope is the collection or document a membership grants access to.
 type Scope struct {
 	// Column is the membership column that points at it, and Namespace
@@ -43,11 +40,11 @@ type Scope struct {
 func CollectionScope(id string) Scope { return Scope{"outlineCollectionId", collectionsName, id} }
 func DocumentScope(id string) Scope   { return Scope{"documentId", documentsName, id} }
 
-// MembershipEvent is the event options of a membership change: it belongs
+// membershipEvent is the event options of a membership change: it belongs
 // to the collection or document ("collections.add_user"), as in
 // UserMembership and GroupMembership.insertEvent. Group events carry the
 // membership's id.
-func MembershipEvent(ctx context.Context, k MemberKind, s Scope, name string, m *core.Record, data map[string]any) context.Context {
+func membershipEvent(ctx context.Context, k MemberKind, s Scope, name string, m *core.Record, data map[string]any) context.Context {
 	if k == GroupMember {
 		if data == nil {
 			data = map[string]any{}
@@ -94,9 +91,9 @@ func checkLastManager(app core.App, collectionID string) error {
 // SaveMembership creates the membership of a user or group with the
 // permission, or gives an existing one the permission and detaches it from
 // its source, and records add_user or add_group. An empty permission keeps
-// an existing one and creates with fallback. onCreate holds more fields of
-// a new membership.
-func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id, permission, fallback, actorID string, onCreate map[string]any) (*core.Record, error) {
+// an existing one and creates with fallback. onCreate, when set, gives more
+// fields of a new membership.
+func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id, permission, fallback, actorID string, onCreate func() (map[string]any, error)) (*core.Record, error) {
 	m, err := FindMembership(app, k, s, id)
 	if err != nil {
 		return nil, err
@@ -105,14 +102,14 @@ func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id
 		if permission == "" || (permission == m.GetString("permission") && m.GetString("sourceId") == "") {
 			return m, nil
 		}
-		if k == UserMember && s.Column == "outlineCollectionId" && m.GetString("permission") == policy.PermissionAdmin {
+		if k == UserMember && s.Namespace == collectionsName && m.GetString("permission") == policy.PermissionAdmin {
 			if err := checkLastManager(app, s.ID); err != nil {
 				return nil, err
 			}
 		}
 		m.Set("permission", permission)
 		m.Set("sourceId", "")
-		return m, app.SaveWithContext(MembershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": false}), m)
+		return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": false}), m)
 	}
 	if permission == "" {
 		permission = fallback
@@ -120,14 +117,33 @@ func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id
 	if m, err = records.NewIn(app, k.table); err != nil {
 		return nil, err
 	}
-	m.Load(onCreate)
+	if onCreate != nil {
+		fields, err := onCreate()
+		if err != nil {
+			return nil, err
+		}
+		m.Load(fields)
+	}
 	m.Load(map[string]any{
 		s.Column:      s.ID,
 		k.key:         id,
 		"permission":  permission,
 		"createdById": actorID,
 	})
-	return m, app.SaveWithContext(MembershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": true}), m)
+	return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": true}), m)
+}
+
+// DeleteMembership deletes a membership and records remove_user or
+// remove_group.
+func DeleteMembership(ctx context.Context, app core.App, k MemberKind, s Scope, m *core.Record) error {
+	return app.DeleteWithContext(membershipEvent(ctx, k, s, k.removed, m, nil), m)
+}
+
+// GroupUserIDs returns the ids of the group's members.
+func GroupUserIDs(app core.App, groupID string) ([]string, error) {
+	var ids []string
+	err := app.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&ids)
+	return ids, err
 }
 
 // GrantOwnerAccess gives owners the manage permission (grantOwnerAccess).

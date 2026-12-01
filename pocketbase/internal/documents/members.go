@@ -5,6 +5,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -44,16 +45,15 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	}
 
 	var (
-		docID   string
+		d       *policy.Document
 		user, m *core.Record
 		changed bool
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "manageUsers", false)
-		if err != nil {
+		var err error
+		if d, err = load(r, tx, id, "manageUsers", false); err != nil {
 			return err
 		}
-		docID = d.Id
 		if user, err = collections.FindTeamUser(tx, r.Actor, userID); err != nil {
 			return err
 		}
@@ -61,44 +61,45 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		switch {
 		case isSelf && !owner:
 			changed = true
-			if err := removeOwner(r, tx, d.Record, userID); err != nil {
+			if _, err := removeOwner(r, tx, d.Record, userID); err != nil {
 				return err
 			}
+			m, err = collections.FindMembership(tx, collections.UserMember, scope, userID)
+			return err
 		case owner:
 			if !policy.CanDocument(r.Actor, "manageOwners", d) {
 				return api.AuthorizationError()
 			}
 			changed = true
-			if err := addOwner(r, tx, d.Record, userID); err != nil {
-				return err
-			}
-		default:
-			// New memberships go first in the user's "Shared with me".
-			first, err := repo.EdgeIndex(tx, "user_permissions", dbx.HashExp{"userId": userID}, "[[index]] ASC", "[[updatedAt]] DESC")
-			if err != nil {
-				return err
-			}
-			index, err := fractional.Between("", first)
-			if err != nil {
-				return err
-			}
-			m, err = collections.SaveMembership(r.Ctx, tx, collections.UserMember, scope, userID, permission,
-				collections.UserDefaultPermission(user), r.Actor.ID(), map[string]any{"index": index})
-			if err != nil {
-				return err
-			}
-			// Owners must be able to manage the document, so other access
-			// removes the ownership.
-			if ownerSet || m.GetString("permission") != policy.PermissionAdmin {
-				before := d.GetStringSlice("ownerIds")
-				if err := removeOwner(r, tx, d.Record, userID); err != nil {
+			ids := d.GetStringSlice("ownerIds")
+			if !slices.Contains(ids, userID) {
+				if _, err := setOwners(r, tx, d.Record, append(slices.Clone(ids), userID)); err != nil {
 					return err
 				}
-				changed = !collections.SameSet(before, d.GetStringSlice("ownerIds"))
 			}
-			return nil
+			m, err = collections.SaveMembership(r.Ctx, tx, collections.UserMember, scope, userID,
+				policy.PermissionAdmin, policy.PermissionAdmin, r.Actor.ID(), nil)
+			return err
 		}
-		m, err = collections.FindMembership(tx, collections.UserMember, scope, userID)
+		// New memberships go first in the user's "Shared with me".
+		firstInSharedWithMe := func() (map[string]any, error) {
+			first, err := repo.EdgeIndex(tx, "user_permissions", dbx.HashExp{"userId": userID}, "[[index]] ASC", "[[updatedAt]] DESC")
+			if err != nil {
+				return nil, err
+			}
+			index, err := fractional.Between("", first)
+			return map[string]any{"index": index}, err
+		}
+		m, err = collections.SaveMembership(r.Ctx, tx, collections.UserMember, scope, userID, permission,
+			collections.UserDefaultPermission(user), r.Actor.ID(), firstInSharedWithMe)
+		if err != nil {
+			return err
+		}
+		// Owners must be able to manage the document, so other access
+		// removes the ownership.
+		if ownerSet || m.GetString("permission") != policy.PermissionAdmin {
+			changed, err = removeOwner(r, tx, d.Record, userID)
+		}
 		return err
 	})
 	if err != nil {
@@ -109,10 +110,6 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		memberships = append(memberships, present.Membership(m))
 	}
 	if changed {
-		d, err := load(r, r.E.App, docID, "read", false)
-		if err != nil {
-			return err
-		}
 		presented, err := r.Present.Document(r.Ctx, d, present.DocumentOptions{})
 		if err != nil {
 			return err
@@ -126,32 +123,33 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	}})
 }
 
-// addOwner is Document.addOwner: the user becomes an owner and gets the
-// manage permission.
-func addOwner(r *service.Request, tx core.App, d *core.Record, userID string) error {
+// setOwners is Document.setOwnerIds and its save: the document gets the
+// validated owners, and the new ones the manage permission. It reports
+// whether the owners changed.
+func setOwners(r *service.Request, tx core.App, d *core.Record, ownerIDs []string) (bool, error) {
 	before := d.GetStringSlice("ownerIds")
-	if !slices.Contains(before, userID) {
-		ids, err := collections.ValidateOwners(tx, r.Actor, append(slices.Clone(before), userID), before)
-		if err != nil {
-			return err
-		}
-		d.Set("ownerIds", ids)
-		if err := tx.SaveWithContext(r.Ctx, d); err != nil {
-			return err
-		}
+	ids, err := collections.ValidateOwners(tx, r.Actor, ownerIDs, before)
+	if err != nil || collections.SameSet(before, ids) {
+		return false, err
 	}
-	return collections.GrantOwnerAccess(r.Ctx, tx, collections.DocumentScope(d.Id), []string{userID}, r.Actor.ID())
+	d.Set("ownerIds", ids)
+	if err := tx.SaveWithContext(r.Ctx, d); err != nil {
+		return false, err
+	}
+	return true, grantOwnerAccess(r, tx, d, list.SubtractSlice(ids, before))
 }
 
 // removeOwner is Document.removeOwner: the user stops being an owner,
 // keeping their access.
-func removeOwner(r *service.Request, tx core.App, d *core.Record, userID string) error {
-	before := d.GetStringSlice("ownerIds")
-	if !slices.Contains(before, userID) {
-		return nil
-	}
-	d.Set("ownerIds", slices.DeleteFunc(slices.Clone(before), func(id string) bool { return id == userID }))
-	return tx.SaveWithContext(r.Ctx, d)
+func removeOwner(r *service.Request, tx core.App, d *core.Record, userID string) (bool, error) {
+	ids := d.GetStringSlice("ownerIds")
+	return setOwners(r, tx, d, slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == userID }))
+}
+
+// grantOwnerAccess is Document.grantOwnerAccess: owners get the manage
+// permission on the document.
+func grantOwnerAccess(r *service.Request, tx core.App, d *core.Record, userIDs []string) error {
+	return collections.GrantOwnerAccess(r.Ctx, tx, collections.DocumentScope(d.Id), userIDs, r.Actor.ID())
 }
 
 func (h *handlers) removeUser(r *service.Request, b api.Body) error {
@@ -179,7 +177,8 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 		if err := removeMembership(r, tx, collections.UserMember, d.Id, userID); err != nil {
 			return err
 		}
-		return removeOwner(r, tx, d.Record, userID)
+		_, err = removeOwner(r, tx, d.Record, userID)
+		return err
 	})
 	if err != nil {
 		return err
@@ -202,7 +201,7 @@ func removeMembership(r *service.Request, tx core.App, k collections.MemberKind,
 	if m.GetString("sourceId") != "" {
 		return api.ValidationError("Cannot remove access that is inherited from a parent document")
 	}
-	return tx.DeleteWithContext(collections.MembershipEvent(r.Ctx, k, scope, k.Removed(), m, nil), m)
+	return collections.DeleteMembership(r.Ctx, tx, k, scope, m)
 }
 
 // --- documents.add_group and remove_group ----------------------------------
@@ -262,7 +261,8 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 		if err := removeMembership(r, tx, collections.GroupMember, d.Id, groupID); err != nil {
 			return err
 		}
-		return tx.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&members)
+		members, err = collections.GroupUserIDs(tx, groupID)
+		return err
 	})
 	if err != nil {
 		return err

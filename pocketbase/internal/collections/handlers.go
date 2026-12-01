@@ -681,7 +681,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 				return err
 			}
 		}
-		if err := tx.DeleteWithContext(MembershipEvent(r.Ctx, UserMember, CollectionScope(c.Id), UserMember.removed, m, nil), m); err != nil {
+		if err := DeleteMembership(r.Ctx, tx, UserMember, CollectionScope(c.Id), m); err != nil {
 			return err
 		}
 		return h.removeOwner(r, tx, c.Record, userID)
@@ -782,10 +782,11 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 		if m == nil {
 			return api.InvalidRequestError("This group is not a part of the collection")
 		}
-		if err := tx.DeleteWithContext(MembershipEvent(r.Ctx, GroupMember, CollectionScope(c.Id), GroupMember.removed, m, nil), m); err != nil {
+		if err := DeleteMembership(r.Ctx, tx, GroupMember, CollectionScope(c.Id), m); err != nil {
 			return err
 		}
-		return tx.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&members)
+		members, err = GroupUserIDs(tx, groupID)
+		return err
 	})
 	if err != nil {
 		return err
