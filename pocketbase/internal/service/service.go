@@ -65,6 +65,18 @@ func (d Deps) WithDefaults(app core.App) Deps {
 	return d
 }
 
+// Disconnect closes the collaboration connections of users whose access
+// may have shrunk, after the change committed
+// (CollaborationAuthorizationProcessor). Failures are logged.
+func (d Deps) Disconnect(r *Request, userIDs []string) {
+	if len(userIDs) == 0 {
+		return
+	}
+	if err := d.Collab.Disconnect(r.Ctx, content.DisconnectTarget{UserIDs: userIDs}); err != nil {
+		r.E.App.Logger().Warn("Failed to disconnect collaboration", "userIds", userIDs, "error", err)
+	}
+}
+
 type logJobs struct{ app core.App }
 
 func (l logJobs) Enqueue(_ core.App, task string, props any) error {

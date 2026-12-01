@@ -2,15 +2,11 @@ package documents
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
-	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -98,33 +94,4 @@ func saveSourcedCopy(ctx context.Context, app core.App, m *core.Record, key, doc
 		"createdById": m.GetString("createdById"),
 	})
 	return app.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), copied)
-}
-
-// grantOwnerAccess is Document.grantOwnerAccess: owners get the manage
-// permission on the document, recorded as documents.add_user.
-func grantOwnerAccess(r *service.Request, tx core.App, d *core.Record, userIDs []string) error {
-	for _, userID := range userIDs {
-		m := &core.Record{}
-		err := tx.RecordQuery("user_permissions").
-			AndWhere(dbx.HashExp{"documentId": d.Id, "userId": userID}).Limit(1).One(m)
-		isNew := errors.Is(err, sql.ErrNoRows)
-		switch {
-		case err != nil && !isNew:
-			return err
-		case isNew:
-			if m, err = records.NewIn(tx, "user_permissions"); err != nil {
-				return err
-			}
-			m.Load(map[string]any{"documentId": d.Id, "userId": userID, "createdById": r.Actor.ID()})
-		case m.GetString("permission") == policy.PermissionAdmin && m.GetString("sourceId") == "":
-			continue
-		}
-		m.Set("permission", policy.PermissionAdmin)
-		m.Set("sourceId", "")
-		event := reqctx.EventOptions{Namespace: documentsName, Name: "add_user", Data: map[string]any{"isNew": isNew}}
-		if err := tx.SaveWithContext(r.Audited(event), m); err != nil {
-			return err
-		}
-	}
-	return nil
 }

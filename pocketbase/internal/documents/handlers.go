@@ -22,6 +22,7 @@ func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	bindHooks(app, deps)
 	perMinute := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Minute} }
+	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	routes := []service.Route{
 		{Name: "documents.list", Fn: h.list, Limit: perMinute(100)},
 		{Name: "documents.archived", Fn: h.archived, Role: policy.RoleMember},
@@ -41,6 +42,10 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.move", Fn: h.move, Limit: perMinute(100)},
 		{Name: "documents.create", Fn: h.create, Limit: perMinute(25)},
 		{Name: "documents.update", Fn: h.update, Limit: perMinute(100)},
+		{Name: "documents.add_user", Fn: h.addUser, Limit: perHour(100)},
+		{Name: "documents.remove_user", Fn: h.removeUser, Limit: perHour(100)},
+		{Name: "documents.add_group", Fn: h.addGroup, Limit: perHour(100)},
+		{Name: "documents.remove_group", Fn: h.removeGroup, Limit: perHour(100)},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)

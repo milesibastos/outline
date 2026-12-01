@@ -268,7 +268,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 				return err
 			}
 		}
-		if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
+		if err := collections.GrantOwnerAccess(r.Ctx, tx, collections.DocumentScope(d.Id), ownerIDs, r.Actor.ID()); err != nil {
 			return err
 		}
 		// The saves are silent with createdAt: it is the time of both.
@@ -658,7 +658,7 @@ func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u u
 		}
 	}
 	if added := list.SubtractSlice(d.GetStringSlice("ownerIds"), before); len(added) > 0 {
-		return grantOwnerAccess(r, tx, d, added)
+		return collections.GrantOwnerAccess(r.Ctx, tx, collections.DocumentScope(d.Id), added, r.Actor.ID())
 	}
 	return nil
 }

@@ -276,6 +276,13 @@ Hooks on user_permissions and group_permissions copy a document's
 membership to its published descendants (sourceId), as UserMembership and
 GroupMembership do.
 
+Memberships of collections and documents share one implementation
+(collections.SaveMembership and friends, keyed by a Scope): the events take
+the collection's or document's namespace (documents.add_user), and only
+collections refuse to remove their last manager. Removing a membership
+disconnects the affected users from collaboration after the commit
+(service.Deps.Disconnect).
+
 documents.create and documents.update send text to the sidecar
 (content.Converter.ApplyUpdate) before their transaction. The update
 transaction then refuses, with Outline's document_conflict error, to save

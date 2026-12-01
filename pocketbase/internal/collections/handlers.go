@@ -16,7 +16,6 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
@@ -387,7 +386,7 @@ func (h *handlers) ownersChanged(r *service.Request, tx core.App, c *core.Record
 			added = append(added, opts.UserID)
 		}
 	}
-	return grantOwnerAccess(r.Ctx, tx, c.Id, added, r.Actor.ID())
+	return GrantOwnerAccess(r.Ctx, tx, CollectionScope(c.Id), added, r.Actor.ID())
 }
 
 // recordEvent records an event on the collection without saving it.
@@ -588,7 +587,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		if c, err = Load(r, tx, id, "manageUsers", false); err != nil {
 			return err
 		}
-		if user, err = findTeamUser(tx, r.Actor, userID); err != nil {
+		if user, err = FindTeamUser(tx, r.Actor, userID); err != nil {
 			return err
 		}
 		before = c.GetStringSlice("ownerIds")
@@ -598,17 +597,17 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 				return err
 			}
 			if slices.Contains(before, userID) {
-				err = grantOwnerAccess(r.Ctx, tx, c.Id, []string{userID}, r.Actor.ID())
+				err = GrantOwnerAccess(r.Ctx, tx, CollectionScope(c.Id), []string{userID}, r.Actor.ID())
 			} else {
 				err = h.setOwners(r, tx, c.Record, append(slices.Clone(before), userID))
 			}
 			if err != nil {
 				return err
 			}
-			m, err = findMembership(tx, userMember, c.Id, userID)
+			m, err = FindMembership(tx, UserMember, CollectionScope(c.Id), userID)
 			return err
 		}
-		if m, err = saveMembership(r.Ctx, tx, userMember, c.Id, userID, permission, userDefaultPermission(user), r.Actor.ID()); err != nil {
+		if m, err = SaveMembership(r.Ctx, tx, UserMember, CollectionScope(c.Id), userID, permission, UserDefaultPermission(user), r.Actor.ID(), nil); err != nil {
 			return err
 		}
 		// Owners must be able to manage the collection, so other access
@@ -644,8 +643,8 @@ func (h *handlers) removeOwner(r *service.Request, tx core.App, c *core.Record, 
 	return h.setOwners(r, tx, c, after)
 }
 
-// findTeamUser finds a user the actor may read: one of their workspace.
-func findTeamUser(app core.App, actor *policy.Actor, id string) (*core.Record, error) {
+// FindTeamUser finds a user the actor may read: one of their workspace.
+func FindTeamUser(app core.App, actor *policy.Actor, id string) (*core.Record, error) {
 	user, err := app.FindRecordById("users", id)
 	if err != nil || user.GetString("teamId") != actor.TeamID() {
 		return nil, api.AuthorizationError()
@@ -667,10 +666,10 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, err := findTeamUser(tx, r.Actor, userID); err != nil {
+		if _, err := FindTeamUser(tx, r.Actor, userID); err != nil {
 			return err
 		}
-		m, err := findMembership(tx, userMember, c.Id, userID)
+		m, err := FindMembership(tx, UserMember, CollectionScope(c.Id), userID)
 		if err != nil {
 			return err
 		}
@@ -682,7 +681,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 				return err
 			}
 		}
-		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, userMember, userMember.removed, m, nil), m); err != nil {
+		if err := tx.DeleteWithContext(MembershipEvent(r.Ctx, UserMember, CollectionScope(c.Id), UserMember.removed, m, nil), m); err != nil {
 			return err
 		}
 		return h.removeOwner(r, tx, c.Record, userID)
@@ -690,19 +689,8 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	h.disconnect(r, []string{userID})
+	h.deps.Disconnect(r, []string{userID})
 	return api.OK(r.E, map[string]any{"success": true})
-}
-
-// disconnect closes the collaboration connections of users whose access
-// may have shrunk, after the change committed. Failures are logged.
-func (h *handlers) disconnect(r *service.Request, userIDs []string) {
-	if len(userIDs) == 0 {
-		return
-	}
-	if err := h.deps.Collab.Disconnect(r.Ctx, content.DisconnectTarget{UserIDs: userIDs}); err != nil {
-		r.E.App.Logger().Warn("Failed to disconnect collaboration", "userIds", userIDs, "error", err)
-	}
 }
 
 func (h *handlers) memberships(r *service.Request, b api.Body) error {
@@ -746,10 +734,10 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, err := findTeamGroup(tx, r.Actor, groupID); err != nil {
+		if _, err := FindTeamGroup(tx, r.Actor, groupID); err != nil {
 			return err
 		}
-		m, err = saveMembership(r.Ctx, tx, groupMember, c.Id, groupID, permission, policy.PermissionReadWrite, r.Actor.ID())
+		m, err = SaveMembership(r.Ctx, tx, GroupMember, CollectionScope(c.Id), groupID, permission, policy.PermissionReadWrite, r.Actor.ID(), nil)
 		return err
 	})
 	if err != nil {
@@ -760,8 +748,8 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 	}})
 }
 
-// findTeamGroup finds a group the actor may read: one of their workspace.
-func findTeamGroup(app core.App, actor *policy.Actor, id string) (*core.Record, error) {
+// FindTeamGroup finds a group the actor may read: one of their workspace.
+func FindTeamGroup(app core.App, actor *policy.Actor, id string) (*core.Record, error) {
 	group, err := app.FindRecordById("groups", id)
 	if err != nil || group.GetString("teamId") != actor.TeamID() || !group.GetDateTime("deletedAt").IsZero() {
 		return nil, api.AuthorizationError()
@@ -784,17 +772,17 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, err := findTeamGroup(tx, r.Actor, groupID); err != nil {
+		if _, err := FindTeamGroup(tx, r.Actor, groupID); err != nil {
 			return err
 		}
-		m, err := findMembership(tx, groupMember, c.Id, groupID)
+		m, err := FindMembership(tx, GroupMember, CollectionScope(c.Id), groupID)
 		if err != nil {
 			return err
 		}
 		if m == nil {
 			return api.InvalidRequestError("This group is not a part of the collection")
 		}
-		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, groupMember, groupMember.removed, m, nil), m); err != nil {
+		if err := tx.DeleteWithContext(MembershipEvent(r.Ctx, GroupMember, CollectionScope(c.Id), GroupMember.removed, m, nil), m); err != nil {
 			return err
 		}
 		return tx.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&members)
@@ -802,7 +790,7 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	h.disconnect(r, members)
+	h.deps.Disconnect(r, members)
 	return api.OK(r.E, map[string]any{"success": true})
 }
 
