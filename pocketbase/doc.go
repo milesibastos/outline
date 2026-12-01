@@ -12,11 +12,16 @@ storage, search and collaboration follow.
   - main.go: the PocketBase app.
   - migrations/: Go migrations. 1764612000_outline_schema.go imports
     outline_collections.json, which holds all 41 Outline tables.
-    1764612100_outline_search.go adds the SQLite FTS5 search indexes, and
-    1764700000_accounts.go the accounts auth collection for sign-in.
+    1764612100_outline_search.go adds the SQLite FTS5 search indexes,
+    1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
+    and reactions, and 1764700000_accounts.go the accounts auth collection
+    for sign-in.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
+  - internal/repo/, internal/events/, internal/reqctx/,
+    internal/fractional/: data access for stars, pins and reactions, with
+    their hooks and audit events; see docs/data-access-spike.md.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
