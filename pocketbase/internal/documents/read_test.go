@@ -32,7 +32,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	deps := service.Deps{Content: stub, Collab: stub}.WithDefaults(app)
-	events.Register(app, deps.Events, collections.Audited...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	f := &fixture{app: app}

@@ -364,7 +364,7 @@ func (ev *evaluator) documentCondition(action string, d *Document) any {
 		enabled := commenting != CommentingNone && commenting != false
 		return and(d.IsActive(), can("read"), enabled,
 			or(!a.IsGuest(), commenting == CommentingEveryone),
-			or(c == nil, !commentingDisabled(c)))
+			c == nil || !commentingDisabled(c))
 
 	case "star", "unstar", "subscribe", "unsubscribe":
 		return can("read")

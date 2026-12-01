@@ -261,6 +261,15 @@ a page fetches one extra row instead of counting, as paginateQuery does.
 documents.info answers for ids and urlId slugs only; shared links wait
 for the shares endpoints.
 
+The Document model's hooks are record hooks on documents (bindHooks in
+internal/documents): every save fills the urlId, counts a revision, keeps
+previousTitles and collaboratorIds, refuses to nest a document inside its
+own subtree, and keeps the collection's documentStructure in step with the
+document's title, icon and color. Archiving, deleting, unpublishing,
+restoring and moving edit the structure themselves, as Outline's model
+methods do; descendants are updated with plain SQL where Outline uses
+Document.update without hooks.
+
 # Sign-in
 
 internal/auth signs people in through PocketBase, while Outline's workspace
