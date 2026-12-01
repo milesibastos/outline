@@ -1,0 +1,91 @@
+{
+  "access_requests": {
+    "status": "pending"
+  },
+  "authentication_providers": {
+    "enabled": true
+  },
+  "collections": {
+    "ownerIds": [],
+    "sharing": true,
+    "templateManagement": "admin"
+  },
+  "document_insights": {
+    "commentCount": 0,
+    "editorCount": 0,
+    "period": "day",
+    "reactionCount": 0,
+    "revisionCount": 0,
+    "viewCount": 0,
+    "viewerCount": 0
+  },
+  "documents": {
+    "fullWidth": false,
+    "insightsEnabled": true,
+    "isWelcome": false,
+    "ownerIds": [],
+    "popularityScore": 0,
+    "revisionCount": 0,
+    "stateGeneration": 0,
+    "template": false
+  },
+  "file_operations": {
+    "format": "outline-markdown",
+    "includeAttachments": true
+  },
+  "group_users": {
+    "permission": "member"
+  },
+  "groups": {
+    "disableMentions": false
+  },
+  "import_tasks": {
+    "phase": "page"
+  },
+  "imports": {
+    "documentCount": 0
+  },
+  "oauth_clients": {
+    "clientType": "confidential",
+    "published": false,
+    "redirectUris": []
+  },
+  "relationships": {
+    "type": "backlink"
+  },
+  "revisions": {
+    "collaboratorIds": []
+  },
+  "shares": {
+    "allowIndexing": true,
+    "allowSubscriptions": true,
+    "includeChildDocuments": false,
+    "published": false,
+    "showLastUpdated": false,
+    "showTOC": false,
+    "views": 0
+  },
+  "teams": {
+    "approximateTotalAttachmentsSize": 0,
+    "defaultUserRole": "member",
+    "documentEmbeds": true,
+    "guestSignin": false,
+    "inviteRequired": false,
+    "memberCollectionCreate": true,
+    "memberTeamCreate": true,
+    "passkeysEnabled": false,
+    "sharing": true
+  },
+  "user_passkeys": {
+    "counter": 0
+  },
+  "user_permissions": {
+    "permission": "read_write"
+  },
+  "users": {
+    "notificationSettings": {}
+  },
+  "views": {
+    "count": 1
+  }
+}
