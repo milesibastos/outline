@@ -3,7 +3,6 @@ package auth
 import (
 	"database/sql"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -98,16 +97,18 @@ func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Re
 		return nil, nil, nil, errAuthenticationRequired()
 	}
 
-	team, err = e.App.FindRecordById("teams", teamID)
-	if err != nil || !team.GetDateTime("deletedAt").IsZero() {
-		return nil, nil, nil, errAuthenticationRequired()
-	}
 	if cfg.CloudHosted {
-		hostTeam, err := teamForHost(e.App, cfg, requestHost(e))
+		// The workspace must also be the one the request is for.
+		team, err = teamForHost(e.App, cfg, requestHost(e))
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if hostTeam == nil || hostTeam.Id != team.Id {
+		if team == nil || team.Id != teamID {
+			return nil, nil, nil, errAuthenticationRequired()
+		}
+	} else {
+		team, err = e.App.FindRecordById("teams", teamID)
+		if err != nil || !team.GetDateTime("deletedAt").IsZero() {
 			return nil, nil, nil, errAuthenticationRequired()
 		}
 	}
@@ -115,8 +116,11 @@ func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Re
 		return nil, nil, nil, errTeamSuspended()
 	}
 
+	// The literal "accountId != ''" lets SQLite use the partial unique
+	// (accountId, teamId) index.
 	user = &core.Record{}
 	err = e.App.RecordQuery("users").
+		AndWhere(dbx.NewExp("[[accountId]] != ''")).
 		AndWhere(dbx.HashExp{"accountId": account.Id, "teamId": team.Id, "deletedAt": ""}).
 		Limit(1).
 		One(user)
@@ -134,14 +138,10 @@ func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Re
 
 // apiError answers in the Node server's error shape.
 func apiError(e *core.RequestEvent, err *Error) error {
-	status := err.Status
-	if status == 0 {
-		status = http.StatusBadRequest
-	}
-	return e.JSON(status, map[string]any{
+	return e.JSON(err.Status, map[string]any{
 		"ok":      false,
 		"error":   err.ID,
-		"status":  status,
+		"status":  err.Status,
 		"message": err.Error(),
 	})
 }

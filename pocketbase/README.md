@@ -64,3 +64,32 @@ Collection and field ids are derived from names, so regenerating is stable.
   policies will be enforced in Go handlers, not through PocketBase's API.
 - **GIN indexes are dropped**: the trigram index on titles, the search
   vectors, `teams.previousSubdomains` and `documents.ownerIds`.
+
+## Sign-in
+
+`internal/auth` signs people in through PocketBase while Outline's workspace
+rules stay in Go code ported from `accountProvisioner.ts`.
+
+- **Identity is PocketBase's.** The `accounts` auth collection (migration
+  `1764700000_accounts.go`) holds one record per person with a unique email.
+  Provider identities are linked in PocketBase's `_externalAuths`, and the
+  OAuth2 providers are configured on the collection, in the dashboard or from
+  the Node server's variables (`GOOGLE_CLIENT_ID`, `OIDC_CLIENT_ID`,
+  `OIDC_AUTH_URI`, ...), which are saved there at startup.
+- **Workspaces stay Outline's.** `users` remains one record per workspace and
+  points at its account with `users.accountId`, since an auth collection
+  cannot hold the same email twice. Which workspace a sign-in belongs to,
+  allowed domains, invites, roles and disabled providers are checked in
+  `Provision`, which also keeps `authentication_providers` and
+  `user_authentications` as the Node server does.
+- **The session is a PocketBase token.** After sign-in the `accessToken`
+  cookie holds the account's PocketBase auth token with a `teamId` claim, so a
+  session only opens the workspace it was issued for. Signing out rotates the
+  account's token key. `auth.RequireUser` is the middleware for API routes,
+  and `auth.CurrentUser` returns the workspace user and workspace.
+- PocketBase's own OAuth2 endpoint is closed for `accounts`, so nothing skips
+  the workspace rules.
+
+Routes keep the Node server's URLs: `GET /auth/{google,oidc}`,
+`GET /auth/{provider}.callback`, `POST /api/auth.config`, `POST
+/api/auth.info` (minimal for now) and `POST /api/auth.delete`.

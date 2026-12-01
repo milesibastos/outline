@@ -10,23 +10,18 @@ import (
 // PocketBase's _externalAuths. Outline's users stay a base collection with one
 // record per workspace membership, linked to an account by users.accountId.
 //
-// PocketBase's own auth endpoints are switched off (authRule is nil): sign-in
-// goes through internal/auth, which applies Outline's workspace rules before
-// it issues an account token.
+// Sign-in goes through internal/auth, which applies Outline's workspace rules
+// before it issues an account token, so PocketBase's own auth endpoints stay
+// closed: no password or OAuth2 sign-in (the OAuth2 switch is off, while the
+// provider settings stored on the collection are still used by
+// internal/auth), and a nil authRule refuses any auth that remains. API rules
+// are nil too, as with every Outline collection.
 func init() {
 	m.Register(func(app core.App) error {
 		accounts := core.NewAuthCollection("accounts")
 		accounts.AuthRule = nil
-		accounts.ListRule = nil
-		accounts.ViewRule = nil
-		accounts.CreateRule = nil
-		accounts.UpdateRule = nil
-		accounts.DeleteRule = nil
-		accounts.ManageRule = nil
 		accounts.PasswordAuth.Enabled = false
-		accounts.OAuth2.Enabled = true
-		accounts.OTP.Enabled = false
-		accounts.MFA.Enabled = false
+		accounts.OAuth2.Enabled = false
 		accounts.AuthAlert.Enabled = false
 		// Outline's session cookie lasts three months.
 		accounts.AuthToken.Duration = 90 * 24 * 60 * 60

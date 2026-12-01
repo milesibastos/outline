@@ -25,7 +25,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	pbauth "github.com/pocketbase/pocketbase/tools/auth"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"golang.org/x/oauth2"
 )
@@ -39,20 +41,17 @@ type Config struct {
 	// from the request's subdomain or custom domain. Otherwise the newest
 	// workspace is used, as in a self-hosted Outline.
 	CloudHosted bool
-	// AppName names a workspace created by an OIDC sign-in.
+	// AppName names a workspace created by an OIDC sign-in. Defaults to
+	// "Outline".
 	AppName string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
 func ConfigFromEnv() Config {
-	appName := os.Getenv("APP_NAME")
-	if appName == "" {
-		appName = "Outline"
-	}
 	return Config{
 		URL:         strings.TrimRight(os.Getenv("URL"), "/"),
 		CloudHosted: os.Getenv("DEPLOYMENT") == "hosted",
-		AppName:     appName,
+		AppName:     os.Getenv("APP_NAME"),
 	}
 }
 
@@ -69,12 +68,6 @@ func Register(app core.App, cfg Config) {
 		cfg.AppName = "Outline"
 	}
 	h := &handlers{cfg: cfg}
-
-	// PocketBase's own OAuth2 endpoint would create or link accounts without
-	// Outline's rules, and commits the link before authRule is checked.
-	app.OnRecordAuthWithOAuth2Request(AccountsCollection).BindFunc(func(e *core.RecordAuthWithOAuth2RequestEvent) error {
-		return e.ForbiddenError("Sign in through /auth/"+e.ProviderName+" instead.", nil)
-	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := ConfigureProviders(se.App, ProvidersFromEnv(os.Getenv)); err != nil {
@@ -108,13 +101,22 @@ type oauthState struct {
 	Host     string `json:"h"`
 }
 
-func (h *handlers) start(e *core.RequestEvent, name string) error {
+// provider returns the provider's client set up for this request.
+func (h *handlers) provider(e *core.RequestEvent, name string) (pbauth.Provider, error) {
 	provider, err := providerFor(e.App, name)
 	if err != nil {
-		return e.NotFoundError("", err)
+		return nil, e.NotFoundError("", err)
 	}
 	provider.SetContext(e.Request.Context())
 	provider.SetRedirectURL(h.baseURL(e) + "/auth/" + name + ".callback")
+	return provider, nil
+}
+
+func (h *handlers) start(e *core.RequestEvent, name string) error {
+	provider, err := h.provider(e, name)
+	if err != nil {
+		return err
+	}
 
 	st := oauthState{
 		State:    security.RandomString(32),
@@ -125,11 +127,7 @@ func (h *handlers) start(e *core.RequestEvent, name string) error {
 	if provider.PKCE() {
 		opts = append(opts, oauth2.S256ChallengeOption(st.Verifier))
 	}
-	if name == "google" {
-		opts = append(opts,
-			oauth2.AccessTypeOffline,
-			oauth2.SetAuthURLParam("prompt", "select_account consent"))
-	}
+	opts = append(opts, providers[name].authOptions...)
 
 	raw, _ := json.Marshal(st)
 	e.SetCookie(&http.Cookie{
@@ -159,12 +157,10 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		return h.fail(e, errAuth("Sign-in state does not match"))
 	}
 
-	provider, err := providerFor(e.App, name)
+	provider, err := h.provider(e, name)
 	if err != nil {
-		return e.NotFoundError("", err)
+		return err
 	}
-	provider.SetContext(e.Request.Context())
-	provider.SetRedirectURL(h.baseURL(e) + "/auth/" + name + ".callback")
 
 	var opts []oauth2.AuthCodeOption
 	if provider.PKCE() {
@@ -195,18 +191,6 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	result, err := Provision(e.App, teamID, profile, e.RealIP())
 	if err != nil {
 		return h.fail(e, err)
-	}
-	if !result.Team.GetDateTime("suspendedAt").IsZero() {
-		return h.fail(e, errTeamSuspended())
-	}
-	if !result.User.GetDateTime("suspendedAt").IsZero() {
-		return h.fail(e, errUserSuspended())
-	}
-
-	result.User.Set("lastSignedInAt", time.Now())
-	result.User.Set("lastSignedInIp", e.RealIP())
-	if err := e.App.Save(result.User); err != nil {
-		return err
 	}
 
 	sessionToken, err := NewSessionToken(result.Account, result.Team.Id)
@@ -279,33 +263,27 @@ func (h *handlers) config(e *core.RequestEvent) error {
 		return err
 	}
 
-	disabled := map[string]bool{}
+	// enabled[name] is false when the workspace has the provider but none of
+	// its records are enabled; such a provider is hidden.
+	enabled := map[string]bool{}
 	data := map[string]any{"hostname": e.Request.Host}
 	if team != nil {
 		data["name"] = team.GetString("name")
-		providers, err := e.App.FindAllRecords("authentication_providers")
+		records, err := e.App.FindAllRecords("authentication_providers", dbx.HashExp{"teamId": team.Id})
 		if err != nil {
 			return err
 		}
-		enabled := map[string]bool{}
-		for _, p := range providers {
-			if p.GetString("teamId") != team.Id {
-				continue
-			}
-			if p.GetBool("enabled") {
-				enabled[p.GetString("name")] = true
-			} else if !enabled[p.GetString("name")] {
-				disabled[p.GetString("name")] = true
-			}
-		}
-		for name := range enabled {
-			delete(disabled, name)
+		for _, r := range records {
+			enabled[r.GetString("name")] = enabled[r.GetString("name")] || r.GetBool("enabled")
 		}
 	}
 
 	list := []providerConfig{}
 	for _, p := range accounts.OAuth2.Providers {
-		if !supportedProviders[p.Name] || disabled[p.Name] {
+		if on, known := enabled[p.Name]; known && !on {
+			continue
+		}
+		if _, ok := providers[p.Name]; !ok {
 			continue
 		}
 		display := p.DisplayName
@@ -371,9 +349,5 @@ func (h *handlers) secure(e *core.RequestEvent) bool {
 }
 
 func requestHost(e *core.RequestEvent) string {
-	host := e.Request.Host
-	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
-		host = host[:i]
-	}
-	return strings.ToLower(host)
+	return strings.ToLower((&url.URL{Host: e.Request.Host}).Hostname())
 }

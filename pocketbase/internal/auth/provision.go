@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
+	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 )
@@ -18,6 +20,8 @@ type Profile struct {
 	// Provider is the provider name, eg "google" or "oidc". It is both the
 	// PocketBase OAuth2 provider and Outline's authentication_providers.name.
 	Provider string
+	// ProviderDisplayName names the provider in messages, eg "Google".
+	ProviderDisplayName string
 	// Subject is the person's stable id at the provider ("sub").
 	Subject string
 	// ProviderID identifies the provider instance for a workspace, Outline's
@@ -46,17 +50,16 @@ type Profile struct {
 
 // Result is the outcome of a successful sign-in.
 type Result struct {
-	Account   *core.Record
-	User      *core.Record
-	Team      *core.Record
-	IsNewTeam bool
-	IsNewUser bool
+	Account *core.Record
+	User    *core.Record
+	Team    *core.Record
 }
 
 // Provision applies Outline's workspace rules to a sign-in and returns the
 // workspace user plus the PocketBase account the session is issued for. It is
 // a port of server/commands/accountProvisioner.ts (teamProvisioner and
 // userProvisioner), with one addition: the user is linked to an account.
+// Nothing is written when the sign-in is refused.
 //
 // teamID is the workspace the request came from, if one could be resolved.
 func Provision(app core.App, teamID string, p Profile, ip string) (*Result, error) {
@@ -88,14 +91,16 @@ func Provision(app core.App, teamID string, p Profile, ip string) (*Result, erro
 		if !provider.GetBool("enabled") {
 			return errProviderDisabled()
 		}
-
-		role := ""
-		if isNewTeam {
-			role = "admin"
+		if !team.GetDateTime("suspendedAt").IsZero() {
+			return errTeamSuspended()
 		}
-		user, isNewUser, err := provisionUser(tx, team, provider, p, role, ip)
+
+		user, err := provisionUser(tx, team, provider, p, isNewTeam, ip)
 		if err != nil {
 			return err
+		}
+		if !user.GetDateTime("suspendedAt").IsZero() {
+			return errUserSuspended()
 		}
 
 		account, err := linkAccount(tx, user, p)
@@ -103,13 +108,7 @@ func Provision(app core.App, teamID string, p Profile, ip string) (*Result, erro
 			return err
 		}
 
-		result = &Result{
-			Account:   account,
-			User:      user,
-			Team:      team,
-			IsNewTeam: isNewTeam,
-			IsNewUser: isNewUser,
-		}
+		result = &Result{Account: account, User: user, Team: team}
 		return nil
 	})
 	if err != nil {
@@ -133,24 +132,18 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if len(found) == 0 {
-		deleted, err := tx.FindRecordsByFilter("authentication_providers",
-			filter+" && teamId.deletedAt != ''", "", 1, 0, params)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		if len(deleted) > 0 {
-			return nil, nil, false, errTeamPendingDeletion()
-		}
-	}
-
 	if len(found) > 0 {
 		provider = found[0]
 		team, err = tx.FindRecordById("teams", provider.GetString("teamId"))
-		if err != nil {
-			return nil, nil, false, err
-		}
-		return team, provider, false, nil
+		return team, provider, false, err
+	}
+
+	_, err = tx.FindFirstRecordByFilter("authentication_providers", filter+" && teamId.deletedAt != ''", params)
+	if err == nil {
+		return nil, nil, false, errTeamPendingDeletion()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, false, err
 	}
 
 	if teamID != "" {
@@ -164,18 +157,15 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 		if p.Domain == "" {
 			return nil, nil, false, errInvalidAuthentication("")
 		}
-		allowed, err := isDomainAllowed(tx, team.Id, p.Domain)
+		domains, err := allowedDomains(tx, team.Id)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if !allowed {
+		if !domainAllowedIn(domains, p.Domain) {
 			return nil, nil, false, errDomainNotAllowed()
 		}
 		provider, err = createProvider(tx, team.Id, p)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		return team, provider, false, nil
+		return team, provider, false, err
 	}
 
 	// No workspace yet: create one with this provider.
@@ -186,7 +176,7 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 	if err != nil {
 		return nil, nil, false, err
 	}
-	teams, err := tx.FindCollectionByNameOrId("teams")
+	teams, err := tx.FindCachedCollectionByNameOrId("teams")
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -195,60 +185,61 @@ func provisionTeam(tx core.App, teamID string, p Profile) (team, provider *core.
 	if name == "" {
 		name = "Wiki"
 	}
-	team.Set("name", name)
-	team.Set("subdomain", subdomain)
-	team.Set("defaultUserRole", "member")
-	team.Set("sharing", true)
-	team.Set("documentEmbeds", true)
-	team.Set("guestSignin", true)
-	team.Set("memberCollectionCreate", true)
-	team.Set("memberTeamCreate", true)
+	team.Load(map[string]any{
+		"name":                   name,
+		"subdomain":              subdomain,
+		"defaultUserRole":        "member",
+		"sharing":                true,
+		"documentEmbeds":         true,
+		"guestSignin":            true,
+		"memberCollectionCreate": true,
+		"memberTeamCreate":       true,
+	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err
 	}
 	provider, err = createProvider(tx, team.Id, p)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	return team, provider, true, nil
+	return team, provider, true, err
 }
 
 func createProvider(tx core.App, teamID string, p Profile) (*core.Record, error) {
-	c, err := tx.FindCollectionByNameOrId("authentication_providers")
+	c, err := tx.FindCachedCollectionByNameOrId("authentication_providers")
 	if err != nil {
 		return nil, err
 	}
 	r := core.NewRecord(c)
-	r.Set("name", p.Provider)
-	r.Set("providerId", p.ProviderID)
-	r.Set("enabled", true)
-	r.Set("teamId", teamID)
+	r.Load(map[string]any{
+		"name":       p.Provider,
+		"providerId": p.ProviderID,
+		"enabled":    true,
+		"teamId":     teamID,
+	})
 	return r, tx.Save(r)
 }
 
 // resolveOIDCProviderID is plugins/oidc/server/auth/resolveProviderId.ts:
-// a workspace has a single OIDC provider whose id follows the configured host.
+// a workspace has a single OIDC provider whose id follows the configured
+// host. It prefers the provider stored under the host, then under the email
+// domain, then any.
 func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string, error) {
-	var existing *core.Record
-	for _, candidate := range []string{hostname, domain, ""} {
-		filter := "name = 'oidc' && teamId = {:teamId}"
-		if candidate != "" {
-			filter += " && providerId = {:providerId}"
-		}
-		found, err := tx.FindRecordsByFilter("authentication_providers", filter, "", 1, 0,
-			dbx.Params{"teamId": teamID, "providerId": candidate})
-		if err != nil {
-			return "", err
-		}
-		if len(found) > 0 {
-			existing = found[0]
+	found, err := tx.FindAllRecords("authentication_providers", dbx.HashExp{"name": "oidc", "teamId": teamID})
+	if err != nil {
+		return "", err
+	}
+	if len(found) == 0 {
+		return hostname, nil
+	}
+	existing := found[0]
+	for _, id := range []string{hostname, domain} {
+		if i := slices.IndexFunc(found, func(r *core.Record) bool { return r.GetString("providerId") == id }); i >= 0 {
+			existing = found[i]
 			break
 		}
 	}
-	if existing == nil || existing.GetString("providerId") == hostname {
+	previous := existing.GetString("providerId")
+	if previous == hostname {
 		return hostname, nil
 	}
-	previous := existing.GetString("providerId")
 	existing.Set("providerId", hostname)
 	if err := tx.Save(existing); err != nil {
 		tx.Logger().Warn("Could not update OIDC authentication provider identifier",
@@ -258,23 +249,29 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 	return hostname, nil
 }
 
-// provisionUser is userProvisioner.ts.
-func provisionUser(tx core.App, team, provider *core.Record, p Profile, role, ip string) (*core.Record, bool, error) {
+// provisionUser is userProvisioner.ts. It returns the workspace user with
+// its sign-in recorded.
+func provisionUser(tx core.App, team, provider *core.Record, p Profile, isNewTeam bool, ip string) (*core.Record, error) {
 	now := types.NowDateTime()
+	signedIn := map[string]any{
+		"lastActiveAt":   now,
+		"lastActiveIp":   ip,
+		"lastSignedInAt": now,
+		"lastSignedInIp": ip,
+	}
 
 	// Someone has signed in with this identity before. External ids are only
 	// unique within one kind of provider, so match on the provider name too.
-	auths, err := tx.FindRecordsByFilter("user_authentications",
+	auth, err := tx.FindFirstRecordByFilter("user_authentications",
 		"providerId = {:subject} && userId.teamId = {:teamId} && authenticationProviderId.name = {:name}",
-		"", 1, 0, dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
-	if err != nil {
-		return nil, false, err
+		dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
 	}
-	if len(auths) > 0 {
-		auth := auths[0]
+	if auth != nil {
 		user, err := tx.FindRecordById("users", auth.GetString("userId"))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, err
+			return nil, err
 		}
 		if user != nil && user.GetDateTime("deletedAt").IsZero() {
 			// The provider moved (eg a new Google Workspace domain):
@@ -282,109 +279,86 @@ func provisionUser(tx core.App, team, provider *core.Record, p Profile, role, ip
 			auth.Set("authenticationProviderId", provider.Id)
 			setTokens(auth, p)
 			if err := tx.Save(auth); err != nil {
-				return nil, false, err
+				return nil, err
 			}
 			if p.EmailVerified {
 				user.Set("email", p.Email)
 			}
-			user.Set("lastActiveAt", now)
-			user.Set("lastActiveIp", ip)
-			if err := tx.Save(user); err != nil {
-				return nil, false, err
-			}
-			return user, false, nil
+			user.Load(signedIn)
+			return user, tx.Save(user)
 		}
 		// The user was deleted: drop the stale authentication and carry on
 		// as a new sign-in (outline/outline#2022).
 		if err := tx.Delete(auth); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 	}
 
 	// A user may exist without an authentication: an invite, or a user who
 	// signed in with another provider before.
-	existing, err := findUserByEmail(tx, team.Id, p.Email)
+	user, err := findUserByEmail(tx, team.Id, p.Email)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	domains, err := allowedDomains(tx, team.Id)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	// Unverified emails cannot match an existing user or pass allowed domains.
-	if !p.EmailVerified && (existing != nil || len(domains) > 0) {
-		return nil, false, errInvalidAuthentication(fmt.Sprintf(
+	if !p.EmailVerified && (user != nil || len(domains) > 0) {
+		return nil, errInvalidAuthentication(fmt.Sprintf(
 			"Your email address has not been verified by %s. Please verify your email and try signing in again.",
-			providerDisplayName(p.Provider)))
+			p.ProviderDisplayName))
 	}
 
-	if existing != nil {
-		// An invite is a user that has never been active.
-		isInvite := existing.GetDateTime("lastActiveAt").IsZero()
-		existing.Set("name", p.Name)
-		if p.AvatarURL != "" {
-			existing.Set("avatarUrl", p.AvatarURL)
+	if user == nil {
+		// An entirely new user.
+		if team.GetBool("inviteRequired") {
+			tx.Logger().Info("Sign in without invitation", "teamId", team.Id, "email", p.Email)
+			return nil, errInviteRequired()
 		}
-		existing.Set("lastActiveAt", now)
-		existing.Set("lastActiveIp", ip)
-		if err := tx.Save(existing); err != nil {
-			return nil, false, err
+		if !domainAllowedIn(domains, p.Email) {
+			return nil, errDomainNotAllowed()
 		}
-		if err := createUserAuthentication(tx, existing.Id, provider.Id, p); err != nil {
-			return nil, false, err
+		role := team.GetString("defaultUserRole")
+		if isNewTeam {
+			role = "admin"
+		} else if role == "" {
+			role = "member"
 		}
-		return existing, isInvite, nil
+		users, err := tx.FindCachedCollectionByNameOrId("users")
+		if err != nil {
+			return nil, err
+		}
+		user = core.NewRecord(users)
+		user.Load(map[string]any{
+			"email":    p.Email,
+			"language": p.Language,
+			"role":     role,
+			"teamId":   team.Id,
+		})
 	}
 
-	// An entirely new user.
-	if team.GetBool("inviteRequired") {
-		tx.Logger().Info("Sign in without invitation", "teamId", team.Id, "email", p.Email)
-		return nil, false, errInviteRequired()
-	}
-	if !domainAllowedIn(domains, p.Email) {
-		return nil, false, errDomainNotAllowed()
-	}
-
-	if role == "" {
-		role = team.GetString("defaultUserRole")
-	}
-	if role == "" {
-		role = "member"
-	}
-	users, err := tx.FindCollectionByNameOrId("users")
-	if err != nil {
-		return nil, false, err
-	}
-	user := core.NewRecord(users)
 	user.Set("name", p.Name)
-	user.Set("email", p.Email)
-	user.Set("language", p.Language)
-	user.Set("role", role)
-	user.Set("teamId", team.Id)
-	user.Set("avatarUrl", p.AvatarURL)
-	user.Set("lastActiveAt", now)
-	user.Set("lastActiveIp", ip)
+	if p.AvatarURL != "" {
+		user.Set("avatarUrl", p.AvatarURL)
+	}
+	user.Load(signedIn)
 	if err := tx.Save(user); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if err := createUserAuthentication(tx, user.Id, provider.Id, p); err != nil {
-		return nil, false, err
-	}
-	return user, true, nil
-}
 
-func createUserAuthentication(tx core.App, userID, providerID string, p Profile) error {
-	c, err := tx.FindCollectionByNameOrId("user_authentications")
+	c, err := tx.FindCachedCollectionByNameOrId("user_authentications")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	r := core.NewRecord(c)
-	r.Set("userId", userID)
-	r.Set("authenticationProviderId", providerID)
-	r.Set("providerId", p.Subject)
-	setTokens(r, p)
-	return tx.Save(r)
+	auth = core.NewRecord(c)
+	auth.Set("userId", user.Id)
+	auth.Set("authenticationProviderId", provider.Id)
+	auth.Set("providerId", p.Subject)
+	setTokens(auth, p)
+	return user, tx.Save(auth)
 }
 
 // setTokens keeps the provider's tokens on the workspace's authentication,
@@ -402,7 +376,7 @@ func setTokens(r *core.Record, p Profile) {
 // linkAccount finds or creates the PocketBase account for a workspace user,
 // and links the provider identity to it in _externalAuths.
 func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error) {
-	accounts, err := tx.FindCollectionByNameOrId("accounts")
+	accounts, err := tx.FindCachedCollectionByNameOrId(AccountsCollection)
 	if err != nil {
 		return nil, err
 	}
@@ -416,12 +390,13 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		return nil, err
 	}
 
+	linked := user.GetString("accountId")
 	var account *core.Record
 	switch {
 	case external != nil:
 		account, err = tx.FindRecordById(accounts, external.RecordRef())
-	case user.GetString("accountId") != "":
-		account, err = tx.FindRecordById(accounts, user.GetString("accountId"))
+	case linked != "":
+		account, err = tx.FindRecordById(accounts, linked)
 	case p.EmailVerified && p.Email != "":
 		account, err = tx.FindAuthRecordByEmail(accounts, p.Email)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -432,7 +407,7 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		return nil, err
 	}
 
-	if linked := user.GetString("accountId"); linked != "" && account != nil && linked != account.Id {
+	if linked != "" && account != nil && linked != account.Id {
 		// The identity belongs to one account and the workspace user to
 		// another. Refuse rather than merge the two silently.
 		return nil, errInvalidAuthentication("This sign-in is linked to a different account")
@@ -440,10 +415,6 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 
 	if account == nil {
 		account = core.NewRecord(accounts)
-		if p.EmailVerified {
-			account.SetEmail(p.Email)
-			account.SetVerified(true)
-		}
 		account.SetRandomPassword()
 	}
 	account.Set("name", p.Name)
@@ -469,10 +440,11 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 		}
 	}
 
-	if user.GetString("accountId") != account.Id {
+	if linked != account.Id {
 		user.Set("accountId", account.Id)
 		if err := tx.Save(user); err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "unique") {
+			var errs validation.Errors
+			if errors.As(err, &errs) && errs["accountId"] != nil {
 				return nil, errInvalidAuthentication("This account already has a user in this workspace")
 			}
 			return nil, err
@@ -502,23 +474,19 @@ func teamFromExistingUsers(tx core.App, email string) (string, error) {
 	}
 }
 
+// findUserByEmail finds a workspace's user by email, ignoring case. It
+// returns nil when there is none.
 func findUserByEmail(tx core.App, teamID, email string) (*core.Record, error) {
 	if email == "" {
 		return nil, nil
 	}
-	user := &core.Record{}
-	err := tx.RecordQuery("users").
-		AndWhere(dbx.HashExp{"teamId": teamID, "deletedAt": ""}).
-		AndWhere(dbx.NewExp("LOWER([[email]]) = {:email}", dbx.Params{"email": strings.ToLower(email)})).
-		Limit(1).
-		One(user)
+	user, err := tx.FindFirstRecordByFilter("users",
+		"teamId = {:teamId} && deletedAt = '' && email:lower = {:email}",
+		dbx.Params{"teamId": teamID, "email": strings.ToLower(email)})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	return user, nil
+	return user, err
 }
 
 func allowedDomains(tx core.App, teamID string) ([]string, error) {
@@ -533,46 +501,25 @@ func allowedDomains(tx core.App, teamID string) ([]string, error) {
 	return domains, nil
 }
 
-// isDomainAllowed is Team.isDomainAllowed: true when the workspace has no
+// domainAllowedIn is Team.isDomainAllowed: true when the workspace has no
 // allowed domains, or the domain (or email's domain) is one of them.
-func isDomainAllowed(tx core.App, teamID, domainOrEmail string) (bool, error) {
-	domains, err := allowedDomains(tx, teamID)
-	if err != nil {
-		return false, err
-	}
-	return domainAllowedIn(domains, domainOrEmail), nil
-}
-
 func domainAllowedIn(domains []string, domainOrEmail string) bool {
 	if len(domains) == 0 {
 		return true
 	}
-	domain := domainOrEmail
-	if i := strings.LastIndex(domainOrEmail, "@"); i >= 0 {
-		domain = domainOrEmail[i+1:]
-	}
-	domain = strings.ToLower(domain)
-	for _, d := range domains {
-		if d == domain {
-			return true
-		}
-	}
-	return false
+	domain := domainOrEmail[strings.LastIndex(domainOrEmail, "@")+1:]
+	return slices.Contains(domains, strings.ToLower(domain))
 }
 
 // availableSubdomain is Team.findAvailableSubdomain.
 func availableSubdomain(tx core.App, subdomain string) (string, error) {
 	candidate := subdomain
 	for i := 1; ; i++ {
-		var count int
-		err := tx.RecordQuery("teams").
-			Select("COUNT(*)").
-			AndWhere(dbx.HashExp{"subdomain": candidate}).
-			Row(&count)
+		taken, err := tx.CountRecords("teams", dbx.HashExp{"subdomain": candidate})
 		if err != nil {
 			return "", err
 		}
-		if count == 0 {
+		if taken == 0 {
 			return candidate, nil
 		}
 		candidate = fmt.Sprintf("%s%d", subdomain, i)
