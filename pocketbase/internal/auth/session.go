@@ -87,6 +87,7 @@ func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Re
 	if err != nil || account.Collection().Name != AccountsCollection {
 		return nil, nil, nil, errAuthenticationRequired()
 	}
+
 	// The signature was verified above.
 	claims, err := security.ParseUnverifiedJWT(token)
 	if err != nil {
@@ -116,12 +117,12 @@ func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Re
 		return nil, nil, nil, errTeamSuspended()
 	}
 
-	// The literal "accountId != ''" lets SQLite use the partial unique
-	// (accountId, teamId) index.
+	// The literal conditions match the partial unique (accountId, teamId)
+	// index, so SQLite can use it.
 	user = &core.Record{}
 	err = e.App.RecordQuery("users").
-		AndWhere(dbx.NewExp("[[accountId]] != ''")).
-		AndWhere(dbx.HashExp{"accountId": account.Id, "teamId": team.Id, "deletedAt": ""}).
+		AndWhere(dbx.NewExp("[[accountId]] != '' AND [[deletedAt]] = ''")).
+		AndWhere(dbx.HashExp{"accountId": account.Id, "teamId": team.Id}).
 		Limit(1).
 		One(user)
 	if errors.Is(err, sql.ErrNoRows) {

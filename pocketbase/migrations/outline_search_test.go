@@ -93,10 +93,13 @@ func TestOutlineSearch(t *testing.T) {
 	// match outranks a text match.
 	expectTitles(t, app, "deploying", "Deploying", "Onboarding")
 	expectTitles(t, app, "test", "Deploying")
+
 	// Previous titles are searchable.
 	expectTitles(t, app, "welcome", "Onboarding")
+
 	// Accents are folded.
 	expectTitles(t, app, "cafe", "Café menu")
+
 	// Column filters work as with setweight-specific queries.
 	expectTitles(t, app, "title:deploy", "Deploying")
 
@@ -138,14 +141,33 @@ func TestOutlineSearch(t *testing.T) {
 		JOIN collections c ON c.id = m.id
 		WHERE _collections_fts MATCH 'shipping'`, nil, "Engineering handbook")
 
-	// A schema change made through PocketBase keeps the triggers working.
+	// Schema changes made through PocketBase keep the triggers working,
+	// including switching a field to multiple values, for which PocketBase
+	// drops and recreates every view.
 	docs, err := app.FindCollectionByNameOrId("documents")
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs.Fields.Add(&core.TextField{Name: "summary"})
+	docs.Fields.Add(&core.TextField{Name: "notes"})
 	if err := app.Save(docs); err != nil {
 		t.Fatal(err)
+	}
+	for name, field := range map[string]string{
+		"documents":   "parentDocumentId",
+		"collections": "ownerId",
+	} {
+		c, err := app.FindCollectionByNameOrId(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relation, ok := c.Fields.GetByName(field).(*core.RelationField)
+		if !ok {
+			t.Fatalf("%s.%s is not a relation", name, field)
+		}
+		relation.MaxSelect = 2
+		if err := app.Save(c); err != nil {
+			t.Fatalf("%s.%s to multiple: %v", name, field, err)
+		}
 	}
 	f.newDoc(t, app, "Incident review", "Postmortems are blameless.")
 	expectTitles(t, app, "postmortem", "Incident review")
@@ -173,17 +195,8 @@ func TestOutlineSearch(t *testing.T) {
 func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	app := newApp(t)
 
-	// Revert the search migration and any migrations after it.
-	toRevert := 0
-	for _, m := range core.AppMigrations.Items() {
-		if m.File >= "1764612100_outline_search.go" {
-			toRevert++
-		}
-	}
-	runner := core.NewMigrationsRunner(app, core.AppMigrations)
-	if _, err := runner.Down(toRevert); err != nil {
-		t.Fatal(err)
-	}
+	revertFrom(t, app, "1764612100_outline_search.go")
+
 	// The down migration removes every search table, view and trigger.
 	expectRows(t, app, `
 		SELECT name FROM sqlite_master
@@ -192,9 +205,27 @@ func TestOutlineSearchIndexesExistingRecords(t *testing.T) {
 	f := seed(t, app, map[string]any{"name": "Engineering"})
 	f.newDoc(t, app, "Existing", "Written before search existed.")
 
-	if _, err := runner.Up(); err != nil {
+	if _, err := core.NewMigrationsRunner(app, core.AppMigrations).Up(); err != nil {
 		t.Fatal(err)
 	}
 	expectTitles(t, app, "written", "Existing")
 	checkIntegrity(t, app)
+}
+
+// revertFrom reverts the named migration and every app migration registered
+// after it, and returns the reverted files.
+func revertFrom(t *testing.T, app core.App, file string) []string {
+	t.Helper()
+	migrations := core.AppMigrations.Items()
+	i := slices.IndexFunc(migrations, func(m *core.Migration) bool {
+		return m.File == file
+	})
+	if i < 0 {
+		t.Fatalf("%s is not registered", file)
+	}
+	reverted, err := core.NewMigrationsRunner(app, core.AppMigrations).Down(len(migrations) - i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reverted
 }

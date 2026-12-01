@@ -9,20 +9,26 @@ import (
 )
 
 // This migration replaces Outline's Postgres full-text search with SQLite
-// FTS5. See "Search" in README.md for the design and how to query it.
+// FTS5. See "Search" in the package documentation (doc.go) for the design
+// and how to query it.
 
 // searchIndex is the search setup for one collection.
 type searchIndex struct {
 	table string
+
 	// columns are the indexed columns, each with the SQL that derives its
-	// text from the collection's row "r". The content view is the only place
-	// this SQL is used, so what is indexed and what is removed always match.
+	// text from the collection's row "r". This SQL is written once, by
+	// source(), which the content view and the triggers both read, so what
+	// is indexed and what is removed always match.
 	columns []searchColumn
 	fts     []ftsTable
 }
 
 type searchColumn struct {
-	name string // also the name of the source column, for UPDATE OF
+	// name is also the name of the table column that expr reads. The
+	// triggers reindex a record when a column with an indexed column's name
+	// changes, so expr must not read any other column of "r".
+	name string
 	expr string
 }
 
@@ -43,12 +49,14 @@ var searchIndexes = []searchIndex{
 		columns: []searchColumn{
 			// Weight A in Postgres.
 			{"title", `coalesce("r"."title", '')`},
+
 			// Weight C. Postgres joined the varchar[] with ' , '; here the
 			// column is a json array. json_each() can't be used: FTS5 reads
 			// the content view as "main"."_documents_search", and SQLite then
 			// looks for a "main"."json_each" table, so the array is walked by
 			// index instead.
 			{"previousTitles", `coalesce((WITH RECURSIVE "i"("n") AS (SELECT 0 UNION ALL SELECT "n" + 1 FROM "i" WHERE "n" + 1 < json_array_length("r"."previousTitles")) SELECT group_concat(json_extract("r"."previousTitles", '$[' || "n" || ']'), ' , ') FROM "i" WHERE json_valid("r"."previousTitles") AND json_type("r"."previousTitles") = 'array'), '')`},
+
 			// Weight D. Postgres indexed the first 1,000,000 characters (halved
 			// until the tsvector fit); FTS5 has no such limit, but the cap is
 			// kept so ranking and index size stay comparable.
@@ -56,6 +64,7 @@ var searchIndexes = []searchIndex{
 		},
 		fts: []ftsTable{
 			{"_documents_fts", stemmed, []string{"title", "previousTitles", "text"}},
+
 			// Replaces documents_title_idx (gin_trgm_ops) for "title LIKE '%x%'".
 			{"_documents_title_trgm", trigrams, []string{"title"}},
 		},
@@ -92,37 +101,48 @@ func changed(columns []string) string {
 	return strings.Join(conds, " OR ")
 }
 
-func (s searchIndex) upSQL() []string {
+// source is the query behind the content view: one row per record, with its
+// search rowid, its id and the text of each indexed column.
+func (s searchIndex) source() string {
 	selects := make([]string, len(s.columns))
 	for i, c := range s.columns {
 		selects[i] = c.expr + ` AS "` + c.name + `"`
 	}
+	return fmt.Sprintf(`SELECT "m"."rid" AS "rid", "m"."id" AS "id", %s FROM "%s" "m" JOIN "%s" "r" ON "r"."id" = "m"."id"`,
+		strings.Join(selects, ", "), s.ids(), s.table)
+}
 
+func (s searchIndex) upSQL() []string {
 	stmts := []string{
 		// FTS5 needs integer rowids, and the implicit rowids of PocketBase's
 		// tables (text primary key) can change on VACUUM.
 		fmt.Sprintf(`CREATE TABLE "%s" ("rid" INTEGER PRIMARY KEY, "id" TEXT NOT NULL UNIQUE)`, s.ids()),
-		fmt.Sprintf(`CREATE VIEW "%s" AS SELECT "m"."rid" AS "rid", "m"."id" AS "id", %s FROM "%s" "m" JOIN "%s" "r" ON "r"."id" = "m"."id"`,
-			s.view(), strings.Join(selects, ", "), s.ids(), s.table),
+		fmt.Sprintf(`CREATE VIEW "%s" AS %s`, s.view(), s.source()),
+
 		// BEFORE INSERT and AFTER DELETE, so the map row exists while the
 		// FTS triggers below run.
 		fmt.Sprintf(`CREATE TRIGGER "%s_bi" BEFORE INSERT ON "%s" BEGIN INSERT INTO "%s" ("id") VALUES (new."id"); END`,
 			s.ids(), s.table, s.ids()),
 		fmt.Sprintf(`CREATE TRIGGER "%s_ad" AFTER DELETE ON "%s" BEGIN DELETE FROM "%s" WHERE "id" = old."id"; END`,
 			s.ids(), s.table, s.ids()),
+
 		// Index the records that already exist.
 		fmt.Sprintf(`INSERT INTO "%s" ("id") SELECT "id" FROM "%s" ORDER BY "rowid"`, s.ids(), s.table),
 	}
 
 	for _, f := range s.fts {
 		cols := quoted(f.columns)
+
 		// External content tables are told what to remove with the 'delete'
 		// command and the values that were indexed. BEFORE triggers read them
-		// from the view while the row still holds them.
-		remove := fmt.Sprintf(`INSERT INTO "%s" ("%s", "rowid", %s) SELECT 'delete', "rid", %s FROM "%s" WHERE "id" = old."id";`,
-			f.name, f.name, cols, cols, s.view())
-		add := fmt.Sprintf(`INSERT INTO "%s" ("rowid", %s) SELECT "rid", %s FROM "%s" WHERE "id" = new."id";`,
-			f.name, cols, cols, s.view())
+		// while the row still holds them. The triggers inline the view's query
+		// instead of naming the view: PocketBase drops every view while it
+		// switches a field between single and multiple values, and SQLite
+		// refuses that ALTER TABLE if a trigger names a missing view.
+		remove := fmt.Sprintf(`INSERT INTO "%s" ("%s", "rowid", %s) SELECT 'delete', "rid", %s FROM (%s) WHERE "id" = old."id";`,
+			f.name, f.name, cols, cols, s.source())
+		add := fmt.Sprintf(`INSERT INTO "%s" ("rowid", %s) SELECT "rid", %s FROM (%s) WHERE "id" = new."id";`,
+			f.name, cols, cols, s.source())
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE VIRTUAL TABLE "%s" USING fts5(%s, content='%s', content_rowid='rid', tokenize='%s')`,
 				f.name, cols, s.view(), f.tokenize),

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/pocketbase/pocketbase/core"
 	pbauth "github.com/pocketbase/pocketbase/tools/auth"
 	"github.com/pocketbase/pocketbase/tools/inflector"
@@ -21,6 +22,9 @@ const AccountsCollection = "accounts"
 type providerSpec struct {
 	// authOptions are extra parameters for the provider's sign-in page.
 	authOptions []oauth2.AuthCodeOption
+	// allowEmailMatch lets a sign-in the workspace's providers do not cover
+	// still match an existing user by email (allowEmailMatch in the plugin).
+	allowEmailMatch bool
 	// shape fills in the provider-specific parts of a profile: the
 	// provider instance id and the workspace a sign-in would create.
 	shape func(p *Profile, provider pbauth.Provider, raw map[string]any, appName string) error
@@ -31,6 +35,7 @@ type providerSpec struct {
 // here; PocketBase already has clients for most of them.
 var providers = map[string]providerSpec{
 	"google": {
+		allowEmailMatch: true,
 		authOptions: []oauth2.AuthCodeOption{
 			oauth2.AccessTypeOffline,
 			oauth2.SetAuthURLParam("prompt", "select_account consent"),
@@ -83,6 +88,15 @@ func ProvidersFromEnv(getenv func(string) string) []core.OAuth2ProviderConfig {
 		})
 	}
 	if id, secret := getenv("OIDC_CLIENT_ID"), getenv("OIDC_CLIENT_SECRET"); id != "" && secret != "" && getenv("OIDC_AUTH_URI") != "" {
+		var extra map[string]any
+		for key, name := range map[string]string{extraScopes: "OIDC_SCOPES", extraUsernameClaim: "OIDC_USERNAME_CLAIM"} {
+			if value := getenv(name); value != "" {
+				if extra == nil {
+					extra = map[string]any{}
+				}
+				extra[key] = value
+			}
+		}
 		configs = append(configs, core.OAuth2ProviderConfig{
 			Name:         "oidc",
 			ClientId:     id,
@@ -91,10 +105,19 @@ func ProvidersFromEnv(getenv func(string) string) []core.OAuth2ProviderConfig {
 			TokenURL:     getenv("OIDC_TOKEN_URI"),
 			UserInfoURL:  getenv("OIDC_USERINFO_URI"),
 			DisplayName:  getenv("OIDC_DISPLAY_NAME"),
+			Extra:        extra,
 		})
 	}
 	return configs
 }
+
+// Keys of a provider's Extra settings read by sign-in: OIDC_SCOPES, the
+// space-separated scopes to request, and OIDC_USERNAME_CLAIM, the claim that
+// names the person when there is no "name".
+const (
+	extraScopes        = "scopes"
+	extraUsernameClaim = "usernameClaim"
+)
 
 // ConfigureProviders saves provider settings on the accounts collection,
 // replacing any provider with the same name. Providers set up in the
@@ -143,12 +166,58 @@ func providerFor(app core.App, name string) (pbauth.Provider, error) {
 	if !ok {
 		return nil, errors.New("provider is not configured")
 	}
-	return config.InitProvider()
+	provider, err := config.InitProvider()
+	if err != nil {
+		return nil, err
+	}
+	if scopes, _ := config.Extra[extraScopes].(string); strings.TrimSpace(scopes) != "" {
+		provider.SetScopes(strings.Fields(scopes))
+	}
+	return provider, nil
+}
+
+// mergeIDTokenClaims fills in what the userinfo endpoint left out from the
+// id_token, as the Node server does for providers such as ADFS whose
+// userinfo holds little more than "sub". The token came straight from the
+// provider's token endpoint, so its claims are read without a signature
+// check, as in the Node server.
+func mergeIDTokenClaims(provider pbauth.Provider, user *pbauth.AuthUser, token *oauth2.Token) {
+	idToken, _ := token.Extra("id_token").(string)
+	if idToken == "" {
+		return
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(idToken, claims); err != nil {
+		return
+	}
+	if user.RawUser == nil {
+		user.RawUser = map[string]any{}
+	}
+	keys := []string{"sub", "email", "email_verified", "locale", "preferred_username"}
+	if claim, _ := provider.Extra()[extraUsernameClaim].(string); claim != "" {
+		keys = append(keys, claim)
+	}
+	for _, key := range keys {
+		if _, ok := user.RawUser[key]; !ok && claims[key] != nil {
+			user.RawUser[key] = claims[key]
+		}
+	}
+
+	if user.Id == "" {
+		user.Id, _ = user.RawUser["sub"].(string)
+	}
+	if user.Username == "" {
+		user.Username, _ = user.RawUser["preferred_username"].(string)
+	}
+	if verified := user.RawUser["email_verified"]; user.Email == "" && (verified == true || verified == "true") {
+		user.Email, _ = user.RawUser["email"].(string)
+	}
 }
 
 // profileFrom maps a PocketBase OAuth2 user to Outline's sign-in profile.
 func profileFrom(name string, provider pbauth.Provider, user *pbauth.AuthUser, appName string) (Profile, error) {
 	raw := user.RawUser
+
 	// PocketBase only fills Email when the provider verified it.
 	email := user.Email
 	verified := email != ""
@@ -171,9 +240,16 @@ func profileFrom(name string, provider pbauth.Provider, user *pbauth.AuthUser, a
 	}
 	if p.Name == "" {
 		p.Name = user.Username
+		if claim, _ := provider.Extra()[extraUsernameClaim].(string); claim != "" {
+			p.Name, _ = raw[claim].(string)
+		}
 	}
+	if p.Name == "" {
+		p.Name, _ = raw["username"].(string)
+	}
+
 	// Outline stores languages as eg "en_US"; a bare "en" is left for the
-	// app to default.
+	// workspace default.
 	if locale, _ := raw["locale"].(string); len(locale) == 5 {
 		p.Language = strings.ReplaceAll(locale, "-", "_")
 	}
