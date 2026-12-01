@@ -409,8 +409,8 @@ var (
 )
 
 // toIndex translates a Postgres index definition into SQLite. PocketBase
-// stores empty values as '' rather than NULL, so NULL checks become
-// comparisons with '', and unique indexes skip rows where a nullable column
+// stores empty values as ” rather than NULL, so NULL checks become
+// comparisons with ”, and unique indexes skip rows where a nullable column
 // is empty, matching Postgres, where NULLs never collide.
 func toIndex(def string, nullable map[string]bool) (string, bool) {
 	m := indexRe.FindStringSubmatch(def)
