@@ -1,10 +1,8 @@
 package auth
 
 import (
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
+	"cmp"
+	"net/url"
 	"strings"
 
 	pbauth "github.com/pocketbase/pocketbase/tools/auth"
@@ -22,12 +20,12 @@ func init() {
 		p.SetScopes([]string{"openid", "profile", "email", "offline_access", "User.Read"})
 		return p
 	}
+}
 
-	providers["azure"] = providerSpec{
-		authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
-		fetchExtra:  fetchAzureExtra,
-		shape:       shapeAzure,
-	}
+var azureSpec = providerSpec{
+	authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
+	fetchExtra:  fetchAzureExtra,
+	shape:       shapeAzure,
 }
 
 // Keys under which fetchAzureExtra adds to the Graph profile.
@@ -45,9 +43,12 @@ func fetchAzureExtra(provider pbauth.Provider, token *oauth2.Token, user *pbauth
 	}
 	user.RawUser[azureClaims] = map[string]any(claims)
 
-	// The organization endpoint sits next to /me, which tests point
-	// elsewhere.
-	orgURL := strings.TrimSuffix(provider.UserInfoURL(), "/me") + "/organization"
+	// The organization endpoint sits next to /me.
+	me, err := url.Parse(provider.UserInfoURL())
+	if err != nil {
+		return err
+	}
+	orgURL := me.ResolveReference(&url.URL{Path: "organization"}).String()
 	var org struct {
 		Value []map[string]any `json:"value"`
 	}
@@ -70,7 +71,7 @@ func shapeAzure(p *Profile, _ pbauth.Provider, raw map[string]any, _ string) err
 	// versions that did not use it.
 	upn, _ := raw["userPrincipalName"].(string)
 	mail, _ := raw["mail"].(string)
-	email := firstNonEmpty(claim("email"), mail, upn)
+	email := cmp.Or(claim("email"), mail, upn)
 	if email == "" {
 		return errGraph("'email' property is required but could not be found in user profile.")
 	}
@@ -104,40 +105,5 @@ func azureEmailVerified(email string, claims map[string]any, upn string) bool {
 	if tokenEmail, _ := claims["email"].(string); !strings.EqualFold(tokenEmail, email) {
 		return false
 	}
-	for _, key := range []string{"xms_edov", "email_verified"} {
-		if v := claims[key]; v == true || v == "true" {
-			return true
-		}
-	}
-	return false
-}
-
-// getJSON GETs url from a provider's API with the person's token.
-func getJSON(provider pbauth.Provider, token *oauth2.Token, url string, v any) error {
-	req, err := http.NewRequestWithContext(provider.Context(), http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	res, err := provider.Client(token).Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode >= 400 {
-		return fmt.Errorf("GET %s (%d): %s", url, res.StatusCode, body)
-	}
-	return json.Unmarshal(body, v)
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
+	return claimTrue(claims["xms_edov"]) || claimTrue(claims["email_verified"])
 }

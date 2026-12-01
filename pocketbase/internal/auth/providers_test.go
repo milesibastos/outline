@@ -90,15 +90,7 @@ func (f *fakeAPI) configure(t *testing.T, e *env, name, userInfoPath string, ext
 // app sent the browser afterwards.
 func (b *browser) signInWith(name string) string {
 	b.env.t.Helper()
-	res, err := b.Get(b.url("/auth/" + name))
-	if err != nil {
-		b.env.t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusFound {
-		b.env.t.Fatalf("expected a redirect, got %d", res.StatusCode)
-	}
-	return res.Header.Get("Location")
+	return b.follow(b.url("/auth/" + name))
 }
 
 func onlyRecord(t *testing.T, app core.App, collection string, where dbx.Expression) *core.Record {

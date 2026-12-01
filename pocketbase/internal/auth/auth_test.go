@@ -241,7 +241,14 @@ func (b *browser) signInAt(origin string, who identity) string {
 	b.env.idp.mu.Lock()
 	b.env.idp.next = who
 	b.env.idp.mu.Unlock()
-	res, err := b.Get(origin + "/auth/oidc")
+	return b.follow(origin + "/auth/oidc")
+}
+
+// follow starts a sign-in at u and returns where the app sent the browser
+// at the end.
+func (b *browser) follow(u string) string {
+	b.env.t.Helper()
+	res, err := b.Get(u)
 	if err != nil {
 		b.env.t.Fatal(err)
 	}

@@ -15,18 +15,18 @@ import (
 // Slack client, so one is registered here.
 func init() {
 	pbauth.Providers["slack"] = func() pbauth.Provider { return newSlackProvider() }
+}
 
-	providers["slack"] = providerSpec{
-		shape: func(p *Profile, _ pbauth.Provider, raw map[string]any, _ string) error {
-			team, _ := raw["team"].(map[string]any)
-			p.ProviderID, _ = team["id"].(string)
-			p.TeamName, _ = team["name"].(string)
-			p.Subdomain, _ = team["domain"].(string)
-			p.TeamAvatarURL, _ = team["image_230"].(string)
-			p.Domain = emailDomain(p.Email)
-			return nil
-		},
-	}
+var slackSpec = providerSpec{
+	shape: func(p *Profile, _ pbauth.Provider, raw map[string]any, _ string) error {
+		team, _ := raw["team"].(map[string]any)
+		p.ProviderID, _ = team["id"].(string)
+		p.TeamName, _ = team["name"].(string)
+		p.Subdomain, _ = team["domain"].(string)
+		p.TeamAvatarURL, _ = team["image_230"].(string)
+		p.Domain = emailDomain(p.Email)
+		return nil
+	},
 }
 
 type slackProvider struct {

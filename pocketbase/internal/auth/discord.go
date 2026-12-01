@@ -10,22 +10,20 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Sign in with Discord, a port of plugins/discord/server/auth/discord.ts,
-// using PocketBase's Discord client. When a Discord server is configured
-// (DISCORD_SERVER_ID) only its members can sign in, optionally only those
-// with one of DISCORD_SERVER_ROLES, and the workspace takes the server's
-// name and icon.
-func init() {
-	providers["discord"] = providerSpec{
-		authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "none")},
-		configure: func(provider pbauth.Provider) {
-			if discordServer(provider) != "" {
-				provider.SetScopes(append(provider.Scopes(), "guilds", "guilds.members.read"))
-			}
-		},
-		fetchExtra: fetchDiscordExtra,
-		shape:      shapeDiscord,
-	}
+// discordSpec is sign in with Discord, a port of
+// plugins/discord/server/auth/discord.ts, using PocketBase's Discord client.
+// When a Discord server is configured (DISCORD_SERVER_ID) only its members
+// can sign in, optionally only those with one of DISCORD_SERVER_ROLES, and
+// the workspace takes the server's name and icon.
+var discordSpec = providerSpec{
+	authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "none")},
+	configure: func(provider pbauth.Provider) {
+		if discordServer(provider) != "" {
+			provider.SetScopes(append(provider.Scopes(), "guilds", "guilds.members.read"))
+		}
+	},
+	fetchExtra: fetchDiscordExtra,
+	shape:      shapeDiscord,
 }
 
 // Keys of the discord provider's Extra settings: DISCORD_SERVER_ID and
@@ -53,12 +51,11 @@ func fetchDiscordExtra(provider pbauth.Provider, token *oauth2.Token, user *pbau
 	if server == "" {
 		return nil
 	}
-	// The API's base is where the user endpoint is, which tests point
-	// elsewhere.
-	api := strings.TrimSuffix(provider.UserInfoURL(), "/users/@me")
+	// The server endpoints are under the user endpoint, /users/@me.
+	me := provider.UserInfoURL()
 
 	var guilds []map[string]any
-	if err := getJSON(provider, token, api+"/users/@me/guilds", &guilds); err != nil {
+	if err := getJSON(provider, token, me+"/guilds", &guilds); err != nil {
 		return err
 	}
 	i := slices.IndexFunc(guilds, func(g map[string]any) bool { return g["id"] == server })
@@ -71,14 +68,15 @@ func fetchDiscordExtra(provider pbauth.Provider, token *oauth2.Token, user *pbau
 		Avatar string   `json:"avatar"`
 		Roles  []string `json:"roles"`
 	}
-	if err := getJSON(provider, token, api+"/users/@me/guilds/"+url.PathEscape(server)+"/member", &member); err != nil {
+	if err := getJSON(provider, token, me+"/guilds/"+url.PathEscape(server)+"/member", &member); err != nil {
 		return err
 	}
 	if roles, _ := provider.Extra()[extraDiscordRoles].(string); roles != "" {
-		allowed := strings.Split(roles, ",")
-		if !slices.ContainsFunc(member.Roles, func(role string) bool {
-			return slices.ContainsFunc(allowed, func(a string) bool { return strings.TrimSpace(a) == role })
-		}) {
+		var allowed []string
+		for role := range strings.SplitSeq(roles, ",") {
+			allowed = append(allowed, strings.TrimSpace(role))
+		}
+		if !slices.ContainsFunc(member.Roles, func(role string) bool { return slices.Contains(allowed, role) }) {
 			return errDiscordGuildRole()
 		}
 	}
