@@ -96,6 +96,9 @@ func Register(app core.App, cfg Config) {
 		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
 			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
+		if cfg.SecretKey == "" {
+			se.App.Logger().Warn("SECRET_KEY is not set: signing out with a session cookie will fail the CSRF check")
+		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
 		se.Router.POST("/api/auth.config", h.config)

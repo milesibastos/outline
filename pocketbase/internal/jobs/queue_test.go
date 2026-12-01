@@ -2,7 +2,9 @@ package jobs_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -357,5 +359,188 @@ func TestIdleQueueWakesForADelayedJob(t *testing.T) {
 	case <-ran:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the delayed job did not run")
+	}
+}
+
+// A retry wakes a queue that went idle while the job ran, rather than
+// waiting for the next poll. With one worker the dispatcher would wait for
+// the job's slot instead of going idle, so this needs two.
+func TestRetryWakesAnIdleQueue(t *testing.T) {
+	app := newApp(t)
+	q := jobs.New(app, jobs.Config{PollInterval: time.Hour, Concurrency: map[string]int{jobs.QueueTasks: 2}})
+	t.Cleanup(q.Stop)
+	var calls atomic.Int32
+	done := make(chan struct{})
+	jobs.Define(q, "FailsOnce", jobs.TaskOptions{MaxAttempts: 2, Backoff: 20 * time.Millisecond}, func(context.Context, core.App, props) error {
+		if calls.Add(1) == 1 {
+			// Long enough for the queue to go idle while this attempt runs.
+			time.Sleep(100 * time.Millisecond)
+			return errors.New("boom")
+		}
+		close(done)
+		return nil
+	})
+	start(t, q)
+	if err := q.Enqueue(app, "FailsOnce", props{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the retry did not run: %d calls", calls.Load())
+	}
+}
+
+// A job whose last attempt was cut short by a crash fails at the next start
+// without running again, so it cannot crash the server on every start.
+func TestJobWithNoAttemptsLeftFailsWithoutRunning(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	var ran atomic.Int32
+	var failed atomic.Pointer[jobs.Job]
+	jobs.Define(q, "Crashes", jobs.TaskOptions{
+		MaxAttempts: 1,
+		OnFailed: func(_ context.Context, _ core.App, job *jobs.Job, _ error) {
+			failed.Store(job)
+		},
+	}, func(context.Context, core.App, props) error {
+		ran.Add(1)
+		return nil
+	})
+	if err := q.Enqueue(app, "Crashes", props{}); err != nil {
+		t.Fatal(err)
+	}
+	// The process died during the only attempt.
+	if _, err := app.NonconcurrentDB().Update(jobs.Collection, dbx.Params{"status": jobs.StatusRunning, "attempts": 1}, nil).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	start(t, q)
+	eventually(t, "the job to be marked failed", func() bool {
+		r := rows(t, app)
+		return len(r) == 1 && r[0].Status == jobs.StatusFailed
+	})
+	if ran.Load() != 0 {
+		t.Fatal("the job ran past its attempts")
+	}
+	eventually(t, "OnFailed to run", func() bool { return failed.Load() != nil })
+}
+
+// A panic in OnFailed is logged, and the job is still marked failed.
+func TestOnFailedPanicDoesNotStopTheServer(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	jobs.Define(q, "FailsBadly", jobs.TaskOptions{
+		MaxAttempts: 1,
+		OnFailed: func(context.Context, core.App, *jobs.Job, error) {
+			panic("oops")
+		},
+	}, func(context.Context, core.App, props) error {
+		return errors.New("boom")
+	})
+	start(t, q)
+	if err := q.Enqueue(app, "FailsBadly", props{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the job to be marked failed", func() bool {
+		r := rows(t, app)
+		return len(r) == 1 && r[0].Status == jobs.StatusFailed && r[0].LastError == "boom"
+	})
+}
+
+// A job queued before its handler existed runs once the handler is
+// registered, even on another queue.
+func TestUnknownTaskRunsOnItsHandlersQueue(t *testing.T) {
+	app := newApp(t)
+	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
+	t.Cleanup(q.Stop)
+	if err := q.Enqueue(app, "PortedLater", props{N: 3}); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan int, 1)
+	jobs.Define(q, "PortedLater", jobs.TaskOptions{Queue: jobs.QueueEvents}, func(_ context.Context, _ core.App, p props) error {
+		got <- p.N
+		return nil
+	})
+	start(t, q)
+	select {
+	case n := <-got:
+		if n != 3 {
+			t.Fatalf("payload: got %d", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the job queued before its handler did not run")
+	}
+}
+
+// Registering a task once the queue runs panics: its jobs would never run.
+func TestRegisteringAfterStartPanics(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	jobs.Define(q, "Early", jobs.TaskOptions{}, func(context.Context, core.App, props) error { return nil })
+	start(t, q)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected a panic")
+		}
+	}()
+	jobs.Define(q, "Late", jobs.TaskOptions{}, func(context.Context, core.App, props) error { return nil })
+}
+
+// A job added without a payload, as the dashboard can, runs with zero props.
+func TestJobWithoutPayloadRuns(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	got := make(chan int, 1)
+	jobs.Define(q, "NoPayload", jobs.TaskOptions{}, func(_ context.Context, _ core.App, p props) error {
+		got <- p.N
+		return nil
+	})
+	runAt := time.Now().Add(-time.Second).UTC().Format("2006-01-02 15:04:05.000Z")
+	if _, err := app.NonconcurrentDB().Insert(jobs.Collection, dbx.Params{
+		"queue": jobs.QueueTasks, "name": "NoPayload", "status": jobs.StatusPending, "runAt": runAt,
+	}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	start(t, q)
+	select {
+	case n := <-got:
+		if n != 0 {
+			t.Fatalf("payload: got %d", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the job did not run: %+v", rows(t, app))
+	}
+}
+
+// A claim that keeps failing does not spin, though the job it cannot claim
+// is due.
+func TestFailingClaimsBackOff(t *testing.T) {
+	app := newApp(t)
+	q := jobs.New(app, jobs.Config{PollInterval: time.Hour})
+	t.Cleanup(q.Stop)
+	jobs.Define(q, "Unclaimable", jobs.TaskOptions{}, func(context.Context, core.App, props) error { return nil })
+	if err := q.Enqueue(app, "Unclaimable", props{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.NonconcurrentDB().NewQuery(
+		"CREATE TRIGGER fail_claims BEFORE UPDATE ON " + jobs.Collection + " BEGIN SELECT RAISE(ABORT, 'claims fail'); END",
+	).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	db, ok := app.NonconcurrentDB().(*dbx.DB)
+	if !ok {
+		t.Fatalf("unexpected builder %T", app.NonconcurrentDB())
+	}
+	var claims atomic.Int32
+	db.QueryLogFunc = func(_ context.Context, _ time.Duration, sql string, _ *sql.Rows, _ error) {
+		if strings.Contains(sql, "RETURNING") {
+			claims.Add(1)
+		}
+	}
+	t.Cleanup(func() { db.QueryLogFunc = nil })
+	start(t, q)
+	time.Sleep(200 * time.Millisecond)
+	if n := claims.Load(); n == 0 || n > 2 {
+		t.Fatalf("%d claims in 200ms, want 1 or 2", n)
 	}
 }

@@ -17,7 +17,8 @@
 //
 // Like the rest of the Go server, this assumes one server process per
 // database file: at start, jobs left "running" by a previous process are
-// put back to "pending".
+// put back to "pending". The attempt they were on counts, so a job that
+// keeps bringing the server down fails once it has used its attempts.
 //
 // What Outline's Node server has and where it went:
 //
@@ -36,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -77,6 +79,10 @@ const (
 
 // failedRetention is how long failed jobs are kept for inspection.
 const failedRetention = 7 * 24 * time.Hour
+
+// claimRetryWait is the longest a dispatcher waits after a failed claim
+// before it tries again.
+const claimRetryWait = time.Second
 
 // Job is a job as a handler sees it.
 type Job struct {
@@ -175,6 +181,10 @@ type Queue struct {
 	app core.App
 	cfg Config
 
+	// lifecycle serializes Start and Stop. mu guards only the fields below
+	// it and is never held across a query: a transaction that holds the
+	// write connection takes mu to enqueue.
+	lifecycle  sync.Mutex
 	mu         sync.RWMutex
 	defs       map[string]*definition
 	processors []*processor
@@ -232,6 +242,11 @@ func Register(app core.App, cfg Config) *Queue {
 func (q *Queue) handle(name string, opts TaskOptions, h Handler) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.cancel != nil {
+		// Start fixed the names each dispatcher claims, so this task's jobs
+		// would never run.
+		panic("jobs: " + name + " is registered after the queue started")
+	}
 	if _, ok := q.defs[name]; ok {
 		panic("jobs: " + name + " is already registered")
 	}
@@ -251,7 +266,7 @@ func (q *Queue) definition(name string) (*definition, bool) {
 //
 // A task with no handler yet is queued anyway, under QueueTasks, and waits
 // until a server with its handler runs, so features can enqueue work that is
-// still being ported.
+// still being ported. Start moves it to its handler's queue.
 func (q *Queue) Enqueue(app core.App, name string, props any) error {
 	return q.EnqueueWith(app, name, props, Options{})
 }
@@ -318,33 +333,58 @@ func (q *Queue) notify(queue string) {
 // Start resets the jobs a previous process left running and starts the
 // workers of every queue with a registered handler.
 func (q *Queue) Start() error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.cancel != nil {
+	q.lifecycle.Lock()
+	defer q.lifecycle.Unlock()
+
+	q.mu.RLock()
+	started := q.cancel != nil
+	queues := map[string][]string{}
+	for name, d := range q.defs {
+		queues[d.opts.Queue] = append(queues[d.opts.Queue], name)
+	}
+	q.mu.RUnlock()
+	if started {
 		return errors.New("jobs: already started")
 	}
+
 	_, err := q.app.NonconcurrentDB().NewQuery(
 		"UPDATE {{" + Collection + "}} SET [[status]] = {:pending} WHERE [[status]] = {:running}",
 	).Bind(dbx.Params{"pending": StatusPending, "running": StatusRunning}).Execute()
 	if err != nil {
 		return fmt.Errorf("jobs: reset running jobs: %w", err)
 	}
-
-	queues := map[string][]string{}
-	for name, d := range q.defs {
-		queues[d.opts.Queue] = append(queues[d.opts.Queue], name)
+	// Claims only look at a queue's own rows, so move jobs queued before
+	// their handler existed (under QueueTasks), or before their task changed
+	// queues, to the queue their handler runs on.
+	for queue, names := range queues {
+		in, params := namesIn(names)
+		params["queue"] = queue
+		params["pending"] = StatusPending
+		_, err := q.app.NonconcurrentDB().NewQuery(
+			"UPDATE {{" + Collection + "}} SET [[queue]] = {:queue} " +
+				"WHERE [[status]] = {:pending} AND [[queue]] != {:queue} AND [[name]] IN " + in,
+		).Bind(params).Execute()
+		if err != nil {
+			return fmt.Errorf("jobs: move jobs to queue %s: %w", queue, err)
+		}
 	}
+
 	ctx, cancel := context.WithCancel(context.Background())
+	wakes := map[string]chan struct{}{}
+	q.mu.Lock()
 	q.cancel = cancel
+	for queue := range queues {
+		wakes[queue] = make(chan struct{}, 1)
+		q.wake[queue] = wakes[queue]
+	}
+	q.mu.Unlock()
 	for queue, names := range queues {
 		workers := q.cfg.Concurrency[queue]
 		if workers <= 0 {
 			workers = 1
 		}
-		wake := make(chan struct{}, 1)
-		q.wake[queue] = wake
 		q.wg.Add(1)
-		go q.dispatch(ctx, queue, names, workers, wake)
+		go q.dispatch(ctx, queue, names, workers, wakes[queue])
 	}
 	return nil
 }
@@ -353,6 +393,8 @@ func (q *Queue) Start() error {
 // job cancelled this way runs again on the next start without losing an
 // attempt.
 func (q *Queue) Stop() {
+	q.lifecycle.Lock()
+	defer q.lifecycle.Unlock()
 	q.mu.Lock()
 	cancel := q.cancel
 	q.cancel = nil
@@ -391,7 +433,13 @@ func (q *Queue) dispatch(ctx context.Context, queue string, names []string, work
 		}
 		if job == nil {
 			<-slots
-			timer.Reset(q.idleWait(queue, names))
+			wait := q.idleWait(queue, names)
+			if err != nil {
+				// The job that could not be claimed is due, so idleWait is
+				// 0: wait anyway, or the loop spins while the error lasts.
+				wait = max(wait, min(claimRetryWait, q.cfg.PollInterval))
+			}
+			timer.Reset(wait)
 			select {
 			case <-ctx.Done():
 				return
@@ -463,7 +511,9 @@ func (q *Queue) claim(queue string, names []string) (*Job, error) {
 			"WHERE [[queue]] = {:queue} AND [[status]] = {:pending} AND [[runAt]] <= {:now} " +
 			"AND [[name]] IN " + in + " " +
 			"ORDER BY [[priority]], [[runAt]] LIMIT 1) " +
-			"RETURNING [[id]], [[name]], [[payload]], [[attempts]]",
+			// A job added in the dashboard can have a NULL payload, which
+			// would fail the scan after the row is already marked running.
+			"RETURNING [[id]], [[name]], COALESCE([[payload]], 'null') AS [[payload]], [[attempts]]",
 	).Bind(params).One(&row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -489,9 +539,18 @@ func (q *Queue) run(ctx context.Context, job *Job) {
 		defer cancel()
 	}
 
-	// A job claimed while Stop was starting does not start at all.
-	err := ctx.Err()
-	if err == nil {
+	var err error
+	switch {
+	case ctx.Err() != nil:
+		// A job claimed while Stop was starting does not start at all.
+		err = ctx.Err()
+	case job.Attempt > job.MaxAttempts:
+		// Claims count every attempt, and only a graceful stop gives one
+		// back, so the process died during the last attempt. Running the
+		// job again could bring the server down again, on every start: fail
+		// it, as Bull fails a job that stalled too often.
+		err = fmt.Errorf("no attempts left (attempt %d of %d): the server stopped while an earlier attempt ran", job.Attempt, job.MaxAttempts)
+	default:
 		err = safeCall(runCtx, q.app, job, d.handler)
 	}
 	switch {
@@ -502,19 +561,47 @@ func (q *Queue) run(ctx context.Context, job *Job) {
 		err = q.exec("UPDATE {{"+Collection+"}} SET [[status]] = {:pending}, [[attempts]] = [[attempts]] - 1 WHERE [[id]] = {:id}",
 			dbx.Params{"id": job.ID, "pending": StatusPending})
 	case job.Attempt < job.MaxAttempts:
-		delay := d.opts.Backoff << (job.Attempt - 1)
+		delay := backoff(d.opts.Backoff, job.Attempt)
 		q.app.Logger().Warn("Job failed, retrying", "job", job.Name, "id", job.ID, "attempt", job.Attempt, "retryIn", delay.String(), "error", err)
 		err = q.finish(job.ID, StatusPending, types.NowDateTime().Add(delay), err)
+		// The dispatcher may be asleep until a later job, or a whole poll,
+		// as it went idle while this job was running: wake it so it sleeps
+		// until the retry is due.
+		q.notify(d.opts.Queue)
 	default:
 		q.app.Logger().Error("Job failed", "job", job.Name, "id", job.ID, "attempts", job.Attempt, "error", err)
+		// Record the failure first, so an OnFailed that brings the server
+		// down cannot leave the job to run again.
+		jobErr := err
+		err = q.finish(job.ID, StatusFailed, types.NowDateTime(), jobErr)
 		if d.opts.OnFailed != nil {
-			d.opts.OnFailed(ctx, q.app, job, err)
+			q.onFailed(ctx, d, job, jobErr)
 		}
-		err = q.finish(job.ID, StatusFailed, types.NowDateTime(), err)
 	}
 	if err != nil {
 		q.app.Logger().Error("Failed to record a job's outcome", "job", job.Name, "id", job.ID, "error", err)
 	}
+}
+
+// onFailed runs the task's OnFailed, turning a panic into a log entry, as
+// safeCall does for the handler.
+func (q *Queue) onFailed(ctx context.Context, d *definition, job *Job, jobErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			q.app.Logger().Error("OnFailed panicked", "job", job.Name, "id", job.ID, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+		}
+	}()
+	d.opts.OnFailed(ctx, q.app, job, jobErr)
+}
+
+// backoff is the delay before the retry after attempt: base, doubled for
+// each attempt after the first, stopping before it would overflow.
+func backoff(base time.Duration, attempt int) time.Duration {
+	delay := base
+	for i := 1; i < attempt && delay <= math.MaxInt64/2; i++ {
+		delay *= 2
+	}
+	return delay
 }
 
 func (q *Queue) finish(id, status string, runAt types.DateTime, jobErr error) error {
