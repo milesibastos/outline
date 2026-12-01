@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -26,8 +29,10 @@ func main() {
 		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
-	auth.Register(app, auth.ConfigFromEnv())
+	authConfig := auth.ConfigFromEnv()
+	auth.Register(app, authConfig)
 	files.Register(app)
+	collections.Register(app, service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")})
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

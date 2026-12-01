@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,10 +77,34 @@ type Publisher interface {
 	Publish(ctx context.Context, e Event)
 }
 
+// namespaces are the models whose eventNamespace is not their table name.
+var namespaces = map[string]string{
+	"apiKeys":                   "api_keys",
+	"file_operations":           "fileOperations",
+	"group_users":               "groups",
+	"oauth_authentications":     "oauthAuthentications",
+	"oauth_authorization_codes": "oauthAuthorizationCodes",
+	"oauth_clients":             "oauthClients",
+	"user_passkeys":             "passkeys",
+	"webhook_subscriptions":     "webhookSubscriptions",
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options.
+// event options. Collections already registered on the app are skipped, so
+// each package registers the collections it writes without double events.
 func Register(app core.App, pub Publisher, collections ...string) {
+	collections = slices.DeleteFunc(slices.Clone(collections), func(name string) bool {
+		key := "events.registered." + name
+		if app.Store().Has(key) {
+			return true
+		}
+		app.Store().Set(key, true)
+		return false
+	})
+	if len(collections) == 0 {
+		return
+	}
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
 	} {
@@ -127,6 +152,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 	actor, _ := reqctx.ActorFrom(ctx)
 	namespace := rec.Collection().Name
+	if ns, ok := namespaces[namespace]; ok {
+		namespace = ns
+	}
+	if opts.Namespace != "" {
+		namespace = opts.Namespace
+	}
 
 	ev := Event{
 		Name:         namespace + "." + name,

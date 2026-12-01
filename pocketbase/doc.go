@@ -36,7 +36,15 @@ storage, search and collaboration follow.
     (markdown, ProseMirror, Y.js), its HTTP client and a test stub.
   - internal/urls/: slugs, urlIds and frontend paths of documents and
     collections, matching the Node server's.
-  - internal/testutil/: a migrated app and record helpers for tests.
+  - internal/service/: what the ported endpoint groups share: their
+    dependencies (sidecar, job queue, event publisher) and the request
+    context (actor, audited writes, presenter).
+  - internal/collections/: the collections.* endpoints; see API endpoints
+    below.
+  - internal/filter/: Outline's "filters" DSL for list endpoints, validated
+    against a field allowlist and turned into a where clause.
+  - internal/testutil/: a migrated app, record helpers and an API client
+    for tests.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
@@ -218,6 +226,23 @@ as in a self-hosted Outline, so its only entitlement is document owners.
 
 policy.CanReadDocument and CanUpdateDocument take plain records, for the
 file routes and the collaboration server.
+
+# API endpoints
+
+Each ported endpoint group binds its routes under /api with the same
+middleware as the Node server: the response envelope, a signed-in user,
+CSRF for cookie sessions and Outline's rate limits. Request bodies are
+read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+the Node shapes: data, policies and pagination, with ProseMirror content
+under data for x-api-version 3 and up and markdown otherwise.
+
+Writes go through SaveWithContext with event options, so each one is audited
+by events.Register like Outline's insertEvent. Membership events take the
+collection's namespace (collections.add_user), and models whose
+eventNamespace differs from their table keep Outline's name
+(fileOperations.create). Work Outline runs in a queue goes to the job queue
+or waits for its event: exports start from fileOperations.create, as in
+FileOperationCreatedProcessor.
 
 # Sign-in
 

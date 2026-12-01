@@ -1,0 +1,174 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+// Body is a request body that remembers which keys were sent and which were
+// null, the difference zod's optional() and nullish() make in the Node
+// server's request schemas.
+type Body map[string]json.RawMessage
+
+// ReadBody reads a JSON body, or the query string of a GET request. An empty
+// body is an empty object.
+func ReadBody(e *core.RequestEvent) (Body, error) {
+	b := Body{}
+	if e.Request.Method == "GET" {
+		for k, v := range e.Request.URL.Query() {
+			raw, _ := json.Marshal(v[0])
+			b[k] = raw
+		}
+		return b, nil
+	}
+	raw, err := io.ReadAll(e.Request.Body)
+	if err != nil {
+		return nil, InvalidRequestError("could not read the request body")
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return b, nil
+	}
+	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		values, err := url.ParseQuery(string(raw))
+		if err != nil {
+			return nil, InvalidRequestError("invalid form body")
+		}
+		for k, v := range values {
+			enc, _ := json.Marshal(v[0])
+			b[k] = enc
+		}
+		return b, nil
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, InvalidRequestError("request body must be a JSON object")
+	}
+	return b, nil
+}
+
+// Has reports whether the key was sent, null included.
+func (b Body) Has(key string) bool {
+	_, ok := b[key]
+	return ok
+}
+
+// IsNull reports whether the key was sent as null.
+func (b Body) IsNull(key string) bool {
+	raw, ok := b[key]
+	return ok && string(raw) == "null"
+}
+
+// Set reports whether the key was sent with a value other than null.
+func (b Body) Set(key string) bool { return b.Has(key) && !b.IsNull(key) }
+
+// Get decodes the key into T. ok is false when the key is missing or null.
+func Get[T any](b Body, key string) (v T, ok bool, err error) {
+	if !b.Set(key) {
+		return v, false, nil
+	}
+	if err := json.Unmarshal(b[key], &v); err != nil {
+		return v, false, ValidationError("%s: invalid value", key)
+	}
+	return v, true, nil
+}
+
+// String returns a string key, or "" when it is missing or null.
+func (b Body) String(key string) (string, error) {
+	v, _, err := Get[string](b, key)
+	return v, err
+}
+
+// Bool returns a boolean key, or fallback when it is missing or null.
+func (b Body) Bool(key string, fallback bool) (bool, error) {
+	v, ok, err := Get[bool](b, key)
+	if !ok {
+		return fallback, err
+	}
+	return v, nil
+}
+
+// Required returns a string key that must be sent.
+func (b Body) Required(key string) (string, error) {
+	v, ok, err := Get[string](b, key)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ValidationError("%s: Required", key)
+	}
+	return v, nil
+}
+
+// OneOf returns a string key that must be one of values when it is set.
+func (b Body) OneOf(key string, values ...string) (string, bool, error) {
+	v, ok, err := Get[string](b, key)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	for _, allowed := range values {
+		if v == allowed {
+			return v, true, nil
+		}
+	}
+	return "", false, ValidationError("%s: must be one of %s", key, strings.Join(values, ", "))
+}
+
+// Pagination is the Node server's pagination middleware state.
+type Pagination struct {
+	Offset   int    `json:"offset"`
+	Limit    int    `json:"limit"`
+	NextPath string `json:"nextPath,omitempty"`
+}
+
+// Paginate reads limit and offset from the query string or body, with the
+// defaults and limits of server/routes/api/middlewares/pagination.ts.
+func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
+	read := func(key string, fallback int) (int, error) {
+		raw := e.Request.URL.Query().Get(key)
+		if raw == "" && b.Set(key) {
+			raw = strings.Trim(string(b[key]), `"`)
+		}
+		if raw == "" {
+			return fallback, nil
+		}
+		n, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return 0, InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", key))
+		}
+		return int(n), nil
+	}
+	limit, err := read("limit", 25)
+	if err != nil {
+		return Pagination{}, err
+	}
+	offset, err := read("offset", 0)
+	if err != nil {
+		return Pagination{}, err
+	}
+	switch {
+	case limit > 100:
+		return Pagination{}, InvalidRequestError("Pagination limit is too large (max 100)")
+	case limit <= 0:
+		return Pagination{}, InvalidRequestError("Pagination limit must be greater than 0")
+	case offset < 0:
+		return Pagination{}, InvalidRequestError("Pagination offset must be greater than or equal to 0")
+	}
+	q := e.Request.URL.Query()
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("offset", strconv.Itoa(limit+offset))
+	return Pagination{
+		Offset:   offset,
+		Limit:    limit,
+		NextPath: e.Request.URL.Path + "?" + q.Encode(),
+	}, nil
+}
+
+// Page returns the pagination with the total, for a response.
+func (p Pagination) Page(total int) map[string]any {
+	return map[string]any{"offset": p.Offset, "limit": p.Limit, "nextPath": p.NextPath, "total": total}
+}

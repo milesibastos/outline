@@ -3,10 +3,17 @@
 package testutil
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -49,4 +56,115 @@ func Team(t testing.TB, app core.App, name string) *core.Record {
 // User creates a user of team with a role (admin, member, viewer, guest).
 func User(t testing.TB, app core.App, team *core.Record, email, role string) *core.Record {
 	return Save(t, app, "users", map[string]any{"name": email, "email": email, "teamId": team.Id, "role": role})
+}
+
+// Session gives user an account, unless it has one, and returns a bearer token for its
+// workspace, as a sign-in would.
+func Session(t testing.TB, app core.App, user *core.Record) string {
+	t.Helper()
+	accounts, err := app.FindCollectionByNameOrId(auth.AccountsCollection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := app.FindRecordById(accounts, user.GetString("accountId"))
+	if err != nil {
+		account = core.NewRecord(accounts)
+		account.SetEmail(user.GetString("email"))
+		account.SetRandomPassword()
+		if err := app.Save(account); err != nil {
+			t.Fatal(err)
+		}
+		user.Set("accountId", account.Id)
+		if err := app.Save(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token, err := auth.NewSessionToken(account, user.GetString("teamId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// Handler runs the app's serve hooks, which bind the routes, and returns
+// the router as an http.Handler.
+func Handler(t testing.TB, app core.App) http.Handler {
+	t.Helper()
+	r, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	se := &core.ServeEvent{App: app, Router: r}
+	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// Client calls the API as one user.
+type Client struct {
+	t       testing.TB
+	handler http.Handler
+	token   string
+	// Header is added to every request.
+	Header http.Header
+}
+
+// NewClient returns a client that calls handler as user.
+func NewClient(t testing.TB, app core.App, handler http.Handler, user *core.Record) *Client {
+	return &Client{t: t, handler: handler, token: Session(t, app, user), Header: http.Header{}}
+}
+
+// Response is a recorded response with its decoded JSON body.
+type Response struct {
+	*httptest.ResponseRecorder
+	JSON map[string]any
+}
+
+// Data returns the response's data object.
+func (r Response) Data() map[string]any {
+	d, _ := r.JSON["data"].(map[string]any)
+	return d
+}
+
+// List returns the response's data list.
+func (r Response) List() []map[string]any {
+	items, _ := r.JSON["data"].([]any)
+	out := make([]map[string]any, len(items))
+	for i, it := range items {
+		out[i], _ = it.(map[string]any)
+	}
+	return out
+}
+
+// Post sends a JSON body to path.
+func (c *Client) Post(path string, body map[string]any) Response {
+	c.t.Helper()
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	for k, v := range c.Header {
+		req.Header[k] = v
+	}
+	rec := httptest.NewRecorder()
+	c.handler.ServeHTTP(rec, req)
+	res := Response{ResponseRecorder: rec}
+	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
+	return res
+}
+
+// Expect fails the test unless the response has the status.
+func (r Response) Expect(t testing.TB, status int) Response {
+	t.Helper()
+	if r.Code != status {
+		t.Fatalf("expected status %d, got %d: %s", status, r.Code, r.Body.String())
+	}
+	return r
 }

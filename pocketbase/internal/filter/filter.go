@@ -1,0 +1,470 @@
+// Package filter ports Outline's filter DSL (shared/helpers/FilterHelper.ts
+// and server/models/helpers/Filters.ts): a tree of conditions and AND/OR
+// groups sent as the "filters" body parameter of list endpoints, validated
+// against a field allowlist and turned into a SQL where clause.
+//
+// Outline's columns are NULL where PocketBase stores "", so null checks
+// compare with "", and comparisons skip "" values as SQL skips NULLs.
+package filter
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+)
+
+// Limits are FilterValidation.
+const (
+	maxDepth    = 5
+	maxInValues = 100
+	maxNodes    = 50
+)
+
+// Kind is the column type of a filterable field.
+type Kind string
+
+const (
+	UUID    Kind = "uuid"
+	String  Kind = "string"
+	Number  Kind = "number"
+	Boolean Kind = "boolean"
+	Date    Kind = "date"
+)
+
+// Field is a filterable field: its kind, and optionally the operators and
+// values it accepts.
+type Field struct {
+	Kind      Kind
+	Operators []string
+	Values    []string
+}
+
+// Schema maps the allowed field names to their definitions.
+type Schema map[string]Field
+
+// Node is a filter expression: a condition (Field set) or a group (Filters
+// set).
+type Node struct {
+	Field    string          `json:"field,omitempty"`
+	Operator string          `json:"operator"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	Filters  []Node          `json:"filters,omitempty"`
+
+	group bool
+}
+
+// Condition returns a condition node, for filters built by the server.
+func Condition(field, operator string, value any) Node {
+	n := Node{Field: field, Operator: operator}
+	if value != nil {
+		n.Value, _ = json.Marshal(value)
+	}
+	return n
+}
+
+func (n *Node) UnmarshalJSON(data []byte) error {
+	type plain Node
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, (*plain)(n)); err != nil {
+		return err
+	}
+	_, n.group = raw["filters"]
+	return nil
+}
+
+var (
+	comparisonOperators = []string{
+		"eq", "neq", "lt", "lte", "gt", "gte",
+		"contains", "startsWith", "endsWith", "containsStrict", "startsWithStrict", "endsWithStrict",
+		"in", "notIn", "isNull", "isNotNull",
+	}
+	stringOperators = []string{"contains", "startsWith", "endsWith", "containsStrict", "startsWithStrict", "endsWithStrict"}
+	rangeOperators  = []string{"gt", "gte", "lt", "lte"}
+
+	durationRe = regexp.MustCompile(`^-?P(?:(\d+W)|((?:\d+Y)?(?:\d+M)?(?:\d+D)?)(T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$`)
+	dateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	// dateTimeRe is z.iso.datetime({offset: true}).
+	dateTimeRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$`)
+	// dateFieldRe is DATE_FIELD_RE: durations apply only to timestamps.
+	dateFieldRe = regexp.MustCompile(`(At|Date)$`)
+)
+
+// Parse reads the "filters" list of a request against the schema, with
+// createFilterSchema's validation and messages.
+func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
+	var nodes []Node
+	if err := json.Unmarshal(raw, &nodes); err != nil {
+		return nil, api.ValidationError("filters: Invalid input")
+	}
+	if len(nodes) == 0 {
+		return nil, api.ValidationError("filters: Too small: expected array to have >=1 items")
+	}
+	total := 0
+	for i := range nodes {
+		if err := s.validate(&nodes[i], fmt.Sprintf("filters.%d", i)); err != nil {
+			return nil, err
+		}
+		if depth(nodes[i]) > maxDepth {
+			return nil, api.ValidationError("filters.%d: filter nesting depth exceeds maximum of %d", i, maxDepth)
+		}
+		n := count(nodes[i])
+		if n > maxNodes {
+			return nil, api.ValidationError("filters.%d: filter contains more than the maximum of %d conditions", i, maxNodes)
+		}
+		total += n
+	}
+	if total > maxNodes {
+		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
+	}
+	return nodes, nil
+}
+
+func depth(n Node) int {
+	if !n.group {
+		return 1
+	}
+	d := 0
+	for _, f := range n.Filters {
+		d = max(d, depth(f))
+	}
+	return 1 + d
+}
+
+func count(n Node) int {
+	total := 1
+	for _, f := range n.Filters {
+		total += count(f)
+	}
+	return total
+}
+
+func (s Schema) validate(n *Node, path string) error {
+	if n.group {
+		if n.Operator != "AND" && n.Operator != "OR" {
+			return api.ValidationError("%s.operator: Invalid option: expected one of \"AND\"|\"OR\"", path)
+		}
+		if len(n.Filters) == 0 || len(n.Filters) > maxNodes {
+			return api.ValidationError("%s.filters: Invalid input", path)
+		}
+		for i := range n.Filters {
+			if err := s.validate(&n.Filters[i], fmt.Sprintf("%s.filters.%d", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	spec, ok := s[n.Field]
+	if !ok {
+		return api.ValidationError("%s.field: Invalid option", path)
+	}
+	if !slices.Contains(comparisonOperators, n.Operator) {
+		return api.ValidationError("%s.operator: Invalid option", path)
+	}
+	if spec.Operators != nil && !slices.Contains(spec.Operators, n.Operator) {
+		return api.ValidationError("%s.operator: operator '%s' is not supported for field '%s'", path, n.Operator, n.Field)
+	}
+	hasValue := len(n.Value) > 0 && string(n.Value) != "null"
+
+	if n.Operator == "isNull" || n.Operator == "isNotNull" {
+		if hasValue {
+			return api.ValidationError("%s.value: value must not be provided for operator '%s'", path, n.Operator)
+		}
+		return nil
+	}
+	if !hasValue {
+		return api.ValidationError("%s.value: value is required for operator '%s'", path, n.Operator)
+	}
+	var value any
+	if err := json.Unmarshal(n.Value, &value); err != nil {
+		return api.ValidationError("%s.value: Invalid input", path)
+	}
+
+	if n.Operator == "in" || n.Operator == "notIn" {
+		values, ok := value.([]any)
+		if !ok || len(values) == 0 {
+			return api.ValidationError("%s.value: value must be a non-empty array for operator '%s'", path, n.Operator)
+		}
+		if len(values) > maxInValues {
+			return api.ValidationError("%s.value: value must contain at most %d entries for operator '%s'", path, maxInValues, n.Operator)
+		}
+		for _, v := range values {
+			if !matchesKind(spec.Kind, v, n.Operator) {
+				return api.ValidationError("%s.value: value must contain only valid %s entries for field '%s'", path, spec.Kind, n.Field)
+			}
+		}
+		for _, v := range values {
+			if !spec.allows(v) {
+				return api.ValidationError("%s.value: value must contain only %s for field '%s'", path, strings.Join(spec.Values, ", "), n.Field)
+			}
+		}
+		return nil
+	}
+	if _, ok := value.([]any); ok {
+		return api.ValidationError("%s.value: value must not be an array for operator '%s'", path, n.Operator)
+	}
+	if slices.Contains(stringOperators, n.Operator) {
+		if _, ok := value.(string); !ok {
+			return api.ValidationError("%s.value: value must be a string for operator '%s'", path, n.Operator)
+		}
+		if spec.Kind != String || spec.Values != nil {
+			return api.ValidationError("%s.operator: operator '%s' is only valid for text fields, not field '%s'", path, n.Operator, n.Field)
+		}
+		return nil
+	}
+	if !matchesKind(spec.Kind, value, n.Operator) {
+		return api.ValidationError("%s.value: value must be a valid %s for field '%s'", path, spec.Kind, n.Field)
+	}
+	if !spec.allows(value) {
+		return api.ValidationError("%s.value: value must be one of %s for field '%s'", path, strings.Join(spec.Values, ", "), n.Field)
+	}
+	return nil
+}
+
+func (f Field) allows(v any) bool {
+	if f.Values == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && slices.Contains(f.Values, s)
+}
+
+// matchesKind is scalarMatchesKind.
+func matchesKind(kind Kind, v any, operator string) bool {
+	switch kind {
+	case UUID:
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		_, ok = urls.CanonicalUUID(s)
+		return ok
+	case String:
+		_, ok := v.(string)
+		return ok
+	case Number:
+		_, ok := v.(float64)
+		return ok
+	case Boolean:
+		_, ok := v.(bool)
+		return ok
+	case Date:
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
+			return true
+		}
+		return dateRe.MatchString(s) || dateTimeRe.MatchString(s)
+	}
+	return false
+}
+
+// IsDuration is isISO8601Duration.
+func IsDuration(s string) bool {
+	m := durationRe.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	if m[1] != "" {
+		return true
+	}
+	if m[3] == "T" {
+		return false
+	}
+	return m[2] != "" || len(m[3]) > 1
+}
+
+// FromDuration returns t moved by a signed ISO 8601 duration, like
+// dateFromDuration's now() ± interval.
+func FromDuration(t time.Time, s string) time.Time {
+	sign := 1
+	if strings.HasPrefix(s, "-") {
+		sign, s = -1, s[1:]
+	}
+	s = strings.TrimPrefix(s, "P")
+	inTime := false
+	num := 0
+	for _, r := range s {
+		switch {
+		case r == 'T':
+			inTime = true
+		case r >= '0' && r <= '9':
+			num = num*10 + int(r-'0')
+		default:
+			n := sign * num
+			num = 0
+			switch {
+			case r == 'Y':
+				t = t.AddDate(n, 0, 0)
+			case r == 'M' && !inTime:
+				t = t.AddDate(0, n, 0)
+			case r == 'W':
+				t = t.AddDate(0, 0, 7*n)
+			case r == 'D':
+				t = t.AddDate(0, 0, n)
+			case r == 'H':
+				t = t.Add(time.Duration(n) * time.Hour)
+			case r == 'M':
+				t = t.Add(time.Duration(n) * time.Minute)
+			case r == 'S':
+				t = t.Add(time.Duration(n) * time.Second)
+			}
+		}
+	}
+	return t
+}
+
+// Combine is combineFilters: the list ANDed into one expression, or nil.
+func Combine(nodes []Node) *Node {
+	switch len(nodes) {
+	case 0:
+		return nil
+	case 1:
+		return &nodes[0]
+	}
+	return &Node{Operator: "AND", Filters: nodes, group: true}
+}
+
+// HasField is hasFieldInFilter.
+func HasField(n *Node, field string) bool {
+	if n == nil {
+		return false
+	}
+	if n.group {
+		return slices.ContainsFunc(n.Filters, func(f Node) bool { return HasField(&f, field) })
+	}
+	return n.Field == field
+}
+
+// Columns maps a filter field to its column where the names differ.
+type Columns map[string]string
+
+// Where is buildWhere for a validated expression.
+func Where(n *Node, cols Columns) dbx.Expression {
+	b := &builder{cols: cols, now: time.Now().UTC()}
+	return b.where(n)
+}
+
+type builder struct {
+	cols Columns
+	now  time.Time
+	n    int
+}
+
+func (b *builder) where(n *Node) dbx.Expression {
+	if n.group {
+		exps := make([]dbx.Expression, len(n.Filters))
+		for i := range n.Filters {
+			exps[i] = b.where(&n.Filters[i])
+		}
+		if n.Operator == "OR" {
+			return dbx.Or(exps...)
+		}
+		return dbx.And(exps...)
+	}
+	return b.leaf(n)
+}
+
+func (b *builder) param() string {
+	b.n++
+	return "f" + strconv.Itoa(b.n)
+}
+
+func (b *builder) leaf(n *Node) dbx.Expression {
+	col := n.Field
+	if c, ok := b.cols[col]; ok {
+		col = c
+	}
+	col = "[[" + col + "]]"
+	var value any
+	_ = json.Unmarshal(n.Value, &value)
+
+	switch n.Operator {
+	case "isNull":
+		return dbx.NewExp(col + " = ''")
+	case "isNotNull":
+		return dbx.NewExp(col + " != ''")
+	case "contains", "startsWith", "endsWith", "containsStrict", "startsWithStrict", "endsWithStrict":
+		return b.match(col, n.Operator, value.(string))
+	case "in", "notIn":
+		values := value.([]any)
+		for i, v := range values {
+			values[i] = b.scalar(n.Field, n.Operator, v)
+		}
+		if n.Operator == "in" {
+			return dbx.In(col, values...)
+		}
+		return dbx.And(dbx.NewExp(col+" != ''"), dbx.NotIn(col, values...))
+	}
+
+	ops := map[string]string{"eq": "=", "neq": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
+	p := b.param()
+	exp := dbx.NewExp(col+" "+ops[n.Operator]+" {:"+p+"}", dbx.Params{p: b.scalar(n.Field, n.Operator, value)})
+	if n.Operator == "eq" {
+		return exp
+	}
+	// SQL comparisons never match NULL, which PocketBase stores as "".
+	return dbx.And(dbx.NewExp(col+" != ''"), exp)
+}
+
+// scalar converts a value to what the column stores: booleans as 0/1, and
+// dates and durations in PocketBase's datetime format.
+func (b *builder) scalar(field, operator string, v any) any {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return 1
+		}
+		return 0
+	case string:
+		if !dateFieldRe.MatchString(field) {
+			return x
+		}
+		if slices.Contains(rangeOperators, operator) && IsDuration(x) {
+			return mustDateTime(FromDuration(b.now, x))
+		}
+		if t, err := types.ParseDateTime(x); err == nil && !t.IsZero() {
+			return t.String()
+		}
+		return x
+	}
+	return v
+}
+
+func mustDateTime(t time.Time) string {
+	dt, _ := types.ParseDateTime(t)
+	return dt.String()
+}
+
+// match is the iLike and like patterns, with instr and substr so the
+// value needs no escaping. lower() folds ASCII only, as SQLite's LIKE does.
+func (b *builder) match(col, operator, value string) dbx.Expression {
+	p := b.param()
+	params := dbx.Params{p: value}
+	target, needle := col, "{:"+p+"}"
+	if !strings.HasSuffix(operator, "Strict") {
+		target, needle = "lower("+col+")", "lower({:"+p+"})"
+	}
+	switch strings.TrimSuffix(operator, "Strict") {
+	case "startsWith":
+		return dbx.NewExp("substr("+target+", 1, length("+needle+")) = "+needle, params)
+	case "endsWith":
+		return dbx.NewExp("length("+target+") >= length("+needle+") AND substr("+target+", length("+target+") - length("+needle+") + 1) = "+needle, params)
+	}
+	return dbx.NewExp("instr("+target+", "+needle+") > 0", params)
+}
