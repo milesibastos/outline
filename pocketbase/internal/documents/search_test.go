@@ -10,11 +10,11 @@ import (
 
 // searchTitles returns the titles of a search's results.
 func searchTitles(data []map[string]any) []string {
-	out := make([]string, len(data))
+	docs := make([]map[string]any, len(data))
 	for i, item := range data {
-		out[i], _ = item["document"].(map[string]any)["title"].(string)
+		docs[i], _ = item["document"].(map[string]any)
 	}
-	return out
+	return titles(docs)
 }
 
 func TestSearch(t *testing.T) {
@@ -54,6 +54,11 @@ func TestSearch(t *testing.T) {
 	if f.count(t, "search_queries", dbx.HashExp{"userId": f.member.Id}) != 1 ||
 		f.count(t, "search_queries", dbx.HashExp{"query": "quarterly report"}) != 1 {
 		t.Fatal("expected one record with the refined query")
+	}
+
+	// A page past the last still counts the matches.
+	if res := member.Post("/api/documents.search", map[string]any{"query": "quarterly", "offset": 10}).Expect(t, http.StatusOK); len(res.List()) != 0 || res.JSON["pagination"].(map[string]any)["total"] != float64(4) {
+		t.Fatalf("unexpected page past the last %v", res.JSON)
 	}
 
 	// The last word matches as a prefix, and the rest must all match.

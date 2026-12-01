@@ -38,10 +38,10 @@ func TestParseQuery(t *testing.T) {
 
 func TestSearchContext(t *testing.T) {
 	text := "Intro. The quick brown fox jumps over the lazy dog."
-	if got := searchContext(text, "quick fox"); got != "Intro. The <b>quick</b> brown <b>fox</b> jumps over the lazy dog" {
+	if got := newContextMatcher("quick fox").snippet(text); got != "Intro. The <b>quick</b> brown <b>fox</b> jumps over the lazy dog" {
 		t.Fatalf("unexpected context %q", got)
 	}
-	if got := searchContext(text, "the dog"); got != "Intro. The quick brown fox jumps over the lazy <b>dog</b>" {
+	if got := newContextMatcher("the dog").snippet(text); got != "Intro. The quick brown fox jumps over the lazy <b>dog</b>" {
 		t.Fatalf("expected stop words not highlighted: %q", got)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -13,6 +12,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
@@ -44,17 +44,15 @@ const (
 var searchSortColumns = []string{"createdAt", "updatedAt", "title"}
 
 // searchFilters is documentSearchFilter: documentId matches the document
-// and its descendants (expandDocumentIdLeaves).
-func searchFilters(teamID string) filter.Schema {
+// and its descendants, as subtrees lists them (expandDocumentIdLeaves).
+func searchFilters(teamID string, subtrees map[string][]string) filter.Schema {
 	s := listFilters(teamID)
 	s["documentId"] = filter.Field{Kind: filter.UUID, Operators: []string{"eq", "in"}, Match: func(ids []string) dbx.Expression {
-		return inValues{text: `[[documents.id]] IN (
-			WITH RECURSIVE subtree(id) AS (
-				SELECT d.id FROM documents d WHERE {in}
-				UNION
-				SELECT d.id FROM documents d JOIN subtree ON d.parentDocumentId = subtree.id WHERE d.deletedAt = ''
-			)
-			SELECT id FROM subtree)`, column: "d.id", values: ids}
+		var all []string
+		for _, id := range ids {
+			all = append(all, subtrees[id]...)
+		}
+		return dbx.In("documents.id", list.ToInterfaceSlice(all)...)
 	}}
 	return s
 }
@@ -63,12 +61,14 @@ func searchFilters(teamID string) filter.Schema {
 // (BaseSearchSchema with sort and direction).
 type searchRequest struct {
 	query string
-	// sort and direction are "" when not sent.
+	// sort is "" when not sent, which ranks by relevance.
 	sort, direction string
-	// where is the filters, or the deprecated parameters, as a condition
-	// on documents (nil when there are none).
-	where dbx.Expression
-	page  api.Pagination
+	// filters are the filters, or the deprecated parameters, ANDed.
+	filters []filter.Node
+	// schema is the filters' schema with the text column, which the server
+	// matches quoted phrases on.
+	schema filter.Schema
+	page   api.Pagination
 }
 
 func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
@@ -87,6 +87,7 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 	if s.direction, _, err = b.OneOf("direction", "ASC", "DESC"); err != nil {
 		return nil, err
 	}
+	s.direction = cmp.Or(s.direction, "DESC")
 	// The snippet sizes are accepted, but the Postgres provider ignores
 	// them too.
 	for _, key := range []string{"snippetMinWords", "snippetMaxWords"} {
@@ -94,45 +95,69 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 			return nil, err
 		}
 	}
-
-	schema := searchFilters(r.Actor.TeamID())
-	filters, err := readFilters(b, schema)
-	if err != nil {
-		return nil, err
-	}
-	legacy := []string{"collectionId", "userId", "documentId", "dateFilter", "statusFilter"}
-	if filters != nil && slices.ContainsFunc(legacy, b.Has) {
-		return nil, api.ValidationError("filters cannot be combined with deprecated parameters collectionId, userId, documentId, dateFilter, or statusFilter")
-	}
-	if filters == nil {
-		if filters, err = legacySearchFilters(b); err != nil {
-			return nil, err
-		}
-	}
 	if s.page, err = api.Paginate(r.E, b); err != nil {
 		return nil, err
 	}
-	if filters == nil {
-		return s, nil
-	}
 
-	// authorizeFilterFields and expandDocumentIdLeaves: the actor must read
-	// the collections and documents the filter names.
-	if err := authorizeFilterCollections(r, filters, ""); err != nil {
+	subtrees := map[string][]string{}
+	s.schema = searchFilters(r.Actor.TeamID(), subtrees)
+	filters, err := readFilters(b, s.schema)
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	for _, id := range list.ToUniqueStringSlice(filter.Values(filters, "documentId")) {
-		if _, err := load(r, r.E.App, id, "read", false); err != nil {
+	case filters == nil:
+		s.filters, err = legacySearchFilters(b)
+		if err != nil {
 			return nil, err
 		}
+	case slices.ContainsFunc([]string{"collectionId", "userId", "documentId", "dateFilter", "statusFilter"}, b.Has):
+		return nil, api.ValidationError("filters cannot be combined with deprecated parameters collectionId, userId, documentId, dateFilter, or statusFilter")
+	default:
+		s.filters = []filter.Node{*filters}
 	}
-	s.where = filter.Where(filters, schema)
+	s.schema["text"] = filter.Field{Kind: filter.String}
+
+	// authorizeFilterFields and expandDocumentIdLeaves: the actor must read
+	// the collections and documents the filters name.
+	all := filter.Combine(s.filters)
+	if err := authorizeFilterCollections(r, all, ""); err != nil {
+		return nil, err
+	}
+	ids := list.ToUniqueStringSlice(filter.Values(all, "documentId"))
+	if len(ids) == 0 {
+		return s, nil
+	}
+	app := r.E.App
+	recs, err := app.FindRecordsByIds(documentsName, ids, func(q *dbx.SelectQuery) error {
+		q.AndWhere(dbx.HashExp{"deletedAt": ""})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	docs, err := policy.LoadDocuments(app, r.Actor, recs, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(docs) < len(ids) {
+		return nil, api.AuthorizationError()
+	}
+	for _, d := range docs {
+		if !policy.CanDocument(r.Actor, "read", d) {
+			return nil, api.AuthorizationError()
+		}
+		children, err := childDocumentIDs(app, d.Id, "")
+		if err != nil {
+			return nil, err
+		}
+		subtrees[d.Id] = append([]string{d.Id}, children...)
+	}
 	return s, nil
 }
 
 // legacySearchFilters is legacyParamsToFilter for the deprecated search
 // parameters.
-func legacySearchFilters(b api.Body) (*filter.Node, error) {
+func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 	var leaves []filter.Node
 	for _, key := range []string{"userId", "collectionId", "documentId"} {
 		id, err := b.OptionalUUID(key)
@@ -154,42 +179,42 @@ func legacySearchFilters(b api.Body) (*filter.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	// statusToFilter.
 	var shapes []filter.Node
-	for _, s := range statusFilter {
-		switch s {
+	for _, status := range statusFilter {
+		switch status {
 		case "archived":
 			shapes = append(shapes, filter.Condition("archivedAt", "isNotNull", nil))
-		case "published", "draft":
-			published := "isNull"
-			if s == "published" {
-				published = "isNotNull"
-			}
+		case "published":
 			shapes = append(shapes, filter.Group("AND",
-				filter.Condition("archivedAt", "isNull", nil),
-				filter.Condition("publishedAt", published, nil)))
+				filter.Condition("archivedAt", "isNull", nil), filter.Condition("publishedAt", "isNotNull", nil)))
+		case "draft":
+			shapes = append(shapes, filter.Group("AND",
+				filter.Condition("archivedAt", "isNull", nil), filter.Condition("publishedAt", "isNull", nil)))
 		default:
 			return nil, api.ValidationError("statusFilter: Invalid option")
 		}
 	}
-	switch len(shapes) {
-	case 0:
-	case 1:
-		leaves = append(leaves, shapes[0])
-	default:
-		leaves = append(leaves, filter.Group("OR", shapes...))
+	if n := filter.Join("OR", shapes); n != nil {
+		leaves = append(leaves, *n)
 	}
-	return filter.Combine(leaves), nil
+	return leaves, nil
 }
 
-// scope is PostgresSearchProvider.buildWhere for the actor: documents they
-// can read, drafts only their own or ones they are a member of, without
-// templates and trial imports.
-func (s *searchRequest) scope(actor *policy.Actor) query {
+// scope is PostgresSearchProvider.buildWhere for the actor, with extra
+// conditions: documents they can read, drafts only their own or ones they
+// are a member of, without templates and trial imports.
+func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) query {
 	q := query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
-	if s.where != nil {
-		q.where = append(q.where, s.where)
+	if n := filter.Combine(slices.Concat(s.filters, extra)); n != nil {
+		q.where = append(q.where, filter.Where(n, s.schema))
 	}
 	return q
+}
+
+// order is the requested sort, by updatedAt when none was sent.
+func (s *searchRequest) order() []string {
+	return orderBy(documentsName, cmp.Or(s.sort, "updatedAt"), s.direction)
 }
 
 // --- documents.search_titles -----------------------------------------------
@@ -202,9 +227,8 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	if strings.TrimSpace(s.query) == "" {
 		return api.ValidationError("query: Invalid input")
 	}
-	q := s.scope(r.Actor)
-	q.where = append(q.where, dbx.NewExp("instr(lower([[documents.title]]), lower({:title})) > 0", dbx.Params{"title": s.query}))
-	q.order = orderBy(documentsName, cmp.Or(s.sort, "updatedAt"), cmp.Or(s.direction, "DESC"))
+	q := s.scope(r.Actor, filter.Condition("title", "contains", s.query))
+	q.order = s.order()
 	docs, err := q.find(r, s.page.Offset, s.page.Limit)
 	if err != nil {
 		return err
@@ -233,12 +257,16 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	var context *contextMatcher
+	if s.query != "" {
+		context = newContextMatcher(s.query)
+	}
 	data := make([]any, len(results))
 	for i, res := range results {
 		item := map[string]any{"document": presented[i]}
-		if s.query != "" {
+		if context != nil {
 			item["ranking"] = res.ranking
-			item["context"] = searchContext(res.doc.GetString("text"), s.query)
+			item["context"] = context.snippet(res.doc.GetString("text"))
 		}
 		data[i] = item
 	}
@@ -264,19 +292,20 @@ type searchResult struct {
 
 // ranked is PostgresSearchProvider.rankedSearch: a page of the documents
 // matching the query, best first, and how many match. A query that matches
-// nothing is tried again as a phrase, which matches it as literal text.
+// nothing is tried again as a phrase, which matches it as literal text. An
+// empty page past the first still follows earlier matches, so it is not
+// retried.
 func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) {
 	text := parseQuery(s.query)
 	results, total, err := s.run(r, text)
-	if err != nil || len(results) > 0 || s.query == "" || strings.Contains(s.query, `"`) {
+	if err != nil || total > 0 || s.query == "" || strings.Contains(s.query, `"`) {
 		return results, total, err
 	}
 	// URLs already match as literal text, so only the remaining text is
 	// quoted.
 	rest := strings.Join(strings.Fields(removeURLs(s.query, text.urls)), " ")
 	rest = strings.TrimSpace(truncate(rest, maxQueryLength-2))
-	// An empty page past the first can still follow earlier matches.
-	if utf8.RuneCountInString(rest) < 2 || total > 0 {
+	if utf8.RuneCountInString(rest) < 2 {
 		return results, total, nil
 	}
 	return s.run(r, parseQuery(strings.Join(append([]string{`"` + rest + `"`}, text.urls...), " ")))
@@ -284,79 +313,58 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 
 // run is runRankedSearch and countResults.
 func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult, int, error) {
+	if s.query != "" && text.fullText && text.match == "" {
+		// No term to match, as to_tsquery gives for punctuation alone.
+		return nil, 0, nil
+	}
+	var contains []filter.Node
+	for _, phrase := range text.contains {
+		contains = append(contains, filter.Group("OR",
+			filter.Condition("title", "contains", phrase), filter.Condition("text", "contains", phrase)))
+	}
 	app := r.E.App
-	// The parentheses keep dbx from quoting the constant as a column.
-	ranking := "(0)"
-	conds := []dbx.Expression{s.scope(r.Actor).conditions(r.Actor)}
-	// search ranks the documents matching the query's terms. Its columns
-	// are named apart from the documents' ones, which filters use
-	// unqualified.
-	var join func(q *dbx.SelectQuery) *dbx.SelectQuery
-	if s.query != "" {
-		if text.match != "" {
-			typ := "LEFT JOIN"
-			if text.fullText {
-				typ = "JOIN"
-			}
-			join = func(q *dbx.SelectQuery) *dbx.SelectQuery {
-				return q.Join(typ, `(
-					SELECT m.id AS searchId, -bm25(_documents_fts, 10.0, 2.0, 1.0) AS searchRank
-					FROM _documents_fts JOIN _documents_search_ids m ON m.rid = _documents_fts.rowid
-					WHERE _documents_fts MATCH {:match}
-				) search`, dbx.NewExp("search.searchId = [[documents.id]]", dbx.Params{"match": text.match}))
-			}
-			// bm25 is negative and lower is better, so its negation ranks
-			// like ts_rank, with the popularity boost.
-			ranking = "coalesce(search.searchRank * (1 + 0.25 * ln(1 + max(documents.popularityScore, 0))), 0)"
-		} else if text.fullText {
-			// No term to match, as to_tsquery gives for punctuation alone.
-			conds = append(conds, dbx.NewExp("0"))
+	cols := []string{"documents.id AS id", "count(*) OVER () AS total"}
+	q := app.DB().Select().From(documentsName).Where(s.scope(r.Actor, contains...).conditions(r.Actor))
+	order := s.order()
+	if s.query != "" && text.match != "" {
+		// search ranks the documents matching the terms; documents that
+		// only match quoted phrases rank 0. Its columns are named apart from
+		// the documents' ones, which filters use unqualified. bm25 is
+		// negative and lower is better, so its negation ranks like ts_rank,
+		// with the popularity boost.
+		typ := "LEFT JOIN"
+		if text.fullText {
+			typ = "JOIN"
 		}
-		for i, phrase := range text.contains {
-			p := "contains" + strconv.Itoa(i)
-			conds = append(conds, dbx.NewExp(
-				"(instr(lower([[documents.title]]), lower({:"+p+"})) > 0 OR instr(lower([[documents.text]]), lower({:"+p+"})) > 0)",
-				dbx.Params{p: phrase}))
-		}
-	}
-	from := func(cols ...string) *dbx.SelectQuery {
-		q := app.DB().Select(cols...).From(documentsName).Where(dbx.And(conds...))
-		if join != nil {
-			q = join(q)
-		}
-		return q
-	}
-
-	var order []string
-	if s.query != "" && s.sort == "" {
-		order = []string{"ranking DESC", "[[documents.updatedAt]] DESC"}
-	} else {
-		sort, direction := cmp.Or(s.sort, "updatedAt"), cmp.Or(s.direction, "DESC")
-		order = orderBy(documentsName, sort, direction)
-		if s.query != "" {
+		q.Join(typ, `(
+			SELECT m.id AS searchId, -bm25(_documents_fts, 10.0, 2.0, 1.0) AS searchRank
+			FROM _documents_fts JOIN _documents_search_ids m ON m.rid = _documents_fts.rowid
+			WHERE _documents_fts MATCH {:match}
+		) search`, dbx.NewExp("search.searchId = [[documents.id]]", dbx.Params{"match": text.match}))
+		cols = append(cols, "coalesce(search.searchRank * (1 + 0.25 * ln(1 + max(documents.popularityScore, 0))), 0) AS ranking")
+		if s.sort == "" {
+			order = []string{"ranking DESC", "[[documents.updatedAt]] DESC"}
+		} else {
 			order = append(order, "ranking DESC")
 		}
 	}
+
 	var rows []struct {
 		ID      string  `db:"id"`
+		Total   int     `db:"total"`
 		Ranking float64 `db:"ranking"`
 	}
-	err := from("documents.id AS id", ranking+" AS ranking").OrderBy(order...).
-		Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&rows)
+	err := q.Select(cols...).OrderBy(order...).Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&rows)
 	if err != nil {
 		return nil, 0, searchError(err)
 	}
-
-	// The total is known without counting unless the page was full, or
-	// empty past the first.
-	total := s.page.Offset + len(rows)
-	if len(rows) == s.page.Limit || (s.page.Offset > 0 && len(rows) == 0) {
-		if err := from("count(*)").Row(&total); err != nil {
-			return nil, 0, searchError(err)
-		}
-	}
 	if len(rows) == 0 {
-		return nil, total, nil
+		// A page past the last still reports how many match.
+		total := 0
+		if s.page.Offset > 0 {
+			err = q.Select("count(*)").OrderBy().Offset(0).Limit(-1).Row(&total)
+		}
+		return nil, total, searchError(err)
 	}
 
 	ids := make([]string, len(rows))
@@ -378,13 +386,13 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 	for i, d := range docs {
 		results[i] = searchResult{doc: d, ranking: rankings[d.Id]}
 	}
-	return results, total, nil
+	return results, rows[0].Total, nil
 }
 
 // searchError is the validation error Outline gives a query the full-text
 // parser refuses. Queries are quoted term by term, so this is a safety net.
 func searchError(err error) error {
-	if strings.Contains(err.Error(), "fts5: syntax error") {
+	if err != nil && strings.Contains(err.Error(), "fts5: syntax error") {
 		return api.ValidationError("Invalid search query")
 	}
 	return err
@@ -400,8 +408,7 @@ func recordSearchQuery(r *service.Request, query string, results int, took time.
 		source = a.AuthType
 	}
 	query = truncate(query, searchQueryLength)
-	since := time.Now().UTC().Add(-searchQueryWindow).Format("2006-01-02 15:04:05.000Z")
-	var rec *core.Record
+	since := types.NowDateTime().Add(-searchQueryWindow).String()
 	var existing []*core.Record
 	err := app.RecordQuery("search_queries").
 		AndWhere(dbx.HashExp{"teamId": r.Actor.TeamID(), "userId": r.Actor.ID(), "shareId": "", "source": source}).
@@ -410,13 +417,10 @@ func recordSearchQuery(r *service.Request, query string, results int, took time.
 	if err != nil {
 		return err
 	}
-	if len(existing) > 0 {
-		prev := existing[0].GetString("query")
-		if strings.HasPrefix(query, prev) || strings.HasPrefix(prev, query) {
-			rec = existing[0]
-		}
-	}
-	if rec == nil {
+	var rec *core.Record
+	if len(existing) > 0 && (strings.HasPrefix(query, existing[0].GetString("query")) || strings.HasPrefix(existing[0].GetString("query"), query)) {
+		rec = existing[0]
+	} else {
 		if rec, err = records.NewIn(app, "search_queries"); err != nil {
 			return err
 		}
@@ -479,13 +483,13 @@ func removeURLs(q string, urls []string) string {
 // whole query is quoted.
 func ftsQuery(q string) string {
 	q = strings.TrimSpace(q)
-	prefix := !(len(q) > 1 && strings.HasPrefix(q, `"`) && strings.HasSuffix(q, `"`))
+	prefix := !isQuoted(q)
 	var out, before []string
 	or := false
 	// last is the index of the last term in out when it is a word.
 	last := -1
 	for _, tok := range tokenRe.FindAllString(q, -1) {
-		phrase := len(tok) > 1 && strings.HasPrefix(tok, `"`) && strings.HasSuffix(tok, `"`)
+		phrase := isQuoted(tok)
 		text, not := strings.Trim(tok, `"`), false
 		if !phrase {
 			text = strings.ReplaceAll(text, `"`, "")
@@ -509,11 +513,14 @@ func ftsQuery(q string) string {
 			continue
 		case not:
 			out = append(out, "NOT", term)
+			last = -1
 		default:
-			if len(out) > 0 && or {
-				out = append(out, "OR")
-			} else if len(out) > 0 {
-				out = append(out, "AND")
+			if len(out) > 0 {
+				op := "AND"
+				if or {
+					op = "OR"
+				}
+				out = append(out, op)
 			}
 			out = append(out, term)
 			last = -1
@@ -526,14 +533,16 @@ func ftsQuery(q string) string {
 			before = nil
 		}
 		or = false
-		if not {
-			last = -1
-		}
 	}
 	if prefix && last >= 0 {
 		out[last] += "*"
 	}
 	return strings.Join(out, " ")
+}
+
+// isQuoted reports whether s is wrapped in double quotes.
+func isQuoted(s string) bool {
+	return len(s) > 1 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`)
 }
 
 // truncate cuts s to n characters.
@@ -566,13 +575,16 @@ var stopWords = func() map[string]bool {
 // breakRe are the characters a context starts or ends on.
 var breakRe = regexp.MustCompile("[ .,\"'\n。！？!?…]")
 
-// searchContext is buildResultContext: up to 250 bytes of the text around
-// the first match of the query, preferring a match of the whole query, with
-// the matches in <b>. It reads the stored Markdown text, where Outline
-// reads the plain text of the content.
-func searchContext(text, query string) string {
-	full := "(?i)" + regexp.QuoteMeta(query)
-	parts := []string{regexp.QuoteMeta(query)}
+// contextMatcher is buildResultContext's matching for one query.
+type contextMatcher struct {
+	// full matches the whole query, and highlight it or its words (its
+	// quoted phrases, when it has some) but stop words.
+	full, highlight *regexp.Regexp
+}
+
+func newContextMatcher(query string) *contextMatcher {
+	full := regexp.QuoteMeta(query)
+	parts := []string{full}
 	if quoted := quotedRe.FindAllStringSubmatch(query, -1); len(quoted) > 0 {
 		for _, m := range quoted {
 			parts = append(parts, regexp.QuoteMeta(m[1]))
@@ -584,12 +596,20 @@ func searchContext(text, query string) string {
 			}
 		}
 	}
-	highlight := regexp.MustCompile("(?i)" + strings.Join(parts, "|"))
+	return &contextMatcher{
+		full:      regexp.MustCompile("(?i)" + full),
+		highlight: regexp.MustCompile("(?i)" + strings.Join(parts, "|")),
+	}
+}
 
+// snippet is up to 250 bytes of the text around the first match, preferring
+// a match of the whole query, with the matches in <b>. It reads the stored
+// Markdown text, where Outline reads the plain text of the content.
+func (c *contextMatcher) snippet(text string) string {
 	match := -1
-	if loc := regexp.MustCompile(full).FindStringIndex(text); loc != nil {
+	if loc := c.full.FindStringIndex(text); loc != nil {
 		match = loc[0]
-	} else if loc := highlight.FindStringIndex(text); loc != nil {
+	} else if loc := c.highlight.FindStringIndex(text); loc != nil {
 		match = loc[0]
 	}
 	start := 0
@@ -610,5 +630,5 @@ func searchContext(text, query string) string {
 			end = i
 		}
 	}
-	return highlight.ReplaceAllString(text[start:end], "<b>$0</b>")
+	return c.highlight.ReplaceAllString(text[start:end], "<b>$0</b>")
 }

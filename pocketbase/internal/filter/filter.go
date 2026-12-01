@@ -339,13 +339,19 @@ func FromDuration(t time.Time, s string) time.Time {
 
 // Combine is combineFilters: the list ANDed into one expression, or nil.
 func Combine(nodes []Node) *Node {
+	return Join("AND", nodes)
+}
+
+// Join returns the nodes joined by operator (AND or OR): nil for none,
+// the node itself for one, else a group.
+func Join(operator string, nodes []Node) *Node {
 	switch len(nodes) {
 	case 0:
 		return nil
 	case 1:
 		return &nodes[0]
 	}
-	g := Group("AND", nodes...)
+	g := Group(operator, nodes...)
 	return &g
 }
 
