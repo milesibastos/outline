@@ -38,7 +38,7 @@ var (
 
 const (
 	// maxReasonLength is DeprecationValidation.maxReasonLength.
-	maxReasonLength = 1000
+	maxReasonLength = 2000
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
 )
