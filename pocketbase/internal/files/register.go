@@ -63,8 +63,8 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 // RegisterTasks registers CleanupExpiredAttachmentsTask, which deletes
 // expired attachments (imports expire after 24 hours) every hour.
 func RegisterTasks(q *jobs.Queue) {
-	q.Cron("CleanupExpiredAttachmentsTask", jobs.Hourly, 0,
-		jobs.TaskOptions{MaxAttempts: 1, Priority: jobs.PriorityBackground},
+	// 1000 per run, as the cron job this replaces.
+	q.Cron("CleanupExpiredAttachmentsTask", jobs.Hourly, 1000,
 		func(_ context.Context, app core.App, props jobs.CronProps) error {
 			n, err := DeleteExpiredAttachments(app, time.Now(), props.Limit)
 			if n > 0 {

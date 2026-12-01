@@ -95,20 +95,16 @@ func (c *Cache) Clear(prefix string) {
 // leave the key unset (CacheHelper's undefined); its error is returned and
 // nothing is stored.
 func GetOrSet[T any](c *Cache, key string, ttl time.Duration, fill func() (value T, ok bool, err error)) (T, bool, error) {
-	if v, ok := c.Get(key); ok {
-		if t, ok := v.(T); ok {
-			return t, true, nil
-		}
+	if t, ok := lookup[T](c, key); ok {
+		return t, true, nil
 	}
 	type result struct {
 		value T
 		ok    bool
 	}
 	r, err, _ := c.group.Do(key, func() (any, error) {
-		if v, ok := c.Get(key); ok {
-			if t, ok := v.(T); ok {
-				return result{t, true}, nil
-			}
+		if t, ok := lookup[T](c, key); ok {
+			return result{t, true}, nil
 		}
 		value, ok, err := fill()
 		if err == nil && ok {
@@ -118,4 +114,11 @@ func GetOrSet[T any](c *Cache, key string, ttl time.Duration, fill func() (value
 	})
 	res, _ := r.(result)
 	return res.value, res.ok, err
+}
+
+// lookup returns the value at key if it is there and is a T.
+func lookup[T any](c *Cache, key string) (T, bool) {
+	v, _ := c.Get(key)
+	t, ok := v.(T)
+	return t, ok
 }

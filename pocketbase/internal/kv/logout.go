@@ -1,17 +1,17 @@
 package kv
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
-// defaultLogoutTTL is how long a logout token is kept: as long as a session.
-const defaultLogoutTTL = 90 * 24 * time.Hour
+// logoutTTL is how long a logout token is kept: as long as a session.
+const logoutTTL = 90 * 24 * time.Hour
 
 // LogoutTokenStore keeps the token an identity provider needs to sign a
 // person out (such as an OIDC id_token for RP-initiated logout), as
@@ -21,7 +21,6 @@ const defaultLogoutTTL = 90 * 24 * time.Hour
 type LogoutTokenStore struct {
 	kv       *Store
 	provider string
-	ttl      time.Duration
 	// domain returns the cookie's domain for a request, as getCookieDomain.
 	domain func(e *core.RequestEvent) string
 }
@@ -33,20 +32,18 @@ func NewLogoutTokenStore(app core.App, provider string, domain func(e *core.Requ
 	if domain == nil {
 		domain = func(*core.RequestEvent) string { return "" }
 	}
-	return &LogoutTokenStore{kv: New(app), provider: provider, ttl: defaultLogoutTTL, domain: domain}
+	return &LogoutTokenStore{kv: New(app), provider: provider, domain: domain}
 }
 
 // Persist stores token and sets the cookie that finds it again. Failures are
 // logged and otherwise ignored, as signing in must not fail because of them.
 func (s *LogoutTokenStore) Persist(e *core.RequestEvent, token string) {
-	raw := make([]byte, 16)
-	_, _ = rand.Read(raw)
-	sessionID := hex.EncodeToString(raw)
-	if err := s.kv.Set(s.key(sessionID), token, s.ttl); err != nil {
+	sessionID := security.RandomString(32)
+	if err := s.kv.Set(s.key(sessionID), token, logoutTTL); err != nil {
 		e.App.Logger().Warn("Failed to persist logout token", "provider", s.provider, "error", err)
 		return
 	}
-	s.setCookie(e, sessionID, int(s.ttl.Seconds()))
+	s.setCookie(e, sessionID, int(logoutTTL.Seconds()))
 }
 
 // Consume returns the stored token, if any, deletes it and clears the
@@ -80,7 +77,7 @@ func (s *LogoutTokenStore) setCookie(e *core.RequestEvent, value string, maxAge 
 		Domain:   s.domain(e),
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   api.IsSecure(e),
 		SameSite: http.SameSiteLaxMode,
 	})
 }

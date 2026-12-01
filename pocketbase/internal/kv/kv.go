@@ -32,15 +32,14 @@ func New(app core.App) *Store {
 	return &Store{app: app}
 }
 
-// Register returns a Store on app and deletes expired keys every hour.
-func Register(app core.App) *Store {
+// Register deletes expired keys every hour.
+func Register(app core.App) {
 	s := New(app)
 	app.Cron().MustAdd("outlineDeleteExpiredKeys", "50 * * * *", func() {
 		if _, err := s.DeleteExpired(); err != nil {
 			app.Logger().Error("Failed to delete expired keys", "error", err)
 		}
 	})
-	return s
 }
 
 // Get returns the value of key, and false when it is missing or expired.
@@ -50,7 +49,7 @@ func (s *Store) Get(key string) (string, bool, error) {
 	}
 	err := s.app.DB().NewQuery(
 		"SELECT [[value]] FROM {{" + Collection + "}} WHERE [[key]] = {:key} AND " + live,
-	).Bind(dbx.Params{"key": key, "now": now()}).One(&row)
+	).Bind(dbx.Params{"key": key, "now": types.NowDateTime()}).One(&row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -83,7 +82,7 @@ func (s *Store) GetDel(key string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if row.ExpiresAt != "" && row.ExpiresAt <= now() {
+	if row.ExpiresAt != "" && row.ExpiresAt <= types.NowDateTime().String() {
 		return "", false, nil
 	}
 	return row.Value, true, nil
@@ -102,7 +101,7 @@ func (s *Store) Incr(key string, ttl time.Duration) (int, error) {
 			"[[value]] = CASE WHEN " + live + " THEN CAST(CAST([[value]] AS INTEGER) + 1 AS TEXT) ELSE '1' END, " +
 			"[[expiresAt]] = CASE WHEN " + live + " THEN [[expiresAt]] ELSE excluded.[[expiresAt]] END " +
 			"RETURNING [[value]]",
-	).Bind(dbx.Params{"id": core.GenerateDefaultRandomId(), "key": key, "expiresAt": expiresAt(ttl), "now": now()}).One(&row)
+	).Bind(dbx.Params{"id": core.GenerateDefaultRandomId(), "key": key, "expiresAt": expiresAt(ttl), "now": types.NowDateTime()}).One(&row)
 	if err != nil {
 		return 0, err
 	}
@@ -125,8 +124,9 @@ func (s *Store) Delete(keys ...string) error {
 // DeleteExpired deletes the expired keys and returns how many it deleted.
 func (s *Store) DeleteExpired() (int64, error) {
 	res, err := s.app.NonconcurrentDB().NewQuery(
-		"DELETE FROM {{" + Collection + "}} WHERE NOT " + live,
-	).Bind(dbx.Params{"now": now()}).Execute()
+		// Not "NOT live", which SQLite cannot answer from the expiresAt index.
+		"DELETE FROM {{" + Collection + "}} WHERE [[expiresAt]] > '' AND [[expiresAt]] <= {:now}",
+	).Bind(dbx.Params{"now": types.NowDateTime()}).Execute()
 	if err != nil {
 		return 0, err
 	}
@@ -136,13 +136,10 @@ func (s *Store) DeleteExpired() (int64, error) {
 // live is the condition of a key that has not expired, given {:now}.
 const live = "([[expiresAt]] = '' OR [[expiresAt]] > {:now})"
 
-func now() string {
-	return types.NowDateTime().String()
-}
-
-func expiresAt(ttl time.Duration) string {
+// expiresAt is when a key set now with ttl expires: never (empty) for 0.
+func expiresAt(ttl time.Duration) types.DateTime {
 	if ttl <= 0 {
-		return ""
+		return types.DateTime{}
 	}
-	return types.NowDateTime().Add(ttl).String()
+	return types.NowDateTime().Add(ttl)
 }

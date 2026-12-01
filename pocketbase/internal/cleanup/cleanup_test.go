@@ -38,16 +38,17 @@ func TestDeleteOlderThan(t *testing.T) {
 		insert("old"+string(rune('a'+i)), year+time.Duration(i+1)*time.Hour)
 	}
 	insert("new", time.Hour)
+	cutoff, _ := types.ParseDateTime(now.Add(-year))
 
 	// The limit caps one run; the oldest go first.
-	n, err := cleanup.DeleteOlderThan(context.Background(), app, "events", "createdAt", now.Add(-year), 3)
+	n, err := cleanup.DeleteOlderThan(context.Background(), app, "events", "createdAt", cutoff, 3)
 	if err != nil || n != 3 {
 		t.Fatalf("first run: %d, %v", n, err)
 	}
 	if c, _ := app.CountRecords("events", dbx.HashExp{"id": "olde"}); c != 0 {
 		t.Fatal("the oldest event was kept")
 	}
-	n, err = cleanup.DeleteOlderThan(context.Background(), app, "events", "createdAt", now.Add(-year), 0)
+	n, err = cleanup.DeleteOlderThan(context.Background(), app, "events", "createdAt", cutoff, 0)
 	if err != nil || n != 2 {
 		t.Fatalf("second run: %d, %v", n, err)
 	}

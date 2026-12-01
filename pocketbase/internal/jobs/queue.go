@@ -46,6 +46,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 )
 
 // Collection is the name of the jobs table.
@@ -78,8 +80,7 @@ const failedRetention = 7 * 24 * time.Hour
 
 // Job is a job as a handler sees it.
 type Job struct {
-	ID    string
-	Queue string
+	ID string
 	// Name is the task's or processor's name.
 	Name    string
 	Payload json.RawMessage
@@ -147,9 +148,10 @@ type Config struct {
 	// Concurrency is the number of workers of each queue. Queues not listed
 	// get one.
 	Concurrency map[string]int
-	// PollInterval is how often an idle queue looks for jobs that became
-	// due. Enqueuing wakes the queue at once, so this only bounds the delay
-	// of delayed jobs and retries. Defaults to one second.
+	// PollInterval is the longest an idle queue waits before looking for due
+	// jobs again. Enqueuing wakes the queue, and a queue with delayed jobs
+	// or retries sleeps until the next one is due, so this is only a safety
+	// net. Defaults to one minute.
 	PollInterval time.Duration
 }
 
@@ -188,12 +190,12 @@ type definition struct {
 	handler Handler
 }
 
-// New returns a queue for app. Register handlers with Define, Handle,
-// Processor and Cron, then Start it, or use Register, which starts and stops
+// New returns a queue for app. Register handlers with Define, Processor and
+// Cron, then Start it, or use Register, which starts and stops
 // it with the app.
 func New(app core.App, cfg Config) *Queue {
 	if cfg.PollInterval <= 0 {
-		cfg.PollInterval = time.Second
+		cfg.PollInterval = time.Minute
 	}
 	return &Queue{
 		app:  app,
@@ -225,9 +227,9 @@ func Register(app core.App, cfg Config) *Queue {
 	return q
 }
 
-// Handle registers the handler of a task, by its name in the Node server
+// handle registers the handler of a task, by its name in the Node server
 // (its class name), so jobs enqueued under that name run.
-func (q *Queue) Handle(name string, opts TaskOptions, h Handler) {
+func (q *Queue) handle(name string, opts TaskOptions, h Handler) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if _, ok := q.defs[name]; ok {
@@ -273,7 +275,7 @@ func (q *Queue) EnqueueWith(app core.App, name string, props any, opts Options) 
 }
 
 func (q *Queue) insert(app core.App, queue, name string, payload []byte, priority int, opts Options) error {
-	now := time.Now()
+	now := types.NowDateTime()
 	// OR IGNORE skips a job whose key is taken by a pending or running job
 	// (the partial unique index on name and key).
 	_, err := app.NonconcurrentDB().NewQuery(
@@ -288,15 +290,14 @@ func (q *Queue) insert(app core.App, queue, name string, payload []byte, priorit
 		"status":   StatusPending,
 		"priority": priority,
 		"key":      opts.Key,
-		"runAt":    dateString(now.Add(opts.Delay)),
-		"now":      dateString(now),
+		"runAt":    now.Add(opts.Delay),
+		"now":      now,
 	}).Execute()
 	if err != nil {
 		return fmt.Errorf("jobs: enqueue %s: %w", name, err)
 	}
-	if opts.Delay <= 0 {
-		afterCommit(app, func() { q.notify(queue) })
-	}
+	// A delayed job also wakes the queue, so it can sleep until it is due.
+	events.AfterCommit(app, func() { q.notify(queue) })
 	return nil
 }
 
@@ -385,7 +386,7 @@ func (q *Queue) dispatch(ctx context.Context, queue string, names []string, work
 		}
 		if job == nil {
 			<-slots
-			timer.Reset(q.cfg.PollInterval)
+			timer.Reset(q.idleWait(queue, names))
 			select {
 			case <-ctx.Done():
 				return
@@ -403,21 +404,48 @@ func (q *Queue) dispatch(ctx context.Context, queue string, names []string, work
 	}
 }
 
-// claim marks the next due job of queue as running and returns it, or nil
-// when none is due.
-func (q *Queue) claim(queue string, names []string) (*Job, error) {
-	params := dbx.Params{
-		"queue":   queue,
-		"pending": StatusPending,
-		"running": StatusRunning,
-		"now":     dateString(time.Now()),
+// idleWait is how long an idle queue sleeps: until its next pending job is
+// due, at most PollInterval. It reads through the concurrent pool, so an
+// idle queue does not hold the write connection.
+func (q *Queue) idleWait(queue string, names []string) time.Duration {
+	in, params := namesIn(names)
+	params["queue"] = queue
+	params["pending"] = StatusPending
+	var next string
+	err := q.app.DB().NewQuery(
+		"SELECT COALESCE(MIN([[runAt]]), '') FROM {{" + Collection + "}} " +
+			"WHERE [[queue]] = {:queue} AND [[status]] = {:pending} AND [[name]] IN " + in,
+	).Bind(params).Row(&next)
+	if err != nil || next == "" {
+		return q.cfg.PollInterval
 	}
+	due, err := types.ParseDateTime(next)
+	if err != nil {
+		return q.cfg.PollInterval
+	}
+	return min(max(time.Until(due.Time()), 0), q.cfg.PollInterval)
+}
+
+// namesIn returns an IN list of placeholders for names, and its params.
+func namesIn(names []string) (string, dbx.Params) {
+	params := dbx.Params{}
 	placeholders := make([]string, len(names))
 	for i, name := range names {
 		key := "n" + strconv.Itoa(i)
 		params[key] = name
 		placeholders[i] = "{:" + key + "}"
 	}
+	return "(" + strings.Join(placeholders, ", ") + ")", params
+}
+
+// claim marks the next due job of queue as running and returns it, or nil
+// when none is due.
+func (q *Queue) claim(queue string, names []string) (*Job, error) {
+	in, params := namesIn(names)
+	params["queue"] = queue
+	params["pending"] = StatusPending
+	params["running"] = StatusRunning
+	params["now"] = types.NowDateTime()
 	var row struct {
 		ID       string `db:"id"`
 		Name     string `db:"name"`
@@ -428,7 +456,7 @@ func (q *Queue) claim(queue string, names []string) (*Job, error) {
 		"UPDATE {{" + Collection + "}} SET [[status]] = {:running}, [[attempts]] = [[attempts]] + 1, [[updated]] = {:now} " +
 			"WHERE [[id]] = (SELECT [[id]] FROM {{" + Collection + "}} " +
 			"WHERE [[queue]] = {:queue} AND [[status]] = {:pending} AND [[runAt]] <= {:now} " +
-			"AND [[name]] IN (" + strings.Join(placeholders, ", ") + ") " +
+			"AND [[name]] IN " + in + " " +
 			"ORDER BY [[priority]], [[runAt]] LIMIT 1) " +
 			"RETURNING [[id]], [[name]], [[payload]], [[attempts]]",
 	).Bind(params).One(&row)
@@ -438,7 +466,7 @@ func (q *Queue) claim(queue string, names []string) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Job{ID: row.ID, Queue: queue, Name: row.Name, Payload: json.RawMessage(row.Payload), Attempt: row.Attempts}, nil
+	return &Job{ID: row.ID, Name: row.Name, Payload: json.RawMessage(row.Payload), Attempt: row.Attempts}, nil
 }
 
 // run runs a claimed job and records the outcome.
@@ -467,23 +495,23 @@ func (q *Queue) run(ctx context.Context, job *Job) {
 	case job.Attempt < job.MaxAttempts:
 		delay := d.opts.Backoff << (job.Attempt - 1)
 		q.app.Logger().Warn("Job failed, retrying", "job", job.Name, "id", job.ID, "attempt", job.Attempt, "retryIn", delay.String(), "error", err)
-		err = q.finish(job.ID, StatusPending, time.Now().Add(delay), err)
+		err = q.finish(job.ID, StatusPending, types.NowDateTime().Add(delay), err)
 	default:
 		q.app.Logger().Error("Job failed", "job", job.Name, "id", job.ID, "attempts", job.Attempt, "error", err)
 		if d.opts.OnFailed != nil {
 			d.opts.OnFailed(ctx, q.app, job, err)
 		}
-		err = q.finish(job.ID, StatusFailed, time.Now(), err)
+		err = q.finish(job.ID, StatusFailed, types.NowDateTime(), err)
 	}
 	if err != nil {
 		q.app.Logger().Error("Failed to record a job's outcome", "job", job.Name, "id", job.ID, "error", err)
 	}
 }
 
-func (q *Queue) finish(id, status string, runAt time.Time, jobErr error) error {
+func (q *Queue) finish(id, status string, runAt types.DateTime, jobErr error) error {
 	return q.exec(
 		"UPDATE {{"+Collection+"}} SET [[status]] = {:status}, [[runAt]] = {:runAt}, [[lastError]] = {:error}, [[updated]] = {:now} WHERE [[id]] = {:id}",
-		dbx.Params{"id": id, "status": status, "runAt": dateString(runAt), "error": jobErr.Error(), "now": dateString(time.Now())},
+		dbx.Params{"id": id, "status": status, "runAt": runAt, "error": jobErr.Error(), "now": types.NowDateTime()},
 	)
 }
 
@@ -495,9 +523,10 @@ func (q *Queue) exec(query string, params dbx.Params) error {
 // DeleteFailed deletes the failed jobs last updated before cutoff and
 // returns how many it deleted.
 func (q *Queue) DeleteFailed(cutoff time.Time) (int64, error) {
+	before, _ := types.ParseDateTime(cutoff)
 	res, err := q.app.NonconcurrentDB().NewQuery(
 		"DELETE FROM {{" + Collection + "}} WHERE [[status]] = {:failed} AND [[updated]] < {:cutoff}",
-	).Bind(dbx.Params{"failed": StatusFailed, "cutoff": dateString(cutoff)}).Execute()
+	).Bind(dbx.Params{"failed": StatusFailed, "cutoff": before}).Execute()
 	if err != nil {
 		return 0, err
 	}
@@ -513,25 +542,4 @@ func safeCall(ctx context.Context, app core.App, job *Job, h Handler) (err error
 		}
 	}()
 	return h(ctx, app, job)
-}
-
-// afterCommit runs fn once app's transaction commits, or now when app is not
-// in a transaction.
-func afterCommit(app core.App, fn func()) {
-	if !app.IsTransactional() {
-		fn()
-		return
-	}
-	app.TxInfo().OnComplete(func(txErr error) error {
-		if txErr == nil {
-			fn()
-		}
-		return nil
-	})
-}
-
-// dateString formats t as PocketBase stores dates, which sort as text.
-func dateString(t time.Time) string {
-	d, _ := types.ParseDateTime(t)
-	return d.String()
 }

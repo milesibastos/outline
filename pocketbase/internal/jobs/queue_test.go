@@ -326,8 +326,8 @@ func TestProcessorsGetTheirEvents(t *testing.T) {
 	q.Processor("AllProcessor", []string{"*"}, record("AllProcessor"))
 	start(t, q)
 
-	q.Publish(context.Background(), events.Event{Name: "stars.create", ModelID: "s1"})
-	q.Publish(context.Background(), events.Event{Name: "pins.create", ModelID: "p1"})
+	_ = q.Publish(app, events.Event{Name: "stars.create", ModelID: "s1"})
+	_ = q.Publish(app, events.Event{Name: "pins.create", ModelID: "p1"})
 
 	eventually(t, "the processors to run", func() bool {
 		mu.Lock()
@@ -336,5 +336,26 @@ func TestProcessorsGetTheirEvents(t *testing.T) {
 	})
 	if got["StarsProcessor"][0] != "stars.create:s1" {
 		t.Fatalf("StarsProcessor got %v", got["StarsProcessor"])
+	}
+}
+
+// An idle queue sleeps until its next delayed job is due, not a whole poll.
+func TestIdleQueueWakesForADelayedJob(t *testing.T) {
+	app := newApp(t)
+	q := jobs.New(app, jobs.Config{PollInterval: time.Hour})
+	t.Cleanup(q.Stop)
+	ran := make(chan struct{})
+	jobs.Define(q, "Later", jobs.TaskOptions{}, func(context.Context, core.App, props) error {
+		close(ran)
+		return nil
+	})
+	start(t, q)
+	if err := q.EnqueueWith(app, "Later", props{}, jobs.Options{Delay: 100 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the delayed job did not run")
 	}
 }

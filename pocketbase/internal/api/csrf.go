@@ -60,7 +60,7 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 				Value:    hex.EncodeToString(raw) + "." + signCSRF(raw, secret),
 				Path:     "/",
 				HttpOnly: false,
-				Secure:   isSecure(e),
+				Secure:   IsSecure(e),
 				SameSite: http.SameSiteLaxMode,
 			})
 			return e.Next()
@@ -134,13 +134,15 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 // csrfCookieName resolves the cookie name the same way when attaching and
 // verifying, so the host-bound cookie cannot be swapped for the weaker one.
 func csrfCookieName(e *core.RequestEvent) string {
-	if isSecure(e) {
+	if IsSecure(e) {
 		return CSRFSecureCookieName
 	}
 	return CSRFCookieName
 }
 
-func isSecure(e *core.RequestEvent) bool {
+// IsSecure reports whether the request came over HTTPS, directly or through
+// a proxy that says so in X-Forwarded-Proto.
+func IsSecure(e *core.RequestEvent) bool {
 	return e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https")
 }
 

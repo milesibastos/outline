@@ -1,14 +1,12 @@
 package kv
 
 import (
-	"crypto/rand"
 	"crypto/subtle"
-	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 // Email verification codes, as server/utils/VerificationCode.ts: a code
@@ -31,11 +29,7 @@ func VerificationCodes(app core.App) *VerificationCodeStore {
 
 // Generate returns a random six-digit code.
 func (v *VerificationCodeStore) Generate() string {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		panic(err) // crypto/rand does not fail on supported platforms.
-	}
-	return fmt.Sprintf("%06d", n.Int64())
+	return security.RandomStringWithAlphabet(6, "0123456789")
 }
 
 // Store saves code for the email address in the workspace, replacing any

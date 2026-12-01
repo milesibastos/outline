@@ -18,7 +18,7 @@ relations would rewrite audit rows) need explicit handling.
 | Path | What it is |
 | --- | --- |
 | `internal/repo` | `Store` with `InTx`, typed `Star`/`Pin`/`Reaction` repositories, the commands behind `stars.*`, `pins.*` and `comments.add_reaction`/`remove_reaction`, and the model hooks (pin limit, comment reaction summary) |
-| `internal/events` | Audit events: written in the same transaction as the change, published after commit |
+| `internal/events` | Audit events: written in the same transaction as the change, published in that transaction too (the job queue enqueues there) |
 | `internal/reqctx` | Actor, IP and event options on a `context.Context`, replacing `toHookContext` |
 | `internal/fractional` | Port of the `fractional-index` npm package used for `index` columns, checked against 800 vectors produced by the JS package |
 | `migrations/1764613000_unique_stars_pins_reactions.go` | Unique indexes Postgres never had (see below) |
@@ -131,9 +131,10 @@ What needs care:
 
 `events.Register` wraps creates, updates and deletes of the given
 collections. After the write succeeds it inserts the event through `e.App`,
-so the change and its event commit or roll back together. Then it registers
-publishing with the transaction's `OnComplete`, which only publishes when the
-transaction committed. Event names, `modelId`, `documentId` and
+so the change and its event commit or roll back together. Then it publishes
+the event with the same transaction's app: the job queue enqueues it there,
+and a publisher that delivers elsewhere waits for the commit with
+`events.AfterCommit`. Event names, `modelId`, `documentId` and
 `collectionId` (a document or collection is its own), `teamId` (record, then
 actor, then the parent document or collection), `actorId`, `ip`, `authType`, the
 changeset (from `record.Original()`) and `persist: false` (`SkipPersist`)
@@ -144,13 +145,15 @@ What to decide before porting more models:
 - **Use the events table as an outbox.** Publishing after commit is in
   memory, so a crash between commit and publish drops the message. Outline
   has the same gap with Bull. Done differently: the job queue
-  (`internal/jobs`) lives in the same SQLite database, so it implements
-  `events.TxPublisher` and queues one job per processor inside the change's
-  transaction. Nothing is lost, `persist: false` events included.
+  (`internal/jobs`) lives in the same SQLite database, and `Publisher.Publish`
+  now runs inside the change's transaction, so the queue adds one job per
+  processor in that transaction. Nothing is lost, `persist: false` events
+  included.
 - **Post-commit errors leak into the result.** PocketBase joins errors from
   `OnComplete` callbacks into the error `RunInTransaction` returns, even
-  though the data committed. `Publisher.Publish` returns no error for that
-  reason; the same goes for any `AfterCreateSuccess` hook.
+  though the data committed. A callback registered with `events.AfterCommit`
+  should log rather than fail for that reason; the same goes for any
+  `AfterCreateSuccess` hook.
 - **Relations would rewrite audit rows.** PocketBase clears a non-cascading
   relation when its target is deleted, so with `events.actorId`, `userId`,
   `teamId` and `outlineCollectionId` as relations, deleting a user blanked
@@ -172,7 +175,7 @@ implements them by the time Documents are ported.
 1. Call `events.Register` for every collection from `main.go` (stars, pins
    and reactions are registered there, publishing to the job queue).
 2. ~~Replace in-memory publishing with an outbox worker over `events`.~~
-   Done by `jobs.Queue.PublishTx`.
+   Done by `jobs.Queue.Publish`.
 3. Port `Comment` next (it has row locks and paranoid deletes) before
    `Document`, whose `state` column and collaboration server raise the
    single-process question for real.

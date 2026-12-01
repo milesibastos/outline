@@ -22,7 +22,7 @@ type Task[T any] struct {
 // "ExportJSONTask") whose payload is a T, and returns a handle to schedule
 // it with.
 func Define[T any](q *Queue, name string, opts TaskOptions, perform func(ctx context.Context, app core.App, props T) error) Task[T] {
-	q.Handle(name, opts, func(ctx context.Context, app core.App, job *Job) error {
+	q.handle(name, opts, func(ctx context.Context, app core.App, job *Job) error {
 		var props T
 		if err := job.Decode(&props); err != nil {
 			return fmt.Errorf("decode %s payload: %w", name, err)
@@ -31,9 +31,6 @@ func Define[T any](q *Queue, name string, opts TaskOptions, perform func(ctx con
 	})
 	return Task[T]{q: q, name: name}
 }
-
-// Name is the task's name.
-func (t Task[T]) Name() string { return t.name }
 
 // Schedule queues the task, like BaseTask.schedule. See Queue.Enqueue for
 // which app to pass.
@@ -63,10 +60,10 @@ func (q *Queue) Processor(name string, eventNames []string, perform func(ctx con
 	q.processors = append(q.processors, &processor{name: name, events: eventNames})
 }
 
-// PublishTx queues ev for every processor that handles it, with app, so
+// Publish queues ev for every processor that handles it, with app, so
 // inside the transaction of the change the event is about. It implements
-// events.TxPublisher, which events.Record prefers to Publish.
-func (q *Queue) PublishTx(app core.App, ev events.Event) error {
+// events.Publisher.
+func (q *Queue) Publish(app core.App, ev events.Event) error {
 	q.mu.RLock()
 	var names []string
 	for _, p := range q.processors {
@@ -83,15 +80,7 @@ func (q *Queue) PublishTx(app core.App, ev events.Event) error {
 	return nil
 }
 
-// Publish is PublishTx outside a transaction, for events.Publisher. It logs
-// failures instead of returning them.
-func (q *Queue) Publish(_ context.Context, ev events.Event) {
-	if err := q.PublishTx(q.app, ev); err != nil {
-		q.app.Logger().Error("Failed to queue an event", "event", ev.Name, "error", err)
-	}
-}
-
-var _ events.TxPublisher = (*Queue)(nil)
+var _ events.Publisher = (*Queue)(nil)
 
 // Interval is how often a cron task runs, as TaskInterval in CronTask.ts.
 type Interval int
@@ -114,25 +103,24 @@ type CronProps struct {
 const defaultCronLimit = 10000
 
 // Cron registers a cron task, like a CronTask subclass: app.Cron() queues it
-// every hour or day, and it runs as a job with the given options (cron tasks
-// usually set MaxAttempts 1 and PriorityBackground). A run is skipped while
-// the previous one is still queued or running. limit 0 means 10000.
+// every hour or day, and it runs as a job with CronTask's options (one
+// attempt, background priority). A run is skipped while the previous one is
+// still queued or running. limit 0 means 10000.
 //
 // Start times are spread over the first 10 minutes of the hour, or the first
 // 30 minutes of the day (UTC), by the task's name, so heavy cleanups do not
 // all start at once, as CronTask.getStaggerDelay does.
-func (q *Queue) Cron(name string, every Interval, limit int, opts TaskOptions, perform func(ctx context.Context, app core.App, props CronProps) error) Task[CronProps] {
+func (q *Queue) Cron(name string, every Interval, limit int, perform func(ctx context.Context, app core.App, props CronProps) error) {
 	if limit <= 0 {
 		limit = defaultCronLimit
 	}
-	task := Define(q, name, opts, perform)
+	task := Define(q, name, TaskOptions{MaxAttempts: 1, Priority: PriorityBackground}, perform)
 	q.app.Cron().MustAdd(name, cronExpr(name, every), func() {
 		props := CronProps{Limit: limit, ScheduledAt: time.Now().UTC()}
 		if err := task.ScheduleWith(q.app, props, Options{Key: "cron"}); err != nil {
 			q.app.Logger().Error("Failed to queue a cron task", "job", name, "error", err)
 		}
 	})
-	return task
 }
 
 // cronExpr returns the cron expression of a task: a fixed minute derived
