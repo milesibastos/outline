@@ -17,20 +17,18 @@ import (
 	"log"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/dbutils"
 )
 
 // renamedColumns lists Outline columns whose names PocketBase reserves.
 var renamedColumns = map[string]string{
 	// "collectionId" is a reserved dynamic field on every PocketBase record.
-	"collectionId": "outlineCollectionId",
+	core.FieldNameCollectionId: "outlineCollectionId",
 }
-
-// skippedTables are not part of the application schema.
-var skippedTables = map[string]bool{"SequelizeMeta": true}
 
 // Size limits for unbounded columns. PocketBase applies small defaults
 // (5000 characters, 1MB of JSON) when these are left at zero.
@@ -45,24 +43,33 @@ const (
 )
 
 type column struct {
+	Table     string
 	Name      string
 	DataType  string
 	UdtName   string
 	MaxLength *int32
 	Nullable  bool
+	// Set when the column is a single-column foreign key.
+	FKTable *string
+	Cascade *bool
 }
 
-type foreignKey struct {
-	Table    string
-	OnDelete string
+type index struct {
+	Table       string
+	Name        string
+	Unique      bool
+	Method      string
+	HasExprs    bool
+	Columns     []string
+	Descending  []bool
+	Predicate   string
+	IsPrimary   bool
+	ColumnCount int
 }
 
-type table struct {
-	Name    string
-	Columns []column
-	FKs     map[string]foreignKey
-	PK      []string
-	Indexes []string
+type enumValue struct {
+	Type  string
+	Label string
 }
 
 func main() {
@@ -76,18 +83,87 @@ func main() {
 	}
 	defer conn.Close(ctx)
 
-	tables, err := loadTables(ctx, conn)
-	if err != nil {
-		log.Fatal(err)
-	}
-	enums, err := loadEnums(ctx, conn)
+	columns, err := query[column](ctx, conn, `
+		SELECT c.table_name, c.column_name, c.data_type, c.udt_name,
+		       c.character_maximum_length, c.is_nullable = 'YES',
+		       fk.dst, fk.cascade
+		FROM information_schema.columns c
+		LEFT JOIN (
+		  SELECT src.relname AS src, a.attname AS col, dst.relname AS dst,
+		         con.confdeltype = 'c' AS cascade
+		  FROM pg_constraint con
+		  JOIN pg_class src ON src.oid = con.conrelid
+		  JOIN pg_class dst ON dst.oid = con.confrelid
+		  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+		  WHERE con.contype = 'f' AND cardinality(con.conkey) = 1
+		) fk ON fk.src = c.table_name AND fk.col = c.column_name
+		WHERE c.table_schema = 'public' AND c.table_name <> 'SequelizeMeta'
+		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	collections := make([]map[string]any, 0, len(tables))
-	for _, t := range tables {
-		collections = append(collections, toCollection(t, enums))
+	indexes, err := query[index](ctx, conn, `
+		SELECT t.relname, i.relname, ix.indisunique, am.amname, ix.indexprs IS NOT NULL,
+		       ARRAY(
+		         SELECT a.attname FROM unnest(ix.indkey::int2[]) WITH ORDINALITY k(attnum, ord)
+		         JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+		         ORDER BY k.ord),
+		       ARRAY(SELECT (o & 1) = 1 FROM unnest(ix.indoption::int2[]) o),
+		       COALESCE(pg_get_expr(ix.indpred, ix.indrelid), ''),
+		       ix.indisprimary, ix.indnkeyatts
+		FROM pg_index ix
+		JOIN pg_class i ON i.oid = ix.indexrelid
+		JOIN pg_class t ON t.oid = ix.indrelid
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		JOIN pg_am am ON am.oid = i.relam
+		WHERE n.nspname = 'public' AND t.relname <> 'SequelizeMeta'
+		ORDER BY t.relname, i.relname`)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	enumRows, err := query[enumValue](ctx, conn, `
+		SELECT t.typname, e.enumlabel
+		FROM pg_type t
+		JOIN pg_enum e ON e.enumtypid = t.oid
+		ORDER BY t.typname, e.enumsortorder`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	enums := map[string][]string{}
+	for _, e := range enumRows {
+		enums[e.Type] = append(enums[e.Type], e.Label)
+	}
+
+	// Columns arrive ordered by table, so collections keep that order.
+	var collections []*core.Collection
+	byName := map[string]*core.Collection{}
+	nullable := map[string]map[string]bool{}
+	for _, c := range columns {
+		coll := byName[c.Table]
+		if coll == nil {
+			coll = newCollection(c.Table)
+			byName[c.Table] = coll
+			nullable[c.Table] = map[string]bool{}
+			collections = append(collections, coll)
+		}
+		nullable[c.Table][fieldName(c.Name)] = c.Nullable
+		if c.Name == "id" {
+			continue
+		}
+		if f := toField(c, enums); f != nil {
+			coll.Fields.Add(f)
+		}
+	}
+
+	for _, idx := range indexes {
+		coll := byName[idx.Table]
+		if built, ok := toIndex(idx, nullable[idx.Table]); ok {
+			coll.Indexes = append(coll.Indexes, built)
+		} else if !idx.IsPrimary {
+			log.Printf("skipped index %s on %s", idx.Name, idx.Table)
+		}
 	}
 
 	enc := json.NewEncoder(os.Stdout)
@@ -97,158 +173,32 @@ func main() {
 	}
 }
 
-func loadTables(ctx context.Context, conn *pgx.Conn) ([]*table, error) {
-	byName := map[string]*table{}
-
-	rows, err := conn.Query(ctx, `
-		SELECT table_name, column_name, data_type, udt_name, character_maximum_length, is_nullable = 'YES'
-		FROM information_schema.columns
-		WHERE table_schema = 'public'
-		ORDER BY table_name, ordinal_position`)
+// query runs sql and scans each row into T by column position.
+func query[T any](ctx context.Context, conn *pgx.Conn, sql string) ([]T, error) {
+	rows, err := conn.Query(ctx, sql)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var tn string
-		var c column
-		if err := rows.Scan(&tn, &c.Name, &c.DataType, &c.UdtName, &c.MaxLength, &c.Nullable); err != nil {
-			return nil, err
-		}
-		if skippedTables[tn] {
-			continue
-		}
-		t := byName[tn]
-		if t == nil {
-			t = &table{Name: tn, FKs: map[string]foreignKey{}}
-			byName[tn] = t
-		}
-		t.Columns = append(t.Columns, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// Single-column foreign keys become relation fields.
-	rows, err = conn.Query(ctx, `
-		SELECT src.relname, a.attname, dst.relname, c.confdeltype::text
-		FROM pg_constraint c
-		JOIN pg_class src ON src.oid = c.conrelid
-		JOIN pg_class dst ON dst.oid = c.confrelid
-		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-		JOIN pg_namespace n ON n.oid = src.relnamespace
-		WHERE c.contype = 'f' AND n.nspname = 'public' AND array_length(c.conkey, 1) = 1`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var src, col, dst, del string
-		if err := rows.Scan(&src, &col, &dst, &del); err != nil {
-			return nil, err
-		}
-		if t := byName[src]; t != nil {
-			t.FKs[col] = foreignKey{Table: dst, OnDelete: del}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = conn.Query(ctx, `
-		SELECT c.relname, a.attname
-		FROM pg_index i
-		JOIN pg_class c ON c.oid = i.indrelid
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-		WHERE i.indisprimary AND n.nspname = 'public'
-		ORDER BY c.relname, array_position(i.indkey, a.attnum)`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var tn, col string
-		if err := rows.Scan(&tn, &col); err != nil {
-			return nil, err
-		}
-		if t := byName[tn]; t != nil {
-			t.PK = append(t.PK, col)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = conn.Query(ctx, `
-		SELECT tablename, indexdef FROM pg_indexes
-		WHERE schemaname = 'public'
-		  AND indexname NOT IN (
-		    SELECT conname FROM pg_constraint WHERE contype = 'p'
-		  )
-		ORDER BY tablename, indexname`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var tn, def string
-		if err := rows.Scan(&tn, &def); err != nil {
-			return nil, err
-		}
-		if t := byName[tn]; t != nil {
-			t.Indexes = append(t.Indexes, def)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// Tables with a composite primary key get a generated uuid "id", as
-	// PocketBase requires one, and keep their key as a unique index.
-	for _, t := range byName {
-		if len(t.PK) > 1 {
-			cols := make([]string, len(t.PK))
-			for i, c := range t.PK {
-				cols[i] = quote(fieldName(c))
-			}
-			t.Indexes = append(t.Indexes, fmt.Sprintf(
-				`CREATE UNIQUE INDEX %s_pkey ON public.%s USING btree (%s)`,
-				t.Name, quote(t.Name), strings.Join(cols, ", ")))
-		}
-	}
-
-	out := make([]*table, 0, len(byName))
-	for _, t := range byName {
-		out = append(out, t)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[T])
 }
 
-func loadEnums(ctx context.Context, conn *pgx.Conn) (map[string][]string, error) {
-	rows, err := conn.Query(ctx, `
-		SELECT t.typname, e.enumlabel
-		FROM pg_type t
-		JOIN pg_enum e ON e.enumtypid = t.oid
-		ORDER BY t.typname, e.enumsortorder`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	enums := map[string][]string{}
-	for rows.Next() {
-		var name, label string
-		if err := rows.Scan(&name, &label); err != nil {
-			return nil, err
-		}
-		enums[name] = append(enums[name], label)
-	}
-	return enums, rows.Err()
+// newCollection returns a base collection whose id is a uuid, as in Outline.
+// All API rules stay nil, so only superusers can reach the records through
+// PocketBase's own API; Outline's permissions live in the Go handlers.
+func newCollection(name string) *core.Collection {
+	coll := core.NewBaseCollection(name, collectionID(name))
+	id := coll.Fields.GetByName(core.FieldNameId).(*core.TextField)
+	id.Min = 36
+	id.Max = 36
+	id.Pattern = uuidPattern
+	id.AutogeneratePattern = uuidV4Autogenerator
+	return coll
 }
 
-func collectionID(name string) string {
-	return fmt.Sprintf("pbc_%d", crc32.ChecksumIEEE([]byte(name)))
-}
-
-func fieldID(kind, name string) string {
-	return fmt.Sprintf("%s%d", kind, crc32.ChecksumIEEE([]byte(name)))
+// collectionID derives a collection's id from its table name, so
+// regenerating keeps ids stable.
+func collectionID(table string) string {
+	return fmt.Sprintf("pbc_%d", crc32.ChecksumIEEE([]byte(table)))
 }
 
 func fieldName(col string) string {
@@ -258,213 +208,105 @@ func fieldName(col string) string {
 	return col
 }
 
-func quote(ident string) string {
-	return `"` + ident + `"`
-}
-
-func toCollection(t *table, enums map[string][]string) map[string]any {
-	fields := []map[string]any{{
-		"id":                  "text3208210256",
-		"name":                "id",
-		"type":                "text",
-		"system":              true,
-		"primaryKey":          true,
-		"required":            true,
-		"min":                 36,
-		"max":                 36,
-		"pattern":             uuidPattern,
-		"autogeneratePattern": uuidV4Autogenerator,
-	}}
-
-	nullable := map[string]bool{}
-	for _, c := range t.Columns {
-		nullable[fieldName(c.Name)] = c.Nullable
-		if c.Name == "id" {
-			continue
-		}
-		if f := toField(t, c, enums); f != nil {
-			fields = append(fields, f)
-		}
-	}
-
-	indexes := []string{}
-	for _, def := range t.Indexes {
-		if idx, ok := toIndex(def, nullable); ok {
-			indexes = append(indexes, idx)
-		} else {
-			log.Printf("skipped index on %s: %s", t.Name, def)
-		}
-	}
-
-	// All rules are nil, so only superusers can reach the records through
-	// PocketBase's own API. Outline's permissions live in the Go handlers.
-	return map[string]any{
-		"id":         collectionID(t.Name),
-		"name":       t.Name,
-		"type":       "base",
-		"system":     false,
-		"fields":     fields,
-		"indexes":    indexes,
-		"listRule":   nil,
-		"viewRule":   nil,
-		"createRule": nil,
-		"updateRule": nil,
-		"deleteRule": nil,
-	}
-}
-
-func toField(t *table, c column, enums map[string][]string) map[string]any {
+func toField(c column, enums map[string][]string) core.Field {
 	name := fieldName(c.Name)
-	f := map[string]any{"name": name, "system": false, "hidden": false, "presentable": false}
 
-	if fk, ok := t.FKs[c.Name]; ok {
-		f["id"] = fieldID("relation", name)
-		f["type"] = "relation"
-		f["collectionId"] = collectionID(fk.Table)
-		f["maxSelect"] = 1
-		f["minSelect"] = 0
-		f["cascadeDelete"] = fk.OnDelete == "c"
-		f["required"] = !c.Nullable
-		return f
+	if c.FKTable != nil {
+		return &core.RelationField{
+			Name:          name,
+			CollectionId:  collectionID(*c.FKTable),
+			MaxSelect:     1,
+			CascadeDelete: *c.Cascade,
+			Required:      !c.Nullable,
+		}
 	}
 
 	switch c.DataType {
 	case "uuid":
-		f["id"] = fieldID("text", name)
-		f["type"] = "text"
-		f["max"] = 36
-		f["pattern"] = uuidPattern
-	case "character varying", "text":
-		f["id"] = fieldID("text", name)
-		f["type"] = "text"
-		if c.MaxLength != nil {
-			f["max"] = *c.MaxLength
-		} else {
-			f["max"] = unboundedTextMax
-		}
-	case "bytea":
+		return &core.TextField{Name: name, Max: 36, Pattern: uuidPattern}
+	case "character varying", "text", "bytea":
 		// Binary columns (Y.js state, encrypted secrets, passkey keys) are
 		// stored base64 encoded.
-		f["id"] = fieldID("text", name)
-		f["type"] = "text"
-		f["max"] = unboundedTextMax
+		field := &core.TextField{Name: name, Max: unboundedTextMax}
+		if c.MaxLength != nil {
+			field.Max = int(*c.MaxLength)
+		}
+		return field
 	case "jsonb", "json", "ARRAY":
-		f["id"] = fieldID("json", name)
-		f["type"] = "json"
-		f["maxSize"] = jsonMaxSize
+		return &core.JSONField{Name: name, MaxSize: jsonMaxSize}
 	case "boolean":
-		f["id"] = fieldID("bool", name)
-		f["type"] = "bool"
+		return &core.BoolField{Name: name}
 	case "integer", "bigint", "smallint":
-		f["id"] = fieldID("number", name)
-		f["type"] = "number"
-		f["onlyInt"] = true
+		return &core.NumberField{Name: name, OnlyInt: true}
 	case "double precision", "numeric", "real":
-		f["id"] = fieldID("number", name)
-		f["type"] = "number"
+		return &core.NumberField{Name: name}
 	case "timestamp with time zone", "timestamp without time zone", "date":
-		switch name {
-		case "createdAt":
-			f["id"] = fieldID("autodate", name)
-			f["type"] = "autodate"
-			f["onCreate"] = true
-			f["onUpdate"] = false
-		case "updatedAt":
-			f["id"] = fieldID("autodate", name)
-			f["type"] = "autodate"
-			f["onCreate"] = true
-			f["onUpdate"] = true
-		default:
-			f["id"] = fieldID("date", name)
-			f["type"] = "date"
+		if name == "createdAt" || name == "updatedAt" {
+			return &core.AutodateField{Name: name, OnCreate: true, OnUpdate: name == "updatedAt"}
 		}
+		return &core.DateField{Name: name}
 	case "USER-DEFINED":
-		values, ok := enums[c.UdtName]
-		if !ok {
-			log.Printf("skipped column %s.%s: unknown type %s", t.Name, c.Name, c.UdtName)
-			return nil
+		if values, ok := enums[c.UdtName]; ok {
+			return &core.SelectField{Name: name, Values: values, MaxSelect: 1}
 		}
-		f["id"] = fieldID("select", name)
-		f["type"] = "select"
-		f["values"] = values
-		f["maxSelect"] = 1
 	case "tsvector":
 		// Full-text search is rebuilt on SQLite FTS5 separately.
 		return nil
-	default:
-		log.Printf("skipped column %s.%s: unmapped type %s", t.Name, c.Name, c.DataType)
-		return nil
 	}
-	return f
+	log.Printf("skipped column %s.%s: unmapped type %s (%s)", c.Table, c.Name, c.DataType, c.UdtName)
+	return nil
 }
 
 var (
-	indexRe   = regexp.MustCompile(`^CREATE (UNIQUE )?INDEX (\S+) ON public\.(\S+) USING (\w+) \((.*?)\)(?: WHERE (.*))?$`)
-	castRe    = regexp.MustCompile(`::[a-z_]+(?: (?:precision|varying))?(?:\[\])?`)
-	anyRe     = regexp.MustCompile(`= ANY \(\(?ARRAY\[(.*?)\]\)?\)`)
-	isNullRe  = regexp.MustCompile(`(\("?\w+"?\)|"?\w+"?) IS (NOT )?NULL`)
-	identRe   = regexp.MustCompile(`"(\w+)"`)
-	nullsRe   = regexp.MustCompile(` NULLS (FIRST|LAST)`)
-	columnsRe = regexp.MustCompile(`^"?(\w+)"?(?: (?:ASC|DESC))?$`)
+	castRe  = regexp.MustCompile(`::[a-z_]+(?: (?:precision|varying))?(?:\[\])?`)
+	anyRe   = regexp.MustCompile(`= ANY \(\(?ARRAY\[(.*?)\]\)?\)`)
+	identRe = regexp.MustCompile(`"(\w+)"`)
+	nullRep = strings.NewReplacer(" IS NOT NULL", " != ''", " IS NULL", " = ''")
 )
 
-// toIndex translates a Postgres index definition into SQLite. PocketBase
-// stores empty values as '' rather than NULL, so NULL checks become
-// comparisons with '', and unique indexes skip rows where a nullable column
-// is empty, matching Postgres, where NULLs never collide.
-func toIndex(def string, nullable map[string]bool) (string, bool) {
-	m := indexRe.FindStringSubmatch(def)
-	if m == nil || m[4] != "btree" {
+// toIndex translates a Postgres btree index into SQLite. The primary key of
+// a table with a composite key becomes a unique index, since PocketBase
+// requires a single "id" primary key.
+//
+// PocketBase stores empty values as ” rather than NULL, so NULL checks
+// become comparisons with ”, and unique indexes skip rows where a nullable
+// column is empty, matching Postgres, where NULLs never collide.
+func toIndex(idx index, nullable map[string]bool) (string, bool) {
+	if idx.Method != "btree" || idx.HasExprs || (idx.IsPrimary && len(idx.Columns) == 1) {
 		return "", false
 	}
-	unique, name, tbl, cols, where := m[1] != "", m[2], m[3], m[5], m[6]
 
-	cols = nullsRe.ReplaceAllString(cols, "")
-	colList := []string{}
-	for _, part := range strings.Split(cols, ",") {
-		part = strings.TrimSpace(part)
-		cm := columnsRe.FindStringSubmatch(part)
-		if cm == nil {
-			return "", false
-		}
-		colList = append(colList, cm[1])
+	name := idx.Name
+	if idx.IsPrimary {
+		name = idx.Table + "_pkey"
 	}
+	out := dbutils.Index{IndexName: name, TableName: idx.Table, Unique: idx.Unique}
 
-	conds := []string{}
-	if where != "" {
-		where = castRe.ReplaceAllString(where, "")
+	var conds []string
+	if idx.Predicate != "" {
+		where := castRe.ReplaceAllString(idx.Predicate, "")
 		where = anyRe.ReplaceAllString(where, "IN ($1)")
-		where = isNullRe.ReplaceAllStringFunc(where, func(s string) string {
-			sm := isNullRe.FindStringSubmatch(s)
-			if sm[2] != "" {
-				return sm[1] + " != ''"
-			}
-			return sm[1] + " = ''"
-		})
+		where = nullRep.Replace(where)
 		if strings.ContainsAny(where, "{}[]") {
 			return "", false
 		}
-		conds = append(conds, where)
-	}
-	if unique {
-		for _, c := range colList {
-			cond := fmt.Sprintf(`"%s" != ''`, fieldName(c))
-			if nullable[fieldName(c)] && !strings.Contains(where, cond) {
-				conds = append(conds, cond)
-			}
-		}
+		conds = append(conds, identRe.ReplaceAllStringFunc(where, func(s string) string {
+			return `"` + fieldName(strings.Trim(s, `"`)) + `"`
+		}))
 	}
 
-	out := "CREATE "
-	if unique {
-		out += "UNIQUE "
+	for i, col := range idx.Columns[:idx.ColumnCount] {
+		col = fieldName(col)
+		ic := dbutils.IndexColumn{Name: col}
+		if idx.Descending[i] {
+			ic.Sort = "DESC"
+		}
+		out.Columns = append(out.Columns, ic)
+
+		if idx.Unique && nullable[col] && !strings.Contains(idx.Predicate, col+`" IS NOT NULL`) {
+			conds = append(conds, fmt.Sprintf(`"%s" != ''`, col))
+		}
 	}
-	out += fmt.Sprintf("INDEX `%s` ON `%s` (%s)", strings.Trim(name, `"`), strings.Trim(tbl, `"`), cols)
-	if len(conds) > 0 {
-		out += " WHERE " + strings.Join(conds, " AND ")
-	}
-	out = identRe.ReplaceAllStringFunc(out, func(s string) string {
-		return `"` + fieldName(strings.Trim(s, `"`)) + `"`
-	})
-	return out, true
+	out.Where = strings.Join(conds, " AND ")
+	return out.Build(), true
 }
