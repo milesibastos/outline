@@ -38,7 +38,15 @@ func errInvalidAuthentication(message string) *Error {
 }
 
 func errAuthenticationRequired() *Error {
-	return newError("authentication_required", http.StatusUnauthorized, "Authentication required")
+	return errAuthentication("Authentication required")
+}
+
+func errAuthentication(message string) *Error {
+	return newError("authentication_required", http.StatusUnauthorized, message)
+}
+
+func errAuthorization(message string) *Error {
+	return newError("authorization_error", http.StatusForbidden, message)
 }
 
 func errDomainNotAllowed() *Error {

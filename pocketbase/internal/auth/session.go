@@ -41,15 +41,27 @@ func NewSessionToken(account *core.Record, teamID string) (string, error) {
 	return security.NewJWT(claims, key, collection.AuthToken.DurationTime())
 }
 
+// Outline's authentication types (AuthenticationType in shared/types).
+const (
+	// AuthTypeApp is a session from signing in.
+	AuthTypeApp = "app"
+	// AuthTypeAPI is an API key.
+	AuthTypeAPI = "api"
+)
+
+const authTypeKey = "outline.authType"
+
 // RequireUser is route middleware for Outline's API. It reads the session
-// from the accessToken cookie or an Authorization bearer token, then loads
-// the account (as e.Auth), the workspace and the workspace user, which
-// CurrentUser returns. It answers 401 when any of them is missing.
+// from the accessToken cookie or an Authorization bearer token, which may
+// also be an API key, then loads the account (as e.Auth, left nil for an
+// API key whose user has none), the workspace and the workspace user, which
+// CurrentUser returns. It answers 401 when any of them is missing, and 403
+// when an API key's scope does not cover the route.
 func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRequireUser",
 		Func: func(e *core.RequestEvent) error {
-			user, team, account, err := sessionUser(e, cfg)
+			s, err := sessionUser(e, cfg)
 			if err != nil {
 				var authErr *Error
 				if errors.As(err, &authErr) {
@@ -57,9 +69,21 @@ func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 				}
 				return err
 			}
-			e.Auth = account
-			e.Set(userKey, user)
-			e.Set(teamKey, team)
+			s.set(e)
+			return e.Next()
+		},
+	}
+}
+
+// RequireAppSession is route middleware, bound after RequireUser, for
+// routes that change how someone signs in, which an API key must not reach.
+func RequireAppSession() *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id: "outlineRequireAppSession",
+		Func: func(e *core.RequestEvent) error {
+			if CurrentAuthType(e) != AuthTypeApp {
+				return apiError(e, errAuthorization("Invalid authentication type"))
+			}
 			return e.Next()
 		},
 	}
@@ -72,69 +96,114 @@ func CurrentUser(e *core.RequestEvent) (user, team *core.Record) {
 	return user, team
 }
 
-func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Record, err error) {
-	token := ""
-	if header := e.Request.Header.Get("Authorization"); len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
-		token = header[7:]
-	} else if c, cerr := e.Request.Cookie(SessionCookie); cerr == nil {
-		token = c.Value
+// CurrentAuthType returns how the request RequireUser loaded was
+// authenticated: AuthTypeApp or AuthTypeAPI.
+func CurrentAuthType(e *core.RequestEvent) string {
+	t, _ := e.Get(authTypeKey).(string)
+	return t
+}
+
+// session is who a request is authenticated as.
+type session struct {
+	user, team, account *core.Record
+	authType            string
+}
+
+func (s *session) set(e *core.RequestEvent) {
+	if s.account != nil {
+		e.Auth = s.account
+	}
+	e.Set(userKey, s.user)
+	e.Set(teamKey, s.team)
+	e.Set(authTypeKey, s.authType)
+}
+
+func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
+	token, fromCookie := "", false
+	if header := e.Request.Header.Get("Authorization"); header != "" {
+		scheme, credentials, ok := strings.Cut(header, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || credentials == "" || strings.Contains(credentials, " ") {
+			return nil, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
+		}
+		token = credentials
+	} else if c, err := e.Request.Cookie(SessionCookie); err == nil {
+		token, fromCookie = c.Value, true
 	}
 	if token == "" {
-		return nil, nil, nil, errAuthenticationRequired()
+		return nil, errAuthenticationRequired()
 	}
 
-	account, err = e.App.FindAuthRecordByToken(token, core.TokenTypeAuth)
+	var s *session
+	var err error
+	if isAPIKey(token) {
+		if fromCookie {
+			return nil, errAuthentication("API key must not be passed in the cookie")
+		}
+		s, err = apiKeySession(e, token)
+	} else {
+		s, err = appSession(e, cfg, token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.team.GetDateTime("suspendedAt").IsZero() {
+		return nil, errTeamSuspended()
+	}
+	if !s.user.GetDateTime("suspendedAt").IsZero() {
+		return nil, errUserSuspended()
+	}
+	return s, nil
+}
+
+// appSession loads the session of a PocketBase account token.
+func appSession(e *core.RequestEvent, cfg Config, token string) (*session, error) {
+	account, err := e.App.FindAuthRecordByToken(token, core.TokenTypeAuth)
 	if err != nil || account.Collection().Name != AccountsCollection {
-		return nil, nil, nil, errAuthenticationRequired()
+		return nil, errAuthenticationRequired()
 	}
 
 	// The signature was verified above.
 	claims, err := security.ParseUnverifiedJWT(token)
 	if err != nil {
-		return nil, nil, nil, errAuthenticationRequired()
+		return nil, errAuthenticationRequired()
 	}
 	teamID, _ := claims[teamClaim].(string)
 	if teamID == "" {
-		return nil, nil, nil, errAuthenticationRequired()
+		return nil, errAuthenticationRequired()
 	}
 
+	var team *core.Record
 	if cfg.CloudHosted {
 		// The workspace must also be the one the request is for.
 		team, err = teamForHost(e.App, cfg, requestHost(e))
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 		if team == nil || team.Id != teamID {
-			return nil, nil, nil, errAuthenticationRequired()
+			return nil, errAuthenticationRequired()
 		}
 	} else {
 		team, err = e.App.FindRecordById("teams", teamID)
 		if err != nil || !team.GetDateTime("deletedAt").IsZero() {
-			return nil, nil, nil, errAuthenticationRequired()
+			return nil, errAuthenticationRequired()
 		}
-	}
-	if !team.GetDateTime("suspendedAt").IsZero() {
-		return nil, nil, nil, errTeamSuspended()
 	}
 
 	// The literal conditions match the partial unique (accountId, teamId)
 	// index, so SQLite can use it.
-	user = &core.Record{}
+	user := &core.Record{}
 	err = e.App.RecordQuery("users").
 		AndWhere(dbx.NewExp("[[accountId]] != '' AND [[deletedAt]] = ''")).
 		AndWhere(dbx.HashExp{"accountId": account.Id, "teamId": team.Id}).
 		Limit(1).
 		One(user)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil, errAuthenticationRequired()
+		return nil, errAuthenticationRequired()
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	if !user.GetDateTime("suspendedAt").IsZero() {
-		return nil, nil, nil, errUserSuspended()
-	}
-	return user, team, account, nil
+	return &session{user: user, team: team, account: account, authType: AuthTypeApp}, nil
 }
 
 // apiError answers in the Node server's error shape.

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
@@ -17,17 +18,21 @@ func OptionalUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineOptionalUser",
 		Func: func(e *core.RequestEvent) error {
-			user, team, account, err := sessionUser(e, cfg)
+			s, err := sessionUser(e, cfg)
 			if err != nil {
 				var authErr *Error
 				if !errors.As(err, &authErr) {
 					return err
 				}
+
+				// Valid credentials that do not reach the route are
+				// refused rather than treated as anonymous.
+				if authErr.Status == http.StatusForbidden && authErr.ID == "authorization_error" {
+					return apiError(e, authErr)
+				}
 				return e.Next()
 			}
-			e.Auth = account
-			e.Set(userKey, user)
-			e.Set(teamKey, team)
+			s.set(e)
 			return e.Next()
 		},
 	}

@@ -50,6 +50,9 @@ type Config struct {
 	// DefaultLanguage is a new user's language when the provider gives none.
 	// Defaults to "en_US".
 	DefaultLanguage string
+	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests to the
+	// API routes here must carry.
+	SecretKey string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -59,6 +62,7 @@ func ConfigFromEnv() Config {
 		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
 		AppName:         os.Getenv("APP_NAME"),
 		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
+		SecretKey:       os.Getenv("SECRET_KEY"),
 	}
 }
 
@@ -104,7 +108,8 @@ func Register(app core.App, cfg Config) {
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
-		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg))
+		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg), RequireAppSession())
+		h.registerAPIKeys(se.Router)
 
 		return se.Next()
 	})
