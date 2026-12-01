@@ -10,6 +10,7 @@ import { DocumentReset } from "@shared/collaboration/CloseEvents";
 import { parseDocumentName } from "@shared/collaboration/documentName";
 import { toError } from "@shared/utils/error";
 import { DocumentValidation } from "@shared/validations";
+import { DocumentConflictError, ValidationError } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import type { Backend } from "../Backend";
@@ -25,6 +26,9 @@ export class PersistenceExtension implements Extension {
   /** The maximum number of times persisting a single document will be retried. */
   private static maxPersistFailures = 5;
 
+  /** The number of times the first state is built before giving up. */
+  private static maxInitializeAttempts = 3;
+
   /** The names of documents that have changed since they were last persisted. */
   private unsavedDocumentNames = new Set<string>();
 
@@ -37,12 +41,15 @@ export class PersistenceExtension implements Extension {
    */
   private editors = new WeakMap<Y.Doc, Set<string>>();
 
+  /** The saves in progress, which shutdown waits for. */
+  private pendingStores = new Set<Promise<void>>();
+
   constructor(private backend: Backend) {}
 
   async onLoadDocument({ documentName, document }: onLoadDocumentPayload) {
     const parts = parseDocumentName(documentName);
     if (!parts) {
-      throw new Error("Invalid document name");
+      throw ValidationError("Invalid document name");
     }
     const { documentId, stateGeneration } = parts;
 
@@ -52,37 +59,7 @@ export class PersistenceExtension implements Extension {
       return;
     }
 
-    const stored = await this.backend.load(documentId);
-
-    // The generation can change after the connection was accepted. State of
-    // another generation must not load into this room.
-    if (stored.stateGeneration !== stateGeneration) {
-      throw DocumentReset;
-    }
-
-    let state = stored.state;
-    if (!state) {
-      // The first state is saved at once, so that every client merges into
-      // the same history even if the room unloads before anyone edits.
-      Logger.info(
-        "multiplayer",
-        `Document ${documentId} is not in state, creating from content`
-      );
-      const ydoc = ProsemirrorHelper.toYDoc(
-        stored.content ?? stored.text ?? ""
-      );
-      state = ProsemirrorHelper.toState(ydoc).toString("base64");
-      ydoc.destroy();
-      const saved = await this.backend.initialize(
-        documentId,
-        stateGeneration,
-        state
-      );
-      if (saved.stateGeneration !== stateGeneration) {
-        throw DocumentReset;
-      }
-      state = saved.state ?? state;
-    }
+    const state = await this.loadState(documentId, stateGeneration);
 
     // Applied to the room itself rather than returned, which Hocuspocus would
     // encode and apply again.
@@ -95,6 +72,7 @@ export class PersistenceExtension implements Extension {
    * have recorded a change by the time the room is stored on disconnect.
    *
    * @param data the loaded collaborative document.
+   * @returns a promise resolving when tracking is installed.
    */
   async afterLoadDocument({
     documentName,
@@ -106,6 +84,7 @@ export class PersistenceExtension implements Extension {
       const userId = context?.user?.id;
       if (userId) {
         const editors = this.editors.get(document) ?? new Set<string>();
+
         // Moves the user to the end.
         editors.delete(userId);
         editors.add(userId);
@@ -118,8 +97,90 @@ export class PersistenceExtension implements Extension {
    * Persist the room with its editors.
    *
    * @param data the document and connection requesting persistence.
+   * @returns a promise resolving when the save completes or fails.
    */
-  async onStoreDocument({
+  async onStoreDocument(data: onStoreDocumentPayload) {
+    const store = this.store(data);
+    this.pendingStores.add(store);
+    try {
+      await store;
+    } finally {
+      this.pendingStores.delete(store);
+    }
+  }
+
+  /**
+   * Wait for the saves in progress, and for any that start meanwhile.
+   *
+   * @returns a promise that resolves once no save is in progress.
+   */
+  async flush() {
+    while (this.pendingStores.size) {
+      await Promise.allSettled(this.pendingStores);
+    }
+  }
+
+  /**
+   * Returns the state of a document, building and saving its first state from
+   * its content when it has none. The first state is saved at once, so that
+   * every client merges into the same history even if the room unloads before
+   * anyone edits.
+   *
+   * @param documentId the id of the document.
+   * @param stateGeneration the generation of the room.
+   * @returns the state, base64 encoded.
+   * @throws DocumentReset if the generation of the room is no longer current.
+   */
+  private async loadState(documentId: string, stateGeneration: number) {
+    for (let attempt = 1; ; attempt++) {
+      const stored = await this.backend.load(documentId);
+
+      // The generation can change after the connection was accepted. State of
+      // another generation must not load into this room.
+      if (stored.stateGeneration !== stateGeneration) {
+        throw DocumentReset;
+      }
+      if (stored.state) {
+        return stored.state;
+      }
+
+      Logger.info(
+        "multiplayer",
+        `Document ${documentId} is not in state, creating from content`
+      );
+      const ydoc = ProsemirrorHelper.toYDoc(
+        stored.content ?? stored.text ?? ""
+      );
+      const state = ProsemirrorHelper.toState(ydoc).toString("base64");
+      ydoc.destroy();
+
+      const saved = await this.backend.initialize(
+        documentId,
+        stateGeneration,
+        state,
+        stored.source
+      );
+      if (saved.stateGeneration !== stateGeneration) {
+        throw DocumentReset;
+      }
+      if (saved.initialized) {
+        return state;
+      }
+      if (saved.state) {
+        return saved.state;
+      }
+
+      // The content changed while the state was built, so it must be built
+      // again from the current content.
+      if (attempt >= PersistenceExtension.maxInitializeAttempts) {
+        throw DocumentConflictError(
+          `Document ${documentId} kept changing while its state was created`
+        );
+      }
+    }
+  }
+
+  private async store({
     document,
     context,
     documentName,
@@ -143,6 +204,7 @@ export class PersistenceExtension implements Extension {
     try {
       const node = ProsemirrorHelper.fromYDoc(document);
       const content = ProsemirrorHelper.toCanonicalJSON(node);
+
       // Users recorded by the editor's permanent user data, read without
       // PermanentUserData, which would observe the room.
       const permanentUserIds = Array.from(
@@ -169,10 +231,8 @@ export class PersistenceExtension implements Extension {
         content,
         text: ProsemirrorHelper.toMarkdown(node),
         flattened,
-        collaboratorIds: [
-          ...permanentUserIds.filter((id) => !editors.includes(id)),
-          ...editors,
-        ],
+        collaboratorIds: editors,
+        permanentUserIds,
         editorVersion: requestParameters.get("editorVersion"),
         done: clientsCount === 0,
       });

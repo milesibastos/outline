@@ -27,13 +27,14 @@ const collaborationPath = "/collaboration";
  * no data of its own; the Go server authorizes connections and stores
  * documents.
  *
- * @param config The sidecar's settings.
- * @returns The HTTP server, not yet listening, and a function that stops it.
+ * @param config the sidecar's settings.
+ * @returns the HTTP server, not yet listening, and a function that stops it.
  */
 export function createSidecar(config: SidecarEnv) {
   const backend = new Backend(config.serverUrl, config.secret);
   const authentication = new AuthenticationExtension(backend);
   const apiUpdates = new APIUpdateExtension(backend);
+  const persistence = new PersistenceExtension(backend);
 
   const hocuspocus = Server.configure({
     debounce: 3000,
@@ -43,6 +44,7 @@ export function createSidecar(config: SidecarEnv) {
       new Throttle({
         throttle: env.RATE_LIMITER_COLLABORATION_REQUESTS,
         consideredSeconds: env.RATE_LIMITER_DURATION_WINDOW,
+
         // Ban time is defined in minutes
         banTime: 5,
       }),
@@ -50,7 +52,7 @@ export function createSidecar(config: SidecarEnv) {
       new EditorVersionExtension(),
       authentication,
       new AwarenessIdentityExtension(),
-      new PersistenceExtension(backend),
+      persistence,
       apiUpdates,
       new ViewsExtension(backend),
       new LoggerExtension(),
@@ -96,7 +98,18 @@ export function createSidecar(config: SidecarEnv) {
     server,
     /** Stops accepting connections and saves every open room. */
     async close() {
+      const closed = Array.from(
+        wss.clients,
+        (client) =>
+          new Promise<void>((resolve) => client.once("close", () => resolve()))
+      );
       wss.clients.forEach((client) => client.terminate());
+
+      // Closing the last connection of a room starts its save, which must
+      // finish before the process exits.
+      await Promise.all(closed);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await persistence.flush();
       await hocuspocus.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },

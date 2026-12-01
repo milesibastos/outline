@@ -43,13 +43,13 @@ export class MarkdownEditHelper {
   /**
    * Applies the given Markdown to a document.
    *
-   * @param current Returns the current content of the document, called only
+   * @param current returns the current content of the document, called only
    * when the edit mode or mention attribution needs it.
-   * @param text The markdown to apply
-   * @param editMode The edit mode to use: "replace" (default), "append", "prepend", or "patch"
-   * @param findText The markdown text to find when using "patch" edit mode
+   * @param text the markdown to apply.
+   * @param editMode the edit mode to use: "replace" (default), "append", "prepend", or "patch".
+   * @param findText the markdown text to find when using "patch" edit mode.
    * @param actorId the authenticated writer to attribute new mentions to.
-   * @returns The new content, normalized as the editor would, and its Markdown.
+   * @returns the new content, normalized as the editor would, and its Markdown.
    */
   static apply(
     current: () => Node,
@@ -204,9 +204,9 @@ export class MarkdownEditHelper {
   /**
    * Updates collaborative state to match the given content.
    *
-   * @param state The current collaborative state.
-   * @param doc The new content of the document.
-   * @returns The updated collaborative state.
+   * @param state the current collaborative state.
+   * @param doc the new content of the document.
+   * @returns the updated collaborative state.
    */
   static applyToState(state: Uint8Array, doc: Node): Uint8Array {
     const ydoc = new Y.Doc();

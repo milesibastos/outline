@@ -82,10 +82,11 @@ type Collaboration interface {
 	Disconnect(ctx context.Context, target DisconnectTarget) error
 }
 
-// DisconnectTarget selects the connections to close.
+// DisconnectTarget selects the connections to close: those matching every
+// field that is set. The sidecar does not know group membership, so a group
+// change passes the group's members as UserIDs.
 type DisconnectTarget struct {
 	UserIDs      []string `json:"userIds,omitempty"`
-	GroupID      string   `json:"groupId,omitempty"`
 	CollectionID string   `json:"collectionId,omitempty"`
 	DocumentIDs  []string `json:"documentIds,omitempty"`
 }

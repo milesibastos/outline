@@ -2,6 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
 import { toError } from "@shared/utils/error";
+import {
+  AuthenticationError,
+  NotFoundError,
+  PayloadTooLargeError,
+  ValidationError,
+} from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { safeEqual } from "@server/utils/crypto";
 import type { HTMLOptions, MarkdownUpdate } from "./content";
@@ -21,32 +27,26 @@ import type {
 } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
 
-/** The largest request body accepted, in bytes. */
-const maxBodyLength = 50 * 1024 * 1024;
-
-/** A request the client got wrong. */
-class RequestError extends Error {
-  constructor(
-    public status: number,
-    public id: string,
-    message: string
-  ) {
-    super(message);
-  }
-}
-
-type Body = Record<string, unknown>;
-type Route = (body: Body) => unknown;
-
 /**
  * The HTTP API the Go server calls: ProseMirror conversions, and the
  * notifications that replace the Node server's Redis channels. Every route is
  * POST /<route> with a JSON body and the shared secret as a bearer token, and
  * answers 200 with a JSON object, or {error, message} with an error status.
+ *
+ * - documents.applyUpdate is DocumentHelper.applyMarkdownToDocument: editMode
+ *   is replace (the default, also for an empty string), append, prepend or
+ *   patch (with findText). The returned state carries the edit as one Y.js
+ *   change, so after saving it the Go server calls collaboration.reload and
+ *   open editors receive it.
+ * - collaboration.disconnect replaces AuthenticationExtension.invalidate. A
+ *   connection closes when it matches every one of userIds, collectionId and
+ *   documentIds given, and its client reconnects at once if it kept access.
+ *   Group membership is not known here, so for a group change the Go server
+ *   passes the group's members as userIds, and groupId is refused.
+ *   collectionId matches the collection the document was in when the
+ *   connection was authorized.
  */
 export class Api {
-  private routes: Record<string, Route>;
-
   constructor(
     private secret: string,
     authentication: AuthenticationExtension,
@@ -90,13 +90,19 @@ export class Api {
         return { ok: true };
       },
       "collaboration.disconnect": (body) => {
+        // Group membership is not known here, a group's members are sent as
+        // userIds. Ignoring a group would widen or empty the scope.
+        if (body.groupId !== undefined && body.groupId !== null) {
+          throw ValidationError("groupId is not supported, send userIds");
+        }
+
         const scope: AuthorizationScope = {
           userIds: optionalStrings(body, "userIds"),
           collectionId: optionalString(body, "collectionId"),
           documentIds: optionalStrings(body, "documentIds"),
         };
         if (!Object.values(scope).some((value) => value !== undefined)) {
-          throw validation("The scope must not be empty");
+          throw ValidationError("The scope must not be empty");
         }
         authentication.disconnect(scope);
         return { ok: true };
@@ -107,8 +113,8 @@ export class Api {
   /**
    * Handles an HTTP request.
    *
-   * @param req The request.
-   * @param res The response.
+   * @param req the request.
+   * @param res the response.
    */
   handle = async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -118,14 +124,10 @@ export class Api {
       }
       const route = this.routes[path.slice(1)];
       if (req.method !== "POST" || !route) {
-        throw new RequestError(404, "not_found", "Not found");
+        throw NotFoundError("Not found");
       }
       if (!this.isAuthorized(req)) {
-        throw new RequestError(
-          401,
-          "authentication_required",
-          "Invalid sidecar secret"
-        );
+        throw AuthenticationError("Invalid sidecar secret");
       }
       send(res, 200, await route(await readBody(req)));
     } catch (err) {
@@ -142,10 +144,18 @@ export class Api {
     }
   };
 
+  private routes: Record<string, Route>;
+
   private isAuthorized(req: IncomingMessage) {
     return safeEqual(req.headers.authorization, `Bearer ${this.secret}`);
   }
 }
+
+/** The largest request body accepted, in bytes. */
+const maxBodyLength = 50 * 1024 * 1024;
+
+type Body = Record<string, unknown>;
+type Route = (body: Body) => unknown;
 
 function send(res: ServerResponse, status: number, body: unknown) {
   const json = JSON.stringify(body);
@@ -162,7 +172,7 @@ async function readBody(req: IncomingMessage): Promise<Body> {
   for await (const chunk of req) {
     length += chunk.length;
     if (length > maxBodyLength) {
-      throw new RequestError(413, "payload_too_large", "Body is too large");
+      throw PayloadTooLargeError("Body is too large");
     }
     chunks.push(chunk);
   }
@@ -174,17 +184,13 @@ async function readBody(req: IncomingMessage): Promise<Body> {
   } catch {
     // Answered below.
   }
-  throw validation("The body must be a JSON object");
-}
-
-function validation(message: string) {
-  return new RequestError(400, "validation_error", message);
+  throw ValidationError("The body must be a JSON object");
 }
 
 function string(body: Body, key: string): string {
   const value = body[key];
   if (typeof value !== "string") {
-    throw validation(`${key} must be a string`);
+    throw ValidationError(`${key} must be a string`);
   }
   return value;
 }
@@ -201,7 +207,7 @@ function optionalStrings(body: Body, key: string): string[] | undefined {
     return undefined;
   }
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw validation(`${key} must be an array of strings`);
+    throw ValidationError(`${key} must be an array of strings`);
   }
   return value;
 }
@@ -209,7 +215,7 @@ function optionalStrings(body: Body, key: string): string[] | undefined {
 function content(body: Body, key: string): ProsemirrorData {
   const value = body[key] as ProsemirrorData | undefined;
   if (!value || typeof value !== "object" || value.type !== "doc") {
-    throw validation(`${key} must be a ProseMirror document`);
+    throw ValidationError(`${key} must be a ProseMirror document`);
   }
   return value;
 }
@@ -231,9 +237,10 @@ function htmlOptions(body: Body): HTMLOptions {
 }
 
 function update(body: Body): MarkdownUpdate {
-  const editMode = optionalString(body, "editMode") ?? TextEditMode.Replace;
+  // The Go client sends its zero value, an empty string, for the default.
+  const editMode = optionalString(body, "editMode") || TextEditMode.Replace;
   if (!Object.values<string>(TextEditMode).includes(editMode)) {
-    throw validation(
+    throw ValidationError(
       `editMode must be one of ${Object.values(TextEditMode).join(", ")}`
     );
   }

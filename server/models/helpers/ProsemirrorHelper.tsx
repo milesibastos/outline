@@ -186,9 +186,9 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
   /**
    * Returns the content of a Y.Doc as a Prosemirror Node.
    *
-   * @param ydoc The Y.Doc to read.
-   * @param fieldName The field that holds the content.
-   * @returns The content as a Prosemirror Node.
+   * @param ydoc the Y.Doc to read.
+   * @param fieldName the field that holds the content.
+   * @returns the content as a Prosemirror Node.
    */
   static fromYDoc(ydoc: Y.Doc, fieldName = "default"): Node {
     return Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, fieldName));
@@ -200,8 +200,8 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
    * different order and undefined-valued attrs, which would otherwise make
    * unchanged content look edited.
    *
-   * @param node The node to convert.
-   * @returns The node as plain JSON.
+   * @param node the node to convert.
+   * @returns the node as plain JSON.
    */
   static toCanonicalJSON(node: Node): ProsemirrorData {
     return JSON.parse(JSON.stringify(node.toJSON())) as ProsemirrorData;
@@ -210,10 +210,10 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
   /**
    * Serializes a node as Markdown. This is lossy and meant for export.
    *
-   * @param node The node to serialize.
-   * @param options.commonMark Whether to write portable CommonMark in place of
+   * @param node the node to serialize.
+   * @param options.commonMark whether to write portable CommonMark in place of
    * Outline's internal representation.
-   * @returns The Markdown.
+   * @returns the Markdown.
    */
   static toMarkdown(node: Node, options?: { commonMark?: boolean }) {
     return serializer

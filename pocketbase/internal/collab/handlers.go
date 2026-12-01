@@ -3,8 +3,10 @@ package collab
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -93,7 +95,8 @@ type documentRequest struct {
 
 // load returns what the sidecar builds a room from: the collaborative state
 // when the document has one, otherwise its content, or its Markdown text for
-// documents from before content existed.
+// documents from before content existed, with the source fingerprint that
+// initialize checks.
 func (h *handlers) load(e *core.RequestEvent) error {
 	var req documentRequest
 	if err := e.BindBody(&req); err != nil || req.DocumentID == "" {
@@ -114,6 +117,7 @@ func (h *handlers) load(e *core.RequestEvent) error {
 	if doc.GetString("state") == "" {
 		res["content"] = present.JSON(doc, "content")
 		res["text"] = doc.GetString("text")
+		res["source"] = sourceOf(doc)
 	}
 	return e.JSON(http.StatusOK, res)
 }
@@ -122,14 +126,19 @@ type initializeRequest struct {
 	DocumentID      string `json:"documentId"`
 	StateGeneration int    `json:"stateGeneration"`
 	State           string `json:"state"`
+	// Source is the fingerprint load returned with the content the state was
+	// built from. The state is refused when the content changed since.
+	Source string `json:"source"`
 }
 
 // initialize saves the first collaborative state of a document, built by the
-// sidecar from its content, unless the document gained state in the meantime.
-// It answers with the state the document has now, which the room must use so
-// that every client merges into the same history: initialized is false and
-// state holds the other state when it lost. Like PersistenceExtension
-// it changes nothing else, so no hooks run and updatedAt stays.
+// sidecar from its content, unless the document gained state or its content
+// changed in the meantime. It answers with the state the document has now,
+// which the room must use so that every client merges into the same history:
+// initialized is false and state holds the other state when it lost, or is
+// empty when the content changed and the state must be built again. Like
+// PersistenceExtension it changes nothing else, so no hooks run and updatedAt
+// stays.
 func (h *handlers) initialize(e *core.RequestEvent) error {
 	var req initializeRequest
 	if err := e.BindBody(&req); err != nil || req.DocumentID == "" || req.State == "" {
@@ -139,29 +148,47 @@ func (h *handlers) initialize(e *core.RequestEvent) error {
 		return fail(e, http.StatusBadRequest, "validation_error", "state must be base64")
 	}
 
-	result, err := e.App.DB().NewQuery(
-		"UPDATE documents SET state = {:state} WHERE id = {:id} AND state = '' AND stateGeneration = {:generation}",
-	).Bind(dbx.Params{"state": req.State, "id": req.DocumentID, "generation": req.StateGeneration}).Execute()
-	if err != nil {
-		return err
-	}
-	if n, _ := result.RowsAffected(); n == 1 {
-		return e.JSON(http.StatusOK, map[string]any{"initialized": true, "stateGeneration": req.StateGeneration})
-	}
-
-	var row struct {
-		State           string `db:"state"`
-		StateGeneration int    `db:"stateGeneration"`
-	}
-	err = e.App.DB().Select("state", "stateGeneration").From("documents").
-		Where(dbx.HashExp{"id": req.DocumentID}).One(&row)
+	res := map[string]any{"initialized": false}
+	err := e.App.RunInTransaction(func(tx core.App) error {
+		// The read and the write share the transaction, so an update of the
+		// content cannot land between them.
+		doc, err := tx.FindRecordById("documents", req.DocumentID)
+		if err != nil {
+			return err
+		}
+		generation := doc.GetInt("stateGeneration")
+		res["stateGeneration"] = generation
+		if state := doc.GetString("state"); state != "" || generation != req.StateGeneration {
+			res["state"] = state
+			return nil
+		}
+		if req.Source != "" && req.Source != sourceOf(doc) {
+			res["state"] = ""
+			return nil
+		}
+		if _, err := tx.DB().Update("documents",
+			dbx.Params{"state": req.State},
+			dbx.HashExp{"id": doc.Id},
+		).Execute(); err != nil {
+			return err
+		}
+		res["initialized"] = true
+		return nil
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return fail(e, http.StatusNotFound, "not_found", "Document not found")
 	}
 	if err != nil {
 		return err
 	}
-	return e.JSON(http.StatusOK, map[string]any{"initialized": false, "state": row.State, "stateGeneration": row.StateGeneration})
+	return e.JSON(http.StatusOK, res)
+}
+
+// sourceOf fingerprints what the first state of a document is built from: its
+// content, or its Markdown text when it has none.
+func sourceOf(doc *core.Record) string {
+	sum := sha256.Sum256([]byte(doc.GetString("content") + "\x00" + doc.GetString("text")))
+	return hex.EncodeToString(sum[:])
 }
 
 type storeRequest struct {
@@ -176,7 +203,11 @@ type storeRequest struct {
 	// CollaboratorIDs are the users who edited since the last save, in edit
 	// order, with the last editor last.
 	CollaboratorIDs []string `json:"collaboratorIds"`
-	EditorVersion   string   `json:"editorVersion"`
+	// PermanentUserIDs are the users the editor recorded in the state. They
+	// become collaborators, but as clients write them they never decide the
+	// last editor.
+	PermanentUserIDs []string `json:"permanentUserIds"`
+	EditorVersion    string   `json:"editorVersion"`
 	// Done is set when the last connection to the document left.
 	Done bool `json:"done"`
 }
@@ -224,7 +255,8 @@ func (h *handlers) store(e *core.RequestEvent) error {
 
 		var collaboratorIDs []string
 		_ = doc.UnmarshalJSONField("collaboratorIds", &collaboratorIDs)
-		for _, id := range append([]string{lastModifiedByID}, req.CollaboratorIDs...) {
+		ids := append([]string{lastModifiedByID}, req.CollaboratorIDs...)
+		for _, id := range append(ids, req.PermanentUserIDs...) {
 			if id != "" && !slices.Contains(collaboratorIDs, id) {
 				collaboratorIDs = append(collaboratorIDs, id)
 			}
@@ -341,15 +373,19 @@ func newerVersion(a, b string) string {
 	return a
 }
 
+// compareVersions compares two x.y.z versions like semver: a version
+// without a pre-release is greater than the same version with one.
 func compareVersions(a, b string) int {
+	a, preA, _ := strings.Cut(strings.SplitN(a, "+", 2)[0], "-")
+	b, preB, _ := strings.Cut(strings.SplitN(b, "+", 2)[0], "-")
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(pa) || i < len(pb); i++ {
 		var x, y int
 		if i < len(pa) {
-			x, _ = strconv.Atoi(strings.SplitN(pa[i], "-", 2)[0])
+			x, _ = strconv.Atoi(pa[i])
 		}
 		if i < len(pb) {
-			y, _ = strconv.Atoi(strings.SplitN(pb[i], "-", 2)[0])
+			y, _ = strconv.Atoi(pb[i])
 		}
 		if x != y {
 			if x > y {
@@ -358,7 +394,15 @@ func compareVersions(a, b string) int {
 			return -1
 		}
 	}
-	return 0
+	switch {
+	case preA == preB:
+		return 0
+	case preA == "":
+		return 1
+	case preB == "":
+		return -1
+	}
+	return strings.Compare(preA, preB)
 }
 
 // discard is the Publisher used until the job queue port provides one.

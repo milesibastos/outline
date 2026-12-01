@@ -16,9 +16,9 @@ export interface SidecarEnv {
 /**
  * Reads the sidecar's settings.
  *
- * @param environment The environment to read, process.env by default.
- * @returns The settings.
- * @throws {Error} If SIDECAR_SECRET is missing.
+ * @param environment the environment to read, process.env by default.
+ * @returns the settings.
+ * @throws {Error} if SIDECAR_SECRET is missing.
  */
 export function readEnv(
   environment: NodeJS.ProcessEnv = process.env

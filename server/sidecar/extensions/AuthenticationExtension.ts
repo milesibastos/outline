@@ -19,6 +19,7 @@ import {
 import { toError } from "@shared/utils/error";
 import { getHostname } from "@shared/utils/urls";
 import { Minute } from "@shared/utils/time";
+import { AuthenticationError, AuthorizationError } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import type { Backend } from "../Backend";
 import { BackendError } from "../Backend";
@@ -62,10 +63,10 @@ export class AuthenticationExtension implements Extension {
   }: onAuthenticatePayload): Promise<SidecarContext> {
     const parts = parseDocumentName(documentName);
     if (!parts) {
-      throw new Error("Invalid document name");
+      throw AuthenticationError("Invalid document name");
     }
     if (!token) {
-      throw new Error("Authentication required");
+      throw AuthenticationError("Authentication required");
     }
 
     let auth;
@@ -77,7 +78,9 @@ export class AuthenticationExtension implements Extension {
       );
     } catch (err) {
       if (err instanceof BackendError && err.status < 500) {
-        throw new Error(err.message);
+        throw err.status === 403
+          ? AuthorizationError(err.message)
+          : AuthenticationError(err.message);
       }
       throw err;
     }
@@ -96,7 +99,7 @@ export class AuthenticationExtension implements Extension {
           ? DocumentReset
           : EditorUpdateError;
       }
-      throw new Error("Invalid document name");
+      throw AuthenticationError("Invalid document name");
     }
 
     // Changes from a read only connection are not accepted or synced to other
@@ -134,7 +137,7 @@ export class AuthenticationExtension implements Extension {
    * that kept its access reconnects with only a brief interruption, one that
    * has not is refused by `onAuthenticate`.
    *
-   * @param scope The connections that may be affected by the change.
+   * @param scope the connections that may be affected by the change.
    */
   disconnect(scope: AuthorizationScope) {
     this.closeWhere(
@@ -163,8 +166,8 @@ export class AuthenticationExtension implements Extension {
    * Close the authenticated connections that match a condition, with
    * AuthorizationChanged so that their clients reconnect.
    *
-   * @param matches Whether a connection to a document must close.
-   * @param reason Why they close, for the log.
+   * @param matches whether a connection to a document must close.
+   * @param reason why they close, for the log.
    */
   private closeWhere(
     matches: (documentId: string, context: SidecarContext) => boolean,

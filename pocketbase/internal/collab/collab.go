@@ -20,10 +20,13 @@
 package collab
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 
@@ -59,6 +62,9 @@ type Config struct {
 	// Publisher receives the documents.update events of collaborative saves.
 	// Nil discards them.
 	Publisher events.Publisher
+	// Collaboration closes connections whose access changed. Nil means the
+	// sidecar at SidecarURL, when Secret is set.
+	Collaboration content.Collaboration
 }
 
 // ConfigFromEnv reads Config from the environment, with the sidecar address
@@ -96,7 +102,23 @@ func Register(app core.App, cfg Config) {
 	if cfg.Publisher == nil {
 		cfg.Publisher = discard{}
 	}
+	if cfg.Collaboration == nil && cfg.Secret != "" {
+		cfg.Collaboration = content.NewSidecar(cfg.SidecarURL, cfg.Secret)
+	}
 	h := &handlers{cfg: cfg}
+
+	// Rotating an account's tokenKey revokes its tokens, as signing out does.
+	// Open connections were authorized with them, so they are closed and
+	// their clients must authenticate again, like users.signout in Node.
+	app.OnRecordUpdate(auth.AccountsCollection).BindFunc(func(e *core.RecordEvent) error {
+		revoked := e.Record.TokenKey() != e.Record.Original().TokenKey()
+		if err := e.Next(); err != nil || !revoked || cfg.Collaboration == nil {
+			return err
+		}
+		app, accountID := e.App, e.Record.Id
+		afterCommit(app, func() { go disconnectAccount(app, cfg.Collaboration, accountID) })
+		return nil
+	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if cfg.Secret == "" {
@@ -138,4 +160,37 @@ func requireSecret(secret string) *hook.Handler[*core.RequestEvent] {
 // fail answers in the error shape the sidecar reads: {error, message}.
 func fail(e *core.RequestEvent, status int, id, message string) error {
 	return e.JSON(status, map[string]any{"error": id, "message": message})
+}
+
+// disconnectAccount closes the collaboration connections of every workspace
+// user of an account.
+func disconnectAccount(app core.App, collaboration content.Collaboration, accountID string) {
+	var userIDs []string
+	err := app.DB().Select("id").From("users").
+		Where(dbx.HashExp{"accountId": accountID}).
+		Column(&userIDs)
+	if err == nil && len(userIDs) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err = collaboration.Disconnect(ctx, content.DisconnectTarget{UserIDs: userIDs})
+	}
+	if err != nil {
+		app.Logger().Warn("Unable to close collaboration connections of revoked tokens",
+			"accountId", accountID, "error", err.Error())
+	}
+}
+
+// afterCommit runs fn once the transaction app is in commits, or at once when
+// there is none.
+func afterCommit(app core.App, fn func()) {
+	if !app.IsTransactional() {
+		fn()
+		return
+	}
+	app.TxInfo().OnComplete(func(txErr error) error {
+		if txErr == nil {
+			fn()
+		}
+		return nil
+	})
 }

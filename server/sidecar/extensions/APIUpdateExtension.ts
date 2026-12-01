@@ -34,7 +34,7 @@ export class APIUpdateExtension implements Extension {
    * earlier state generation are closed, so their clients connect to the
    * current one.
    *
-   * @param documentId The id of the document that changed.
+   * @param documentId the id of the document that changed.
    */
   async reload(documentId: string): Promise<void> {
     const loaded = Array.from(this.instance?.documents ?? []).filter(

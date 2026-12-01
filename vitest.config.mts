@@ -54,6 +54,7 @@ const serverTestFiles = [
 
 // The collaboration sidecar runs without Postgres or Redis, so its tests run
 // without the server's database setup, which would also prove the opposite.
+// The project name starts with "server" so that `yarn test:server` runs it.
 const sidecarTestFiles = ["server/sidecar/**/*.test.{ts,tsx}"];
 
 // Server tests share a module registry between files in a worker. A file that
@@ -117,7 +118,7 @@ export default defineConfig({
       {
         ...sharedConfig,
         test: {
-          name: "sidecar",
+          name: "server-sidecar",
           globals: true,
           environment: "node",
           include: sidecarTestFiles,

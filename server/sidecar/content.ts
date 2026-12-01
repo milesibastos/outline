@@ -31,9 +31,9 @@ export type HTMLOptions = Omit<ProsemirrorHTMLOptions, "changes" | "cspNonce">;
  * Runs fn with a Y.Doc holding the given base64 encoded state, then destroys
  * the Y.Doc.
  *
- * @param state The collaborative state, base64 encoded.
- * @param fn What to do with the Y.Doc.
- * @returns What fn returns.
+ * @param state the collaborative state, base64 encoded.
+ * @param fn what to do with the Y.Doc.
+ * @returns what fn returns.
  */
 function withState<T>(state: string, fn: (ydoc: Y.Doc) => T): T {
   const ydoc = new Y.Doc();
@@ -50,8 +50,8 @@ function withState<T>(state: string, fn: (ydoc: Y.Doc) => T): T {
  * then its collaborative state, then its Markdown text, like
  * DocumentHelper.toProsemirror.
  *
- * @param source The stored document.
- * @returns The document as a ProseMirror node.
+ * @param source the stored document.
+ * @returns the document as a ProseMirror node.
  */
 export function toNode(source: DocumentSource): Node {
   if (source.content) {
@@ -66,8 +66,8 @@ export function toNode(source: DocumentSource): Node {
 /**
  * Returns the content of base64 encoded collaborative state.
  *
- * @param state The collaborative state, base64 encoded.
- * @returns The content as ProseMirror JSON.
+ * @param state the collaborative state, base64 encoded.
+ * @returns the content as ProseMirror JSON.
  */
 export function stateToProsemirror(state: string): ProsemirrorData {
   return ProsemirrorHelper.toCanonicalJSON(toNode({ state }));
@@ -76,8 +76,8 @@ export function stateToProsemirror(state: string): ProsemirrorData {
 /**
  * Parses Markdown into ProseMirror content.
  *
- * @param markdown The Markdown to parse.
- * @returns The content as ProseMirror JSON.
+ * @param markdown the Markdown to parse.
+ * @returns the content as ProseMirror JSON.
  */
 export function markdownToProsemirror(markdown: string): ProsemirrorData {
   return toNode({ text: markdown }).toJSON() as ProsemirrorData;
@@ -87,11 +87,11 @@ export function markdownToProsemirror(markdown: string): ProsemirrorData {
  * Serializes content as Markdown, like DocumentHelper.toMarkdown. This is
  * lossy and meant for export.
  *
- * @param content The ProseMirror content.
- * @param options.title A title to prepend as a level 1 heading, with any
+ * @param content the ProseMirror content.
+ * @param options.title a title to prepend as a level 1 heading, with any
  * emoji icon already in front of it.
- * @param options.commonMark Whether to write portable CommonMark.
- * @returns The Markdown.
+ * @param options.commonMark whether to write portable CommonMark.
+ * @returns the Markdown.
  */
 export function prosemirrorToMarkdown(
   content: ProsemirrorData,
@@ -104,8 +104,8 @@ export function prosemirrorToMarkdown(
 /**
  * Returns the text of content without formatting, as used for search.
  *
- * @param content The ProseMirror content.
- * @returns The plain text.
+ * @param content the ProseMirror content.
+ * @returns the plain text.
  */
 export function prosemirrorToPlainText(content: ProsemirrorData): string {
   const node = toNode({ content });
@@ -115,9 +115,9 @@ export function prosemirrorToPlainText(content: ProsemirrorData): string {
 /**
  * Renders content as HTML. This is lossy and meant for export.
  *
- * @param content The ProseMirror content.
- * @param options Options for the HTML output.
- * @returns The HTML.
+ * @param content the ProseMirror content.
+ * @param options options for the HTML output.
+ * @returns the HTML.
  */
 export function prosemirrorToHTML(
   content: ProsemirrorData,
@@ -129,8 +129,8 @@ export function prosemirrorToHTML(
 /**
  * Builds the collaborative state of a document that has none yet.
  *
- * @param content The ProseMirror content.
- * @returns The state, base64 encoded.
+ * @param content the ProseMirror content.
+ * @returns the state, base64 encoded.
  */
 export function prosemirrorToState(content: ProsemirrorData): string {
   return ProsemirrorHelper.flatten(content).toString("base64");
@@ -140,10 +140,10 @@ export function prosemirrorToState(content: ProsemirrorData): string {
  * Renders the newer content as HTML with the changes from the older content
  * highlighted, like DocumentHelper.diff.
  *
- * @param before The older content, or null when there is none.
- * @param after The newer content.
- * @param options Options for the HTML output.
- * @returns The HTML.
+ * @param before the older content, or null when there is none.
+ * @param after the newer content.
+ * @param options options for the HTML output.
+ * @returns the HTML.
  */
 export function prosemirrorDiff(
   before: ProsemirrorData | null,
@@ -174,8 +174,8 @@ export interface MarkdownUpdate extends DocumentSource {
  * Collaborative state is updated with a single change when the document has
  * state, so open editors receive the edit.
  *
- * @param update The document and the edit.
- * @returns The new content and Markdown text, and state if the document had state.
+ * @param update the document and the edit.
+ * @returns the new content and Markdown text, and state if the document had state.
  */
 export function applyMarkdownUpdate(update: MarkdownUpdate): {
   content: ProsemirrorData;

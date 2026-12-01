@@ -61,6 +61,29 @@ describe("Api", () => {
     expect((await post("nope", {})).status).toBe(404);
   });
 
+  it("applies an empty editMode as replace", async () => {
+    const res = await post("documents.applyUpdate", {
+      text: "Old",
+      markdown: "New",
+      editMode: "",
+    });
+    expect(res.status).toEqual(200);
+    expect(res.body.text).toEqual("New");
+  });
+
+  it("refuses a group it cannot resolve", async () => {
+    disconnect.mockClear();
+    for (const body of [
+      { groupId: "group" },
+      { groupId: "group", collectionId: "collection" },
+    ]) {
+      const res = await post("collaboration.disconnect", body);
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toEqual("validation_error");
+    }
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
   it("answers patch errors as validation errors", async () => {
     const res = await post("documents.applyUpdate", {
       text: "Hello",

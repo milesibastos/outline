@@ -1,4 +1,5 @@
 import type { ProsemirrorData } from "@shared/types";
+import { Second } from "@shared/utils/time";
 
 /** A user as the Go server describes the owner of a connection. */
 export interface BackendUser {
@@ -30,6 +31,11 @@ export interface StoredDocument {
   content?: ProsemirrorData | null;
   /** The Markdown text, only sent when there is no state. */
   text?: string;
+  /**
+   * A fingerprint of the content and text, only sent when there is no state,
+   * which initialize checks to refuse state built from content since changed.
+   */
+  source?: string;
   stateGeneration: number;
 }
 
@@ -46,6 +52,11 @@ export interface StoreRequest {
   flattened: boolean;
   /** The users who edited since the last save, with the last editor last. */
   collaboratorIds: string[];
+  /**
+   * The users the editor recorded in the state. They become collaborators but,
+   * as clients write them, never the last editor.
+   */
+  permanentUserIds: string[];
   editorVersion: string | null;
   /** Whether the last connection to the document left. */
   done: boolean;
@@ -56,6 +67,7 @@ export class BackendError extends Error {
   constructor(
     /** The HTTP status. */
     public status: number,
+
     /** Outline's error id, such as authentication_required. */
     public id: string,
     message: string
@@ -79,11 +91,11 @@ export class Backend {
   /**
    * Verifies a connection's token and what its user may do with a document.
    *
-   * @param token The session or collaboration token.
-   * @param documentId The id of the document.
-   * @param host The hostname the connection came to.
-   * @returns The user and their access.
-   * @throws {BackendError} If the token or access is refused.
+   * @param token the session or collaboration token.
+   * @param documentId the id of the document.
+   * @param host the hostname the connection came to.
+   * @returns the user and their access.
+   * @throws {BackendError} if the token or access is refused.
    */
   authenticate(token: string, documentId: string, host: string) {
     return this.post<Authentication>("collaboration.authenticate", {
@@ -96,35 +108,49 @@ export class Backend {
   /**
    * Loads what a room is built from.
    *
-   * @param documentId The id of the document.
-   * @returns The stored document.
+   * @param documentId the id of the document.
+   * @returns the stored document.
    */
   load(documentId: string) {
     return this.post<StoredDocument>("collaboration.load", { documentId });
   }
 
   /**
-   * Saves the first collaborative state of a document, unless it has state.
+   * Saves the first collaborative state of a document, unless it has state
+   * or its content changed since it was loaded.
    *
-   * @param documentId The id of the document.
-   * @param stateGeneration The generation the state is for.
-   * @param state The state, base64 encoded.
-   * @returns Whether the state was saved, and if not, the state the document
-   * has now, which the room must use instead.
+   * @param documentId the id of the document.
+   * @param stateGeneration the generation the state is for.
+   * @param state the state, base64 encoded.
+   * @param source the fingerprint load returned with the content the state
+   * was built from.
+   * @returns whether the state was saved, and if not, the state the document
+   * has now, which the room must use instead, or an empty state when the
+   * content changed and the state must be built again.
    */
-  initialize(documentId: string, stateGeneration: number, state: string) {
+  initialize(
+    documentId: string,
+    stateGeneration: number,
+    state: string,
+    source?: string
+  ) {
     return this.post<{
       initialized: boolean;
       state?: string;
       stateGeneration: number;
-    }>("collaboration.initialize", { documentId, stateGeneration, state });
+    }>("collaboration.initialize", {
+      documentId,
+      stateGeneration,
+      state,
+      source,
+    });
   }
 
   /**
    * Saves a collaborative snapshot.
    *
-   * @param request The snapshot and its editors.
-   * @returns Whether clients must reconnect to a new state generation.
+   * @param request the snapshot and its editors.
+   * @returns whether clients must reconnect to a new state generation.
    */
   store(request: StoreRequest) {
     return this.post<{ reset: boolean }>("collaboration.store", request);
@@ -133,8 +159,8 @@ export class Backend {
   /**
    * Marks a user as editing a document.
    *
-   * @param documentId The id of the document.
-   * @param userId The id of the user.
+   * @param documentId the id of the document.
+   * @param userId the id of the user.
    */
   async view(documentId: string, userId: string) {
     await this.post("collaboration.view", { documentId, userId });
@@ -148,6 +174,7 @@ export class Backend {
         Authorization: `Bearer ${this.secret}`,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(requestTimeout),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -160,3 +187,6 @@ export class Backend {
     return data as T;
   }
 }
+
+/** How long a request to the Go server may take, as in its content client. */
+const requestTimeout = 30 * Second.ms;

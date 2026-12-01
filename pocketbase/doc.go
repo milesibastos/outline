@@ -269,7 +269,7 @@ the details and the environment variables.
 # Collaboration
 
 Y.js collaboration (Hocuspocus) and ProseMirror conversions stay in Node, in
-a sidecar without Postgres or Redis (server/sidecar, see its README.md).
+a sidecar without Postgres or Redis (server/sidecar, see its index.ts).
 internal/collab connects the two, authenticated with SIDECAR_SECRET:
 
   - /collaboration/<room> is proxied to the sidecar at SIDECAR_URL

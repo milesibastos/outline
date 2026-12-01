@@ -16,6 +16,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -34,11 +35,22 @@ func (r *recorder) Publish(_ context.Context, e events.Event) {
 	r.events = append(r.events, e)
 }
 
+// disconnects records the access changes reported to the sidecar.
+type disconnects chan content.DisconnectTarget
+
+func (disconnects) Reload(context.Context, string) error { return nil }
+
+func (d disconnects) Disconnect(_ context.Context, target content.DisconnectTarget) error {
+	d <- target
+	return nil
+}
+
 type env struct {
 	t       *testing.T
 	app     core.App
 	handler http.Handler
 	pub     *recorder
+	closed  disconnects
 
 	team, otherTeam           *core.Record
 	editor, viewer, alien     *core.Record
@@ -48,7 +60,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	app := testutil.App(t)
-	e := &env{t: t, app: app, pub: &recorder{}}
+	e := &env{t: t, app: app, pub: &recorder{}, closed: make(disconnects, 10)}
 
 	e.team = testutil.Team(t, app, "Acme")
 	e.otherTeam = testutil.Team(t, app, "Other")
@@ -61,7 +73,7 @@ func newEnv(t *testing.T) *env {
 	e.doc = e.document(e.team, e.collection, e.editor)
 	e.otherDoc = e.document(e.otherTeam, nil, e.alien)
 
-	collab.Register(app, collab.Config{Secret: secret, Publisher: e.pub})
+	collab.Register(app, collab.Config{Secret: secret, Publisher: e.pub, Collaboration: e.closed})
 	r, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)
@@ -296,5 +308,90 @@ func TestView(t *testing.T) {
 	}
 	if e.reload(view).GetDateTime("lastEditingAt").IsZero() || e.reload(e.editor).GetDateTime("lastActiveAt").IsZero() {
 		t.Fatal("view was not recorded")
+	}
+}
+
+func TestInitializeRefusesStateOfChangedContent(t *testing.T) {
+	e := newEnv(t)
+	_, loaded := e.post("collaboration.load", map[string]any{"documentId": e.doc.Id}, secret)
+	source, _ := loaded["source"].(string)
+	if source == "" {
+		t.Fatalf("load returned no source: %v", loaded)
+	}
+
+	// The API changes the content after the sidecar loaded it.
+	doc := e.reload(e.doc)
+	doc.Set("text", "Changed through the API")
+	if err := e.app.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := base64.StdEncoding.EncodeToString([]byte("stale"))
+	_, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": stale, "source": source}, secret)
+	if data["initialized"] != false || data["state"] != "" || data["stateGeneration"] != float64(0) {
+		t.Fatalf("initialize: %v", data)
+	}
+	if got := e.reload(e.doc).GetString("state"); got != "" {
+		t.Fatalf("state of the old content was saved: %q", got)
+	}
+
+	// Built again from the current content, it is saved.
+	_, loaded = e.post("collaboration.load", map[string]any{"documentId": e.doc.Id}, secret)
+	fresh := base64.StdEncoding.EncodeToString([]byte("fresh"))
+	if _, data := e.post("collaboration.initialize", map[string]any{"documentId": e.doc.Id, "stateGeneration": 0, "state": fresh, "source": loaded["source"]}, secret); data["initialized"] != true {
+		t.Fatalf("initialize from the current content: %v", data)
+	}
+}
+
+func TestStoreDoesNotAttributeToPermanentUsers(t *testing.T) {
+	e := newEnv(t)
+	state := base64.StdEncoding.EncodeToString([]byte("state"))
+	content := map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph"}}}
+
+	// Without an edit from a connection, the last editor stays.
+	if status, data := e.post("collaboration.store", map[string]any{
+		"documentId": e.doc.Id, "stateGeneration": 0, "state": state, "content": content,
+		"collaboratorIds": []string{}, "permanentUserIds": []string{e.viewer.Id},
+	}, secret); status != http.StatusOK {
+		t.Fatalf("store: %d %v", status, data)
+	}
+	doc := e.reload(e.doc)
+	var collaborators []string
+	_ = doc.UnmarshalJSONField("collaboratorIds", &collaborators)
+	if doc.GetString("lastModifiedById") != e.editor.Id {
+		t.Fatalf("attributed to %q, want the previous editor", doc.GetString("lastModifiedById"))
+	}
+	if len(collaborators) != 2 || collaborators[1] != e.viewer.Id {
+		t.Fatalf("collaborators %v", collaborators)
+	}
+}
+
+func TestRevokedTokensCloseConnections(t *testing.T) {
+	e := newEnv(t)
+
+	// Saving an account without rotating its tokenKey closes nothing.
+	account := e.reload(e.editorAccount)
+	account.Set("name", "Ed")
+	if err := e.app.Save(account); err != nil {
+		t.Fatal(err)
+	}
+
+	// Signing out rotates it.
+	account.RefreshTokenKey()
+	if err := e.app.Save(account); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case target := <-e.closed:
+		if len(target.UserIDs) != 1 || target.UserIDs[0] != e.editor.Id || target.CollectionID != "" || target.DocumentIDs != nil {
+			t.Fatalf("closed %+v, want the account's users", target)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connections of revoked tokens were not closed")
+	}
+	select {
+	case target := <-e.closed:
+		t.Fatalf("unexpected disconnect %+v", target)
+	default:
 	}
 }
