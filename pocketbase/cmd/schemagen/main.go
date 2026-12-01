@@ -3,12 +3,13 @@
 //
 // It is run by hand against a database migrated to the latest Outline schema:
 //
-//	go run ./cmd/schemagen -dsn postgres://localhost/outline > migrations/outline_collections.json
+//	go run ./cmd/schemagen -dsn postgres://localhost/outline -out migrations/outline_collections.json
 //
 // The mapping rules are documented in README.md.
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -54,6 +55,7 @@ type column struct {
 	UdtName   string
 	MaxLength *int32
 	Nullable  bool
+
 	// Set when the column is a single-column foreign key.
 	FKTable *string
 	Cascade *bool
@@ -77,8 +79,15 @@ type enumValue struct {
 	Label string
 }
 
+type checkConstraint struct {
+	Table      string
+	Name       string
+	Definition string
+}
+
 func main() {
 	dsn := flag.String("dsn", "postgres://postgres@localhost:5432/outline", "Postgres connection string")
+	out := flag.String("out", "", "file to write the collections to, once generated; stdout if empty")
 	flag.Parse()
 
 	ctx := context.Background()
@@ -102,7 +111,11 @@ func main() {
 		  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
 		  WHERE con.contype = 'f' AND cardinality(con.conkey) = 1
 		) fk ON fk.src = c.table_name AND fk.col = c.column_name
+		JOIN information_schema.tables t
+		  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
 		WHERE c.table_schema = 'public' AND c.table_name <> 'SequelizeMeta'
+		  -- Views (backlinks, collection_users, ...) are not collections.
+		  AND t.table_type = 'BASE TABLE'
 		ORDER BY c.table_name, c.ordinal_position`)
 	if err != nil {
 		log.Fatal(err)
@@ -141,6 +154,23 @@ func main() {
 		enums[e.Type] = append(enums[e.Type], e.Label)
 	}
 
+	// PocketBase collections cannot express CHECK constraints, so they are
+	// enforced by the validators in the checks package instead. List them
+	// so a new one is not missed.
+	checks, err := query[checkConstraint](ctx, conn, `
+		SELECT t.relname, con.conname, pg_get_constraintdef(con.oid)
+		FROM pg_constraint con
+		JOIN pg_class t ON t.oid = con.conrelid
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE con.contype = 'c' AND n.nspname = 'public'
+		ORDER BY t.relname, con.conname`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, c := range checks {
+		log.Printf("CHECK constraint %s on %s must be enforced in Go: %s", c.Name, c.Table, c.Definition)
+	}
+
 	// Columns arrive ordered by table, so collections keep that order.
 	var collections []*core.Collection
 	byName := map[string]*core.Collection{}
@@ -171,9 +201,20 @@ func main() {
 		}
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	// Encode in memory and write only once everything succeeded, so a failed
+	// run never leaves a truncated file behind.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(collections); err != nil {
+		log.Fatal(err)
+	}
+	if *out == "" {
+		_, err = os.Stdout.Write(buf.Bytes())
+	} else {
+		err = os.WriteFile(*out, buf.Bytes(), 0o644)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
@@ -263,7 +304,7 @@ func toField(c column, enums map[string][]string) core.Field {
 }
 
 var (
-	castRe  = regexp.MustCompile(`::[a-z_]+(?: (?:precision|varying))?(?:\[\])?`)
+	castRe  = regexp.MustCompile(`::(?:"[^"]+"|[a-z_]+(?: (?:precision|varying|with(?:out)? time zone))?)(?:\[\])?`)
 	anyRe   = regexp.MustCompile(`= ANY \(\(?ARRAY\[(.*?)\]\)?\)`)
 	identRe = regexp.MustCompile(`"(\w+)"`)
 	nullRep = strings.NewReplacer(" IS NOT NULL", " != ''", " IS NULL", " = ''")
@@ -292,7 +333,7 @@ func toIndex(idx index, nullable map[string]bool) (string, bool) {
 		where := castRe.ReplaceAllString(idx.Predicate, "")
 		where = anyRe.ReplaceAllString(where, "IN ($1)")
 		where = nullRep.Replace(where)
-		if strings.ContainsAny(where, "{}[]") {
+		if strings.ContainsAny(where, "{}[]") || strings.Contains(where, "::") {
 			return "", false
 		}
 		conds = append(conds, identRe.ReplaceAllStringFunc(where, func(s string) string {

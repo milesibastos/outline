@@ -5,6 +5,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
+	"github.com/pocketbase/pocketbase/tools/list"
 
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -46,8 +47,8 @@ func TestOutlineSchema(t *testing.T) {
 			got++
 		}
 	}
-	if got != 44 {
-		t.Fatalf("expected 44 Outline collections, got %d", got)
+	if got != 41 {
+		t.Fatalf("expected 41 Outline collections, got %d", got)
 	}
 
 	team := save(t, app, "teams", map[string]any{"name": "Acme"})
@@ -103,5 +104,39 @@ func TestOutlineSchema(t *testing.T) {
 	}
 	if _, err := app.FindRecordById("documents", doc.Id); err == nil {
 		t.Fatal("expected the document to be deleted with its team")
+	}
+}
+
+func TestOutlineSchemaDown(t *testing.T) {
+	app := newApp(t)
+	runner := core.NewMigrationsRunner(app, core.AppMigrations)
+
+	reverted, err := runner.Down(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list.ExistInSlice("1764612000_outline_schema.go", reverted) {
+		t.Fatalf("expected the Outline schema to be reverted, got %v", reverted)
+	}
+	if _, err := app.FindCollectionByNameOrId("documents"); err == nil {
+		t.Fatal("expected the documents collection to be deleted")
+	}
+
+	// PocketBase's own init migration needs its starter users collection
+	// back to roll back.
+	users, err := app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if users.Id != "_pb_users_auth_" || !users.IsAuth() {
+		t.Fatalf("expected the starter users auth collection, got %s (%s)", users.Id, users.Type)
+	}
+
+	// The schema applies again on top of the rollback.
+	if _, err := runner.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.FindCollectionByNameOrId("documents"); err != nil {
+		t.Fatal(err)
 	}
 }

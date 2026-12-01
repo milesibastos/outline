@@ -1,8 +1,10 @@
 package migrations
 
 import (
+	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 
 	"github.com/pocketbase/pocketbase/core"
 	m "github.com/pocketbase/pocketbase/migrations"
@@ -39,9 +41,13 @@ func init() {
 		}
 		for _, c := range imported {
 			collection, err := app.FindCollectionByNameOrId(c.Id)
-			if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
+			if err != nil {
+				return err
+			}
+
 			// Relations between these collections would otherwise block
 			// their deletion.
 			collection.IntegrityChecks(false)
@@ -49,6 +55,7 @@ func init() {
 				return err
 			}
 		}
+
 		// Bring back a starter collection, so PocketBase's own init
 		// migration can be rolled back too.
 		return app.Save(core.NewAuthCollection("users", starterUsersId))
