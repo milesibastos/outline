@@ -12,9 +12,11 @@ storage, search and collaboration follow.
   - main.go: the PocketBase app.
   - migrations/: Go migrations. 1764612000_outline_schema.go imports
     outline_collections.json, which holds all 41 Outline tables.
-    1764612100_outline_search.go adds the SQLite FTS5 search indexes.
+    1764612100_outline_search.go adds the SQLite FTS5 search indexes, and
+    1764700000_accounts.go the accounts auth collection for sign-in.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
+  - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
@@ -177,5 +179,35 @@ Constraints this puts on later migrations:
     INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild'), and check
     it with INSERT INTO _documents_fts(_documents_fts, rank) VALUES
     ('integrity-check', 1).
+
+# Sign-in
+
+internal/auth signs people in through PocketBase, while Outline's workspace
+rules stay in Go code ported from accountProvisioner.ts. The package doc has
+the details.
+
+  - Identity is PocketBase's. The accounts auth collection
+    (1764700000_accounts.go) holds one record per person. Provider identities
+    are linked in PocketBase's _externalAuths. The OAuth2 providers are
+    configured on the collection, either in the dashboard or from the Node
+    server's variables (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, OIDC_AUTH_URI, ...),
+    which are saved there at startup.
+  - Workspaces stay Outline's. users keeps one record per workspace and points
+    at its account through users.accountId, because an auth collection cannot
+    hold the same email twice. auth.Provision checks which workspace a
+    sign-in belongs to, allowed domains, invites, roles and disabled
+    providers. It also keeps authentication_providers and
+    user_authentications as the Node server does.
+  - The session is a PocketBase token. After sign-in, the accessToken cookie
+    holds the account's PocketBase auth token with a teamId claim, so a
+    session only opens the workspace it was issued for. Signing out rotates
+    the account's token key. API routes use the auth.RequireUser middleware,
+    and auth.CurrentUser returns the workspace user and workspace.
+  - PocketBase's own auth endpoints are closed for accounts, so no sign-in
+    skips the workspace rules.
+
+The routes keep the Node server's URLs: GET /auth/{google,oidc},
+GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
+(minimal for now) and POST /api/auth.delete.
 */
 package main
