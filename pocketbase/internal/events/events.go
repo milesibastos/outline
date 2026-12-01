@@ -76,6 +76,16 @@ type Publisher interface {
 	Publish(ctx context.Context, e Event)
 }
 
+// TxPublisher is a Publisher that can take an event inside the change's
+// transaction, such as a job queue in the same database. Record then calls
+// PublishTx with the transaction's app instead of Publish after the commit,
+// so the event commits or rolls back with the change and a crash right after
+// the commit cannot lose it. An error from PublishTx fails the change.
+type TxPublisher interface {
+	Publisher
+	PublishTx(app core.App, e Event) error
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
 // event options.
@@ -196,6 +206,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CreatedAt = row.GetDateTime("createdAt").Time()
 	}
 
+	if tp, ok := pub.(TxPublisher); ok {
+		return tp.PublishTx(app, ev)
+	}
 	publishCtx := context.WithoutCancel(ctx)
 	afterCommit(app, func() { pub.Publish(publishCtx, ev) })
 	return nil

@@ -1,0 +1,80 @@
+package kv
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"fmt"
+	"math/big"
+	"strings"
+	"time"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+// Email verification codes, as server/utils/VerificationCode.ts: a code
+// lasts 10 minutes and allows 10 guesses.
+const (
+	verificationTTL         = 10 * time.Minute
+	verificationMaxAttempts = 10
+)
+
+// VerificationCodeStore keeps the one-time codes of email sign-in, per
+// workspace and email address.
+type VerificationCodeStore struct {
+	kv *Store
+}
+
+// VerificationCodes returns the verification code store on app.
+func VerificationCodes(app core.App) *VerificationCodeStore {
+	return &VerificationCodeStore{kv: New(app)}
+}
+
+// Generate returns a random six-digit code.
+func (v *VerificationCodeStore) Generate() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		panic(err) // crypto/rand does not fail on supported platforms.
+	}
+	return fmt.Sprintf("%06d", n.Int64())
+}
+
+// Store saves code for the email address in the workspace, replacing any
+// earlier one, for 10 minutes.
+func (v *VerificationCodeStore) Store(teamID, email, code string) error {
+	return v.kv.Set(verificationKey(teamID, email), code, verificationTTL)
+}
+
+// Verify reports whether code is the stored code. Each call counts as a
+// guess, and after 10 guesses the code is deleted, so it cannot be guessed
+// by brute force.
+func (v *VerificationCodeStore) Verify(teamID, email, code string) (bool, error) {
+	stored, ok, err := v.kv.Get(verificationKey(teamID, email))
+	if err != nil || !ok {
+		return false, err
+	}
+	attempts, err := v.kv.Incr(attemptsKey(teamID, email), verificationTTL)
+	if err != nil {
+		return false, err
+	}
+	if attempts > verificationMaxAttempts {
+		return false, v.Delete(teamID, email)
+	}
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(code)) == 1, nil
+}
+
+// Delete deletes the code and its guess count, once it has been used.
+func (v *VerificationCodeStore) Delete(teamID, email string) error {
+	return v.kv.Delete(verificationKey(teamID, email), attemptsKey(teamID, email))
+}
+
+func verificationKey(teamID, email string) string {
+	return "email_verification_code:" + teamID + ":" + normalizeEmail(email)
+}
+
+func attemptsKey(teamID, email string) string {
+	return "email_verification_attempts:" + teamID + ":" + normalizeEmail(email)
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}

@@ -1,0 +1,537 @@
+// Package jobs runs Outline's background work from a SQLite table, in place
+// of Bull and Redis (server/queues).
+//
+// A job is a row in the _jobs collection. Enqueue inserts it with the app it
+// is given, so a job enqueued inside a transaction commits or rolls back with
+// the data it is about: no job runs for a change that never happened, and no
+// change is left without its job (Bull could lose either between the
+// Postgres commit and the Redis write).
+//
+// Each queue has one dispatcher goroutine that claims the next due job with a
+// single UPDATE ... RETURNING and hands it to one of the queue's workers.
+// Claims go through PocketBase's single write connection, so two workers
+// never get the same job. A job that fails is retried with exponential
+// backoff until it runs out of attempts; then it stays in the table with
+// status "failed" and its last error, for an admin to look at in the
+// dashboard, and is deleted a week later. A job that succeeds is deleted.
+//
+// Like the rest of the Go server, this assumes one server process per
+// database file: at start, jobs left "running" by a previous process are
+// put back to "pending".
+//
+// What Outline's Node server has and where it went:
+//
+//   - BaseTask.schedule: Define, then Task.Schedule; or Queue.Enqueue by
+//     the task's Node class name.
+//   - BaseProcessor and the global event queue: Queue.Processor. Queue is an
+//     events.Publisher, which queues one job per processor that wants the
+//     event.
+//   - CronTask and services/cron.ts: Queue.Cron, on PocketBase's app.Cron().
+//   - jobId: Options.Key. priority, attempts, backoff: Options and TaskOptions.
+package jobs
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+)
+
+// Collection is the name of the jobs table.
+const Collection = "_jobs"
+
+// Job statuses. A job that succeeds is deleted, so it has no status.
+const (
+	StatusPending = "pending"
+	StatusRunning = "running"
+	StatusFailed  = "failed"
+)
+
+// Queue names, as in server/queues/index.ts. Each queue has its own workers,
+// so slow tasks such as imports do not hold up event processors.
+const (
+	QueueTasks  = "tasks"
+	QueueEvents = "events"
+)
+
+// Priorities, as TaskPriority in BaseTask.ts. A lower number runs first.
+const (
+	PriorityHigh       = 10
+	PriorityNormal     = 20
+	PriorityLow        = 30
+	PriorityBackground = 40
+)
+
+// failedRetention is how long failed jobs are kept for inspection.
+const failedRetention = 7 * 24 * time.Hour
+
+// Job is a job as a handler sees it.
+type Job struct {
+	ID    string
+	Queue string
+	// Name is the task's or processor's name.
+	Name    string
+	Payload json.RawMessage
+	// Attempt is the number of this attempt, from 1.
+	Attempt int
+	// MaxAttempts is how many attempts the job gets in all.
+	MaxAttempts int
+}
+
+// Decode unmarshals the job's payload into v.
+func (j *Job) Decode(v any) error {
+	return json.Unmarshal(j.Payload, v)
+}
+
+// Handler runs a job. app is the server's app, not a transaction. ctx is
+// cancelled when the job times out or the server shuts down.
+type Handler func(ctx context.Context, app core.App, job *Job) error
+
+// TaskOptions are how a task's jobs run, like BaseTask.options.
+type TaskOptions struct {
+	// Queue defaults to QueueTasks.
+	Queue string
+	// Priority defaults to PriorityNormal.
+	Priority int
+	// MaxAttempts defaults to 5. Set 1 for no retries.
+	MaxAttempts int
+	// Backoff is the delay before the first retry, doubled for each one
+	// after it. Defaults to one minute.
+	Backoff time.Duration
+	// Timeout cancels the handler's context after this long. No limit when 0.
+	Timeout time.Duration
+	// OnFailed runs once the last attempt has failed, like BaseTask.onFailed.
+	OnFailed func(ctx context.Context, app core.App, job *Job, err error)
+}
+
+func (o TaskOptions) withDefaults() TaskOptions {
+	if o.Queue == "" {
+		o.Queue = QueueTasks
+	}
+	if o.Priority == 0 {
+		o.Priority = PriorityNormal
+	}
+	if o.MaxAttempts <= 0 {
+		o.MaxAttempts = 5
+	}
+	if o.Backoff <= 0 {
+		o.Backoff = time.Minute
+	}
+	return o
+}
+
+// Options are the options of one enqueued job.
+type Options struct {
+	// Delay is how long to wait before the job may run.
+	Delay time.Duration
+	// Key de-duplicates jobs, like Bull's jobId: while a job with the same
+	// name and key is pending or running, enqueuing another does nothing.
+	Key string
+	// Priority overrides the task's priority.
+	Priority int
+}
+
+// Config configures the workers.
+type Config struct {
+	// Concurrency is the number of workers of each queue. Queues not listed
+	// get one.
+	Concurrency map[string]int
+	// PollInterval is how often an idle queue looks for jobs that became
+	// due. Enqueuing wakes the queue at once, so this only bounds the delay
+	// of delayed jobs and retries. Defaults to one second.
+	PollInterval time.Duration
+}
+
+// ConfigFromEnv reads the worker counts from the Node server's
+// WORKER_CONCURRENCY_EVENTS and WORKER_CONCURRENCY_TASKS, which default to 10.
+func ConfigFromEnv() Config {
+	n := func(name string) int {
+		if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+			return v
+		}
+		return 10
+	}
+	return Config{Concurrency: map[string]int{
+		QueueEvents: n("WORKER_CONCURRENCY_EVENTS"),
+		QueueTasks:  n("WORKER_CONCURRENCY_TASKS"),
+	}}
+}
+
+// Queue enqueues and runs jobs.
+type Queue struct {
+	app core.App
+	cfg Config
+
+	mu         sync.RWMutex
+	defs       map[string]*definition
+	processors []*processor
+	wake       map[string]chan struct{}
+
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+type definition struct {
+	name    string
+	opts    TaskOptions
+	handler Handler
+}
+
+// New returns a queue for app. Register handlers with Define, Handle,
+// Processor and Cron, then Start it, or use Register, which starts and stops
+// it with the app.
+func New(app core.App, cfg Config) *Queue {
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = time.Second
+	}
+	return &Queue{
+		app:  app,
+		cfg:  cfg,
+		defs: map[string]*definition{},
+		wake: map[string]chan struct{}{},
+	}
+}
+
+// Register returns a queue that starts with the app's server and stops when
+// the app terminates, and that deletes failed jobs after a week.
+func Register(app core.App, cfg Config) *Queue {
+	q := New(app, cfg)
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		if err := q.Start(); err != nil {
+			return err
+		}
+		return se.Next()
+	})
+	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
+		q.Stop()
+		return e.Next()
+	})
+	app.Cron().MustAdd("outlineCleanupFailedJobs", "40 3 * * *", func() {
+		if _, err := q.DeleteFailed(time.Now().Add(-failedRetention)); err != nil {
+			app.Logger().Error("Failed to delete old failed jobs", "error", err)
+		}
+	})
+	return q
+}
+
+// Handle registers the handler of a task, by its name in the Node server
+// (its class name), so jobs enqueued under that name run.
+func (q *Queue) Handle(name string, opts TaskOptions, h Handler) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, ok := q.defs[name]; ok {
+		panic("jobs: " + name + " is already registered")
+	}
+	q.defs[name] = &definition{name: name, opts: opts.withDefaults(), handler: h}
+}
+
+func (q *Queue) definition(name string) (*definition, bool) {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	d, ok := q.defs[name]
+	return d, ok
+}
+
+// Enqueue queues the task called name with props as its payload. Pass the
+// transaction's app (e.App in a hook, or the app RunInTransaction gives) to
+// enqueue the job in the same transaction as the change it is about.
+//
+// A task with no handler yet is queued anyway, under QueueTasks, and waits
+// until a server with its handler runs, so features can enqueue work that is
+// still being ported.
+func (q *Queue) Enqueue(app core.App, name string, props any) error {
+	return q.EnqueueWith(app, name, props, Options{})
+}
+
+// EnqueueWith is Enqueue with options.
+func (q *Queue) EnqueueWith(app core.App, name string, props any, opts Options) error {
+	payload, err := json.Marshal(props)
+	if err != nil {
+		return fmt.Errorf("jobs: encode %s: %w", name, err)
+	}
+	queue, priority := QueueTasks, PriorityNormal
+	if d, ok := q.definition(name); ok {
+		queue, priority = d.opts.Queue, d.opts.Priority
+	} else {
+		q.app.Logger().Warn("Queued a job with no handler; it waits until one is registered", "job", name)
+	}
+	if opts.Priority != 0 {
+		priority = opts.Priority
+	}
+	return q.insert(app, queue, name, payload, priority, opts)
+}
+
+func (q *Queue) insert(app core.App, queue, name string, payload []byte, priority int, opts Options) error {
+	now := time.Now()
+	// OR IGNORE skips a job whose key is taken by a pending or running job
+	// (the partial unique index on name and key).
+	_, err := app.NonconcurrentDB().NewQuery(
+		"INSERT OR IGNORE INTO {{" + Collection + "}} " +
+			"([[id]], [[queue]], [[name]], [[payload]], [[status]], [[priority]], [[key]], [[attempts]], [[runAt]], [[lastError]], [[created]], [[updated]]) " +
+			"VALUES ({:id}, {:queue}, {:name}, {:payload}, {:status}, {:priority}, {:key}, 0, {:runAt}, '', {:now}, {:now})",
+	).Bind(dbx.Params{
+		"id":       core.GenerateDefaultRandomId(),
+		"queue":    queue,
+		"name":     name,
+		"payload":  string(payload),
+		"status":   StatusPending,
+		"priority": priority,
+		"key":      opts.Key,
+		"runAt":    dateString(now.Add(opts.Delay)),
+		"now":      dateString(now),
+	}).Execute()
+	if err != nil {
+		return fmt.Errorf("jobs: enqueue %s: %w", name, err)
+	}
+	if opts.Delay <= 0 {
+		afterCommit(app, func() { q.notify(queue) })
+	}
+	return nil
+}
+
+// notify wakes the queue's dispatcher, if it is waiting.
+func (q *Queue) notify(queue string) {
+	q.mu.RLock()
+	ch := q.wake[queue]
+	q.mu.RUnlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// Start resets the jobs a previous process left running and starts the
+// workers of every queue with a registered handler.
+func (q *Queue) Start() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.cancel != nil {
+		return errors.New("jobs: already started")
+	}
+	_, err := q.app.NonconcurrentDB().NewQuery(
+		"UPDATE {{" + Collection + "}} SET [[status]] = {:pending} WHERE [[status]] = {:running}",
+	).Bind(dbx.Params{"pending": StatusPending, "running": StatusRunning}).Execute()
+	if err != nil {
+		return fmt.Errorf("jobs: reset running jobs: %w", err)
+	}
+
+	queues := map[string][]string{}
+	for name, d := range q.defs {
+		queues[d.opts.Queue] = append(queues[d.opts.Queue], name)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
+	for queue, names := range queues {
+		workers := q.cfg.Concurrency[queue]
+		if workers <= 0 {
+			workers = 1
+		}
+		wake := make(chan struct{}, 1)
+		q.wake[queue] = wake
+		q.wg.Add(1)
+		go q.dispatch(ctx, queue, names, workers, wake)
+	}
+	return nil
+}
+
+// Stop stops claiming jobs, cancels the running ones and waits for them. A
+// job cancelled this way runs again on the next start without losing an
+// attempt.
+func (q *Queue) Stop() {
+	q.mu.Lock()
+	cancel := q.cancel
+	q.cancel = nil
+	q.wake = map[string]chan struct{}{}
+	q.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		q.wg.Wait()
+	}
+}
+
+// dispatch claims due jobs of queue and runs each on one of workers
+// goroutines.
+func (q *Queue) dispatch(ctx context.Context, queue string, names []string, workers int, wake <-chan struct{}) {
+	defer q.wg.Done()
+	slots := make(chan struct{}, workers)
+	var running sync.WaitGroup
+	defer running.Wait()
+
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		job, err := q.claim(queue, names)
+		if err != nil {
+			q.app.Logger().Error("Failed to claim a job", "queue", queue, "error", err)
+		}
+		if job == nil {
+			<-slots
+			timer.Reset(q.cfg.PollInterval)
+			select {
+			case <-ctx.Done():
+				return
+			case <-wake:
+			case <-timer.C:
+			}
+			continue
+		}
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			defer func() { <-slots }()
+			q.run(ctx, job)
+		}()
+	}
+}
+
+// claim marks the next due job of queue as running and returns it, or nil
+// when none is due.
+func (q *Queue) claim(queue string, names []string) (*Job, error) {
+	params := dbx.Params{
+		"queue":   queue,
+		"pending": StatusPending,
+		"running": StatusRunning,
+		"now":     dateString(time.Now()),
+	}
+	placeholders := make([]string, len(names))
+	for i, name := range names {
+		key := "n" + strconv.Itoa(i)
+		params[key] = name
+		placeholders[i] = "{:" + key + "}"
+	}
+	var row struct {
+		ID       string `db:"id"`
+		Name     string `db:"name"`
+		Payload  string `db:"payload"`
+		Attempts int    `db:"attempts"`
+	}
+	err := q.app.NonconcurrentDB().NewQuery(
+		"UPDATE {{" + Collection + "}} SET [[status]] = {:running}, [[attempts]] = [[attempts]] + 1, [[updated]] = {:now} " +
+			"WHERE [[id]] = (SELECT [[id]] FROM {{" + Collection + "}} " +
+			"WHERE [[queue]] = {:queue} AND [[status]] = {:pending} AND [[runAt]] <= {:now} " +
+			"AND [[name]] IN (" + strings.Join(placeholders, ", ") + ") " +
+			"ORDER BY [[priority]], [[runAt]] LIMIT 1) " +
+			"RETURNING [[id]], [[name]], [[payload]], [[attempts]]",
+	).Bind(params).One(&row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Job{ID: row.ID, Queue: queue, Name: row.Name, Payload: json.RawMessage(row.Payload), Attempt: row.Attempts}, nil
+}
+
+// run runs a claimed job and records the outcome.
+func (q *Queue) run(ctx context.Context, job *Job) {
+	d, ok := q.definition(job.Name)
+	if !ok {
+		// Claims only pick registered names.
+		return
+	}
+	job.MaxAttempts = d.opts.MaxAttempts
+	runCtx := ctx
+	if d.opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, d.opts.Timeout)
+		defer cancel()
+	}
+
+	err := safeCall(runCtx, q.app, job, d.handler)
+	switch {
+	case err == nil:
+		err = q.exec("DELETE FROM {{"+Collection+"}} WHERE [[id]] = {:id}", dbx.Params{"id": job.ID})
+	case ctx.Err() != nil:
+		// Shutting down: give the attempt back.
+		err = q.exec("UPDATE {{"+Collection+"}} SET [[status]] = {:pending}, [[attempts]] = [[attempts]] - 1 WHERE [[id]] = {:id}",
+			dbx.Params{"id": job.ID, "pending": StatusPending})
+	case job.Attempt < job.MaxAttempts:
+		delay := d.opts.Backoff << (job.Attempt - 1)
+		q.app.Logger().Warn("Job failed, retrying", "job", job.Name, "id", job.ID, "attempt", job.Attempt, "retryIn", delay.String(), "error", err)
+		err = q.finish(job.ID, StatusPending, time.Now().Add(delay), err)
+	default:
+		q.app.Logger().Error("Job failed", "job", job.Name, "id", job.ID, "attempts", job.Attempt, "error", err)
+		if d.opts.OnFailed != nil {
+			d.opts.OnFailed(ctx, q.app, job, err)
+		}
+		err = q.finish(job.ID, StatusFailed, time.Now(), err)
+	}
+	if err != nil {
+		q.app.Logger().Error("Failed to record a job's outcome", "job", job.Name, "id", job.ID, "error", err)
+	}
+}
+
+func (q *Queue) finish(id, status string, runAt time.Time, jobErr error) error {
+	return q.exec(
+		"UPDATE {{"+Collection+"}} SET [[status]] = {:status}, [[runAt]] = {:runAt}, [[lastError]] = {:error}, [[updated]] = {:now} WHERE [[id]] = {:id}",
+		dbx.Params{"id": id, "status": status, "runAt": dateString(runAt), "error": jobErr.Error(), "now": dateString(time.Now())},
+	)
+}
+
+func (q *Queue) exec(query string, params dbx.Params) error {
+	_, err := q.app.NonconcurrentDB().NewQuery(query).Bind(params).Execute()
+	return err
+}
+
+// DeleteFailed deletes the failed jobs last updated before cutoff and
+// returns how many it deleted.
+func (q *Queue) DeleteFailed(cutoff time.Time) (int64, error) {
+	res, err := q.app.NonconcurrentDB().NewQuery(
+		"DELETE FROM {{" + Collection + "}} WHERE [[status]] = {:failed} AND [[updated]] < {:cutoff}",
+	).Bind(dbx.Params{"failed": StatusFailed, "cutoff": dateString(cutoff)}).Execute()
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// safeCall runs h, turning a panic into an error so one bad job cannot stop
+// the server.
+func safeCall(ctx context.Context, app core.App, job *Job, h Handler) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return h(ctx, app, job)
+}
+
+// afterCommit runs fn once app's transaction commits, or now when app is not
+// in a transaction.
+func afterCommit(app core.App, fn func()) {
+	if !app.IsTransactional() {
+		fn()
+		return
+	}
+	app.TxInfo().OnComplete(func(txErr error) error {
+		if txErr == nil {
+			fn()
+		}
+		return nil
+	})
+}
+
+// dateString formats t as PocketBase stores dates, which sort as text.
+func dateString(t time.Time) string {
+	d, _ := types.ParseDateTime(t)
+	return d.String()
+}

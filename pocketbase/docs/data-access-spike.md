@@ -143,9 +143,10 @@ What to decide before porting more models:
 
 - **Use the events table as an outbox.** Publishing after commit is in
   memory, so a crash between commit and publish drops the message. Outline
-  has the same gap with Bull. In Go there is no Redis yet, so a worker that
-  reads new rows from `events` is simpler and loses nothing; `persist: false`
-  events would need a small outbox table of their own.
+  has the same gap with Bull. Done differently: the job queue
+  (`internal/jobs`) lives in the same SQLite database, so it implements
+  `events.TxPublisher` and queues one job per processor inside the change's
+  transaction. Nothing is lost, `persist: false` events included.
 - **Post-commit errors leak into the result.** PocketBase joins errors from
   `OnComplete` callbacks into the error `RunInTransaction` returns, even
   though the data committed. `Publisher.Publish` returns no error for that
@@ -168,9 +169,10 @@ implements them by the time Documents are ported.
 
 ## Suggested next steps
 
-1. Call `events.Register` for every collection from `main.go` (nothing
-   outside the tests registers these hooks yet).
-2. Replace in-memory publishing with an outbox worker over `events`.
+1. Call `events.Register` for every collection from `main.go` (stars, pins
+   and reactions are registered there, publishing to the job queue).
+2. ~~Replace in-memory publishing with an outbox worker over `events`.~~
+   Done by `jobs.Queue.PublishTx`.
 3. Port `Comment` next (it has row locks and paranoid deletes) before
    `Document`, whose `state` column and collaboration server raise the
    single-process question for real.

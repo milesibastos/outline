@@ -9,7 +9,11 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -26,8 +30,19 @@ func main() {
 		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
+	// Background jobs and cron tasks run from SQLite (_jobs) and short-lived
+	// keys live in _kv, in place of Bull and Redis.
+	queue := jobs.Register(app, jobs.ConfigFromEnv())
+	kv.Register(app)
+
 	auth.Register(app, auth.ConfigFromEnv())
 	files.Register(app)
+	files.RegisterTasks(queue)
+	cleanup.Register(queue)
+
+	// Stars, pins and reactions: their hooks and audit events, which are
+	// queued for event processors in the same transaction.
+	repo.RegisterHooks(app, queue)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
