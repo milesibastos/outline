@@ -5,11 +5,10 @@ package main
 
 import (
 	"log"
-	"os"
-	"strings"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
+	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
@@ -20,9 +19,8 @@ func main() {
 
 	// Automigrate only while running through "go run", so collection changes
 	// made in the dashboard during development are written as migrations.
-	isGoRun := strings.HasPrefix(os.Args[0], os.TempDir())
 	migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{
-		Automigrate: isGoRun,
+		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
 	files.Register(app)
