@@ -42,7 +42,7 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 		}
 		// The web client reads the CSRF token from this cookie and sends it
 		// with every change it makes through a session cookie.
-		se.Router.Bind(api.AttachCSRFToken(cfg.SecretKey))
+		api.BindCSRFToken(se.Router, cfg.SecretKey)
 		h.bind(se.Router)
 		return se.Next()
 	})

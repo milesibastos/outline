@@ -30,6 +30,8 @@ import (
 	pbauth "github.com/pocketbase/pocketbase/tools/auth"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"golang.org/x/oauth2"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 // Config holds the deployment settings sign-in depends on.
@@ -47,6 +49,9 @@ type Config struct {
 	// DefaultLanguage is a new user's language when the provider gives none.
 	// Defaults to "en_US".
 	DefaultLanguage string
+	// SecretKey signs CSRF tokens (SECRET_KEY), which auth.delete requires
+	// when it is called with the session cookie.
+	SecretKey string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -56,6 +61,7 @@ func ConfigFromEnv() Config {
 		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
 		AppName:         os.Getenv("APP_NAME"),
 		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
+		SecretKey:       os.Getenv("SECRET_KEY"),
 	}
 }
 
@@ -94,7 +100,12 @@ func Register(app core.App, cfg Config) {
 		se.Router.GET("/auth/{action}", h.authRoute)
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
-		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg))
+		// Signing out changes data, so a cookie request needs the CSRF token
+		// like every other mutation under /api in the Node server.
+		api.BindCSRFToken(se.Router, cfg.SecretKey)
+		se.Router.POST("/api/auth.delete", h.signOut).Bind(
+			api.Envelope(), RequireUser(cfg), api.RequireCSRFToken(cfg.SecretKey, SessionCookie),
+		)
 
 		return se.Next()
 	})
