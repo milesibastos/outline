@@ -1,0 +1,47 @@
+package documents
+
+import (
+	"testing"
+)
+
+func TestFTSQuery(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"hello world", `"hello" AND "world"*`},
+		{`"hello world"`, `"hello world"`},
+		{`"exact phrase" more`, `"exact phrase" AND "more"*`},
+		{"foo-bar", `"foo-bar"*`},
+		{"cats or dogs", `"cats" OR "dogs"*`},
+		{"-draft notes", `"notes"* NOT "draft"`},
+		{"notes -draft", `"notes" NOT "draft"`},
+		{`say "hi`, `"say" AND "hi"*`},
+		{"!!! ...", ""},
+		{"", ""},
+	} {
+		if got := ftsQuery(c.in); got != c.want {
+			t.Errorf("ftsQuery(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestParseQuery(t *testing.T) {
+	q := parseQuery(`"exact phrase" see https://example.com/a?b=c`)
+	if !q.fullText || len(q.contains) != 2 || q.contains[0] != "exact phrase" || q.contains[1] != "https://example.com/a?b=c" {
+		t.Fatalf("unexpected %+v", q)
+	}
+	if q := parseQuery(`"only quoted"`); q.fullText || len(q.contains) != 1 {
+		t.Fatalf("a quoted query matches as literal text only: %+v", q)
+	}
+	if q := parseQuery("plain words"); !q.fullText || len(q.contains) != 0 {
+		t.Fatalf("unexpected %+v", q)
+	}
+}
+
+func TestSearchContext(t *testing.T) {
+	text := "Intro. The quick brown fox jumps over the lazy dog."
+	if got := searchContext(text, "quick fox"); got != "Intro. The <b>quick</b> brown <b>fox</b> jumps over the lazy dog" {
+		t.Fatalf("unexpected context %q", got)
+	}
+	if got := searchContext(text, "the dog"); got != "Intro. The quick brown fox jumps over the lazy <b>dog</b>" {
+		t.Fatalf("expected stop words not highlighted: %q", got)
+	}
+}

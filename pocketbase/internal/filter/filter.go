@@ -345,7 +345,13 @@ func Combine(nodes []Node) *Node {
 	case 1:
 		return &nodes[0]
 	}
-	return &Node{Operator: "AND", Filters: nodes, group: true}
+	g := Group("AND", nodes...)
+	return &g
+}
+
+// Group returns a group node, for filters built by the server.
+func Group(operator string, nodes ...Node) Node {
+	return Node{Operator: operator, Filters: nodes, group: true}
 }
 
 // Values is collectEqValues: the values of the field's eq and in
