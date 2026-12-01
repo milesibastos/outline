@@ -76,3 +76,15 @@ func errTeamSuspended() *Error {
 func errAuth(message string) *Error {
 	return newError("auth_error", http.StatusBadRequest, message)
 }
+
+func errGraph(message string) *Error {
+	return newError("graph_error", http.StatusBadRequest, message)
+}
+
+func errDiscordGuild() *Error {
+	return newError("discord_guild_error", http.StatusBadRequest, "User is not a member of the required Discord server")
+}
+
+func errDiscordGuildRole() *Error {
+	return newError("discord_guild_role_error", http.StatusBadRequest, "User does not have the required role from the Discord server")
+}

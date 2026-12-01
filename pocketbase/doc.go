@@ -201,8 +201,10 @@ the details.
     (1764700000_accounts.go) holds one record per person. Provider identities
     are linked in PocketBase's _externalAuths. The OAuth2 providers are
     configured on the collection, either in the dashboard or from the Node
-    server's variables (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, OIDC_AUTH_URI, ...),
-    which are saved there at startup.
+    server's variables (GOOGLE_CLIENT_ID, SLACK_CLIENT_ID, AZURE_CLIENT_ID,
+    DISCORD_CLIENT_ID, OIDC_CLIENT_ID, ...), which are saved there at
+    startup. PocketBase has no Slack client, and Outline names Microsoft
+    "azure", so internal/auth registers clients under those names.
   - Workspaces stay Outline's. users keeps one record per workspace and points
     at its account through users.accountId, because an auth collection cannot
     hold the same email twice. auth.Provision checks which workspace a
@@ -217,7 +219,8 @@ the details.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
 
-The routes keep the Node server's URLs: GET /auth/{google,oidc},
+The routes keep the Node server's URLs:
+GET /auth/{google,slack,azure,discord,oidc},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
 

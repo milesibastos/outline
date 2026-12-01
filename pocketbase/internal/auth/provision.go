@@ -40,9 +40,11 @@ type Profile struct {
 	// Domain is checked against the workspace's allowed domains when an
 	// unknown provider is connected to an existing workspace.
 	Domain string
-	// TeamName and Subdomain are used when the sign-in creates a workspace.
-	TeamName  string
-	Subdomain string
+	// TeamName, Subdomain and TeamAvatarURL are used when the sign-in
+	// creates a workspace.
+	TeamName      string
+	Subdomain     string
+	TeamAvatarURL string
 
 	AccessToken  string
 	RefreshToken string
@@ -210,6 +212,7 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	team.Load(map[string]any{
 		"name":                   name,
 		"subdomain":              subdomain,
+		"avatarUrl":              p.TeamAvatarURL,
 		"defaultUserRole":        "member",
 		"sharing":                true,
 		"documentEmbeds":         true,
@@ -602,6 +605,15 @@ func availableSubdomain(tx core.App, requested string, cloudHosted bool) (string
 		}
 		candidate = withSuffix(strconv.Itoa(i))
 	}
+}
+
+// emailDomain is the part of an email after the "@", or "" when there is none.
+func emailDomain(email string) string {
+	at := strings.LastIndex(email, "@")
+	if at <= 0 {
+		return ""
+	}
+	return strings.ToLower(email[at+1:])
 }
 
 // slugifyDomain is shared/utils/domains.ts slugifyDomain.

@@ -194,8 +194,10 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	if err != nil {
 		return h.fail(e, errAuth("Failed to fetch the OAuth2 user"))
 	}
-	if name == "oidc" {
-		mergeIDTokenClaims(provider, authUser, token)
+	if fetchExtra := providers[name].fetchExtra; fetchExtra != nil {
+		if err := fetchExtra(provider, token, authUser); err != nil {
+			return h.fail(e, err)
+		}
 	}
 	profile, err := profileFrom(name, provider, authUser, h.cfg.AppName)
 	if err != nil {
