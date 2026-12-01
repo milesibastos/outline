@@ -15,6 +15,7 @@ go test ./...
 - `main.go`: the PocketBase app.
 - `migrations/`: Go migrations. `1764612000_outline_schema.go` imports
   `outline_collections.json`, which holds all 44 Outline tables.
+  `1764612100_outline_search.go` adds the SQLite FTS5 search indexes.
 - `cmd/schemagen/`: generates `outline_collections.json` from a Postgres
   database migrated with Outline's Sequelize migrations.
 
@@ -45,7 +46,7 @@ migrations instead.
 | other timestamps, `date` | `date` |
 | integers / floats | `number` (integers with `onlyInt`) |
 | boolean | `bool` |
-| `tsvector` | dropped, as search moves to SQLite FTS5 |
+| `tsvector` | dropped; FTS5 tables kept up to date by triggers (see [Search](#search)) |
 | composite primary key (`group_users`) | generated `id` plus a unique index on the old key |
 
 Collection and field ids are derived from names, so regenerating is stable.
@@ -62,5 +63,76 @@ Collection and field ids are derived from names, so regenerating is stable.
   text, number or bool means non-empty, non-zero or true.
 - **All API rules are locked** (superusers only). Outline's permission
   policies will be enforced in Go handlers, not through PocketBase's API.
-- **GIN indexes are dropped**: the trigram index on titles, the search
-  vectors, `teams.previousSubdomains` and `documents.ownerIds`.
+- **GIN indexes are dropped**: `teams.previousSubdomains` and
+  `documents.ownerIds` have no replacement yet. The search vectors and the
+  trigram index on titles are replaced by FTS5 tables, below.
+
+## Search
+
+`1764612100_outline_search.go` replaces Postgres full-text search (the
+`searchVector` columns, their triggers and GIN indexes, and the trigram index
+on `documents.title`) with [SQLite FTS5](https://sqlite.org/fts5.html).
+
+| Postgres | SQLite |
+| --- | --- |
+| `documents."searchVector"`: title (A), `previousTitles` joined with `' , '` (C), first 1,000,000 characters of `text` (D) | `_documents_fts(title, previousTitles, text)` |
+| `collections."searchVector"`: name (A), description (C) | `_collections_fts(name, description)` |
+| `to_tsvector('english', …)` | `tokenize='porter unicode61 remove_diacritics 2'` (Porter stemming, accents folded) |
+| `ts_rank(...)` with weights A=1, C=0.2, D=0.1 | `bm25(_documents_fts, 10.0, 2.0, 1.0)` and `bm25(_collections_fts, 10.0, 2.0)`; lower is better, so `ORDER BY` ascending |
+| `ts_headline(...)` | `snippet()` / `highlight()` |
+| `documents_title_idx` (`gin_trgm_ops`) for `title ILIKE '%x%'` | `_documents_title_trgm(title)` with `tokenize='trigram'`, used by `LIKE`/`GLOB` with 3+ characters |
+| `documents_tsvectorupdate` / `atlases_tsvectorupdate` triggers | `_<table>_fts_ai`, `_ad` and `_au` triggers; `_au` fires only on changes to the indexed columns |
+
+How it fits together, for each searched table:
+
+- `_<table>_search_ids (rid INTEGER PRIMARY KEY, id TEXT UNIQUE)` gives each
+  record a stable integer rowid. FTS5 needs integer rowids, and the implicit
+  rowids of PocketBase's tables (text primary key) can change on `VACUUM`.
+- `_<table>_search` is a view over that map and the table that shapes the
+  indexed text. The FTS5 tables use it as external content, so the text is
+  not stored twice and `snippet()` can read it back.
+- Triggers on the table keep the map and the FTS5 tables in step. Postgres
+  indexed every row, deleted and archived ones included; so does this, and
+  queries filter on `deletedAt`, `archivedAt` and so on as before.
+
+A document search looks like this:
+
+```sql
+SELECT d.*, snippet(_documents_fts, 2, '<b>', '</b>', '…', 20) AS context
+FROM _documents_fts f
+JOIN _documents_search_ids m ON m.rid = f.rowid
+JOIN documents d ON d.id = m.id
+WHERE _documents_fts MATCH {:query}
+  AND d.teamId = {:teamId} AND d.deletedAt = ''
+ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
+```
+
+Differences to handle in the Go search provider:
+
+- **Query syntax.** `to_tsquery` and FTS5 `MATCH` differ (`&`/`|`/`!` versus
+  `AND`/`OR`/`NOT`, `:*` versus `*`, `<->` versus `"phrase"`). The provider
+  builds MATCH strings from user input and must quote each term, as bare
+  FTS5 syntax errors on input like `foo-bar` or `"`.
+- **Stop words.** Postgres's `english` configuration drops stop words; FTS5
+  indexes every word. Searches for "the" match more, and ranking discounts
+  common words through bm25 instead.
+- **Stemming.** Porter (FTS5) and Snowball (Postgres) stem a few words
+  differently.
+- **Popularity boost.** Multiply as before, but invert: bm25 is negative,
+  so `bm25(...) * (1 + 0.25 * ln(1 + popularityScore))` keeps "smaller is
+  better".
+- **Column filters.** `title:foo` or `{title previousTitles}:foo` restrict a
+  term to columns, as setweight labels could.
+
+Constraints this puts on later migrations:
+
+- SQLite refuses to drop a column that a trigger or view uses, so dropping
+  `title`, `text` or `previousTitles` from documents, or `name` or
+  `description` from collections, needs this migration's objects dropped and
+  recreated first. Renames are fine: SQLite rewrites the triggers and views.
+- To change what is indexed, add a migration that drops and recreates the
+  objects (`downSQL` then `upSQL` in `1764612100_outline_search.go`); the
+  last statements rebuild the index from existing rows.
+- If an index is ever suspected to be out of step, rebuild it with
+  `INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild')`, and
+  check with `INSERT INTO _documents_fts(_documents_fts, rank) VALUES ('integrity-check', 1)`.
