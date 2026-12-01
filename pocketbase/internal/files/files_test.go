@@ -16,6 +16,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -35,6 +36,12 @@ type env struct {
 // newEnv boots a PocketBase app with Outline's schema and the files package,
 // resolving the request's actor from an X-Test-User header.
 func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a hook to change the files config.
+func newEnvWith(t *testing.T, configure func(*files.Config)) *env {
 	t.Helper()
 	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
 	if err := app.Bootstrap(); err != nil {
@@ -63,6 +70,9 @@ func newEnv(t *testing.T) *env {
 			}
 			return &files.Actor{ID: u.Id, TeamID: u.GetString("teamId"), IsAdmin: u.GetString("role") == "admin"}, nil
 		},
+	}
+	if configure != nil {
+		configure(&cfg)
 	}
 	e.storage = files.RegisterWithConfig(app, cfg)
 
@@ -307,6 +317,47 @@ func TestBodyLimitUsesOutlineErrors(t *testing.T) {
 	if res.json["ok"] != false {
 		t.Fatalf("unexpected body %s", res.Body)
 	}
+}
+
+// TestSignInSession uses the default actor resolver, which reads the Outline
+// session issued by internal/auth.
+func TestSignInSession(t *testing.T) {
+	e := newEnvWith(t, func(c *files.Config) { c.ResolveActor = nil })
+
+	accounts, _ := e.app.FindCollectionByNameOrId(auth.AccountsCollection)
+	account := core.NewRecord(accounts)
+	account.SetEmail("owner@acme.test")
+	account.SetRandomPassword()
+	if err := e.app.Save(account); err != nil {
+		t.Fatal(err)
+	}
+	e.owner.Set("accountId", account.Id)
+	if err := e.app.Save(e.owner); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.NewSessionToken(account, e.owner.GetString("teamId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, _ := json.Marshal(map[string]any{"name": "a.txt", "size": 5})
+	req := httptest.NewRequest(http.MethodPost, "/api/attachments.create", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	expectStatus(t, e.do(req, nil), http.StatusUnauthorized, "authentication_required")
+
+	req = httptest.NewRequest(http.MethodPost, "/api/attachments.create", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := e.do(req, nil)
+	expectStatus(t, res, http.StatusOK, "")
+	if userID := res.json["data"].(map[string]any)["attachment"].(map[string]any)["userId"]; userID != e.owner.Id {
+		t.Fatalf("attachment created for %v, want %s", userID, e.owner.Id)
+	}
+
+	// An invalid session is anonymous rather than an error on optional routes.
+	req = httptest.NewRequest(http.MethodGet, "/api/files.get?key=public/x/y/z.txt", nil)
+	req.Header.Set("Authorization", "Bearer nope")
+	expectStatus(t, e.do(req, nil), http.StatusNotFound, "not_found")
 }
 
 func TestSessionUpload(t *testing.T) {

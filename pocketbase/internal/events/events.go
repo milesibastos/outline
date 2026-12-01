@@ -11,7 +11,10 @@
 //     so the change and its event commit or roll back together.
 //  2. Publishing is registered with the transaction's OnComplete callback
 //     and only runs when the transaction committed, like Sequelize's
-//     afterCommit. Outside a transaction it runs at once.
+//     afterCommit.
+//
+// Register also makes sure every write to the audited collections runs in a
+// transaction, as the two steps above depend on it.
 package events
 
 import (
@@ -21,13 +24,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
 
 // Collection is the name of the audit log collection.
 const Collection = "events"
+
+// Hook priorities on audited collections. Lower runs first and wraps the
+// rest, so the transaction wraps the audit hook, which wraps domain hooks
+// bound at the default priority (0): a domain hook's error fails the write
+// before its event is written.
+const (
+	PriorityTx    = -100
+	PriorityAudit = -50
+)
 
 // Changes is the changeset stored on an event: the changed fields' new
 // values and their previous values.
@@ -62,51 +76,54 @@ type Publisher interface {
 	Publish(ctx context.Context, e Event)
 }
 
-// PublisherFunc adapts a function to Publisher.
-type PublisherFunc func(ctx context.Context, e Event)
-
-// Publish calls f.
-func (f PublisherFunc) Publish(ctx context.Context, e Event) { f(ctx, e) }
-
-// Register audits creates, updates and deletes of records in the given
-// collections. It binds at a low priority so that it wraps the other hooks
-// on those collections: an error from any of them fails the write before
-// its event is written.
+// Register runs every create, update and delete of records in the given
+// collections in a transaction, and audits the ones whose context carries
+// event options.
 func Register(app core.App, pub Publisher, collections ...string) {
-	const priority = -50
+	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
+		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
+	} {
+		bind(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: ensureTx, Priority: PriorityTx})
+	}
 
-	app.OnRecordCreate(collections...).Bind(hookHandler(func(e *core.RecordEvent) error {
-		if err := e.Next(); err != nil {
-			return err
+	audit := func(name string, before func(*core.Record) *Changes) func(*core.RecordEvent) error {
+		return func(e *core.RecordEvent) error {
+			if _, ok := reqctx.EventFrom(e.Context); !ok {
+				return e.Next()
+			}
+			// computed before the write, which refreshes the record's original
+			var changes *Changes
+			if before != nil {
+				changes = before(e.Record)
+			}
+			if err := e.Next(); err != nil {
+				return err
+			}
+			return Record(e.Context, e.App, pub, e.Record, name, changes)
 		}
-		return record(e.Context, e.App, pub, e.Record, "create", createChanges(e.Record))
-	}, priority))
-
-	app.OnRecordUpdate(collections...).Bind(hookHandler(func(e *core.RecordEvent) error {
-		// compute before the write, which refreshes the record's original
-		changes := updateChanges(e.Record)
-		if err := e.Next(); err != nil {
-			return err
-		}
-		return record(e.Context, e.App, pub, e.Record, "update", changes)
-	}, priority))
-
-	app.OnRecordDelete(collections...).Bind(hookHandler(func(e *core.RecordEvent) error {
-		if err := e.Next(); err != nil {
-			return err
-		}
-		return record(e.Context, e.App, pub, e.Record, "delete", nil)
-	}, priority))
+	}
+	app.OnRecordCreate(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("create", createChanges), Priority: PriorityAudit})
+	app.OnRecordUpdate(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("update", updateChanges), Priority: PriorityAudit})
+	app.OnRecordDelete(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("delete", nil), Priority: PriorityAudit})
 }
 
-// Record writes and publishes an event for a change made outside of a record
-// save, such as a raw update. It does nothing when ctx carries no event
-// options.
+// ensureTx runs the rest of the hook chain, and the write, in a transaction
+// when the caller did not start one (the dashboard, the REST API, a plain
+// app.Save). Hooks run after it see the transaction as e.App. Inside a
+// transaction RunInTransaction joins it.
+func ensureTx(e *core.RecordEvent) error {
+	original := e.App
+	defer func() { e.App = original }()
+	return e.App.RunInTransaction(func(txApp core.App) error {
+		e.App = txApp
+		return e.Next()
+	})
+}
+
+// Record writes and publishes an event for a change to rec. Register calls it
+// for record saves; call it directly for a change made another way, such as a
+// raw update. It does nothing when ctx carries no event options.
 func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, name string, changes *Changes) error {
-	return record(ctx, app, pub, rec, name, changes)
-}
-
-func record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, name string, changes *Changes) error {
 	opts, ok := reqctx.EventFrom(ctx)
 	if !ok {
 		return nil
@@ -118,14 +135,15 @@ func record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		name = opts.Name
 	}
 	actor, _ := reqctx.ActorFrom(ctx)
+	namespace := rec.Collection().Name
 
 	ev := Event{
-		Name:         rec.Collection().Name + "." + name,
+		Name:         namespace + "." + name,
 		ModelID:      rec.Id,
-		CollectionID: field(rec, "outlineCollectionId"),
-		DocumentID:   field(rec, "documentId"),
+		CollectionID: rec.GetString("outlineCollectionId"),
+		DocumentID:   rec.GetString("documentId"),
 		UserID:       opts.UserID,
-		TeamID:       field(rec, "teamId"),
+		TeamID:       rec.GetString("teamId"),
 		ActorID:      actor.UserID,
 		AuthType:     actor.AuthType,
 		IP:           actor.IP,
@@ -133,8 +151,17 @@ func record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		Data:         opts.Data,
 		CreatedAt:    time.Now().UTC(),
 	}
+	// Like insertEvent, a document, collection or team is its own parent.
+	switch namespace {
+	case "documents":
+		ev.DocumentID = rec.Id
+	case "collections":
+		ev.CollectionID = rec.Id
+	case "teams":
+		ev.TeamID = rec.Id
+	}
 	if ev.UserID == "" {
-		ev.UserID = field(rec, "userId")
+		ev.UserID = rec.GetString("userId")
 	}
 	if ev.TeamID == "" {
 		ev.TeamID = actor.TeamID
@@ -166,15 +193,18 @@ func record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		if changes != nil {
 			row.Set("changes", changes)
 		}
-		// Save without the event options, or the event would audit itself.
-		if err := app.SaveWithContext(reqctx.WithoutEvent(ctx), row); err != nil {
+		// The ids come from a record that was just validated and from the
+		// authenticated actor, so skip validation and its relation lookups.
+		// The context has no event options, or the event would audit itself.
+		if err := app.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), row); err != nil {
 			return fmt.Errorf("events: insert %s: %w", ev.Name, err)
 		}
 		ev.ID = row.Id
 		ev.CreatedAt = row.GetDateTime("createdAt").Time()
 	}
 
-	afterCommit(app, func() { pub.Publish(context.WithoutCancel(ctx), ev) })
+	publishCtx := context.WithoutCancel(ctx)
+	afterCommit(app, func() { pub.Publish(publishCtx, ev) })
 	return nil
 }
 
@@ -194,28 +224,20 @@ func afterCommit(app core.App, fn func()) {
 	})
 }
 
-func field(rec *core.Record, name string) string {
-	if rec.Collection().Fields.GetByName(name) == nil {
-		return ""
-	}
-	return rec.GetString(name)
-}
-
+// parentTeam reads only the teamId of the parent document or collection.
 func parentTeam(app core.App, documentID, collectionID string) string {
-	var name, id string
+	var table, id string
 	switch {
 	case documentID != "":
-		name, id = "documents", documentID
+		table, id = "documents", documentID
 	case collectionID != "":
-		name, id = "collections", collectionID
+		table, id = "collections", collectionID
 	default:
 		return ""
 	}
-	parent, err := app.FindRecordById(name, id)
-	if err != nil {
-		return ""
-	}
-	return parent.GetString("teamId")
+	var teamID string
+	_ = app.DB().Select("teamId").From(table).Where(dbx.HashExp{"id": id}).Row(&teamID)
+	return teamID
 }
 
 // createChanges lists the fields a new record was created with.
@@ -257,12 +279,15 @@ func skipField(f core.Field) bool {
 }
 
 func orNil(c *Changes) *Changes {
-	if len(c.Attributes) == 0 && len(c.Previous) == 0 {
+	if len(c.Attributes) == 0 {
 		return nil
 	}
 	return c
 }
 
+// isZero and equal compare through JSON, which is how the values are stored:
+// PocketBase has no exported emptiness or equality check that treats
+// types.DateTime and JSON fields this way.
 func isZero(v any) bool {
 	b, _ := json.Marshal(v)
 	s := string(b)

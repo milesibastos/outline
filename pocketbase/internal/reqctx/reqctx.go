@@ -42,9 +42,6 @@ func WithActor(ctx context.Context, a Actor) context.Context {
 
 // ActorFrom returns the actor on the context, if any.
 func ActorFrom(ctx context.Context) (Actor, bool) {
-	if ctx == nil {
-		return Actor{}, false
-	}
 	a, ok := ctx.Value(actorKey{}).(Actor)
 	return a, ok
 }
@@ -62,9 +59,6 @@ func WithoutEvent(ctx context.Context) context.Context {
 
 // EventFrom returns the event options on the context, if writes are audited.
 func EventFrom(ctx context.Context) (EventOptions, bool) {
-	if ctx == nil {
-		return EventOptions{}, false
-	}
 	opts, _ := ctx.Value(eventKey{}).(*EventOptions)
 	if opts == nil {
 		return EventOptions{}, false

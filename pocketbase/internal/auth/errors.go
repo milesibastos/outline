@@ -1,0 +1,78 @@
+package auth
+
+import (
+	"net/http"
+	"strings"
+)
+
+// Error is a sign-in failure with Outline's error id, so the login page can
+// show the same notices it does today (/?notice=<id with dashes>).
+type Error struct {
+	ID      string
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return e.ID
+}
+
+// Notice is the value of the login page's notice query parameter.
+func (e *Error) Notice() string {
+	return strings.ReplaceAll(e.ID, "_", "-")
+}
+
+func newError(id string, status int, message string) *Error {
+	return &Error{ID: id, Status: status, Message: message}
+}
+
+// The ids match server/errors.ts in the Node server.
+func errInvalidAuthentication(message string) *Error {
+	if message == "" {
+		message = "Invalid authentication"
+	}
+	return newError("invalid_authentication", http.StatusBadRequest, message)
+}
+
+func errAuthenticationRequired() *Error {
+	return newError("authentication_required", http.StatusUnauthorized, "Authentication required")
+}
+
+func errDomainNotAllowed() *Error {
+	return newError("domain_not_allowed", http.StatusForbidden, "The domain is not allowed for this workspace")
+}
+
+func errInviteRequired() *Error {
+	return newError("invite_required", http.StatusForbidden, "You need an invite to join this workspace")
+}
+
+func errProviderDisabled() *Error {
+	return newError("authentication_provider_disabled", http.StatusForbidden, "Authentication method has been disabled by an admin")
+}
+
+func errTeamPendingDeletion() *Error {
+	return newError("team_pending_deletion", http.StatusForbidden, "The workspace is pending deletion")
+}
+
+func errTeamDomainRequired() *Error {
+	return newError("team_domain_required", http.StatusBadRequest, "Unable to determine workspace from current domain or subdomain")
+}
+
+func errGmailAccountCreation() *Error {
+	return newError("gmail_account_creation", http.StatusBadRequest, "Cannot create account using personal gmail address")
+}
+
+func errUserSuspended() *Error {
+	return newError("user_suspended", http.StatusForbidden, "Your access has been suspended by a workspace admin")
+}
+
+func errTeamSuspended() *Error {
+	return newError("team_suspended", http.StatusForbidden, "This workspace has been suspended")
+}
+
+func errAuth(message string) *Error {
+	return newError("auth_error", http.StatusBadRequest, message)
+}

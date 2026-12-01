@@ -19,9 +19,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
 
@@ -42,22 +42,18 @@ type Page struct {
 // the main app or a transaction's app.
 type Store struct {
 	app core.App
-	pub events.Publisher
 }
 
-// New returns a store on the app. pub receives audit events after commit.
-func New(app core.App, pub events.Publisher) *Store {
-	return &Store{app: app, pub: pub}
+// New returns a store on the app. The app needs RegisterHooks.
+func New(app core.App) *Store {
+	return &Store{app: app}
 }
-
-// App returns the app the store reads and writes through.
-func (s *Store) App() core.App { return s.app }
 
 // InTx runs fn with a store bound to a transaction. When the store is
 // already in a transaction, fn joins it.
 func (s *Store) InTx(fn func(tx *Store) error) error {
 	return s.app.RunInTransaction(func(txApp core.App) error {
-		return fn(&Store{app: txApp, pub: s.pub})
+		return fn(&Store{app: txApp})
 	})
 }
 
@@ -88,10 +84,56 @@ func notFound(name, id string, err error) error {
 	return err
 }
 
-func newRecord(app core.App, collection string) (*core.Record, error) {
+// findOrCreate returns the first record of the collection matching filter,
+// or saves a new one that fill sets up. fill runs only when creating.
+func findOrCreate(ctx context.Context, app core.App, collection, filter string, params dbx.Params, fill func(*core.Record) error) (*core.Record, error) {
+	rec, err := app.FindFirstRecordByFilter(collection, filter, params)
+	if err == nil || !isNoRows(err) {
+		return rec, err
+	}
 	c, err := app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
 		return nil, err
 	}
-	return core.NewRecord(c), nil
+	rec = core.NewRecord(c)
+	if err := fill(rec); err != nil {
+		return nil, err
+	}
+	if err := app.SaveWithContext(ctx, rec); err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// load returns the record behind a value read from a repository, fetching
+// it only when the value was not read through one.
+func load(app core.App, rec *core.Record, collection, id string) (*core.Record, error) {
+	if rec != nil && rec.Id == id {
+		return rec, nil
+	}
+	rec, err := app.FindRecordById(collection, id)
+	if err != nil {
+		return nil, notFound(collection, id, err)
+	}
+	return rec, nil
+}
+
+// edgeIndex returns the index of the first record of the collection in the
+// given sort, or "" when there is none.
+func edgeIndex(app core.App, collection string, where dbx.HashExp, orderBy ...string) (string, error) {
+	var index string
+	err := app.RecordQuery(collection).Select("index").AndWhere(where).
+		OrderBy(orderBy...).Limit(1).Row(&index)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return index, err
+}
+
+func mapRecords[T any](recs []*core.Record, conv func(*core.Record) *T) []*T {
+	out := make([]*T, len(recs))
+	for i, rec := range recs {
+		out[i] = conv(rec)
+	}
+	return out
 }

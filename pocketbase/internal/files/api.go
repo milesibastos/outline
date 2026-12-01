@@ -20,6 +20,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
 const attachmentsCollection = "attachments"
@@ -38,7 +39,7 @@ type handlers struct {
 }
 
 func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
-	g := r.Group("/api").Bind(api.Envelope())
+	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.cfg.Auth))
 	g.POST("/attachments.list", h.list)
 	g.POST("/attachments.create", h.create)
 	g.POST("/attachments.delete", h.delete)

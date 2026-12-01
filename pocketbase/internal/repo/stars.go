@@ -20,6 +20,8 @@ type Star struct {
 	Index        string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+
+	rec *core.Record // the record it was read from, reused on write
 }
 
 // StarRepository reads and writes stars.
@@ -28,8 +30,9 @@ type StarRepository interface {
 	// ListByUser lists a user's stars by index, in byte order.
 	ListByUser(ctx context.Context, userID string, page Page) ([]*Star, error)
 	// FindOrCreate returns the user's star of the same document or
-	// collection, or creates it from s.
-	FindOrCreate(ctx context.Context, s Star) (*Star, bool, error)
+	// collection, or creates it from s. index is called only when creating
+	// and s.Index is empty.
+	FindOrCreate(ctx context.Context, s Star, index func() (string, error)) (*Star, error)
 	Update(ctx context.Context, s *Star) error
 	Delete(ctx context.Context, s *Star) error
 }
@@ -37,9 +40,9 @@ type StarRepository interface {
 type starRepo struct{ app core.App }
 
 func (r *starRepo) Get(ctx context.Context, id string) (*Star, error) {
-	rec, err := r.app.FindRecordById("stars", id)
+	rec, err := load(r.app, nil, "stars", id)
 	if err != nil {
-		return nil, notFound("star", id, err)
+		return nil, err
 	}
 	return toStar(rec), nil
 }
@@ -50,40 +53,35 @@ func (r *starRepo) ListByUser(ctx context.Context, userID string, page Page) ([]
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*Star, len(recs))
-	for i, rec := range recs {
-		out[i] = toStar(rec)
-	}
-	return out, nil
+	return mapRecords(recs, toStar), nil
 }
 
-func (r *starRepo) FindOrCreate(ctx context.Context, s Star) (*Star, bool, error) {
+func (r *starRepo) FindOrCreate(ctx context.Context, s Star, index func() (string, error)) (*Star, error) {
 	// Empty relations are stored as '', so one expression covers both the
 	// document and the collection case.
-	rec, err := r.app.FindFirstRecordByFilter("stars",
+	rec, err := findOrCreate(ctx, r.app, "stars",
 		"userId = {:u} && documentId = {:d} && outlineCollectionId = {:c}",
-		dbx.Params{"u": s.UserID, "d": s.DocumentID, "c": s.CollectionID})
-	if err == nil {
-		return toStar(rec), false, nil
-	}
-	if !isNoRows(err) {
-		return nil, false, err
-	}
-	rec, err = newRecord(r.app, "stars")
+		dbx.Params{"u": s.UserID, "d": s.DocumentID, "c": s.CollectionID},
+		func(rec *core.Record) error {
+			if s.Index == "" && index != nil {
+				var err error
+				if s.Index, err = index(); err != nil {
+					return err
+				}
+			}
+			fromStar(rec, &s)
+			return nil
+		})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	fromStar(rec, &s)
-	if err := r.app.SaveWithContext(ctx, rec); err != nil {
-		return nil, false, err
-	}
-	return toStar(rec), true, nil
+	return toStar(rec), nil
 }
 
 func (r *starRepo) Update(ctx context.Context, s *Star) error {
-	rec, err := r.app.FindRecordById("stars", s.ID)
+	rec, err := load(r.app, s.rec, "stars", s.ID)
 	if err != nil {
-		return notFound("star", s.ID, err)
+		return err
 	}
 	fromStar(rec, s)
 	if err := r.app.SaveWithContext(ctx, rec); err != nil {
@@ -94,9 +92,9 @@ func (r *starRepo) Update(ctx context.Context, s *Star) error {
 }
 
 func (r *starRepo) Delete(ctx context.Context, s *Star) error {
-	rec, err := r.app.FindRecordById("stars", s.ID)
+	rec, err := load(r.app, s.rec, "stars", s.ID)
 	if err != nil {
-		return notFound("star", s.ID, err)
+		return err
 	}
 	return r.app.DeleteWithContext(ctx, rec)
 }
@@ -110,6 +108,7 @@ func toStar(rec *core.Record) *Star {
 		Index:        rec.GetString("index"),
 		CreatedAt:    rec.GetDateTime("createdAt").Time(),
 		UpdatedAt:    rec.GetDateTime("updatedAt").Time(),
+		rec:          rec,
 	}
 }
 
@@ -127,42 +126,44 @@ func (s *Store) CreateStar(ctx context.Context, documentID, collectionID, index 
 	ctx = audited(ctx)
 	var star *Star
 	err := s.InTx(func(tx *Store) error {
-		if index == "" {
-			first, err := tx.Stars().ListByUser(ctx, actor.UserID, Page{Limit: 1})
-			if err != nil {
-				return err
-			}
-			before := ""
-			if len(first) > 0 {
-				before = first[0].Index
-			}
-			if index, err = fractional.Between("", before); err != nil {
-				return err
-			}
-		}
 		var err error
-		star, _, err = tx.Stars().FindOrCreate(ctx, Star{
+		star, err = tx.Stars().FindOrCreate(ctx, Star{
 			UserID: actor.UserID, DocumentID: documentID, CollectionID: collectionID, Index: index,
+		}, func() (string, error) {
+			first, err := edgeIndex(tx.app, "stars", dbx.HashExp{"userId": actor.UserID},
+				"[[index]] ASC", "[[updatedAt]] DESC")
+			if err != nil {
+				return "", err
+			}
+			return fractional.Between("", first)
 		})
 		return err
 	})
 	return star, err
 }
 
+// ownStar reads one of the actor's stars. The read and the check (a stand-in
+// for authorize(user, "update", star)) happen in the caller's transaction.
+func (s *Store) ownStar(ctx context.Context, id string) (*Star, error) {
+	actor, _ := reqctx.ActorFrom(ctx)
+	star, err := s.Stars().Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if star.UserID != actor.UserID {
+		return nil, ErrForbidden
+	}
+	return star, nil
+}
+
 // UpdateStar moves one of the actor's stars (stars.update).
 func (s *Store) UpdateStar(ctx context.Context, id, index string) (*Star, error) {
-	actor, _ := reqctx.ActorFrom(ctx)
 	ctx = audited(ctx)
 	var star *Star
 	err := s.InTx(func(tx *Store) error {
 		var err error
-		if star, err = tx.Stars().Get(ctx, id); err != nil {
+		if star, err = tx.ownStar(ctx, id); err != nil {
 			return err
-		}
-		// stands in for authorize(user, "update", star); the read and the
-		// check happen in the same transaction as the write.
-		if star.UserID != actor.UserID {
-			return ErrForbidden
 		}
 		star.Index = index
 		return tx.Stars().Update(ctx, star)
@@ -172,15 +173,11 @@ func (s *Store) UpdateStar(ctx context.Context, id, index string) (*Star, error)
 
 // DeleteStar removes one of the actor's stars (stars.delete).
 func (s *Store) DeleteStar(ctx context.Context, id string) error {
-	actor, _ := reqctx.ActorFrom(ctx)
 	ctx = audited(ctx)
 	return s.InTx(func(tx *Store) error {
-		star, err := tx.Stars().Get(ctx, id)
+		star, err := tx.ownStar(ctx, id)
 		if err != nil {
 			return err
-		}
-		if star.UserID != actor.UserID {
-			return ErrForbidden
 		}
 		return tx.Stars().Delete(ctx, star)
 	})

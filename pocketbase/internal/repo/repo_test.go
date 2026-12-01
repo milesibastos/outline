@@ -62,7 +62,7 @@ func setup(t testing.TB, users, docs int) *fixture {
 
 	pub := &published{}
 	repo.RegisterHooks(app, pub)
-	f := &fixture{app: app, store: repo.New(app, pub), pub: pub}
+	f := &fixture{app: app, store: repo.New(app), pub: pub}
 	f.team = save(t, app, "teams", map[string]any{"name": "Acme"})
 	for i := 0; i < users; i++ {
 		f.users = append(f.users, save(t, app, "users", map[string]any{

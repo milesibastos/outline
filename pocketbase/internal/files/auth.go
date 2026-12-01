@@ -2,6 +2,8 @@ package files
 
 import (
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
 // Actor is the Outline user making a request.
@@ -18,22 +20,17 @@ type ActorResolver func(e *core.RequestEvent) (*Actor, error)
 // DocumentAuthorizer reports whether actor may change the document with id.
 type DocumentAuthorizer func(app core.App, actor *Actor, documentID string) (bool, error)
 
-// DefaultActorResolver reads the actor from PocketBase's request auth when
-// the authenticated record belongs to a "users" collection with Outline's
-// teamId and role fields. Outline's users are not a PocketBase auth
-// collection yet, so until sign-in is ported every request resolves as
-// anonymous; pass a custom resolver to Register to plug in another scheme.
+// DefaultActorResolver returns the workspace user of the request's Outline
+// session, which auth.OptionalUser loads for the file routes.
 func DefaultActorResolver(e *core.RequestEvent) (*Actor, error) {
-	if e.Auth == nil || e.Auth.Collection().Name != "users" {
-		return nil, nil
-	}
-	if !e.Auth.GetDateTime("deletedAt").IsZero() || !e.Auth.GetDateTime("suspendedAt").IsZero() {
+	user, team := auth.CurrentUser(e)
+	if user == nil || team == nil {
 		return nil, nil
 	}
 	return &Actor{
-		ID:      e.Auth.Id,
-		TeamID:  e.Auth.GetString("teamId"),
-		IsAdmin: e.Auth.GetString("role") == "admin",
+		ID:      user.Id,
+		TeamID:  team.Id,
+		IsAdmin: user.GetString("role") == "admin",
 	}, nil
 }
 

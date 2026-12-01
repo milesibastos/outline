@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -23,6 +24,7 @@ func main() {
 		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
+	auth.Register(app, auth.ConfigFromEnv())
 	files.Register(app)
 
 	if err := app.Start(); err != nil {

@@ -1,6 +1,7 @@
 package files
 
 import (
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"os"
 	"strconv"
 	"strings"
@@ -34,6 +35,9 @@ type Config struct {
 	// DefaultACL is the ACL of non-avatar attachments (AWS_S3_ACL).
 	DefaultACL string
 
+	// Auth configures how the Outline session is read (see auth.OptionalUser).
+	Auth auth.Config
+
 	// ResolveActor returns the user making a request, or nil when the request
 	// is anonymous. Defaults to DefaultActorResolver.
 	ResolveActor ActorResolver
@@ -59,6 +63,7 @@ func ConfigFromEnv() Config {
 		ImportMaxSize:          firstInt(0, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
 		WorkspaceImportMaxSize: firstInt(0, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
+		Auth:                   auth.ConfigFromEnv(),
 	}
 	c.withDefaults()
 	return c

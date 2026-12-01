@@ -7,6 +7,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -20,6 +21,8 @@ type Reaction struct {
 	CommentID string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	rec *core.Record // the record it was read from, reused on write
 }
 
 // CommentReaction is one entry of the reactions summary cached on a comment
@@ -35,7 +38,7 @@ type ReactionRepository interface {
 	Find(ctx context.Context, commentID, userID, emoji string) (*Reaction, error)
 	// ListByComment lists a comment's reactions, newest first.
 	ListByComment(ctx context.Context, commentID string, page Page) ([]*Reaction, error)
-	FindOrCreate(ctx context.Context, r Reaction) (*Reaction, bool, error)
+	FindOrCreate(ctx context.Context, r Reaction) (*Reaction, error)
 	Delete(ctx context.Context, r *Reaction) error
 }
 
@@ -58,38 +61,28 @@ func (r *reactionRepo) ListByComment(ctx context.Context, commentID string, page
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*Reaction, len(recs))
-	for i, rec := range recs {
-		out[i] = toReaction(rec)
-	}
-	return out, nil
+	return mapRecords(recs, toReaction), nil
 }
 
-func (r *reactionRepo) FindOrCreate(ctx context.Context, in Reaction) (*Reaction, bool, error) {
-	rec, err := r.app.FindFirstRecordByFilter("reactions", reactionFilter,
-		dbx.Params{"c": in.CommentID, "u": in.UserID, "e": in.Emoji})
-	if err == nil {
-		return toReaction(rec), false, nil
+func (r *reactionRepo) FindOrCreate(ctx context.Context, in Reaction) (*Reaction, error) {
+	rec, err := findOrCreate(ctx, r.app, "reactions", reactionFilter,
+		dbx.Params{"c": in.CommentID, "u": in.UserID, "e": in.Emoji},
+		func(rec *core.Record) error {
+			rec.Set("emoji", in.Emoji)
+			rec.Set("userId", in.UserID)
+			rec.Set("commentId", in.CommentID)
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
-	if !isNoRows(err) {
-		return nil, false, err
-	}
-	if rec, err = newRecord(r.app, "reactions"); err != nil {
-		return nil, false, err
-	}
-	rec.Set("emoji", in.Emoji)
-	rec.Set("userId", in.UserID)
-	rec.Set("commentId", in.CommentID)
-	if err := r.app.SaveWithContext(ctx, rec); err != nil {
-		return nil, false, err
-	}
-	return toReaction(rec), true, nil
+	return toReaction(rec), nil
 }
 
 func (r *reactionRepo) Delete(ctx context.Context, in *Reaction) error {
-	rec, err := r.app.FindRecordById("reactions", in.ID)
+	rec, err := load(r.app, in.rec, "reactions", in.ID)
 	if err != nil {
-		return notFound("reaction", in.ID, err)
+		return err
 	}
 	return r.app.DeleteWithContext(ctx, rec)
 }
@@ -102,6 +95,7 @@ func toReaction(rec *core.Record) *Reaction {
 		CommentID: rec.GetString("commentId"),
 		CreatedAt: rec.GetDateTime("createdAt").Time(),
 		UpdatedAt: rec.GetDateTime("updatedAt").Time(),
+		rec:       rec,
 	}
 }
 
@@ -111,7 +105,7 @@ func (s *Store) AddReaction(ctx context.Context, commentID, emoji string) error 
 	actor, _ := reqctx.ActorFrom(ctx)
 	ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{SkipPersist: true})
 	return s.InTx(func(tx *Store) error {
-		_, _, err := tx.Reactions().FindOrCreate(ctx, Reaction{
+		_, err := tx.Reactions().FindOrCreate(ctx, Reaction{
 			CommentID: commentID, UserID: actor.UserID, Emoji: emoji,
 		})
 		return err
@@ -162,7 +156,7 @@ func updateCommentCache(e *core.RecordEvent, pub events.Publisher, add bool) err
 	after := applyReaction(before, emoji, userID, add)
 
 	if _, err := e.App.NonconcurrentDB().Update("comments",
-		dbx.Params{"reactions": jsonString(after)}, dbx.HashExp{"id": commentID}).
+		dbx.Params{"reactions": types.JSONArray[CommentReaction](after)}, dbx.HashExp{"id": commentID}).
 		WithContext(e.Context).Execute(); err != nil {
 		return err
 	}

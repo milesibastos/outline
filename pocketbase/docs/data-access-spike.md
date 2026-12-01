@@ -77,7 +77,7 @@ Rules this depends on, which the rest of the port must follow:
    calls before it is ported.
 
 For scale: `BenchmarkUpdateStarParallel` (read, check, update and an audit
-event per transaction) runs about 1,000 to 1,200 transactions a second in
+event per transaction) runs about 2,300 transactions a second in
 this container, with 1 or 8 goroutines competing. That is the ceiling for
 audited writes across the whole workspace, not per document.
 
@@ -89,7 +89,9 @@ them, and two concurrent requests can create duplicate stars today. The
 single write slot already prevents that in Go; the new migration adds unique
 indexes as well so any other writer is held to it. Empty relations are
 stored as `''`, which compares equal, so this also stops two home-screen pins
-of the same document.
+of the same document. Each unique index starts with the columns of an
+existing one (`stars_user_id_document_id`, `pins_team_id`,
+`reactions_comment_id`), which it replaces.
 
 ## Model hooks
 
@@ -106,11 +108,12 @@ What needs care:
 
 - **A save outside a transaction is not a transaction.** Without
   `RunInTransaction`, the hooks after `e.Next()` run after the row is already
-  written, as separate writes. `repo.RegisterHooks` binds an `ensureTx`
-  handler first on every write, which opens a transaction when there is none,
-  so writes from the dashboard, the REST API or a cascade are still atomic.
-  The test that pins through plain `app.Save` shows it holding. This should
-  be bound once for every collection.
+  written, as separate writes. `events.Register` binds a handler first on
+  every write to the audited collections, which opens a transaction when
+  there is none, so writes from the dashboard, the REST API or a cascade are
+  still atomic. The test that pins through plain `app.Save` shows it holding.
+  Hook order is fixed by `events.PriorityTx` and `events.PriorityAudit`, so
+  domain hooks bound at the default priority always run inside both.
 - **Cascade deletes run hooks.** Postgres' `ON DELETE CASCADE` runs none, but
   PocketBase deletes referencing records one by one through `app.Delete`, with
   a background context. So cascades write no audit events (no actor, which
@@ -129,8 +132,9 @@ What needs care:
 collections. After the write succeeds it inserts the event through `e.App`,
 so the change and its event commit or roll back together. Then it registers
 publishing with the transaction's `OnComplete`, which only publishes when the
-transaction committed. Event names, `modelId`, `teamId` (record, then actor,
-then the parent document or collection), `actorId`, `ip`, `authType`, the
+transaction committed. Event names, `modelId`, `documentId` and
+`collectionId` (a document or collection is its own), `teamId` (record, then
+actor, then the parent document or collection), `actorId`, `ip`, `authType`, the
 changeset (from `record.Original()`) and `persist: false` (`SkipPersist`)
 follow `insertEvent`.
 
@@ -163,8 +167,9 @@ implements them by the time Documents are ported.
 
 ## Suggested next steps
 
-1. Bind `ensureTx` and `events.Register` for every collection, and make the
-   four `events` relation fields plain text.
+1. Call `events.Register` for every collection from `main.go` (nothing
+   outside the tests registers these hooks yet), and make the four `events`
+   relation fields plain text.
 2. Replace in-memory publishing with an outbox worker over `events`.
 3. Port `Comment` next (it has row locks and paranoid deletes) before
    `Document`, whose `state` column and collaboration server raise the
