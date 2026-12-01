@@ -20,8 +20,9 @@ import (
 // bindHooks binds the Document model's hooks, so every writer of a
 // document gets them: the urlId and version of a new document, the title
 // history, collaborators and revision count of each save, the collection's
-// documentStructure, and the owner events. It also binds the memberships'
-// hooks (see bindMembershipHooks).
+// documentStructure, the owner events, and the reload of editors when the
+// state changes. It also binds the memberships' hooks (see
+// bindMembershipHooks).
 func bindHooks(app core.App, deps service.Deps) {
 	app.OnRecordCreate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d := e.Record
@@ -73,6 +74,17 @@ func bindHooks(app core.App, deps service.Deps) {
 			}
 		}
 		return nil
+	})
+	// notifyCollaborationServer: after the commit, editors load state the
+	// actor changed.
+	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
+		_, ok := reqctx.ActorFrom(e.Context)
+		if ok && e.Record.GetString("state") != e.Record.Original().GetString("state") {
+			if err := deps.Collab.Reload(e.Context, e.Record.Id); err != nil {
+				e.App.Logger().Error("Failed to notify collaboration server", "documentId", e.Record.Id, "error", err)
+			}
+		}
+		return e.Next()
 	})
 	bindMembershipHooks(app)
 }

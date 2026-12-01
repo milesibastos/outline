@@ -2,6 +2,7 @@ package documents
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -39,16 +40,14 @@ var headingPrefixes = []string{"none", "numeric", "alphanumeric", "outline"}
 
 // fields are the attributes documents.create and documents.update share.
 // Pointers are nil when the key was not sent (or, for text, title and
-// fullWidth, sent as null). icon and color are set when sent, null as "".
+// fullWidth, sent as null); icon and color sent as null are "".
 type fields struct {
-	title, text       *string
-	icon, color       string
-	iconSet, colorSet bool
-	fullWidth         *bool
-	preferences       map[string]any
-	ownerIDs          []string
-	ownersSet         bool
-	editorVersion     string
+	title, text, icon, color *string
+	fullWidth                *bool
+	preferences              map[string]any
+	ownerIDs                 []string
+	ownersSet                bool
+	editorVersion            string
 }
 
 func readFields(r *service.Request, b api.Body) (f fields, err error) {
@@ -65,13 +64,20 @@ func readFields(r *service.Request, b api.Body) (f fields, err error) {
 		}
 		f.text = &v
 	}
-	if f.icon, err = b.String("icon"); err != nil {
+	icon, err := b.String("icon")
+	if err != nil {
 		return f, err
 	}
-	if f.color, err = collections.ReadColor(b); err != nil {
+	color, err := collections.ReadColor(b)
+	if err != nil {
 		return f, err
 	}
-	f.iconSet, f.colorSet = b.Has("icon"), b.Has("color")
+	if b.Has("icon") {
+		f.icon = &icon
+	}
+	if b.Has("color") {
+		f.color = &color
+	}
 	if v, ok, err := api.Get[bool](b, "fullWidth"); err != nil {
 		return f, err
 	} else if ok {
@@ -95,6 +101,25 @@ func readFields(r *service.Request, b api.Body) (f fields, err error) {
 	f.editorVersion = r.E.Request.Header.Get("x-editor-version")
 	f.ownerIDs, f.ownersSet, err = collections.ReadOwnerIDs(b)
 	return f, err
+}
+
+// apply sets the sent fields on the document. preferences are merged
+// into the document's.
+func (f fields) apply(d *core.Record) {
+	for key, v := range map[string]*string{"title": f.title, "icon": f.icon, "color": f.color} {
+		if v != nil {
+			d.Set(key, *v)
+		}
+	}
+	if f.fullWidth != nil {
+		d.Set("fullWidth", *f.fullWidth)
+	}
+	if f.preferences != nil {
+		prefs := map[string]any{}
+		_ = d.UnmarshalJSONField("preferences", &prefs)
+		maps.Copy(prefs, f.preferences)
+		d.Set("preferences", prefs)
+	}
 }
 
 // applyText runs a text update in the sidecar for the actor. The sidecar
@@ -186,14 +211,15 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		}
 	}
 
+	var ownerIDs []string
+	if len(f.ownerIDs) > 0 {
+		if ownerIDs, err = collections.ValidateOwners(r.E.App, r.Actor, f.ownerIDs, nil); err != nil {
+			return err
+		}
+	}
+
 	var docID string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		var ownerIDs []string
-		if len(f.ownerIDs) > 0 {
-			if ownerIDs, err = collections.ValidateOwners(tx, r.Actor, f.ownerIDs, nil); err != nil {
-				return err
-			}
-		}
 		d, err := newDocument(tx, r, f, applied)
 		if err != nil {
 			return err
@@ -207,6 +233,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 
+		// Publishing and owners are one more save. A document without a
+		// title is published without an event.
+		ctx := r.Ctx
 		if publishNow {
 			if collectionID == "" {
 				return api.InvalidRequestError("collectionId is required to publish")
@@ -218,35 +247,39 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			if err := publish(r, tx, d, c, &index); err != nil {
 				return err
 			}
-			// A document without a title is published without an event.
-			ctx := r.Ctx
 			if d.GetString("title") != "" {
 				ctx = r.Audited(reqctx.EventOptions{Name: "publish"})
-			}
-			if err := tx.SaveWithContext(ctx, d); err != nil {
-				return err
 			}
 		}
 		// Owners are assigned after authorizing, as ownership grants
 		// permissions.
 		if len(ownerIDs) > 0 {
-			if _, err := load(r, tx, d.Id, "manageOwners", false); err != nil {
+			p, err := policy.LoadDocument(tx, r.Actor, d)
+			if err != nil {
 				return err
+			}
+			if !policy.CanDocument(r.Actor, "manageOwners", p) {
+				return api.AuthorizationError()
 			}
 			d.Set("ownerIds", ownerIDs)
-			if err := tx.SaveWithContext(r.Ctx, d); err != nil {
+		}
+		if publishNow || len(ownerIDs) > 0 {
+			if err := tx.SaveWithContext(ctx, d); err != nil {
 				return err
 			}
-			if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
-				return err
-			}
+		}
+		if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
+			return err
 		}
 		// The saves are silent with createdAt: it is the time of both.
 		if createdAt.IsZero() {
 			return nil
 		}
-		at := createdAt.String()
-		_, err = tx.DB().Update(documentsName, dbx.Params{"createdAt": at, "updatedAt": at}, dbx.HashExp{"id": d.Id}).Execute()
+		at, err := types.ParseDateTime(createdAt)
+		if err != nil {
+			return err
+		}
+		_, err = tx.DB().Update(documentsName, dbx.Params{"createdAt": at.String(), "updatedAt": at.String()}, dbx.HashExp{"id": d.Id}).Execute()
 		return err
 	})
 	if err != nil {
@@ -256,46 +289,28 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 }
 
 // readCreatedAt reads createdAt, which must be in the past.
-func readCreatedAt(b api.Body) (types.DateTime, error) {
-	raw, err := b.String("createdAt")
-	if err != nil || raw == "" {
-		return types.DateTime{}, err
+func readCreatedAt(b api.Body) (time.Time, error) {
+	t, err := readDate(b, "createdAt", time.Time{})
+	if err == nil && !t.IsZero() && !t.Before(time.Now()) {
+		err = api.ValidationError("createdAt: createdAt must be in the past")
 	}
-	t, err := types.ParseDateTime(raw)
-	if err != nil || t.IsZero() {
-		return t, api.ValidationError("createdAt: Invalid input: expected date")
-	}
-	if !t.Time().Before(time.Now()) {
-		return t, api.ValidationError("createdAt: createdAt must be in the past")
-	}
-	return t, nil
+	return t, err
 }
 
 // newDocument builds a draft of the actor with the request's fields and
 // the text the sidecar converted (documentCreator).
 func newDocument(tx core.App, r *service.Request, f fields, applied *content.Updated) (*core.Record, error) {
-	c, err := tx.FindCachedCollectionByNameOrId(documentsName)
+	d, err := records.NewIn(tx, documentsName)
 	if err != nil {
 		return nil, err
 	}
-	d := records.New(c)
 	d.Load(map[string]any{
 		"teamId":           r.Actor.TeamID(),
 		"createdById":      r.Actor.ID(),
 		"lastModifiedById": r.Actor.ID(),
 		"editorVersion":    f.editorVersion,
-		"icon":             f.icon,
-		"color":            f.color,
 	})
-	if f.title != nil {
-		d.Set("title", *f.title)
-	}
-	if f.fullWidth != nil {
-		d.Set("fullWidth", *f.fullWidth)
-	}
-	if f.preferences != nil {
-		d.Set("preferences", f.preferences)
-	}
+	f.apply(d)
 	if applied != nil {
 		d.Set("content", applied.Content)
 		d.Set("text", applied.Text)
@@ -384,14 +399,8 @@ func readUpdate(r *service.Request, b api.Body) (u update, err error) {
 	if u.templateID, err = b.OptionalUUID("templateId"); err != nil {
 		return u, err
 	}
-	if v, ok, err := api.Get[float64](b, "lastRevision"); err != nil {
+	if u.lastRevision, err = readNonNegativeInt(b, "lastRevision"); err != nil {
 		return u, err
-	} else if ok {
-		if v < 0 || v != float64(int(v)) {
-			return u, api.ValidationError("lastRevision: Invalid input: expected a non-negative integer")
-		}
-		i := int(v)
-		u.lastRevision = &i
 	}
 	modes := []string{string(content.EditReplace), string(content.EditAppend), string(content.EditPrepend), string(content.EditPatch)}
 	mode, _, err := b.OneOf("editMode", modes...)
@@ -438,7 +447,9 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		applied *content.Updated
 	)
 	if u.text != nil {
-		d, _, err := authorizeUpdate(r, r.E.App, u)
+		// The transaction authorizes the whole request; reading the base
+		// needs update.
+		d, err := load(r, r.E.App, u.id, "update", false)
 		if err != nil {
 			return err
 		}
@@ -467,8 +478,9 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if u.lastRevision != nil && d.GetInt("revisionCount") != *u.lastRevision {
 			return api.DocumentConflictError("")
 		}
+		// Every write of a document stamps updatedAt.
 		if base != nil && (d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
-			d.GetString("state") != base.GetString("state") || d.GetString("content") != base.GetString("content")) {
+			d.GetString("updatedAt") != base.GetString("updatedAt")) {
 			return api.DocumentConflictError("Document was modified during the update")
 		}
 		if u.reasonSet {
@@ -478,12 +490,6 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	})
 	if err != nil {
 		return err
-	}
-	// notifyCollaborationServer: editors load the new state.
-	if applied != nil && applied.State != "" {
-		if err := h.deps.Collab.Reload(r.Ctx, docID); err != nil {
-			r.E.App.Logger().Error("Failed to notify collaboration server", "documentId", docID, "error", err)
-		}
 	}
 	return respondDocument(r, docID, u.reasonOnly)
 }
@@ -499,25 +505,16 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 	if err != nil {
 		return nil, nil, err
 	}
-	need := func(action string) error {
-		if !policy.CanDocument(r.Actor, action, d) {
-			return api.AuthorizationError()
-		}
-		return nil
-	}
-	if u.reasonSet && !u.reasonOnly {
-		if err := need("updateDeprecatedReason"); err != nil {
-			return nil, nil, err
-		}
-	}
-	if d.Collection != nil && u.insights != nil {
-		if err := need("updateInsights"); err != nil {
-			return nil, nil, err
-		}
-	}
-	if u.ownersSet {
-		if err := need("manageOwners"); err != nil {
-			return nil, nil, err
+	for _, check := range []struct {
+		when   bool
+		action string
+	}{
+		{u.reasonSet && !u.reasonOnly, "updateDeprecatedReason"},
+		{d.Collection != nil && u.insights != nil, "updateInsights"},
+		{u.ownersSet, "manageOwners"},
+	} {
+		if check.when && !policy.CanDocument(r.Actor, check.action, d) {
+			return nil, nil, api.AuthorizationError()
 		}
 	}
 	var target *core.Record
@@ -605,12 +602,6 @@ func updateReason(r *service.Request, tx core.App, d *policy.Document, reason st
 	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d.Record)
 }
 
-// updatedFields are the columns documents.update may change.
-var updatedFields = []string{
-	"title", "icon", "color", "editorVersion", "templateId", "fullWidth", "insightsEnabled",
-	"preferences", "content", "text", "state", "ownerIds",
-}
-
 // updateDocument is documentUpdater without the deprecation reason: the
 // request's fields and text are applied, then the document is published
 // to target, or saved when it changed, and new owners get access.
@@ -621,38 +612,23 @@ func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u u
 		if err != nil {
 			return err
 		}
-		if len(collections.OwnerEvents(before, ids)) > 0 {
+		if !collections.SameSet(before, ids) {
 			d.Set("ownerIds", ids)
 		}
 	}
 	if u.title != nil {
-		d.Set("title", strings.TrimSpace(*u.title))
+		title := strings.TrimSpace(*u.title)
+		u.title = &title
 	}
-	if u.iconSet {
-		d.Set("icon", u.icon)
-	}
-	if u.colorSet {
-		d.Set("color", u.color)
-	}
+	u.fields.apply(d)
 	if u.editorVersion != "" {
 		d.Set("editorVersion", u.editorVersion)
 	}
 	if u.templateID != "" {
 		d.Set("templateId", u.templateID)
 	}
-	if u.fullWidth != nil {
-		d.Set("fullWidth", *u.fullWidth)
-	}
 	if u.insights != nil {
 		d.Set("insightsEnabled", *u.insights)
-	}
-	if u.preferences != nil {
-		prefs := map[string]any{}
-		_ = d.UnmarshalJSONField("preferences", &prefs)
-		for k, v := range u.preferences {
-			prefs[k] = v
-		}
-		d.Set("preferences", prefs)
 	}
 	if applied != nil {
 		d.Set("content", applied.Content)
@@ -662,10 +638,6 @@ func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u u
 		}
 	}
 
-	orig := d.Original()
-	changed := slices.ContainsFunc(updatedFields, func(field string) bool {
-		return d.GetString(field) != orig.GetString(field)
-	})
 	switch {
 	case u.publish && target != nil:
 		// Publishing a published document is a save with the event.
@@ -679,7 +651,7 @@ func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u u
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "publish"}), d); err != nil {
 			return err
 		}
-	case changed:
+	case applied != nil || records.Changed(d):
 		touch(r, d)
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
 			return err

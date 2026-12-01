@@ -234,17 +234,7 @@ func OwnerEvents(before, after []string) []reqctx.EventOptions {
 	return out
 }
 
-// sameSet reports whether a and b hold the same ids.
-func sameSet(a, b []string) bool {
+// SameSet reports whether a and b hold the same ids.
+func SameSet(a, b []string) bool {
 	return len(list.SubtractSlice(a, b)) == 0 && len(list.SubtractSlice(b, a)) == 0
-}
-
-// newRecord returns a new record of an Outline collection with its column
-// defaults.
-func newRecord(app core.App, collection string) (*core.Record, error) {
-	c, err := app.FindCachedCollectionByNameOrId(collection)
-	if err != nil {
-		return nil, err
-	}
-	return records.New(c), nil
 }

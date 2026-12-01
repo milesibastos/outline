@@ -26,6 +26,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 var (
@@ -296,7 +297,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 
 	var created *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := newRecord(tx, collectionsName)
+		c, err := records.NewIn(tx, collectionsName)
 		if err != nil {
 			return err
 		}
@@ -365,7 +366,7 @@ func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ow
 	if err != nil {
 		return err
 	}
-	if sameSet(ids, before) {
+	if SameSet(ids, before) {
 		return nil
 	}
 	c.Set("ownerIds", ids)
@@ -414,7 +415,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		if !b.Has("name") {
 			name = c.GetString("name")
 		}
-		d, err := newRecord(tx, collectionsName)
+		d, err := records.NewIn(tx, collectionsName)
 		if err != nil {
 			return err
 		}
@@ -535,7 +536,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 	if permission != "" {
 		input["permission"] = permission
 	}
-	imp, err := newRecord(app, "imports")
+	imp, err := records.NewIn(app, "imports")
 	if err != nil {
 		return err
 	}
@@ -621,7 +622,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		return err
 	}
 	collections := []any{}
-	if owner || !sameSet(before, c.GetStringSlice("ownerIds")) {
+	if owner || !SameSet(before, c.GetStringSlice("ownerIds")) {
 		presented, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
 		if err != nil {
 			return err
@@ -855,7 +856,7 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 // fileOperations.create event, as in FileOperationCreatedProcessor.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
 	app := r.E.App
-	op, err := newRecord(app, "file_operations")
+	op, err := records.NewIn(app, "file_operations")
 	if err != nil {
 		return err
 	}
@@ -1012,7 +1013,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			if err != nil {
 				return err
 			}
-			if !sameSet(ids, before) {
+			if !SameSet(ids, before) {
 				c.Set("ownerIds", ids)
 			}
 		}
