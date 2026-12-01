@@ -30,6 +30,8 @@ type Pin struct {
 	Index        string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+
+	rec *core.Record // the record it was read from, reused on write
 }
 
 // PinRepository reads and writes pins.
@@ -39,65 +41,71 @@ type PinRepository interface {
 	List(ctx context.Context, teamID, collectionID string, page Page) ([]*Pin, error)
 	Count(ctx context.Context, teamID, collectionID string) (int, error)
 	// FindOrCreate returns the pin of the document in the same destination,
-	// or creates it from p. The create fails with ErrPinLimit when the
-	// destination is full.
-	FindOrCreate(ctx context.Context, p Pin) (*Pin, bool, error)
+	// or creates it from p. index is called only when creating and p.Index
+	// is empty. The create fails with ErrPinLimit when the destination is
+	// full.
+	FindOrCreate(ctx context.Context, p Pin, index func() (string, error)) (*Pin, error)
 	Update(ctx context.Context, p *Pin) error
 	Delete(ctx context.Context, p *Pin) error
 }
 
 type pinRepo struct{ app core.App }
 
+// destination selects the pins of one collection, or of the home screen.
+func destination(teamID, collectionID string) dbx.HashExp {
+	return dbx.HashExp{"teamId": teamID, "outlineCollectionId": collectionID}
+}
+
 func (r *pinRepo) Get(ctx context.Context, id string) (*Pin, error) {
-	rec, err := r.app.FindRecordById("pins", id)
+	rec, err := load(r.app, nil, "pins", id)
 	if err != nil {
-		return nil, notFound("pin", id, err)
+		return nil, err
 	}
 	return toPin(rec), nil
 }
 
 func (r *pinRepo) List(ctx context.Context, teamID, collectionID string, page Page) ([]*Pin, error) {
-	recs, err := r.app.FindRecordsByFilter("pins", "teamId = {:t} && outlineCollectionId = {:c}",
-		"index,-updatedAt", page.Limit, page.Offset, dbx.Params{"t": teamID, "c": collectionID})
-	if err != nil {
+	q := r.app.RecordQuery("pins").AndWhere(destination(teamID, collectionID)).
+		OrderBy("[[index]] ASC", "[[updatedAt]] DESC").Offset(int64(page.Offset))
+	if page.Limit > 0 {
+		q.Limit(int64(page.Limit))
+	}
+	var recs []*core.Record
+	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	out := make([]*Pin, len(recs))
-	for i, rec := range recs {
-		out[i] = toPin(rec)
-	}
-	return out, nil
+	return mapRecords(recs, toPin), nil
 }
 
 func (r *pinRepo) Count(ctx context.Context, teamID, collectionID string) (int, error) {
-	n, err := r.app.CountRecords("pins", dbx.HashExp{"teamId": teamID, "outlineCollectionId": collectionID})
+	n, err := r.app.CountRecords("pins", destination(teamID, collectionID))
 	return int(n), err
 }
 
-func (r *pinRepo) FindOrCreate(ctx context.Context, p Pin) (*Pin, bool, error) {
-	rec, err := r.app.FindFirstRecordByFilter("pins",
+func (r *pinRepo) FindOrCreate(ctx context.Context, p Pin, index func() (string, error)) (*Pin, error) {
+	rec, err := findOrCreate(ctx, r.app, "pins",
 		"teamId = {:t} && outlineCollectionId = {:c} && documentId = {:d}",
-		dbx.Params{"t": p.TeamID, "c": p.CollectionID, "d": p.DocumentID})
-	if err == nil {
-		return toPin(rec), false, nil
+		dbx.Params{"t": p.TeamID, "c": p.CollectionID, "d": p.DocumentID},
+		func(rec *core.Record) error {
+			if p.Index == "" && index != nil {
+				var err error
+				if p.Index, err = index(); err != nil {
+					return err
+				}
+			}
+			fromPin(rec, &p)
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
-	if !isNoRows(err) {
-		return nil, false, err
-	}
-	if rec, err = newRecord(r.app, "pins"); err != nil {
-		return nil, false, err
-	}
-	fromPin(rec, &p)
-	if err := r.app.SaveWithContext(ctx, rec); err != nil {
-		return nil, false, err
-	}
-	return toPin(rec), true, nil
+	return toPin(rec), nil
 }
 
 func (r *pinRepo) Update(ctx context.Context, p *Pin) error {
-	rec, err := r.app.FindRecordById("pins", p.ID)
+	rec, err := load(r.app, p.rec, "pins", p.ID)
 	if err != nil {
-		return notFound("pin", p.ID, err)
+		return err
 	}
 	fromPin(rec, p)
 	if err := r.app.SaveWithContext(ctx, rec); err != nil {
@@ -108,9 +116,9 @@ func (r *pinRepo) Update(ctx context.Context, p *Pin) error {
 }
 
 func (r *pinRepo) Delete(ctx context.Context, p *Pin) error {
-	rec, err := r.app.FindRecordById("pins", p.ID)
+	rec, err := load(r.app, p.rec, "pins", p.ID)
 	if err != nil {
-		return notFound("pin", p.ID, err)
+		return err
 	}
 	return r.app.DeleteWithContext(ctx, rec)
 }
@@ -125,6 +133,7 @@ func toPin(rec *core.Record) *Pin {
 		Index:        rec.GetString("index"),
 		CreatedAt:    rec.GetDateTime("createdAt").Time(),
 		UpdatedAt:    rec.GetDateTime("updatedAt").Time(),
+		rec:          rec,
 	}
 }
 
@@ -141,10 +150,8 @@ func fromPin(rec *core.Record, p *Pin) {
 // requests cannot all read the same count; here the count is read through
 // e.App, which is the transaction holding SQLite's only write slot.
 func checkPinLimit(e *core.RecordEvent) error {
-	n, err := e.App.CountRecords("pins", dbx.HashExp{
-		"teamId":              e.Record.GetString("teamId"),
-		"outlineCollectionId": e.Record.GetString("outlineCollectionId"),
-	})
+	n, err := (&pinRepo{app: e.App}).Count(e.Context,
+		e.Record.GetString("teamId"), e.Record.GetString("outlineCollectionId"))
 	if err != nil {
 		return err
 	}
@@ -162,43 +169,45 @@ func (s *Store) CreatePin(ctx context.Context, documentID, collectionID, index s
 	ctx = audited(ctx)
 	var pin *Pin
 	err := s.InTx(func(tx *Store) error {
-		if index == "" {
-			// the last pin: the highest index, and the oldest among equals
-			recs, err := tx.app.FindRecordsByFilter("pins", "teamId = {:t} && outlineCollectionId = {:c}",
-				"-index,updatedAt", 1, 0, dbx.Params{"t": actor.TeamID, "c": collectionID})
-			if err != nil {
-				return err
-			}
-			after := ""
-			if len(recs) > 0 {
-				after = recs[0].GetString("index")
-			}
-			if index, err = fractional.Between(after, ""); err != nil {
-				return err
-			}
-		}
 		var err error
-		pin, _, err = tx.Pins().FindOrCreate(ctx, Pin{
+		pin, err = tx.Pins().FindOrCreate(ctx, Pin{
 			DocumentID: documentID, CollectionID: collectionID, TeamID: actor.TeamID,
 			CreatedByID: actor.UserID, Index: index,
+		}, func() (string, error) {
+			// after the last pin: the highest index, and the oldest among equals
+			last, err := edgeIndex(tx.app, "pins", destination(actor.TeamID, collectionID),
+				"[[index]] DESC", "[[updatedAt]] ASC")
+			if err != nil {
+				return "", err
+			}
+			return fractional.Between(last, "")
 		})
 		return err
 	})
 	return pin, err
 }
 
+// teamPin reads a pin of the actor's team, a stand-in for the pin policies.
+func (s *Store) teamPin(ctx context.Context, id string) (*Pin, error) {
+	actor, _ := reqctx.ActorFrom(ctx)
+	pin, err := s.Pins().Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if pin.TeamID != actor.TeamID {
+		return nil, ErrForbidden
+	}
+	return pin, nil
+}
+
 // UpdatePin moves a pin (pins.update).
 func (s *Store) UpdatePin(ctx context.Context, id, index string) (*Pin, error) {
-	actor, _ := reqctx.ActorFrom(ctx)
 	ctx = audited(ctx)
 	var pin *Pin
 	err := s.InTx(func(tx *Store) error {
 		var err error
-		if pin, err = tx.Pins().Get(ctx, id); err != nil {
+		if pin, err = tx.teamPin(ctx, id); err != nil {
 			return err
-		}
-		if pin.TeamID != actor.TeamID { // stands in for the pin policies
-			return ErrForbidden
 		}
 		pin.Index = index
 		return tx.Pins().Update(ctx, pin)
@@ -208,15 +217,11 @@ func (s *Store) UpdatePin(ctx context.Context, id, index string) (*Pin, error) {
 
 // DeletePin unpins a document (pins.delete).
 func (s *Store) DeletePin(ctx context.Context, id string) error {
-	actor, _ := reqctx.ActorFrom(ctx)
 	ctx = audited(ctx)
 	return s.InTx(func(tx *Store) error {
-		pin, err := tx.Pins().Get(ctx, id)
+		pin, err := tx.teamPin(ctx, id)
 		if err != nil {
 			return err
-		}
-		if pin.TeamID != actor.TeamID {
-			return ErrForbidden
 		}
 		return tx.Pins().Delete(ctx, pin)
 	})
