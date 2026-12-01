@@ -38,6 +38,9 @@ storage, search and collaboration follow.
     a transaction or a job key does their work.
   - internal/cleanup/: cron tasks that prune old events, search queries
     and OAuth authorization codes.
+  - internal/pgimport/: the import-postgres command, which copies an
+    existing Outline Postgres database into PocketBase; see Importing from
+    Postgres below.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
@@ -230,6 +233,19 @@ the details.
 The routes keep the Node server's URLs: GET /auth/{google,oidc},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
+
+# Importing from Postgres
+
+	go run . import-postgres --dsn postgres://user@localhost/outline \
+	  --files-dir /var/lib/outline/data
+
+copies an Outline Postgres database, migrated to the version the
+collections were generated from, into an empty PocketBase database: every
+table, accounts and provider identities for sign-in, documents' Y.js state,
+attachment records and, with --files-dir, the files of local storage. It
+rebuilds the search indexes and then verifies the copy against Postgres
+(row counts, values per column, binary values, relations, search and
+accounts). internal/pgimport's package doc has the details.
 
 # File storage
 

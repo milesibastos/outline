@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -43,6 +44,9 @@ func main() {
 	// Stars, pins and reactions: their hooks and audit events, which are
 	// queued for event processors in the same transaction.
 	repo.RegisterHooks(app, queue)
+
+	// Copies an existing Outline Postgres database into this one.
+	app.RootCmd.AddCommand(pgimport.NewCommand(app))
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
