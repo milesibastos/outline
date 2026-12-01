@@ -380,6 +380,11 @@ func (q *Queue) dispatch(ctx context.Context, queue string, names []string, work
 		case <-ctx.Done():
 			return
 		}
+		// select picks either ready case at random, so check again: no
+		// claims once Stop has begun.
+		if ctx.Err() != nil {
+			return
+		}
 		job, err := q.claim(queue, names)
 		if err != nil {
 			q.app.Logger().Error("Failed to claim a job", "queue", queue, "error", err)
@@ -484,7 +489,11 @@ func (q *Queue) run(ctx context.Context, job *Job) {
 		defer cancel()
 	}
 
-	err := safeCall(runCtx, q.app, job, d.handler)
+	// A job claimed while Stop was starting does not start at all.
+	err := ctx.Err()
+	if err == nil {
+		err = safeCall(runCtx, q.app, job, d.handler)
+	}
 	switch {
 	case err == nil:
 		err = q.exec("DELETE FROM {{"+Collection+"}} WHERE [[id]] = {:id}", dbx.Params{"id": job.ID})
