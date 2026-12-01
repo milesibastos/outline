@@ -630,32 +630,34 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation1689669068",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text1689669068",
+        "max": 36,
+        "min": 0,
         "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2529305176",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3629289297",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3629289297",
+        "max": 36,
+        "min": 0,
         "name": "teamId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "autogeneratePattern": "",
@@ -1023,18 +1025,19 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2449246462",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2836225303",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2836225303",
+        "max": 36,
+        "min": 0,
         "name": "importId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -1060,32 +1063,34 @@
         "type": "date"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3335066228",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3335066228",
+        "max": 36,
+        "min": 0,
         "name": "archivedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2023091484",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3373115995",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3373115995",
+        "max": 36,
+        "min": 0,
         "name": "apiImportId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -1692,18 +1697,19 @@
         "type": "date"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2001557894",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2001557894",
+        "max": 36,
+        "min": 0,
         "name": "createdById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -1855,18 +1861,19 @@
         "type": "bool"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2449246462",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2836225303",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2836225303",
+        "max": 36,
+        "min": 0,
         "name": "importId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -1946,18 +1953,19 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2023091484",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3373115995",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3373115995",
+        "max": 36,
+        "min": 0,
         "name": "apiImportId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "autogeneratePattern": "",
@@ -1988,18 +1996,19 @@
         "type": "number"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3018681909",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3018681909",
+        "max": 36,
+        "min": 0,
         "name": "deletedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -3450,18 +3459,19 @@
         "type": "number"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2083417258",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2332815407",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2332815407",
+        "max": 36,
+        "min": 0,
         "name": "integrationId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "cascadeDelete": false,
@@ -3627,18 +3637,19 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation1689669068",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text1689669068",
+        "max": 36,
+        "min": 0,
         "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "cascadeDelete": true,
@@ -4550,18 +4561,19 @@
         "type": "relation"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation2001557894",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text2001557894",
+        "max": 36,
+        "min": 0,
         "name": "createdById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -5260,32 +5272,34 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation1689669068",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text1689669068",
+        "max": 36,
+        "min": 0,
         "name": "userId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_2529305176",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3629289297",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3629289297",
+        "max": 36,
+        "min": 0,
         "name": "teamId",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -5688,18 +5702,19 @@
         "type": "date"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3424016573",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3424016573",
+        "max": 36,
+        "min": 0,
         "name": "revokedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -7171,18 +7186,19 @@
         "type": "text"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation3163869906",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text3163869906",
+        "max": 36,
+        "min": 0,
         "name": "suspendedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",
@@ -7301,18 +7317,19 @@
         "type": "json"
       },
       {
-        "cascadeDelete": false,
-        "collectionId": "pbc_344172009",
+        "autogeneratePattern": "",
         "help": "",
         "hidden": false,
-        "id": "relation4007134565",
-        "maxSelect": 1,
-        "minSelect": 0,
+        "id": "text4007134565",
+        "max": 36,
+        "min": 0,
         "name": "invitedById",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "presentable": false,
+        "primaryKey": false,
         "required": false,
         "system": false,
-        "type": "relation"
+        "type": "text"
       },
       {
         "help": "",

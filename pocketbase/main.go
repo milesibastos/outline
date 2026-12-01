@@ -1,6 +1,3 @@
-// Command outline-pocketbase is the Go rewrite of Outline's server, built on
-// PocketBase. For now it only carries Outline's schema as PocketBase
-// collections; the API, auth and collaboration services follow.
 package main
 
 import (

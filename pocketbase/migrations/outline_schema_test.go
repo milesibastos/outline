@@ -98,6 +98,26 @@ func TestOutlineSchema(t *testing.T) {
 		t.Fatalf("expected the event to keep its actor, got %q", event.GetString("actorId"))
 	}
 
+	// Deleting a user keeps the ids that pointed to it, where PocketBase would
+	// blank a relation and Postgres would refuse the delete.
+	author := save(t, app, "users", map[string]any{
+		"name": "Linus", "email": "linus@example.com", "teamId": team.Id,
+	})
+	authored := save(t, app, "documents", map[string]any{
+		"title": "Notes", "urlId": "notes", "teamId": team.Id, "outlineCollectionId": coll.Id,
+		"createdById": author.Id, "lastModifiedById": user.Id,
+	})
+	if err := app.Delete(author); err != nil {
+		t.Fatal(err)
+	}
+	authored, err = app.FindRecordById("documents", authored.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authored.GetString("createdById") != author.Id {
+		t.Fatalf("expected the document to keep its author, got %q", authored.GetString("createdById"))
+	}
+
 	// Deleting a team cascades like the Postgres foreign keys do.
 	if err := app.Delete(team); err != nil {
 		t.Fatal(err)
