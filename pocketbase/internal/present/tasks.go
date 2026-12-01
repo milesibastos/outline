@@ -16,9 +16,11 @@ type TaskSummary struct {
 }
 
 type pmNode struct {
-	Type    string         `json:"type"`
-	Attrs   map[string]any `json:"attrs"`
-	Content []pmNode       `json:"content"`
+	Type  string `json:"type"`
+	Attrs struct {
+		Checked bool `json:"checked"`
+	} `json:"attrs"`
+	Content []pmNode `json:"content"`
 }
 
 // Tasks is ProsemirrorHelper.getTasksSummary: the items of every checkbox
@@ -34,7 +36,7 @@ func Tasks(data content.Data) TaskSummary {
 		if n.Type == "checkbox_list" {
 			for _, item := range n.Content {
 				sum.Total++
-				if checked, _ := item.Attrs["checked"].(bool); checked {
+				if item.Attrs.Checked {
 					sum.Completed++
 				}
 			}

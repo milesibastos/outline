@@ -42,6 +42,8 @@ const (
 )
 
 const (
+	// nullableBoolMaxSize fits the JSON values true, false and null.
+	nullableBoolMaxSize = 16
 	uuidPattern         = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 	uuidV4Autogenerator = `[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`
 )
@@ -308,6 +310,12 @@ func toField(c column, enums map[string][]string) core.Field {
 	case "jsonb", "json", "ARRAY":
 		return &core.JSONField{Name: name, MaxSize: jsonMaxSize}
 	case "boolean":
+		if c.Nullable && c.Default == nil {
+			// A bool field cannot hold NULL, which some columns use as a
+			// third state (collections.commenting: null means the team
+			// setting applies). JSON keeps null, true and false apart.
+			return &core.JSONField{Name: name, MaxSize: nullableBoolMaxSize}
+		}
 		return &core.BoolField{Name: name}
 	case "integer", "bigint", "smallint":
 		return &core.NumberField{Name: name, OnlyInt: true}

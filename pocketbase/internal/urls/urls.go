@@ -4,15 +4,16 @@
 package urls
 
 import (
-	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 //go:embed charmap.json
@@ -38,23 +39,13 @@ var charmap, multicharmap = func() (map[rune]string, map[string]string) {
 // multicharLengths lists the rune lengths of multicharmap's keys, longest
 // first, so the longest match wins.
 var multicharLengths = func() []int {
-	seen := map[int]bool{}
 	var out []int
 	for k := range multicharmap {
-		n := len([]rune(k))
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
+		out = append(out, len([]rune(k)))
 	}
-	for i := range out {
-		for j := i + 1; j < len(out); j++ {
-			if out[j] > out[i] {
-				out[i], out[j] = out[j], out[i]
-			}
-		}
-	}
-	return out
+	slices.Sort(out)
+	slices.Reverse(out)
+	return slices.Compact(out)
 }()
 
 // isJSSpace reports whether r matches \s in a JavaScript regular expression.
@@ -74,22 +65,18 @@ func Slugify(text string) string {
 }
 
 func slugify(text string) string {
-	runes := []rune(strings.ToValidUTF8(text, "�"))
+	runes := []rune(strings.ToValidUTF8(text, "\uFFFD"))
 	var b strings.Builder
+next:
 	for i := 0; i < len(runes); i++ {
-		matched := false
 		for _, n := range multicharLengths {
 			if i+n <= len(runes) {
 				if v, ok := multicharmap[string(runes[i:i+n])]; ok {
 					b.WriteString(v)
 					i += n - 1
-					matched = true
-					break
+					continue next
 				}
 			}
-		}
-		if matched {
-			continue
 		}
 		r := runes[i]
 		switch {
@@ -97,29 +84,17 @@ func slugify(text string) string {
 			b.WriteString(strings.Replace(charmap[r], "-", " ", 1))
 		case r == '-':
 			b.WriteByte(' ')
-		case r < unicode.MaxASCII && (r == '_' || r == '.' || r == '~' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'):
-			b.WriteRune(r)
-		case isJSSpace(r):
+		case r == '_' || r == '.' || r == '~' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z', isJSSpace(r):
 			b.WriteRune(r)
 		}
 	}
 	s := strings.ReplaceAll(b.String(), ".", "")
-	s = strings.TrimFunc(s, isJSSpace)
-	s = strings.Join(strings.FieldsFunc(s, isJSSpace), "-")
-	return strings.ToLower(s)
+	return strings.ToLower(strings.Join(strings.FieldsFunc(s, isJSSpace), "-"))
 }
 
-const urlIDChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-
-// NewURLID returns a random 10 character urlId, like generateUrlId.
-func NewURLID() string {
-	buf := make([]byte, 10)
-	_, _ = rand.Read(buf)
-	for i, x := range buf {
-		buf[i] = urlIDChars[int(x)%len(urlIDChars)]
-	}
-	return string(buf)
-}
+// NewURLID returns a random 10 character alphanumeric urlId, like
+// generateUrlId.
+func NewURLID() string { return security.RandomString(10) }
 
 // slugURL matches UrlHelper.SLUG_URL_REGEX: an optional slug and a urlId.
 var slugURL = regexp.MustCompile(`^(?:[0-9a-zA-Z-_~]*-)?([a-zA-Z0-9]{10,15})$`)
@@ -128,8 +103,8 @@ var slugURL = regexp.MustCompile(`^(?:[0-9a-zA-Z-_~]*-)?([a-zA-Z0-9]{10,15})$`)
 // as a "slug-urlId" path segment, returning the urlId. Both are empty when id
 // is neither.
 func ParseID(id string) (uuidID, urlID string) {
-	if len(id) == 36 && uuid.Validate(id) == nil {
-		return strings.ToLower(id), ""
+	if u, ok := CanonicalUUID(id); ok {
+		return u, ""
 	}
 	if m := slugURL.FindStringSubmatch(id); m != nil {
 		return "", m[1]
@@ -138,14 +113,21 @@ func ParseID(id string) (uuidID, urlID string) {
 }
 
 func path(prefix, title, urlID string) string {
-	slug := ""
+	slug := "untitled"
 	if title != "" {
 		slug = Slugify(title)
 	}
-	if slug == "" {
-		slug = "untitled"
-	}
 	return prefix + slug + "-" + urlID
+}
+
+// CanonicalUUID returns s in the lowercase, hyphenated form ids are stored
+// in, and whether s is a UUID in that layout (in any letter case), like
+// z.uuid().
+func CanonicalUUID(s string) (string, bool) {
+	if len(s) != 36 || uuid.Validate(s) != nil {
+		return "", false
+	}
+	return strings.ToLower(s), true
 }
 
 // DocumentPath is Document.getPath: /doc/<slug>-<urlId>.

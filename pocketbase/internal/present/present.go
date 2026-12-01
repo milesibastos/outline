@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -41,16 +42,6 @@ func JSON(rec *core.Record, field string) any {
 		return nil
 	}
 	return json.RawMessage(raw)
-}
-
-// Strings returns a JSON array field of strings, never null.
-func Strings(rec *core.Record, field string) []string {
-	out := []string{}
-	_ = rec.UnmarshalJSONField(field, &out)
-	if out == nil {
-		out = []string{}
-	}
-	return out
 }
 
 // palette is shared/utils/color.ts's palette: the brand colors, then the
@@ -91,7 +82,7 @@ func User(u *core.Record) map[string]any {
 
 // avatarURL drops the generated avatars of an old service, as User.avatarUrl.
 func avatarURL(url string) any {
-	if url == "" || len(url) >= 27 && url[:27] == "https://tiley.herokuapp.com" {
+	if url == "" || strings.HasPrefix(url, "https://tiley.herokuapp.com") {
 		return nil
 	}
 	return url
@@ -125,9 +116,7 @@ func GroupMembership(m *core.Record) map[string]any {
 
 // Group is presentGroup, without the external group of synced groups.
 func Group(app core.App, g *core.Record) (map[string]any, error) {
-	var count int
-	err := app.DB().Select("count(*)").From("group_users").
-		Where(dbx.HashExp{"groupId": g.Id}).Row(&count)
+	count, err := app.CountRecords("group_users", dbx.HashExp{"groupId": g.Id})
 	if err != nil {
 		return nil, err
 	}

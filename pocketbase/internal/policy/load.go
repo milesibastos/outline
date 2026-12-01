@@ -3,6 +3,7 @@ package policy
 import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 )
 
 // Roles, permissions and preferences, as in shared/types.
@@ -38,6 +39,9 @@ var communityFeatures = map[string]bool{FeatureDocumentOwners: true}
 type Actor struct {
 	User *core.Record
 	Team *core.Record
+
+	// prefs caches the team's preferences, read on first use.
+	prefs map[string]any
 }
 
 // NewActor returns the actor for a workspace user and their workspace.
@@ -48,17 +52,19 @@ func (a *Actor) TeamID() string { return a.User.GetString("teamId") }
 func (a *Actor) role() string   { return a.User.GetString("role") }
 
 func (a *Actor) IsAdmin() bool  { return a.role() == RoleAdmin }
-func (a *Actor) IsMember() bool { return a.role() == RoleMember }
 func (a *Actor) IsViewer() bool { return a.role() == RoleViewer }
 func (a *Actor) IsGuest() bool  { return a.role() == RoleGuest }
 
 // Preference is Team.getPreference.
 func (a *Actor) Preference(key string) any {
-	if a.Team != nil {
-		var prefs map[string]any
-		if err := a.Team.UnmarshalJSONField("preferences", &prefs); err == nil && prefs[key] != nil {
-			return prefs[key]
+	if a.prefs == nil {
+		a.prefs = map[string]any{}
+		if a.Team != nil {
+			_ = a.Team.UnmarshalJSONField("preferences", &a.prefs)
 		}
+	}
+	if v := a.prefs[key]; v != nil {
+		return v
 	}
 	return teamPreferenceDefaults[key]
 }
@@ -104,7 +110,7 @@ func (d *Document) IsDeleted() bool { return !d.GetDateTime("deletedAt").IsZero(
 
 // LoadCollections loads the actor's memberships for each collection.
 func LoadCollections(app core.App, actor *Actor, recs []*core.Record) ([]*Collection, error) {
-	ids := make([]any, len(recs))
+	ids := make([]string, len(recs))
 	for i, r := range recs {
 		ids[i] = r.Id
 	}
@@ -136,15 +142,11 @@ func LoadDocuments(app core.App, actor *Actor, recs []*core.Record, withDeleted 
 	if len(recs) == 0 {
 		return nil, nil
 	}
-	ids := make([]any, len(recs))
-	var collectionIDs []any
-	seen := map[string]bool{}
+	ids := make([]string, len(recs))
+	collectionIDs := make([]string, len(recs))
 	for i, r := range recs {
 		ids[i] = r.Id
-		if cid := r.GetString("outlineCollectionId"); cid != "" && !seen[cid] {
-			seen[cid] = true
-			collectionIDs = append(collectionIDs, cid)
-		}
+		collectionIDs[i] = r.GetString("outlineCollectionId")
 	}
 	memberships, err := memberships(app, actor.ID(), "documentId", ids)
 	if err != nil {
@@ -152,13 +154,14 @@ func LoadDocuments(app core.App, actor *Actor, recs []*core.Record, withDeleted 
 	}
 
 	collections := map[string]*Collection{}
-	if len(collectionIDs) > 0 {
-		var crecs []*core.Record
-		q := app.RecordQuery("collections").AndWhere(dbx.In("id", collectionIDs...))
-		if !withDeleted {
-			q = q.AndWhere(dbx.HashExp{"deletedAt": ""})
-		}
-		if err := q.All(&crecs); err != nil {
+	if collectionIDs = list.NonzeroUniques(collectionIDs); len(collectionIDs) > 0 {
+		crecs, err := app.FindRecordsByIds("collections", collectionIDs, func(q *dbx.SelectQuery) error {
+			if !withDeleted {
+				q.AndWhere(dbx.HashExp{"deletedAt": ""})
+			}
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
 		loaded, err := LoadCollections(app, actor, crecs)
@@ -190,33 +193,33 @@ func LoadDocument(app core.App, actor *Actor, rec *core.Record) (*Document, erro
 // memberships returns the user's direct and group memberships on the
 // records with the given ids, keyed by record id. key is the membership
 // column that points at the record (outlineCollectionId or documentId).
-func memberships(app core.App, userID, key string, ids []any) (map[string][]Membership, error) {
+func memberships(app core.App, userID, key string, ids []string) (map[string][]Membership, error) {
 	out := map[string][]Membership{}
 	if len(ids) == 0 {
 		return out, nil
 	}
+	in := list.ToInterfaceSlice(ids)
 	type row struct {
 		ID         string `db:"id"`
 		Target     string `db:"target"`
 		Permission string `db:"permission"`
 	}
-	var rows []row
+	var rows, groupRows []row
 	err := app.DB().Select("m.id", "m."+key+" AS target", "m.permission").
 		From("user_permissions m").
 		Where(dbx.HashExp{"m.userId": userID}).
-		AndWhere(dbx.In("m."+key, ids...)).
+		AndWhere(dbx.In("m."+key, in...)).
 		OrderBy("m.createdAt", "m.id").
 		All(&rows)
 	if err != nil {
 		return nil, err
 	}
-	var groupRows []row
 	err = app.DB().Select("m.id", "m."+key+" AS target", "m.permission").
 		From("group_permissions m").
 		InnerJoin("groups g", dbx.NewExp("g.id = m.groupId AND g.deletedAt = ''")).
 		InnerJoin("group_users gu", dbx.NewExp("gu.groupId = g.id")).
 		Where(dbx.HashExp{"gu.userId": userID, "m.deletedAt": ""}).
-		AndWhere(dbx.In("m."+key, ids...)).
+		AndWhere(dbx.In("m."+key, in...)).
 		OrderBy("m.createdAt", "m.id").
 		All(&groupRows)
 	if err != nil {

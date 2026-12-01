@@ -2,9 +2,13 @@ package present
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -46,7 +50,7 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 	for _, c := range cs {
 		archivers = append(archivers, c.GetString("archivedById"))
 	}
-	users, err := p.users(archivers)
+	users, err := byID(p.App, "users", archivers)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +73,7 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 			"templateManagement": Nullable(c.GetString("templateManagement")),
 			"permission":         Nullable(c.GetString("permission")),
 			"ownerId":            Nullable(c.GetString("ownerId")),
-			"ownerIds":           Strings(c, "ownerIds"),
+			"ownerIds":           c.GetStringSlice("ownerIds"),
 			"deletedAt":          Time(c.GetDateTime("deletedAt")),
 			"archivedAt":         Time(c.GetDateTime("archivedAt")),
 			"deprecatedReason":   Nullable(c.GetString("deprecatedReason")),
@@ -87,9 +91,8 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 		if !p.asData() || opts.IncludeText {
 			res["description"] = Nullable(c.GetString("description"))
 		}
-		if meta := JSON(c, "sourceMetadata"); meta != nil {
-			var m map[string]any
-			_ = c.UnmarshalJSONField("sourceMetadata", &m)
+		var m map[string]any
+		if _ = c.UnmarshalJSONField("sourceMetadata", &m); m != nil {
 			res["sourceMetadata"] = map[string]any{
 				"externalId":    m["externalId"],
 				"externalName":  m["externalName"],
@@ -104,10 +107,14 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 // collectionData is DocumentHelper.toJSON for a collection: its content, or
 // its description parsed when it has no content yet.
 func (p *Presenter) collectionData(ctx context.Context, c *core.Record) (any, error) {
-	if data := JSON(c, "content"); data != nil {
+	if data := rawJSON(c, "content"); data != nil {
 		return data, nil
 	}
-	return p.Content.MarkdownToProsemirror(ctx, c.GetString("description"))
+	description := c.GetString("description")
+	if description == "" {
+		return emptyDoc, nil
+	}
+	return p.Content.MarkdownToProsemirror(ctx, description)
 }
 
 // DocumentOptions are presentDocument's options.
@@ -128,24 +135,31 @@ func (p *Presenter) Document(ctx context.Context, d *policy.Document, opts Docum
 }
 
 // Documents is presentDocuments: it loads the users, views, collections and
-// imports the documents refer to in one query each.
+// imports the documents refer to in one query each, and converts content
+// in the sidecar a few documents at a time.
 func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts DocumentOptions) ([]map[string]any, error) {
 	var userIDs, docIDs, collectionIDs, importIDs []string
-	for _, d := range docs {
+	metas := make([]map[string]any, len(docs))
+	for i, d := range docs {
 		userIDs = append(userIDs, d.GetString("createdById"), d.GetString("lastModifiedById"), d.GetString("deletedById"))
 		docIDs = append(docIDs, d.Id)
 		// Deleted collections are not loaded with the document, and
 		// isCollectionDeleted needs them.
-		if cid := d.GetString("outlineCollectionId"); cid != "" && d.Collection == nil {
-			collectionIDs = append(collectionIDs, cid)
+		if d.Collection == nil {
+			collectionIDs = append(collectionIDs, d.GetString("outlineCollectionId"))
 		}
-		if d.GetString("importId") != "" && JSON(d.Record, "sourceMetadata") != nil {
+		_ = d.UnmarshalJSONField("sourceMetadata", &metas[i])
+		if metas[i] != nil {
 			importIDs = append(importIDs, d.GetString("importId"))
 		}
 	}
-	users, err := p.users(userIDs)
+	userRecs, err := byID(p.App, "users", userIDs)
 	if err != nil {
 		return nil, err
+	}
+	users := make(map[string]map[string]any, len(userRecs))
+	for id, u := range userRecs {
+		users[id] = User(u)
 	}
 	views, err := p.lastViews(docIDs)
 	if err != nil {
@@ -159,33 +173,34 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 	if err != nil {
 		return nil, err
 	}
+	data, texts, err := p.convert(ctx, docs, !p.asData() || opts.IncludeText)
+	if err != nil {
+		return nil, err
+	}
 
 	out := make([]map[string]any, len(docs))
 	for i, d := range docs {
-		data, err := p.documentData(ctx, d.Record)
-		if err != nil {
-			return nil, err
-		}
+		path := documentPath(d.Record)
 		res := map[string]any{
 			"id":                  d.Id,
-			"url":                 documentPath(d.Record),
-			"path":                documentPath(d.Record),
+			"url":                 path,
+			"path":                path,
 			"urlId":               d.GetString("urlId"),
 			"title":               d.GetString("title"),
 			"icon":                Nullable(d.GetString("icon")),
 			"color":               Nullable(d.GetString("color")),
-			"tasks":               Tasks(data),
+			"tasks":               Tasks(data[i]),
 			"language":            Nullable(d.GetString("language")),
 			"createdAt":           Time(d.GetDateTime("createdAt")),
-			"createdBy":           User(users[d.GetString("createdById")]),
+			"createdBy":           users[d.GetString("createdById")],
 			"updatedAt":           Time(d.GetDateTime("updatedAt")),
-			"updatedBy":           User(users[d.GetString("lastModifiedById")]),
+			"updatedBy":           users[d.GetString("lastModifiedById")],
 			"publishedAt":         Time(d.GetDateTime("publishedAt")),
 			"archivedAt":          Time(d.GetDateTime("archivedAt")),
 			"deprecatedReason":    Nullable(d.GetString("deprecatedReason")),
 			"deletedAt":           Time(d.GetDateTime("deletedAt")),
-			"collaboratorIds":     Strings(d.Record, "collaboratorIds"),
-			"ownerIds":            Strings(d.Record, "ownerIds"),
+			"collaboratorIds":     d.GetStringSlice("collaboratorIds"),
+			"ownerIds":            d.GetStringSlice("ownerIds"),
 			"revision":            d.GetInt("revisionCount"),
 			"stateGeneration":     d.GetInt("stateGeneration"),
 			"fullWidth":           d.GetBool("fullWidth"),
@@ -199,14 +214,10 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 			"popularityScore":     d.GetFloat("popularityScore"),
 		}
 		if p.asData() {
-			res["data"] = data
+			res["data"] = data[i]
 		}
-		if !p.asData() || opts.IncludeText {
-			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, "")
-			if err != nil {
-				return nil, err
-			}
-			res["text"] = text
+		if texts != nil {
+			res["text"] = texts[i]
 		}
 		if opts.BacklinkIDs != nil {
 			res["backlinkIds"] = opts.BacklinkIDs
@@ -222,11 +233,9 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 			res["ownerId"] = Nullable(d.Collection.GetString("ownerId"))
 		}
 		if by := users[d.GetString("deletedById")]; by != nil {
-			res["deletedBy"] = User(by)
+			res["deletedBy"] = by
 		}
-		if JSON(d.Record, "sourceMetadata") != nil {
-			var meta map[string]any
-			_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+		if meta := metas[i]; meta != nil {
 			importedAt, importType := Time(d.GetDateTime("createdAt")), any(nil)
 			if src := imports[d.GetString("importId")]; src != nil {
 				importedAt, importType = Time(src.GetDateTime("createdAt")), Nullable(src.GetString("format"))
@@ -244,16 +253,62 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 	return out, nil
 }
 
-// documentData is DocumentHelper.toJSON for a document: its content, else
-// its Y.js state read by the sidecar, else its markdown text parsed.
-func (p *Presenter) documentData(ctx context.Context, d *core.Record) (content.Data, error) {
-	if data := JSON(d, "content"); data != nil {
-		return content.Data(d.GetString("content")), nil
+// sidecarConcurrency bounds the sidecar calls one response makes at once.
+const sidecarConcurrency = 8
+
+// convert returns each document's data and, when withText is set, its
+// markdown. Documents whose content is stored need no sidecar call for
+// their data; the others and every markdown conversion run in parallel.
+func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withText bool) ([]content.Data, []string, error) {
+	data := make([]content.Data, len(docs))
+	var texts []string
+	if withText {
+		texts = make([]string, len(docs))
 	}
+	errs := make([]error, len(docs))
+	sem := make(chan struct{}, sidecarConcurrency)
+	var wg sync.WaitGroup
+	for i, d := range docs {
+		if data[i] = rawJSON(d.Record, "content"); data[i] != nil && !withText {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			if data[i] == nil {
+				if data[i], errs[i] = p.documentData(ctx, d.Record); errs[i] != nil {
+					return
+				}
+			}
+			if withText {
+				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], "")
+			}
+		}()
+	}
+	wg.Wait()
+	return data, texts, errors.Join(errs...)
+}
+
+// documentData is DocumentHelper.toJSON for a document without stored
+// content: its Y.js state read by the sidecar, else its markdown text parsed.
+func (p *Presenter) documentData(ctx context.Context, d *core.Record) (content.Data, error) {
 	if state := d.GetString("state"); state != "" {
 		return p.Content.StateToProsemirror(ctx, state)
 	}
 	return p.Content.MarkdownToProsemirror(ctx, d.GetString("text"))
+}
+
+// emptyDoc is the ProseMirror data of an empty description.
+var emptyDoc = content.Data(`{"type":"doc","content":[{"type":"paragraph"}]}`)
+
+// rawJSON returns a JSON field's stored bytes, or nil when it is empty.
+func rawJSON(rec *core.Record, field string) content.Data {
+	raw, _ := rec.GetRaw(field).(types.JSONRaw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return content.Data(raw)
 }
 
 func isCollectionDeleted(d *policy.Document, loaded map[string]*core.Record) bool {
@@ -267,11 +322,6 @@ func isCollectionDeleted(d *policy.Document, loaded map[string]*core.Record) boo
 	return c != nil && !c.GetDateTime("deletedAt").IsZero()
 }
 
-// users loads users by id, deleted ones included.
-func (p *Presenter) users(ids []string) (map[string]*core.Record, error) {
-	return byID(p.App, "users", ids)
-}
-
 // lastViews returns when the viewer last viewed each document.
 func (p *Presenter) lastViews(docIDs []string) (map[string]any, error) {
 	out := map[string]any{}
@@ -281,7 +331,7 @@ func (p *Presenter) lastViews(docIDs []string) (map[string]any, error) {
 	var views []*core.Record
 	err := p.App.RecordQuery("views").
 		AndWhere(dbx.HashExp{"userId": p.ViewerID}).
-		AndWhere(dbx.In("documentId", anys(docIDs)...)).
+		AndWhere(dbx.In("documentId", list.ToInterfaceSlice(docIDs)...)).
 		All(&views)
 	if err != nil {
 		return nil, err
@@ -296,30 +346,16 @@ func (p *Presenter) lastViews(docIDs []string) (map[string]any, error) {
 // empty and repeated ids.
 func byID(app core.App, collection string, ids []string) (map[string]*core.Record, error) {
 	out := map[string]*core.Record{}
-	var unique []any
-	for _, id := range ids {
-		if id != "" && out[id] == nil {
-			out[id] = nil
-			unique = append(unique, id)
-		}
-	}
-	if len(unique) == 0 {
+	ids = list.NonzeroUniques(ids)
+	if len(ids) == 0 {
 		return out, nil
 	}
-	var recs []*core.Record
-	if err := app.RecordQuery(collection).AndWhere(dbx.In("id", unique...)).All(&recs); err != nil {
+	recs, err := app.FindRecordsByIds(collection, ids)
+	if err != nil {
 		return nil, err
 	}
 	for _, r := range recs {
 		out[r.Id] = r
 	}
 	return out, nil
-}
-
-func anys(ss []string) []any {
-	out := make([]any, len(ss))
-	for i, s := range ss {
-		out[i] = s
-	}
-	return out
 }

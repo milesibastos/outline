@@ -49,9 +49,6 @@ func or(args ...any) any {
 	return false
 }
 
-// not is JavaScript's !.
-func not(v any) bool { return !truthy(v) }
-
 // Ability is the value of one ability in a serialized policy: true, false or
 // the ids of the memberships that grant it.
 type Ability = any

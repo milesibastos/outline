@@ -12,6 +12,10 @@ type Actor struct {
 	ID      string
 	TeamID  string
 	IsAdmin bool
+
+	// User and Team are the records behind the actor, when the resolver
+	// has them, so policy checks do not load them again.
+	User, Team *core.Record
 }
 
 // ActorResolver returns the user making a request, or nil when the request
@@ -32,29 +36,44 @@ func DefaultActorResolver(e *core.RequestEvent) (*Actor, error) {
 		ID:      user.Id,
 		TeamID:  team.Id,
 		IsAdmin: user.GetString("role") == "admin",
+		User:    user,
+		Team:    team,
 	}, nil
 }
 
 // DefaultCanUpdateDocument checks Outline's "update" document policy.
 func DefaultCanUpdateDocument(app core.App, actor *Actor, documentID string) (bool, error) {
-	return checkDocument(app, actor, documentID, policy.CanUpdateDocument)
+	return checkDocument(app, actor, documentID, "update")
 }
 
 // DefaultCanReadDocument checks Outline's "read" document policy.
 func DefaultCanReadDocument(app core.App, actor *Actor, documentID string) (bool, error) {
-	return checkDocument(app, actor, documentID, policy.CanReadDocument)
+	return checkDocument(app, actor, documentID, "read")
 }
 
-func checkDocument(app core.App, actor *Actor, documentID string, check func(core.App, *core.Record, *core.Record) (bool, error)) (bool, error) {
-	user, err := app.FindRecordById("users", actor.ID)
+func checkDocument(app core.App, actor *Actor, documentID, action string) (bool, error) {
+	doc, err := app.FindRecordById("documents", documentID)
 	if err != nil {
 		return false, nil
 	}
-	doc, err := app.FindRecordById("documents", documentID)
-	if err != nil || !doc.GetDateTime("deletedAt").IsZero() {
+	pa, err := policyActor(app, actor)
+	if err != nil {
 		return false, nil
 	}
-	return check(app, user, doc)
+	return policy.CanDocumentRecord(app, pa, doc, action)
+}
+
+// policyActor returns the actor for the policies, loading the user and
+// team when the resolver only gave ids.
+func policyActor(app core.App, actor *Actor) (*policy.Actor, error) {
+	if actor.User != nil && actor.Team != nil {
+		return policy.NewActor(actor.User, actor.Team), nil
+	}
+	user, err := app.FindRecordById("users", actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	return policy.ActorFor(app, user)
 }
 
 // canManageAttachment mirrors server/policies/attachment.ts: members of the

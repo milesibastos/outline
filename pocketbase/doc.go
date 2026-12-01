@@ -16,8 +16,7 @@ storage, search and collaboration follow.
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
-    lookups by storage key, and 1764720000_collections_commenting_nullable.go
-    turns collections.commenting into JSON so it can be null.
+    lookups by storage key.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -79,7 +78,9 @@ migrations instead.
   - createdAt / updatedAt: autodate.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
-  - Boolean: bool.
+  - Boolean: bool. A nullable boolean without a default is json instead,
+    so it can hold null: collections.commenting uses null for "the team
+    setting applies".
   - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
     (see Search).
   - Composite primary key (group_users): generated id plus a unique index on
@@ -108,9 +109,6 @@ Collection and field ids are derived from names, so regenerating is stable.
     before deleting.
   - All API rules are locked (superusers only). Outline's permission policies
     will be enforced in Go handlers, not through PocketBase's API.
-  - collections.commenting is JSON rather than bool
-    (1764720000_collections_commenting_nullable.go), as Outline's column is
-    a nullable boolean whose null means the team setting applies.
   - GIN indexes are dropped: teams.previousSubdomains and documents.ownerIds
     have no replacement yet. The search vectors and the trigram index on
     titles are replaced by FTS5 tables (see Search).
