@@ -9,6 +9,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	})
 
 	auth.Register(app, auth.ConfigFromEnv())
+	files.Register(app)
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)

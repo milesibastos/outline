@@ -14,11 +14,17 @@ storage, search and collaboration follow.
     outline_collections.json, which holds all 41 Outline tables.
     1764612100_outline_search.go adds the SQLite FTS5 search indexes,
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
-    and reactions, and 1764700000_accounts.go the accounts auth collection
-    for sign-in.
+    and reactions, 1764700000_accounts.go the accounts auth collection
+    for sign-in, and 1764710000_attachments_key_index.go an index for file
+    lookups by storage key.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
+  - internal/api/: Outline's API error ids and response envelope, shared by
+    ported endpoints (api.Envelope middleware, api.OK), plus CSRF and rate
+    limit middleware.
+  - internal/files/: file storage and the attachments.* / files.* endpoints;
+    see File storage below.
   - internal/repo/, internal/events/, internal/reqctx/,
     internal/fractional/: data access for stars, pins and reactions, with
     their hooks and audit events; see docs/data-access-spike.md.
@@ -214,5 +220,13 @@ the details.
 The routes keep the Node server's URLs: GET /auth/{google,oidc},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
+
+# File storage
+
+internal/files ports server/storage/files and the attachment routes. Files
+live in PocketBase's filesystem under their Outline storage key
+(uploads/<userId>/<attachmentId>/<name>), so PocketBase's storage settings
+decide between the local disk (pb_data/storage) and S3. The package doc has
+the details and the environment variables.
 */
 package main
