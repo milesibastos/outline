@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -49,8 +51,9 @@ var b64 = base64.RawURLEncoding
 // requests, as the Node server keeps the challenge in Redis. The server is
 // a single process, so memory is enough.
 type challenges struct {
-	mu sync.Mutex
-	m  map[string]challenge
+	mu        sync.Mutex
+	m         map[string]challenge
+	lastSweep time.Time
 }
 
 type challenge struct {
@@ -65,10 +68,14 @@ func (c *challenges) put(key string, session *webauthn.SessionData) {
 	if c.m == nil {
 		c.m = map[string]challenge{}
 	}
-	for k, v := range c.m {
-		if now.After(v.expires) {
-			delete(c.m, k)
+	// take refuses expired entries, so they are only swept once per TTL.
+	if now.Sub(c.lastSweep) >= passkeyChallengeTTL {
+		for k, v := range c.m {
+			if now.After(v.expires) {
+				delete(c.m, k)
+			}
 		}
+		c.lastSweep = now
 	}
 	c.m[key] = challenge{session, now.Add(passkeyChallengeTTL)}
 }
@@ -110,10 +117,9 @@ func userHandle(id string) []byte {
 func (h *handlers) registerPasskeys(r *router.Router[*core.RequestEvent], byIP func(*core.RequestEvent) string) {
 	csrf := api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie)
 	g := r.Group("/auth").Bind(api.Envelope())
-	g.POST("/passkeys.generateRegistrationOptions", h.passkeyRegistrationOptions).
-		Bind(RequireUser(h.cfg), RequireAppSession(), csrf)
-	g.POST("/passkeys.verifyRegistration", h.passkeyVerifyRegistration).
-		Bind(RequireUser(h.cfg), RequireAppSession(), csrf)
+	registration := g.Group("/passkeys.").Bind(RequireUser(h.cfg), RequireAppSession(), csrf)
+	registration.POST("generateRegistrationOptions", h.passkeyRegistrationOptions)
+	registration.POST("verifyRegistration", h.passkeyVerifyRegistration)
 	g.GET("/passkey", func(e *core.RequestEvent) error {
 		client := "web"
 		if e.Request.URL.Query().Get("client") == "desktop" {
@@ -123,7 +129,7 @@ func (h *handlers) registerPasskeys(r *router.Router[*core.RequestEvent], byIP f
 	})
 	limit := api.RateLimit(30, time.Minute, byIP)
 	g.POST("/passkeys.generateAuthenticationOptions", h.passkeyAuthenticationOptions).Bind(limit, csrf)
-	g.POST("/passkeys.verifyAuthentication", h.passkeyVerifyAuthentication).Bind(limit)
+	g.POST("/passkeys.verifyAuthentication", h.passkeyVerifyAuthentication).Bind(limit, csrf)
 }
 
 // relyingParty is the WebAuthn relying party for the request's host.
@@ -144,7 +150,7 @@ func (h *handlers) relyingParty(e *core.RequestEvent) (*webauthn.WebAuthn, error
 // expectedOrigin is getExpectedOrigin in the Node server: the request's
 // origin, with the port from X-Forwarded-Port behind a proxy.
 func expectedOrigin(e *core.RequestEvent) string {
-	scheme := requestScheme(e)
+	scheme := api.RequestScheme(e)
 	host := e.Request.Host
 	if port := e.Request.Header.Get("X-Forwarded-Port"); port != "" {
 		host = requestHost(e)
@@ -169,10 +175,10 @@ func (h *handlers) passkeyRegistrationOptions(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	exclude := make([]protocol.CredentialDescriptor, 0, len(existing))
+	var credentials webauthn.Credentials
 	for _, p := range existing {
 		if c, err := storedCredential(p); err == nil {
-			exclude = append(exclude, c.Descriptor())
+			credentials = append(credentials, c)
 		}
 	}
 
@@ -185,7 +191,7 @@ func (h *handlers) passkeyRegistrationOptions(e *core.RequestEvent) error {
 		name = user.GetString("name")
 	}
 	options, session, err := rp.BeginRegistration(&webauthnUser{id: userHandle(user.Id), name: name},
-		webauthn.WithExclusions(exclude))
+		webauthn.WithExclusions(credentials.CredentialDescriptors()))
 	if err != nil {
 		return err
 	}
@@ -231,6 +237,13 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 		"userAgent":           userAgent,
 		"aaguid":              aaguid,
 	}
+	newFields := map[string]any{
+		"userId":       user.Id,
+		"credentialId": credentialID,
+		"transports":   transports,
+		"name":         passkeyName(aaguid, userAgent, transports),
+	}
+	maps.Copy(newFields, fields)
 
 	err = e.App.RunInTransaction(func(tx core.App) error {
 		passkey, err := tx.FindFirstRecordByData(passkeysCollection, "credentialId", credentialID)
@@ -253,13 +266,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 			return err
 		}
 		passkey = core.NewRecord(collection)
-		passkey.Load(fields)
-		passkey.Load(map[string]any{
-			"userId":       user.Id,
-			"credentialId": credentialID,
-			"transports":   transports,
-			"name":         passkeyName(aaguid, userAgent, transports),
-		})
+		passkey.Load(newFields)
 		return tx.Save(passkey)
 	})
 	if err != nil {
@@ -280,16 +287,10 @@ func (h *handlers) passkeyAuthenticationOptions(e *core.RequestEvent) error {
 	challengeID := security.RandomStringWithAlphabet(64, "0123456789abcdef")
 	h.challenges.put("authentication:"+challengeID, session)
 
-	raw, err := json.Marshal(options.Response)
-	if err != nil {
-		return err
-	}
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return err
-	}
-	data["challengeId"] = challengeID
-	return e.JSON(http.StatusOK, map[string]any{"data": data})
+	return e.JSON(http.StatusOK, map[string]any{"data": struct {
+		protocol.PublicKeyCredentialRequestOptions
+		ChallengeID string `json:"challengeId"`
+	}{options.Response, challengeID}})
 }
 
 // passkeyVerifyAuthentication signs in with a passkey. The login page posts
@@ -299,9 +300,6 @@ func (h *handlers) passkeyAuthenticationOptions(e *core.RequestEvent) error {
 func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 	body, err := passkeyAuthenticationBody(e)
 	if err != nil {
-		return err
-	}
-	if err := api.VerifyCSRFToken(e, h.cfg.SecretKey, SessionCookie); err != nil {
 		return err
 	}
 	challengeID, _ := body["challengeId"].(string)
@@ -332,7 +330,7 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 		return notFound
 	}
 	if !team.GetBool("passkeysEnabled") {
-		return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Passkey authentication is not enabled for this team"}
+		return errAuthorization("Passkey authentication is not enabled for this team")
 	}
 
 	credential, err := storedCredential(passkey)
@@ -349,7 +347,7 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 	// As in the Node server, the passkey is found by its credential ID and
 	// the user handle is not compared with the user's id, so passkeys keep
 	// working if ids change when data is migrated.
-	_, verified, err := rp.ValidatePasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
+	verified, err := rp.ValidateDiscoverableLogin(func(_, handle []byte) (webauthn.User, error) {
 		return &webauthnUser{id: handle, credentials: []webauthn.Credential{credential}}, nil
 	}, *session, parsed)
 	if err == nil && verified.Authenticator.CloneWarning {
@@ -371,30 +369,10 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		if !team.GetDateTime("suspendedAt").IsZero() {
-			return errTeamSuspended()
-		}
-		if !user.GetDateTime("suspendedAt").IsZero() {
-			return errUserSuspended()
-		}
-		user.Load(signedInFields(e.RealIP()))
-		if err := tx.Save(user); err != nil {
-			return err
-		}
-		// A user from before accounts is linked to a new one.
-		account, err = linkAccount(tx, user, Profile{
-			Provider:  "passkeys",
-			Email:     user.GetString("email"),
-			Name:      user.GetString("name"),
-			AvatarURL: user.GetString("avatarUrl"),
-		})
+		account, err = signInUser(tx, user, team, e.RealIP(), "passkeys", false)
 		return err
 	})
 	if err != nil {
-		var authErr *Error
-		if errors.As(err, &authErr) {
-			return apiError(e, authErr)
-		}
 		return err
 	}
 	return h.startSession(e, account, team, "passkeys")
@@ -419,8 +397,10 @@ func passkeyAuthenticationBody(e *core.RequestEvent) (map[string]any, error) {
 	// Form posts send booleans as "true" or "false".
 	if ext, ok := body["clientExtensionResults"].(map[string]any); ok {
 		for k, v := range ext {
-			if b, err := strconv.ParseBool(v.(string)); err == nil {
-				ext[k] = b
+			if s, ok := v.(string); ok {
+				if b, err := strconv.ParseBool(s); err == nil {
+					ext[k] = b
+				}
 			}
 		}
 	}
@@ -488,9 +468,10 @@ func protocolMessage(err error) string {
 }
 
 func (h *handlers) registerPasskeyAPI(g *router.RouterGroup[*core.RequestEvent]) {
-	g.POST("/passkeys.list", h.passkeysList).Bind(RequireAppSession())
-	g.POST("/passkeys.update", h.passkeysUpdate).Bind(RequireAppSession())
-	g.POST("/passkeys.delete", h.passkeysDelete).Bind(RequireAppSession())
+	passkeys := g.Group("/passkeys.").Bind(RequireAppSession())
+	passkeys.POST("list", h.passkeysList)
+	passkeys.POST("update", h.passkeysUpdate)
+	passkeys.POST("delete", h.passkeysDelete)
 }
 
 func (h *handlers) passkeysList(e *core.RequestEvent) error {
@@ -566,8 +547,11 @@ func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
 // ownPasskey finds a passkey the user may read, update and delete: their own.
 func ownPasskey(tx core.App, user *core.Record, id string) (*core.Record, error) {
 	passkey, err := tx.FindRecordById(passkeysCollection, id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, api.NotFoundError()
+	}
+	if err != nil {
+		return nil, err
 	}
 	if passkey.GetString("userId") != user.Id {
 		return nil, api.AuthorizationError()
@@ -591,11 +575,11 @@ func presentPasskey(p *core.Record) map[string]any {
 // teamHasPasskeys reports whether a user of the workspace has a passkey,
 // so the login page only offers passkeys when one can be used.
 func teamHasPasskeys(app core.App, teamID string) (bool, error) {
-	var n int
-	err := app.DB().Select("count(*)").From(passkeysCollection).
-		InnerJoin("users", dbx.NewExp("users.id = user_passkeys.userId AND users.deletedAt = ''")).
-		Where(dbx.HashExp{"users.teamId": teamID}).
-		Limit(1).
-		Row(&n)
-	return n > 0, err
+	var found bool
+	err := app.DB().NewQuery("SELECT EXISTS (SELECT 1 FROM user_passkeys " +
+		"JOIN users ON users.id = user_passkeys.userId AND users.deletedAt = '' " +
+		"WHERE users.teamId = {:team})").
+		Bind(dbx.Params{"team": teamID}).
+		Row(&found)
+	return found, err
 }

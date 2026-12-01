@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -41,29 +42,16 @@ func newAuthenticator(t *testing.T, aaguid string) *authenticator {
 	return &authenticator{key: key, id: id, aaguid: raw[:]}
 }
 
-// cborBytes is a CBOR byte string header and the bytes.
-func cborBytes(b []byte) []byte {
-	if len(b) < 24 {
-		return append([]byte{0x40 | byte(len(b))}, b...)
-	}
-	if len(b) < 256 {
-		return append([]byte{0x58, byte(len(b))}, b...)
-	}
-	return append([]byte{0x59, byte(len(b) >> 8), byte(len(b))}, b...)
-}
-
-func cborText(s string) []byte {
-	return append([]byte{0x60 | byte(len(s))}, s...)
-}
-
 // coseKey is the credential's public key as a COSE EC2 key (ES256).
 func (a *authenticator) coseKey() []byte {
-	x := a.key.X.FillBytes(make([]byte, 32))
-	y := a.key.Y.FillBytes(make([]byte, 32))
-	out := []byte{0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21}
-	out = append(out, cborBytes(x)...)
-	out = append(out, 0x22)
-	return append(out, cborBytes(y)...)
+	key, _ := cbor.Marshal(map[int]any{
+		1:  2,  // kty: EC2
+		3:  -7, // alg: ES256
+		-1: 1,  // crv: P-256
+		-2: a.key.X.FillBytes(make([]byte, 32)),
+		-3: a.key.Y.FillBytes(make([]byte, 32)),
+	})
+	return key
 }
 
 func (a *authenticator) authData(rpID string, flags byte, attested bool) []byte {
@@ -87,14 +75,11 @@ func clientData(kind, challenge, origin string) []byte {
 // register answers registration options, as navigator.credentials.create.
 func (a *authenticator) register(origin, challenge string) string {
 	u, _ := url.Parse(origin)
-	var att []byte
-	att = append(att, 0xa3)
-	att = append(att, cborText("fmt")...)
-	att = append(att, cborText("none")...)
-	att = append(att, cborText("attStmt")...)
-	att = append(att, 0xa0)
-	att = append(att, cborText("authData")...)
-	att = append(att, cborBytes(a.authData(u.Hostname(), 0x45, true))...)
+	att, _ := cbor.Marshal(map[string]any{
+		"fmt":      "none",
+		"attStmt":  map[string]any{},
+		"authData": a.authData(u.Hostname(), 0x45, true),
+	})
 	return jsonString(map[string]any{
 		"id":    b64.EncodeToString(a.id),
 		"rawId": b64.EncodeToString(a.id),
@@ -144,9 +129,7 @@ func (e *env) addPasskey(session string, a *authenticator) (int, map[string]any)
 	if status != http.StatusOK {
 		e.t.Fatalf("generateRegistrationOptions: %d %v", status, data)
 	}
-	options, _ := data["data"].(map[string]any)
-	challenge, _ := options["challenge"].(string)
-	return e.call(session, "/auth/passkeys.verifyRegistration", a.register(e.srv.URL, challenge))
+	return e.call(session, "/auth/passkeys.verifyRegistration", a.register(e.srv.URL, optionString(data, "challenge")))
 }
 
 // signInWithPasskey runs the sign-in ceremony and returns the answer.
@@ -156,10 +139,8 @@ func (b *browser) signInWithPasskey(a *authenticator, userHandle []byte) (*http.
 	if status != http.StatusOK {
 		b.env.t.Fatalf("generateAuthenticationOptions: %d %v", status, data)
 	}
-	options, _ := data["data"].(map[string]any)
-	challenge, _ := options["challenge"].(string)
-	challengeID, _ := options["challengeId"].(string)
-	return b.verifyPasskey(a.assert(b.env.t, b.env.srv.URL, challenge, challengeID, userHandle))
+	form := a.assert(b.env.t, b.env.srv.URL, optionString(data, "challenge"), optionString(data, "challengeId"), userHandle)
+	return b.verifyPasskey(form)
 }
 
 func (b *browser) verifyPasskey(form url.Values) (*http.Response, map[string]any) {
@@ -167,6 +148,13 @@ func (b *browser) verifyPasskey(form url.Values) (*http.Response, map[string]any
 	res, err := b.PostForm(b.url("/auth/passkeys.verifyAuthentication"), form)
 	_, data := decode(b.env.t, res, err)
 	return res, data
+}
+
+// optionString reads a field of WebAuthn options in an answer's data.
+func optionString(data map[string]any, key string) string {
+	options, _ := data["data"].(map[string]any)
+	s, _ := options[key].(string)
+	return s
 }
 
 func providerIDs(data map[string]any) string {

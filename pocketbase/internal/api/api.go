@@ -56,13 +56,22 @@ var statusIDs = map[int]string{
 }
 
 // toError converts any error returned by a route into an Outline API error.
+// Errorer is an error that carries its own Outline API error, such as a
+// sign-in failure from the auth package.
+type Errorer interface {
+	APIError() *Error
+}
+
 func toError(e *core.RequestEvent, err error) *Error {
 	var ae *Error
+	var errorer Errorer
 	var re *router.ApiError
 	var ve validation.Errors
 	switch {
 	case errors.As(err, &ae):
 		return ae
+	case errors.As(err, &errorer):
+		return errorer.APIError()
 	case errors.Is(err, repo.ErrNotFound):
 		return NotFoundError().(*Error)
 	case errors.Is(err, repo.ErrForbidden):

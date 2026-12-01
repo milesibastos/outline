@@ -412,15 +412,7 @@ func (h *handlers) baseURL(e *core.RequestEvent) string {
 	if h.cfg.URL != "" {
 		return h.cfg.URL
 	}
-	return requestScheme(e) + "://" + e.Request.Host
-}
-
-// requestScheme is the scheme the request was made with, behind a proxy too.
-func requestScheme(e *core.RequestEvent) string {
-	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
-		return "https"
-	}
-	return "http"
+	return api.RequestScheme(e) + "://" + e.Request.Host
 }
 
 func (h *handlers) secure(e *core.RequestEvent) bool {

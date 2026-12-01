@@ -3,6 +3,8 @@ package auth
 import (
 	"net/http"
 	"strings"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 // Error is a sign-in failure with Outline's error id, so the login page can
@@ -18,6 +20,11 @@ func (e *Error) Error() string {
 		return e.Message
 	}
 	return e.ID
+}
+
+// APIError is the error in the API's format, so api.Envelope writes it.
+func (e *Error) APIError() *api.Error {
+	return &api.Error{Status: e.Status, ID: e.ID, Message: e.Error()}
 }
 
 // Notice is the value of the login page's notice query parameter.
