@@ -36,10 +36,41 @@ type CommentReaction struct {
 type ReactionRepository interface {
 	// Find returns the user's reaction with the emoji on the comment.
 	Find(ctx context.Context, commentID, userID, emoji string) (*Reaction, error)
+
 	// ListByComment lists a comment's reactions, newest first.
 	ListByComment(ctx context.Context, commentID string, page Page) ([]*Reaction, error)
 	FindOrCreate(ctx context.Context, r Reaction) (*Reaction, error)
 	Delete(ctx context.Context, r *Reaction) error
+}
+
+// AddReaction reacts to a comment as the actor (comments.add_reaction). The
+// reaction's own event is published but not stored, as in Outline, unless
+// the caller passed reqctx.WithoutEvent.
+func (s *Store) AddReaction(ctx context.Context, commentID, emoji string) error {
+	actor, _ := reqctx.ActorFrom(ctx)
+	if !reqctx.EventDisabled(ctx) {
+		ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{SkipPersist: true})
+	}
+	return s.InTx(func(tx *Store) error {
+		_, err := tx.Reactions().FindOrCreate(ctx, Reaction{
+			CommentID: commentID, UserID: actor.UserID, Emoji: emoji,
+		})
+		return err
+	})
+}
+
+// RemoveReaction removes the actor's reaction (comments.remove_reaction).
+// Like Outline, which destroys it without `WithCtx`, it writes no reaction
+// event; the comment's remove_reaction event is still written.
+func (s *Store) RemoveReaction(ctx context.Context, commentID, emoji string) error {
+	actor, _ := reqctx.ActorFrom(ctx)
+	return s.InTx(func(tx *Store) error {
+		r, err := tx.Reactions().Find(ctx, commentID, actor.UserID, emoji)
+		if err != nil {
+			return err
+		}
+		return tx.Reactions().Delete(reqctx.WithoutEvent(ctx), r)
+	})
 }
 
 type reactionRepo struct{ app core.App }
@@ -99,33 +130,6 @@ func toReaction(rec *core.Record) *Reaction {
 	}
 }
 
-// AddReaction reacts to a comment as the actor (comments.add_reaction). The
-// reaction's own event is published but not stored, as in Outline.
-func (s *Store) AddReaction(ctx context.Context, commentID, emoji string) error {
-	actor, _ := reqctx.ActorFrom(ctx)
-	ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{SkipPersist: true})
-	return s.InTx(func(tx *Store) error {
-		_, err := tx.Reactions().FindOrCreate(ctx, Reaction{
-			CommentID: commentID, UserID: actor.UserID, Emoji: emoji,
-		})
-		return err
-	})
-}
-
-// RemoveReaction removes the actor's reaction (comments.remove_reaction).
-// Like Outline, which destroys it without `WithCtx`, it writes no reaction
-// event; the comment's remove_reaction event is still written.
-func (s *Store) RemoveReaction(ctx context.Context, commentID, emoji string) error {
-	actor, _ := reqctx.ActorFrom(ctx)
-	return s.InTx(func(tx *Store) error {
-		r, err := tx.Reactions().Find(ctx, commentID, actor.UserID, emoji)
-		if err != nil {
-			return err
-		}
-		return tx.Reactions().Delete(reqctx.WithoutEvent(ctx), r)
-	})
-}
-
 // updateCommentCache is the port of Reaction's AfterCreate and AfterDestroy
 // hooks. Outline reads the comment with `lock: NO_KEY_UPDATE` so that two
 // reactions at once cannot both write a summary missing the other; here
@@ -147,6 +151,12 @@ func updateCommentCache(e *core.RecordEvent, pub events.Publisher, add bool) err
 			return nil // the comment is being deleted, and its reactions with it
 		}
 		return err
+	}
+
+	// Comment is paranoid in Outline, so its hook does not find a comment
+	// that was soft deleted, and leaves it alone.
+	if !comment.GetDateTime("deletedAt").IsZero() {
+		return nil
 	}
 
 	var before []CommentReaction

@@ -28,6 +28,7 @@ import (
 var (
 	// ErrNotFound is returned when a record does not exist.
 	ErrNotFound = errors.New("not found")
+
 	// ErrForbidden is returned when the actor may not change a record.
 	ErrForbidden = errors.New("forbidden")
 )
@@ -67,9 +68,10 @@ func (s *Store) Pins() PinRepository { return &pinRepo{app: s.app} }
 func (s *Store) Reactions() ReactionRepository { return &reactionRepo{app: s.app} }
 
 // audited marks writes made with ctx to be audited, like Outline's
-// `*WithCtx` methods. It keeps options a caller already set.
+// `*WithCtx` methods. It keeps options a caller already set, and a caller's
+// reqctx.WithoutEvent.
 func audited(ctx context.Context) context.Context {
-	if _, ok := reqctx.EventFrom(ctx); ok {
+	if _, ok := reqctx.EventFrom(ctx); ok || reqctx.EventDisabled(ctx) {
 		return ctx
 	}
 	return reqctx.WithEvent(ctx, reqctx.EventOptions{})
@@ -118,11 +120,17 @@ func load(app core.App, rec *core.Record, collection, id string) (*core.Record, 
 	return rec, nil
 }
 
+// indexLast sorts records without an index after the others, where Postgres
+// puts Outline's NULL indexes; SQLite would sort the empty string first.
+const indexLast = "[[index]] = '' ASC"
+
 // edgeIndex returns the index of the first record of the collection in the
-// given sort, or "" when there is none.
+// given sort, or "" when there is none. Records without an index are left
+// out, as Postgres sorts Outline's NULL indexes after every other.
 func edgeIndex(app core.App, collection string, where dbx.HashExp, orderBy ...string) (string, error) {
 	var index string
 	err := app.RecordQuery(collection).Select("index").AndWhere(where).
+		AndWhere(dbx.Not(dbx.HashExp{"index": ""})).
 		OrderBy(orderBy...).Limit(1).Row(&index)
 	if isNoRows(err) {
 		return "", nil

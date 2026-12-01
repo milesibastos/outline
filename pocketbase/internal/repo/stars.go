@@ -27,14 +27,72 @@ type Star struct {
 // StarRepository reads and writes stars.
 type StarRepository interface {
 	Get(ctx context.Context, id string) (*Star, error)
-	// ListByUser lists a user's stars by index, in byte order.
+
+	// ListByUser lists a user's stars by index, in byte order, with stars
+	// without an index last.
 	ListByUser(ctx context.Context, userID string, page Page) ([]*Star, error)
+
 	// FindOrCreate returns the user's star of the same document or
 	// collection, or creates it from s. index is called only when creating
 	// and s.Index is empty.
 	FindOrCreate(ctx context.Context, s Star, index func() (string, error)) (*Star, error)
 	Update(ctx context.Context, s *Star) error
 	Delete(ctx context.Context, s *Star) error
+}
+
+// CreateStar stars a document or a collection for the actor, at the top of
+// their list unless an index is given (server/commands/starCreator.ts).
+func (s *Store) CreateStar(ctx context.Context, documentID, collectionID, index string) (*Star, error) {
+	actor, _ := reqctx.ActorFrom(ctx)
+	ctx = audited(ctx)
+	var star *Star
+	err := s.InTx(func(tx *Store) error {
+		var err error
+		star, err = tx.Stars().FindOrCreate(ctx, Star{
+			UserID: actor.UserID, DocumentID: documentID, CollectionID: collectionID, Index: index,
+		}, func() (string, error) {
+			first, err := edgeIndex(tx.app, "stars", dbx.HashExp{"userId": actor.UserID},
+				"[[index]] ASC", "[[updatedAt]] DESC")
+			if err != nil {
+				return "", err
+			}
+			return fractional.Between("", first)
+		})
+		return err
+	})
+	return star, err
+}
+
+// UpdateStar moves one of the actor's stars (stars.update).
+func (s *Store) UpdateStar(ctx context.Context, id, index string) (*Star, error) {
+	ctx = audited(ctx)
+	var star *Star
+	err := s.InTx(func(tx *Store) error {
+		var err error
+		if star, err = tx.ownStar(ctx, id); err != nil {
+			return err
+		}
+
+		// Like Sequelize's save, an unchanged star is neither written nor audited.
+		if star.Index == index {
+			return nil
+		}
+		star.Index = index
+		return tx.Stars().Update(ctx, star)
+	})
+	return star, err
+}
+
+// DeleteStar removes one of the actor's stars (stars.delete).
+func (s *Store) DeleteStar(ctx context.Context, id string) error {
+	ctx = audited(ctx)
+	return s.InTx(func(tx *Store) error {
+		star, err := tx.ownStar(ctx, id)
+		if err != nil {
+			return err
+		}
+		return tx.Stars().Delete(ctx, star)
+	})
 }
 
 type starRepo struct{ app core.App }
@@ -48,9 +106,13 @@ func (r *starRepo) Get(ctx context.Context, id string) (*Star, error) {
 }
 
 func (r *starRepo) ListByUser(ctx context.Context, userID string, page Page) ([]*Star, error) {
-	recs, err := r.app.FindRecordsByFilter("stars", "userId = {:u}", "index,-updatedAt",
-		page.Limit, page.Offset, dbx.Params{"u": userID})
-	if err != nil {
+	q := r.app.RecordQuery("stars").AndWhere(dbx.HashExp{"userId": userID}).
+		OrderBy(indexLast, "[[index]] ASC", "[[updatedAt]] DESC").Offset(int64(page.Offset))
+	if page.Limit > 0 {
+		q.Limit(int64(page.Limit))
+	}
+	var recs []*core.Record
+	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
 	return mapRecords(recs, toStar), nil
@@ -119,29 +181,6 @@ func fromStar(rec *core.Record, s *Star) {
 	rec.Set("index", s.Index)
 }
 
-// CreateStar stars a document or a collection for the actor, at the top of
-// their list unless an index is given (server/commands/starCreator.ts).
-func (s *Store) CreateStar(ctx context.Context, documentID, collectionID, index string) (*Star, error) {
-	actor, _ := reqctx.ActorFrom(ctx)
-	ctx = audited(ctx)
-	var star *Star
-	err := s.InTx(func(tx *Store) error {
-		var err error
-		star, err = tx.Stars().FindOrCreate(ctx, Star{
-			UserID: actor.UserID, DocumentID: documentID, CollectionID: collectionID, Index: index,
-		}, func() (string, error) {
-			first, err := edgeIndex(tx.app, "stars", dbx.HashExp{"userId": actor.UserID},
-				"[[index]] ASC", "[[updatedAt]] DESC")
-			if err != nil {
-				return "", err
-			}
-			return fractional.Between("", first)
-		})
-		return err
-	})
-	return star, err
-}
-
 // ownStar reads one of the actor's stars. The read and the check (a stand-in
 // for authorize(user, "update", star)) happen in the caller's transaction.
 func (s *Store) ownStar(ctx context.Context, id string) (*Star, error) {
@@ -154,31 +193,4 @@ func (s *Store) ownStar(ctx context.Context, id string) (*Star, error) {
 		return nil, ErrForbidden
 	}
 	return star, nil
-}
-
-// UpdateStar moves one of the actor's stars (stars.update).
-func (s *Store) UpdateStar(ctx context.Context, id, index string) (*Star, error) {
-	ctx = audited(ctx)
-	var star *Star
-	err := s.InTx(func(tx *Store) error {
-		var err error
-		if star, err = tx.ownStar(ctx, id); err != nil {
-			return err
-		}
-		star.Index = index
-		return tx.Stars().Update(ctx, star)
-	})
-	return star, err
-}
-
-// DeleteStar removes one of the actor's stars (stars.delete).
-func (s *Store) DeleteStar(ctx context.Context, id string) error {
-	ctx = audited(ctx)
-	return s.InTx(func(tx *Store) error {
-		star, err := tx.ownStar(ctx, id)
-		if err != nil {
-			return err
-		}
-		return tx.Stars().Delete(ctx, star)
-	})
 }
