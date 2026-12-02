@@ -15,6 +15,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // These tests port server/mcp/tools/revisions.test.ts.
@@ -80,7 +81,8 @@ func (f *changesFixture) revisionAt(t *testing.T, at time.Time) *core.Record {
 }
 
 type changes struct {
-	From struct {
+	Document struct{ ID string }
+	From     struct {
 		RevisionID *string `json:"revisionId"`
 		Current    bool
 		CreatedAt  *string
@@ -268,6 +270,27 @@ func TestDocumentChangesBoundedByDocument(t *testing.T) {
 	}
 }
 
+func TestDocumentChangesSlug(t *testing.T) {
+	f := setupChanges(t)
+	first := f.edit(t, f.user, "One")
+	second := f.edit(t, f.user, "Two")
+	slug := strings.TrimPrefix(urls.DocumentPath(f.doc.GetString("title"), f.doc.GetString("urlId")), "/doc/")
+
+	res := f.callTool(t, f.token(t, f.user), "get_document_changes", map[string]any{"id": slug, "from": first.Id})
+	texts := res.texts()
+	if res.isError() || len(texts) != 2 {
+		t.Fatalf("slug %q: %v", slug, texts)
+	}
+	var meta changes
+	if err := json.Unmarshal([]byte(texts[0]), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Document.ID != f.doc.Id || !slices.Equal(meta.revisionIDs(), []string{second.Id}) ||
+		!strings.Contains(texts[1], "-One") || !strings.Contains(texts[1], "+Two") {
+		t.Fatalf("meta %+v, diff:\n%s", meta, texts[1])
+	}
+}
+
 func TestDocumentChangesNone(t *testing.T) {
 	f := setupChanges(t)
 	first := f.edit(t, f.user, "Same")
@@ -316,6 +339,12 @@ func TestDocumentChangesRejected(t *testing.T) {
 		rejected(token, map[string]any{"from": from})
 	}
 	rejected(token, map[string]any{"from": theirs.Id, "to": foreign.Id})
+
+	// A missing document is not found, as with rejectOnEmpty.
+	missing := f.callTool(t, token, "get_document_changes", map[string]any{"id": "7d4f1b52-1c1e-4f7a-9a0b-2c3d4e5f6a7b", "from": theirs.Id})
+	if !missing.isError() || strings.Join(missing.texts(), "") != "Resource not found" {
+		t.Fatalf("missing document: %v", missing.texts())
+	}
 
 	// A document of another workspace is not shown.
 	secret := f.edit(t, f.user, "Secret")

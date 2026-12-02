@@ -143,7 +143,9 @@ func (m *myers) split(a0, a1, b0, b1 int) (int, int, bool) {
 	// backward[k] the furthest from the end, on the reversed sequences.
 	forward, backward := make([]int, 2*off+1), make([]int, 2*off+1)
 	for d := 0; d <= limit; d++ {
-		if !m.deadline.IsZero() && time.Now().After(m.deadline) {
+		// The diff stops once the deadline is reached, as Date.now() >=
+		// deadline in LineDiffHelper.
+		if !m.deadline.IsZero() && !time.Now().Before(m.deadline) {
 			return 0, 0, false
 		}
 		for k := -d; k <= d; k += 2 {

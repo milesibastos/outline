@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
@@ -94,7 +95,17 @@ func revisionTools(c *call) []*Tool {
 
 func (c *call) documentChanges(args Args) (*Result, error) {
 	app := c.E.App
-	doc, err := revisions.LoadHistory(c.Request, app, args.String("id"))
+
+	// Like Document.findByPk with rejectOnEmpty, a missing document is not
+	// found, where revisions.list gives the authorization error.
+	rec, err := documents.Find(app, args.String("id"), true)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil || rec.GetBool("template") {
+		return nil, api.NotFoundError()
+	}
+	doc, err := revisions.LoadHistory(c.Request, app, rec.Id)
 	if err != nil {
 		return nil, err
 	}
