@@ -38,6 +38,7 @@ type fixture struct {
 	actor, user *core.Record
 	collection  *core.Record
 	document    *core.Record
+
 	// revisions counts the revisions saved, to date each a second later.
 	revisions int
 }

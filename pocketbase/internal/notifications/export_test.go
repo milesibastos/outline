@@ -20,6 +20,12 @@ func NewTasks(jobs queue, pub events.Publisher) *Tasks {
 	return &tasks{jobs: jobs, pub: pub, content: &content.Stub{}}
 }
 
+// WithContent makes the tasks convert content with conv.
+func (t *tasks) WithContent(conv content.Converter) *Tasks {
+	t.content = conv
+	return t
+}
+
 // Run performs the processor or task called name with the event.
 func (t *tasks) Run(ctx context.Context, app core.App, name string, ev events.Event) error {
 	switch name {

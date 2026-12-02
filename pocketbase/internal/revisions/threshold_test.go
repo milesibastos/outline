@@ -23,6 +23,7 @@ func TestEditDistanceOver(t *testing.T) {
 		{"prefix middle suffix", "prefix MIDDLE suffix", 5, true},
 		{"abcdefgh", "badcfehg", 5, false},
 		{"abcdefgh", "badcfehg", 4, true},
+
 		// An emoji is two UTF-16 code units, as in JavaScript.
 		{"a", "a😀😀😀", 5, true},
 	}

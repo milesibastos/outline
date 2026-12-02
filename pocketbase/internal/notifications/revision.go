@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -54,15 +56,16 @@ func (t *tasks) revisionCreated(ctx context.Context, app core.App, ev events.Eve
 	if err != nil {
 		return err
 	}
-	var beforeData content.Data
-	if before != nil {
-		if beforeData, err = revisions.Data(ctx, t.content, before); err != nil {
+	mentions := parseMentions(docData)
+	if before != nil && len(mentions) > 0 {
+		beforeData, err := revisions.Data(ctx, t.content, before)
+		if err != nil {
 			return err
 		}
+		mentions = newMentions(mentions, parseMentions(beforeData))
 	}
 	base := notification{TeamID: d.GetString("teamId"), DocumentID: d.Id, RevisionID: rev.Id}
-	ns, mentioned, err := notifyDocumentMentions(ctx, app, r, ev, base,
-		newMentions(parseMentions(docData), parseMentions(beforeData)))
+	ns, mentioned, err := notifyDocumentMentions(ctx, app, r, ev, base, mentions)
 	if err != nil {
 		return err
 	}
@@ -90,16 +93,36 @@ func (t *tasks) revisionCreated(ctx context.Context, app core.App, ev events.Eve
 	}
 	if len(updates) > 0 {
 		changed, err := revisions.ChangedOver(ctx, t.content, before, rev, changeThreshold)
-		if err != nil {
+		switch {
+		case refusedContent(err):
+			// The sidecar answered that it cannot read a revision, so a retry
+			// would fail too. Node's check throws after the mentions are
+			// sent: they are still sent here, without the update.
+			app.Logger().Warn("suppressing update notifications as the change could not be measured",
+				"documentId", d.Id, "error", err)
+		case err != nil:
 			return err
-		}
-		if changed {
+		case changed:
 			ns = append(ns, updates...)
-		} else {
+		default:
 			app.Logger().Info("suppressing update notifications as change has insignificant edits", "documentId", d.Id)
 		}
 	}
 	return createNotifications(ctx, app, t.pub, ns...)
+}
+
+// refusedContent reports whether err is the sidecar refusing the content
+// itself. Timeouts, rate limits and gateway errors are left for a retry.
+func refusedContent(err error) bool {
+	var se *content.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return se.Status < http.StatusBadGateway
 }
 
 // newMentions is differenceBy(after, before, "id") for each mention type:

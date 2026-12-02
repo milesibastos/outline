@@ -3,6 +3,8 @@ package notifications_test
 // Go versions of RevisionCreatedNotificationsTask.test.ts.
 
 import (
+	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
@@ -20,6 +23,17 @@ import (
 // paragraph holding each node.
 func textDoc(text string, nodes ...map[string]any) string {
 	return docOf(append([]map[string]any{{"type": "text", "text": text}}, nodes...)...)
+}
+
+// unreadable is the content stub with a sidecar that answers status when
+// asked for the text of any content.
+type unreadable struct {
+	content.Stub
+	status int
+}
+
+func (u *unreadable) ProsemirrorToPlainText(context.Context, content.Data) (string, error) {
+	return "", &content.Error{Status: u.status, ID: "internal_error", Message: "Internal error"}
 }
 
 // revision is Revision.createFromDocument: it saves a revision of the
@@ -251,6 +265,48 @@ func TestRevisionCreated(t *testing.T) {
 		f.revisionCreated(t, d, f.revision(t, d), f.user)
 		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
 			t.Fatalf("expected no notification, got %d", n)
+		}
+	})
+
+	t.Run("notifies a mention when the sidecar cannot measure the change", func(t *testing.T) {
+		f := setup(t)
+		other := f.member(t, "other@acme.test")
+		d := f.doc(t, f.collection, f.actor, "Unreadable", map[string]any{
+			"content": textDoc("Body"), "collaboratorIds": []string{f.actor.Id, f.user.Id},
+		})
+		f.revision(t, d)
+		f.update(t, d, map[string]any{"content": textDoc("Body", mentionNode("m", "user", other.Id, f.actor.Id))})
+		rev := f.revision(t, d)
+		r := newRunner(f)
+		r.x.WithContent(&unreadable{status: http.StatusInternalServerError})
+		r.run(t, "RevisionCreatedNotificationsTask", events.Event{
+			Name: "revisions.create", DocumentID: d.Id, ActorID: f.actor.Id, ModelID: rev.Id,
+		})
+		ns := f.docNotifications(t, d, "")
+		if len(ns) != 1 || ns[0].GetString("event") != "documents.mentioned" || ns[0].GetString("userId") != other.Id {
+			t.Fatalf("unexpected notifications %v", ns)
+		}
+	})
+
+	t.Run("retries when the sidecar is unavailable", func(t *testing.T) {
+		f := setup(t)
+		other := f.member(t, "other@acme.test")
+		d := f.doc(t, f.collection, f.actor, "Unavailable", map[string]any{
+			"content": textDoc("Body"), "collaboratorIds": []string{f.actor.Id, f.user.Id},
+		})
+		f.revision(t, d)
+		f.update(t, d, map[string]any{"content": textDoc("Body", mentionNode("m", "user", other.Id, f.actor.Id))})
+		rev := f.revision(t, d)
+		r := newRunner(f)
+		r.x.WithContent(&unreadable{status: http.StatusServiceUnavailable})
+		err := r.x.Run(context.Background(), f.app, "RevisionCreatedNotificationsTask", events.Event{
+			Name: "revisions.create", DocumentID: d.Id, ActorID: f.actor.Id, ModelID: rev.Id, IP: ip,
+		})
+		if err == nil {
+			t.Fatal("expected an error so the job is retried")
+		}
+		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
+			t.Fatalf("expected no notifications before the retry, got %v", ns)
 		}
 	})
 
