@@ -274,7 +274,14 @@ ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/d
 ported  server/routes/shares.ts                     pocketbase/internal/web/share.go pocketbase/internal/shares/page.go
 todo    server/routes/embeds.ts                     # F8.2
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
-todo    server/{routes/,}mcp/**                     # F7.4
+ported  server/mcp/**                               pocketbase/internal/mcp # README.md is the package doc (doc.go)
+ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses
+ported  server/mcp/{index,util}.ts                  pocketbase/internal/mcp # createMcpServer, tool results, schemas, URL, share and breadcrumb helpers (util.go); withTracing has no Go counterpart
+ported  server/mcp/skills/**                        pocketbase/internal/mcp/skills.go pocketbase/internal/mcp/skills # skills/ is a copy; TestSkillsMatchNode fails when it drifts
+ported  server/mcp/tools/users.ts                   pocketbase/internal/mcp/users.go
+ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts pocketbase/internal/mcp # writes go through the API routes (dispatch.go)
+partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML or a template, and creating the personal collection, wait for the documents API
+ported  server/mcp/tools/revisions.ts               pocketbase/internal/mcp/revisions.go pocketbase/internal/linediff # reads revisions directly, as the Node tool does; markdown comes from the sidecar
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
 todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails
 todo    server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} # F6.2: show document content
@@ -301,6 +308,7 @@ ported  shared/utils/domains.ts                     pocketbase/internal/auth/tea
 ported  shared/utils/passkeys.ts                    pocketbase/internal/auth/passkeyname.go
 ported  shared/utils/color.ts                       pocketbase/internal/present
 ported  shared/utils/naturalSort.ts                 pocketbase/internal/natural
+ported  shared/utils/LineDiffHelper.ts              pocketbase/internal/linediff
 ported  shared/helpers/FilterHelper.ts              pocketbase/internal/filter
 partial shared/helpers/AuthenticationHelper.ts      pocketbase/internal/auth/apikeys.go # API key scopes
 partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/repo pocketbase/internal/users pocketbase/internal/files pocketbase/internal/filter pocketbase/internal/groups # limits and cookie names copied to Go (GroupValidation, MAX_AVATAR_DISPLAY in internal/groups)

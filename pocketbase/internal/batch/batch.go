@@ -24,7 +24,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"sync"
 	"time"
@@ -148,14 +147,7 @@ func dispatch(parent *core.RequestEvent, mux http.Handler, method string, b map[
 	if err != nil {
 		return result{}, err
 	}
-	req := httptest.NewRequestWithContext(parent.Request.Context(), http.MethodPost, "/api/"+method, bytes.NewReader(body))
-	req.Header = parent.Request.Header.Clone()
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Del("Content-Length")
-	req.Host, req.RemoteAddr, req.TLS = parent.Request.Host, parent.Request.RemoteAddr, parent.Request.TLS
-
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	rec := service.Dispatch(parent.Request, mux, method, body, nil)
 	var res result
 	if raw := bytes.TrimSpace(rec.Body.Bytes()); len(raw) > 0 {
 		if err := json.Unmarshal(raw, &res); err != nil {

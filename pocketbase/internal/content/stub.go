@@ -56,6 +56,10 @@ func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts Markd
 	return text, err
 }
 
+func (s *Stub) ProsemirrorToRawMarkdown(_ context.Context, content Data) (string, error) {
+	return plainText(content)
+}
+
 // ProsemirrorToHTML renders the text of content as paragraphs, with the
 // title as a heading.
 func (s *Stub) ProsemirrorToHTML(_ context.Context, content Data, opts HTMLOptions) (string, error) {

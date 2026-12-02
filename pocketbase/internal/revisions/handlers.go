@@ -37,27 +37,6 @@ type handlers struct {
 	deps service.Deps
 }
 
-// loadDocument is Document.findByPk with the actor's memberships followed by
-// authorize(): a missing document fails authorization. It is documents.load,
-// which internal/documents does not export.
-func loadDocument(r *service.Request, app core.App, id, action string, withDeleted bool) (*policy.Document, error) {
-	rec, err := documents.Find(app, id, withDeleted)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil || rec.GetBool("template") {
-		return nil, api.AuthorizationError()
-	}
-	docs, err := policy.LoadDocuments(app, r.Actor, []*core.Record{rec}, withDeleted)
-	if err != nil {
-		return nil, err
-	}
-	if !policy.CanDocument(r.Actor, action, docs[0]) {
-		return nil, api.AuthorizationError()
-	}
-	return docs[0], nil
-}
-
 // findRevision is Revision.findByPk with rejectOnEmpty.
 func findRevision(app core.App, id string) (*core.Record, error) {
 	rev, err := FindByID(app, id)
@@ -98,11 +77,11 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 		if rev, err = findRevision(app, id); err != nil {
 			return err
 		}
-		if _, err := loadDocument(r, app, rev.GetString("documentId"), "listRevisions", false); err != nil {
+		if _, err := documents.Load(r, app, rev.GetString("documentId"), "listRevisions", false); err != nil {
 			return err
 		}
 	case documentID != "":
-		d, err := loadDocument(r, app, documentID, "listRevisions", false)
+		d, err := documents.Load(r, app, documentID, "listRevisions", false)
 		if err != nil {
 			return err
 		}
@@ -151,7 +130,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if !policy.CanRevision(r.Actor, "update", rev) {
 			return api.AuthorizationError()
 		}
-		if _, err := loadDocument(r, tx, rev.GetString("documentId"), "update", false); err != nil {
+		if _, err := documents.Load(r, tx, rev.GetString("documentId"), "update", false); err != nil {
 			return err
 		}
 
@@ -178,7 +157,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, err := loadDocument(r, tx, rev.GetString("documentId"), "read", false); err != nil {
+		if _, err := documents.Load(r, tx, rev.GetString("documentId"), "read", false); err != nil {
 			return err
 		}
 		if !policy.CanRevision(r.Actor, "delete", rev) {
@@ -220,9 +199,22 @@ func sortable(column string) bool {
 	return column == "content" || column == "text" || slices.Contains(listColumns, column)
 }
 
+// LoadHistory loads the document whose revisions the actor lists. The
+// history of a deleted document is listed only to those who could restore
+// it.
+func LoadHistory(r *service.Request, app core.App, documentID string) (*policy.Document, error) {
+	d, err := documents.Load(r, app, documentID, "listRevisions", true)
+	if err != nil {
+		return nil, err
+	}
+	if d.IsDeleted() && !policy.CanDocument(r.Actor, "restore", d) {
+		return nil, api.AuthorizationError()
+	}
+	return d, nil
+}
+
 // list returns a document's revisions, deleted ones included, without their
-// content. The history of a deleted document is listed only to those who
-// could restore it.
+// content.
 func (h *handlers) list(r *service.Request, b api.Body) error {
 	documentID, err := b.UUID("documentId")
 	if err != nil {
@@ -252,12 +244,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 
 	app := r.E.App
-	d, err := loadDocument(r, app, documentID, "listRevisions", true)
+	d, err := LoadHistory(r, app, documentID)
 	if err != nil {
 		return err
-	}
-	if d.IsDeleted() && !policy.CanDocument(r.Actor, "restore", d) {
-		return api.AuthorizationError()
 	}
 
 	var revs []*core.Record

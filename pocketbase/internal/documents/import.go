@@ -137,7 +137,7 @@ func (h *handlers) importFile(r *service.Request, attachmentID string, upload *m
 // actor's personal collection.
 func readCollectionID(b api.Body) (string, error) {
 	id, err := b.String("collectionId")
-	if err != nil || id == personalCollectionID {
+	if err != nil || id == PersonalCollectionID {
 		return id, err
 	}
 	return b.OptionalUUID("collectionId")
