@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -38,6 +39,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	if owner && permission != "" && permission != policy.PermissionAdmin {
 		return api.ValidationError("Owners must have the manage permission")
 	}
+
 	// Users can only change their own ownership, not their own access.
 	isSelf := userID == r.Actor.ID()
 	if isSelf && !ownerSet {
@@ -81,6 +83,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 				policy.PermissionAdmin, policy.PermissionAdmin, r.Actor.ID(), nil)
 			return err
 		}
+
 		// New memberships go first in the user's "Shared with me".
 		firstInSharedWithMe := func() (map[string]any, error) {
 			first, err := repo.EdgeIndex(tx, "user_permissions", dbx.HashExp{"userId": userID}, "[[index]] ASC", "[[updatedAt]] DESC")
@@ -95,6 +98,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
+
 		// Owners must be able to manage the document, so other access
 		// removes the ownership.
 		if ownerSet || m.GetString("permission") != policy.PermissionAdmin {
@@ -126,6 +130,10 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 // setOwners is Document.setOwnerIds and its save: the document gets the
 // validated owners, and the new ones the manage permission. It reports
 // whether the owners changed.
+//
+// Like Document.addOwner and removeOwner, the save records
+// documents.update and is silent: updatedAt keeps its value. PocketBase's
+// autodate field has no such switch, so the value is written back.
 func setOwners(r *service.Request, tx core.App, d *core.Record, ownerIDs []string) (bool, error) {
 	before := d.GetStringSlice("ownerIds")
 	ids, err := collections.ValidateOwners(tx, r.Actor, ownerIDs, before)
@@ -133,9 +141,14 @@ func setOwners(r *service.Request, tx core.App, d *core.Record, ownerIDs []strin
 		return false, err
 	}
 	d.Set("ownerIds", ids)
-	if err := tx.SaveWithContext(r.Ctx, d); err != nil {
+	updatedAt := d.GetDateTime("updatedAt")
+	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
 		return false, err
 	}
+	if _, err := tx.DB().Update(documentsName, dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
+		return false, err
+	}
+	d.SetRaw("updatedAt", updatedAt)
 	return true, grantOwnerAccess(r, tx, d, list.SubtractSlice(ids, before))
 }
 
