@@ -1,7 +1,8 @@
 package documents_test
 
 // These tests port server/routes/api/templates/templates.test.ts. Each
-// subtest is named after the Node test it ports.
+// subtest is named after the Node test it ports, except where one table
+// covers several Node tests: those name the endpoint and the case.
 
 import (
 	"encoding/json"
@@ -28,9 +29,6 @@ func (f *fixture) buildCollection(t *testing.T, creator *core.Record, permission
 	}
 	if templateManagement != "" {
 		body["templateManagement"] = templateManagement
-	}
-	if err := f.app.Save(withField(f.team, "memberCollectionCreate", true)); err != nil {
-		t.Fatal(err)
 	}
 	data := f.as(t, creator).Post("/api/collections.create", body).Expect(t, http.StatusOK).Data()
 	return f.find(t, "collections", data["id"].(string))
@@ -99,7 +97,9 @@ func TestNodeTemplatesRequireAuthentication(t *testing.T) {
 	f := setup(t)
 	signedOut := f.as(t, nil)
 	for _, path := range []string{"templates.list", "templates.info", "templates.update", "templates.duplicate", "templates.delete"} {
-		signedOut.Post("/api/"+path, nil).Expect(t, http.StatusUnauthorized)
+		t.Run(path, func(t *testing.T) {
+			signedOut.Post("/api/"+path, nil).Expect(t, http.StatusUnauthorized)
+		})
 	}
 }
 
@@ -131,8 +131,11 @@ func TestNodeTemplatesList(t *testing.T) {
 	t.Run("should return an empty document for templates without content", func(t *testing.T) {
 		f := setup(t)
 		f.buildTemplate(t, f.member, nil, map[string]any{"content": nil})
-		data := f.as(t, f.member).Post("/api/templates.list", nil).Expect(t, http.StatusOK).List()[0]["data"]
-		if !jsonEqual(t, data, json.RawMessage(content.Empty)) {
+		items := f.as(t, f.member).Post("/api/templates.list", nil).Expect(t, http.StatusOK).List()
+		if len(items) != 1 {
+			t.Fatalf("expected one template, got %v", items)
+		}
+		if data := items[0]["data"]; !jsonEqual(t, data, json.RawMessage(content.Empty)) {
 			t.Fatalf("expected the empty document, got %v", data)
 		}
 	})
@@ -158,7 +161,8 @@ func TestNodeTemplatesList(t *testing.T) {
 		f.buildTemplate(t, f.member, nil, map[string]any{"title": "Project plan"})
 		res := f.as(t, f.member).Post("/api/templates.list", map[string]any{"query": "meeting"}).Expect(t, http.StatusOK)
 		expectIDs(t, res, template.Id)
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(1) {
+		pagination, _ := res.JSON["pagination"].(map[string]any)
+		if total := pagination["total"]; total != float64(1) {
 			t.Fatalf("expected a total of 1, got %v", total)
 		}
 	})
@@ -205,7 +209,10 @@ func TestNodeTemplatesInfo(t *testing.T) {
 
 	t.Run("should return a draft to the user that created it", func(t *testing.T) {
 		template := f.buildTemplate(t, f.member, f.open, map[string]any{"publishedAt": ""})
-		member.Post("/api/templates.info", map[string]any{"id": template.Id}).Expect(t, http.StatusOK)
+		data := member.Post("/api/templates.info", map[string]any{"id": template.Id}).Expect(t, http.StatusOK).Data()
+		if data["id"] != template.Id {
+			t.Fatalf("unexpected template %v", data)
+		}
 	})
 
 	t.Run("should not return a draft created by another user", func(t *testing.T) {
@@ -285,7 +292,11 @@ func TestNodeTemplatesCollectionChoice(t *testing.T) {
 		})
 
 		t.Run(path+": should not allow non-admin to use workspace scope", func(t *testing.T) {
-			template := f.buildTemplate(t, f.admin, f.open, nil)
+			// The member manages the collection's templates, so only the
+			// workspace scope is refused.
+			c := f.buildCollection(t, f.admin, "read_write", "read_write")
+			template := f.buildTemplate(t, f.admin, c, nil)
+			member.Post("/api/"+path, map[string]any{"id": template.Id}).Expect(t, http.StatusOK)
 			member.Post("/api/"+path, map[string]any{"id": template.Id, "collectionId": nil}).Expect(t, http.StatusForbidden)
 		})
 
@@ -382,7 +393,10 @@ func TestNodeTemplateManagement(t *testing.T) {
 			testutil.Save(t, f.app, "user_permissions", map[string]any{
 				"outlineCollectionId": c.Id, "userId": f.member.Id, "permission": tc.permission, "createdById": f.admin.Id,
 			})
-			create(t, c).Expect(t, tc.status)
+			res := create(t, c).Expect(t, tc.status)
+			if tc.status == http.StatusOK && res.Data()["title"] != "Member template" {
+				t.Fatalf("unexpected template %v", res.Data())
+			}
 		})
 	}
 
