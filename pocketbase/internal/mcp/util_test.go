@@ -213,7 +213,7 @@ func TestBreadcrumb(t *testing.T) {
 		{"a", nil, "Engineering"},
 		{"a", []documents.Node{}, "Engineering"},
 	} {
-		if got := breadcrumb(tc.id, tc.nodes, "Engineering"); got != tc.want {
+		if got := (&crumbs{"Engineering", breadcrumbMap(tc.nodes, "Engineering")}).of(tc.id); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.id, got, tc.want)
 		}
 	}

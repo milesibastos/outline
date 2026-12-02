@@ -81,23 +81,98 @@ func (c *call) shareURLs(column string, ids []string) (map[string]string, error)
 	return out, nil
 }
 
-// breadcrumb is buildBreadcrumb: the collection's name and the titles of
-// the document's ancestors, joined with " › ". A document missing from the
-// structure is at the collection's root.
-func breadcrumb(documentID string, nodes []documents.Node, collectionName string) string {
-	var find func(nodes []documents.Node, chain []string) []string
-	find = func(nodes []documents.Node, chain []string) []string {
+// breadcrumbMap is buildBreadcrumbMap: the breadcrumb of every document in
+// the structure, in one walk. A breadcrumb is the collection's name and the
+// titles of the document's ancestors, joined with " › ".
+func breadcrumbMap(nodes []documents.Node, collectionName string) map[string]string {
+	out := map[string]string{}
+	var walk func(nodes []documents.Node, chain []string)
+	walk = func(nodes []documents.Node, chain []string) {
+		b := strings.Join(append([]string{collectionName}, chain...), " › ")
 		for _, n := range nodes {
-			if n.ID == documentID {
-				return chain
-			}
-			if found := find(n.Children, append(chain[:len(chain):len(chain)], n.Title)); found != nil {
-				return found
-			}
+			out[n.ID] = b
+			walk(n.Children, append(chain[:len(chain):len(chain)], n.Title))
 		}
-		return nil
 	}
-	return strings.Join(append([]string{collectionName}, find(nodes, []string{})...), " › ")
+	walk(nodes, nil)
+	return out
+}
+
+// crumbs are the breadcrumbs of a collection's documents.
+type crumbs struct {
+	name string
+	byID map[string]string
+}
+
+func newCrumbs(col *policy.Collection) *crumbs {
+	name := col.GetString("name")
+	return &crumbs{name, breadcrumbMap(documents.Structure(col.Record), name)}
+}
+
+// of is buildBreadcrumb: a document missing from the structure is at the
+// collection's root.
+func (cr *crumbs) of(documentID string) string {
+	if b, ok := cr.byID[documentID]; ok {
+		return b
+	}
+	return cr.name
+}
+
+// docRef names a document and its collection.
+type docRef struct{ id, collectionID string }
+
+// breadcrumbs is getBreadcrumbsForDocuments: the breadcrumb of each
+// document in a collection the actor can read, so names they may not see
+// are not leaked. Each collection's structure is walked once; known are
+// collections already loaded with at least read access.
+func (c *call) breadcrumbs(docs []docRef, known ...*policy.Collection) (map[string]string, error) {
+	byCollection := map[string]*crumbs{}
+	for _, col := range known {
+		byCollection[col.Id] = newCrumbs(col)
+	}
+	out := map[string]string{}
+	for _, d := range docs {
+		if d.collectionID == "" {
+			continue
+		}
+		cr, seen := byCollection[d.collectionID]
+		if !seen {
+			col, err := c.collection(d.collectionID, "read")
+			if err != nil {
+				return nil, err
+			}
+			if col != nil {
+				cr = newCrumbs(col)
+			}
+			byCollection[d.collectionID] = cr
+		}
+		if cr != nil {
+			out[d.id] = cr.of(d.id)
+		}
+	}
+	return out, nil
+}
+
+// breadcrumb is getDocumentBreadcrumb: the document's location, or "" when
+// it has no collection or the actor cannot read it.
+func (c *call) breadcrumb(documentID, collectionID string) (string, error) {
+	b, err := c.breadcrumbs([]docRef{{documentID, collectionID}})
+	return b[documentID], err
+}
+
+// siblingIndexes is buildSiblingIndexMap: each document's position among
+// its siblings in the structure.
+func siblingIndexes(nodes []documents.Node) map[string]int {
+	out := map[string]int{}
+	var walk func(nodes []documents.Node)
+	walk = func(nodes []documents.Node) {
+		for i, n := range nodes {
+			out[n.ID] = i
+			walk(n.Children)
+		}
+	}
+	walk(nodes)
+	return out
 }
 
 // presentNavigationNodes is presentNavigationNode for each node: its id,

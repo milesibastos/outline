@@ -157,23 +157,14 @@ func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
 	if err := c.api("documents.info", map[string]any{"id": rec.Id}, &doc); err != nil {
 		return nil, err
 	}
-	docID := asString(doc["id"])
 	text := asString(doc["text"])
-	delete(doc, "text")
-	delete(doc, "data")
-
-	count, err := c.commentCount(docID)
+	count, err := c.commentCount(asString(doc["id"]))
 	if err != nil {
 		return nil, err
 	}
 	doc["commentCount"] = count
-	metadata := map[string]any{"document": c.pathToURL(doc)}
-	if b, err := c.breadcrumb(docID, asString(doc["collectionId"])); err != nil {
-		return nil, err
-	} else if b != "" {
-		metadata["breadcrumb"] = b
-	}
-	if err := c.addShareURL(metadata, "documentId", docID); err != nil {
+	metadata, err := c.documentMetadata(doc)
+	if err != nil {
 		return nil, err
 	}
 	return paged(metadata, paginateText(text, offset, limit)), nil
@@ -183,20 +174,6 @@ func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
 // threads. Resolving a thread resolves its replies too.
 func (c *call) commentCount(documentID string) (int64, error) {
 	return c.E.App.CountRecords("comments", dbx.HashExp{"documentId": documentID, "deletedAt": "", "resolvedAt": ""})
-}
-
-// breadcrumb is getDocumentBreadcrumb: the document's location in its
-// collection, or "" when it has none or the actor cannot read the
-// collection, so names the actor may not see are not leaked.
-func (c *call) breadcrumb(documentID, collectionID string) (string, error) {
-	if collectionID == "" {
-		return "", nil
-	}
-	col, err := c.collection(collectionID, "read")
-	if err != nil || col == nil {
-		return "", err
-	}
-	return breadcrumb(documentID, documents.Structure(col.Record), col.GetString("name")), nil
 }
 
 func (c *call) fetchCollection(id string) (*Result, error) {
@@ -211,8 +188,8 @@ func (c *call) fetchCollection(id string) (*Result, error) {
 	}
 
 	// Admins can read a private collection's metadata without access to
-	// its documents. The tree is read here rather than through
-	// collections.documents, which the credential's scope may not reach.
+	// its documents. The tree is read here directly rather than through
+	// collections.documents.
 	readable, err := c.collection(colID, "readDocument")
 	if err != nil {
 		return nil, err
