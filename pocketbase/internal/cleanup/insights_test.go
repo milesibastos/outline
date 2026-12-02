@@ -2,6 +2,7 @@ package cleanup_test
 
 import (
 	"context"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -46,16 +47,14 @@ func (f *fixture) insight(t *testing.T, doc *core.Record, at time.Time) *core.Re
 			return r
 		}
 	}
-	t.Fatalf("no insight for %s", at.Format("2006-01-02"))
+	t.Fatalf("no insight for %s", at.Format(time.DateOnly))
 	return nil
 }
 
 func (f *fixture) dailyInsight(t *testing.T, doc *core.Record, at time.Time, counts map[string]any) {
 	t.Helper()
 	data := map[string]any{"documentId": doc.Id, "teamId": f.team.Id, "date": at.UTC().Truncate(day), "period": "day"}
-	for k, v := range counts {
-		data[k] = v
-	}
+	maps.Copy(data, counts)
 	f.save(t, "document_insights", data)
 }
 
@@ -243,36 +242,28 @@ func TestRollupWeeklyDocumentInsights(t *testing.T) {
 
 var popularity = cleanup.PopularityConfig{Gravity: 0.7, ThresholdWeeks: 2, IntervalHours: 12}
 
-// onInterval is a time scheduled on the 12-hour interval (local midnight).
-func onInterval() time.Time {
-	y, m, d := time.Now().Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-}
-
 func (f *fixture) score(t *testing.T, doc *core.Record) float64 {
 	t.Helper()
 	return f.get(t, "documents", doc.Id).GetFloat("popularityScore")
 }
 
-func (f *fixture) updateScores(t *testing.T, scheduledAt time.Time) {
+func (f *fixture) updateScores(t *testing.T) {
 	t.Helper()
-	if _, err := cleanup.UpdatePopularityScores(context.Background(), f.app, popularity, scheduledAt, f.now); err != nil {
+	if _, err := cleanup.UpdatePopularityScores(context.Background(), f.app, popularity, f.now); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestUpdatePopularityScores(t *testing.T) {
 	t.Run("should skip execution based on when the run was scheduled", func(t *testing.T) {
-		f := setup(t)
-		doc := f.document(t, map[string]any{"publishedAt": f.now})
-		f.dailyInsight(t, doc, f.now, map[string]any{"viewCount": 5})
-		f.updateScores(t, onInterval().Add(time.Hour))
-		if s := f.score(t, doc); s != 0 {
-			t.Fatalf("score %v off the interval", s)
-		}
-		f.updateScores(t, onInterval())
-		if s := f.score(t, doc); s <= 0 {
-			t.Fatalf("score %v on the interval", s)
+		y, m, d := time.Now().Date()
+		midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+		for at, want := range map[time.Time]bool{
+			midnight: true, midnight.Add(time.Hour): false, midnight.Add(12 * time.Hour): true, midnight.Add(23 * time.Hour): false,
+		} {
+			if got := cleanup.PopularityDue(popularity, at); got != want {
+				t.Errorf("due at %s = %v", at.Format(time.Kitchen), got)
+			}
 		}
 	})
 
@@ -283,7 +274,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 			f := setup(t)
 			doc := f.document(t, map[string]any{"publishedAt": f.now})
 			f.dailyInsight(t, doc, f.ago(day), map[string]any{field: 3})
-			f.updateScores(t, onInterval())
+			f.updateScores(t)
 			if s := f.score(t, doc); s <= 0 {
 				t.Fatalf("score %v", s)
 			}
@@ -296,7 +287,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		older := f.document(t, map[string]any{"publishedAt": f.now})
 		f.dailyInsight(t, recent, f.ago(day), map[string]any{"revisionCount": 1})
 		f.dailyInsight(t, older, f.ago(5*day), map[string]any{"revisionCount": 1})
-		f.updateScores(t, onInterval())
+		f.updateScores(t)
 		if f.score(t, recent) <= f.score(t, older) {
 			t.Fatalf("recent %v, older %v", f.score(t, recent), f.score(t, older))
 		}
@@ -307,7 +298,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		f.dailyInsight(t, doc, f.ago(day), map[string]any{"viewCount": 2, "commentCount": 1})
 		f.dailyInsight(t, doc, f.ago(3*day), map[string]any{"viewCount": 3, "revisionCount": 1})
-		f.updateScores(t, onInterval())
+		f.updateScores(t)
 		// (2*0.5 + 1.2) / 26^0.7 + (3*0.5 + 1) / 74^0.7
 		want := 2.2/math.Pow(26, 0.7) + 2.5/math.Pow(74, 0.7)
 		if s := f.score(t, doc); s < want-1e-9 || s > want+1e-9 {
@@ -319,7 +310,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		f := setup(t)
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		f.dailyInsight(t, doc, f.ago(60*day), map[string]any{"viewCount": 100})
-		f.updateScores(t, onInterval())
+		f.updateScores(t)
 		if s := f.score(t, doc); s != 0 {
 			t.Fatalf("score %v", s)
 		}
@@ -330,7 +321,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		f.set(t, doc, dbx.Params{"popularityScore": 5.2})
 		f.dailyInsight(t, doc, f.ago(60*day), map[string]any{"viewCount": 100})
-		f.updateScores(t, onInterval())
+		f.updateScores(t)
 		if s := f.score(t, doc); s != 0 {
 			t.Fatalf("score %v", s)
 		}
@@ -342,7 +333,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		deleted := f.document(t, map[string]any{"publishedAt": f.now, "deletedAt": f.now})
 		f.dailyInsight(t, draft, f.now, map[string]any{"revisionCount": 1})
 		f.dailyInsight(t, deleted, f.now, map[string]any{"revisionCount": 1})
-		f.updateScores(t, onInterval())
+		f.updateScores(t)
 		if f.score(t, draft) != 0 || f.score(t, deleted) != 0 {
 			t.Fatalf("draft %v, deleted %v", f.score(t, draft), f.score(t, deleted))
 		}
@@ -356,7 +347,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 			f.dailyInsight(t, doc, f.now, map[string]any{"viewCount": 1})
 			docs = append(docs, doc)
 		}
-		n, err := cleanup.UpdatePopularityScores(context.Background(), f.app, popularity, onInterval(), f.now)
+		n, err := cleanup.UpdatePopularityScores(context.Background(), f.app, popularity, f.now)
 		if err != nil || n != 250 {
 			t.Fatalf("updated %d, %v", n, err)
 		}

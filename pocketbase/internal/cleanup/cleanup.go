@@ -70,7 +70,7 @@ var pruneTasks = []pruneTask{
 	// Daily and weekly document insights after 365 days, counted from the
 	// start of today in UTC as `date` is a UTC day.
 	{"CleanupDocumentInsightsTask", jobs.Daily, 0, []prune{{table: "document_insights", column: "date", cutoff: func(now time.Time) time.Time {
-		return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -365)
+		return utcDay(now).AddDate(0, 0, -365)
 	}}}},
 }
 
@@ -85,6 +85,11 @@ func dateTime(t time.Time) string {
 	return d.String()
 }
 
+// utcDay is the start of t's day in UTC.
+func utcDay(t time.Time) time.Time {
+	return t.UTC().Truncate(24 * time.Hour)
+}
+
 // cronTask is a cron task that reports how many items it handled.
 type cronTask struct {
 	name  string
@@ -96,7 +101,7 @@ type cronTask struct {
 
 // Register registers the cleanup tasks on q. storage holds the files that
 // expired file operations and deleted OAuth clients leave behind.
-func Register(q *jobs.Queue, storage *files.Storage) {
+func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig) {
 	for _, t := range pruneTasks {
 		q.Cron(t.name, t.every, t.limit, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 			limit := 0
@@ -146,9 +151,11 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 	}
 
 	registerTeams(q)
-	popularity := PopularityConfigFromEnv()
 	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
-		n, err := UpdatePopularityScores(ctx, app, popularity, props.ScheduledAt, time.Now())
+		if !popularity.due(props.ScheduledAt) {
+			return nil
+		}
+		n, err := UpdatePopularityScores(ctx, app, popularity, time.Now())
 		if n > 0 {
 			app.Logger().Info("Updated document popularity scores", "count", n)
 		}
