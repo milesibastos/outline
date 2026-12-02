@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -28,11 +29,21 @@ type EmptyTrashProps struct {
 	DocumentIDs []string `json:"documentIds"`
 }
 
+// emptyTrashBatch is how many documents EmptyTrashTask deletes per
+// transaction, as findAllInBatches' batchLimit in Outline. Each batch
+// commits on its own, so SQLite's write lock is not held for the whole
+// trash.
+const emptyTrashBatch = 100
+
 // RegisterTasks registers the documents' background tasks on q.
 func RegisterTasks(q *jobs.Queue) {
 	jobs.Define(q, emptyTrashTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, props EmptyTrashProps) error {
-		_, err := PermanentlyDelete(ctx, app, q, props.DocumentIDs)
-		return err
+		for batch := range slices.Chunk(props.DocumentIDs, emptyTrashBatch) {
+			if _, err := PermanentlyDelete(ctx, app, q, batch); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -57,6 +68,7 @@ func (h *handlers) emptyTrash(r *service.Request, _ api.Body) error {
 				return err
 			}
 		}
+
 		// The event belongs to no document: Outline leaves its model empty,
 		// here it is the workspace.
 		ctx := r.Audited(reqctx.EventOptions{Namespace: documentsName, Name: "empty_trash"})
@@ -106,7 +118,7 @@ func PermanentlyDelete(ctx context.Context, app core.App, queue service.Enqueuer
 		if err := deleteUnusedAttachments(tx, queue, docs, deletedIDs); err != nil {
 			return err
 		}
-		_, err = tx.DB().Update(documentsName, dbx.Params{"parentDocumentId": ""},
+		_, err = tx.DB().Update(documentsName, dbx.Params{"parentDocumentId": "", "updatedAt": now()},
 			dbx.In("parentDocumentId", deletedIDs...)).Execute()
 		if err != nil {
 			return err

@@ -182,6 +182,7 @@ type job struct {
 	props any
 }
 
+// Enqueue records the task and its props.
 func (j *Jobs) Enqueue(_ core.App, task string, props any) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()

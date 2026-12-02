@@ -19,7 +19,8 @@ func AttachmentIDs(data Data) []string {
 		return nil
 	}
 	var ids []string
-	add := func(url string) {
+	add := func(attrs pmAttrs, name string) {
+		url, _ := attrs[name].(string)
 		for _, m := range attachmentRedirectRe.FindAllStringSubmatch(url, -1) {
 			ids = append(ids, strings.ToLower(m[1]))
 		}
@@ -28,14 +29,14 @@ func AttachmentIDs(data Data) []string {
 	walk = func(n pmNode) {
 		for _, m := range n.Marks {
 			if m.Type == "link" {
-				add(m.Attrs.Href)
+				add(m.Attrs, "href")
 			}
 		}
 		switch n.Type {
 		case "image", "video":
-			add(n.Attrs.Src)
+			add(n.Attrs, "src")
 		case "attachment":
-			add(n.Attrs.Href)
+			add(n.Attrs, "href")
 		}
 		for _, c := range n.Content {
 			walk(c)
@@ -58,7 +59,6 @@ type pmMark struct {
 	Attrs pmAttrs `json:"attrs"`
 }
 
-type pmAttrs struct {
-	Href string `json:"href"`
-	Src  string `json:"src"`
-}
+// pmAttrs are a node's or mark's attributes. They are read loosely, so that
+// one attribute of an unexpected type does not hide the document's links.
+type pmAttrs map[string]any

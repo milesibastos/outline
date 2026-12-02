@@ -13,6 +13,8 @@ func TestAttachmentIDs(t *testing.T) {
 		{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"https://x.test/api/attachments.redirect?id=` + "0B4F1C1E-0000-4000-8000-00000000000A" + `"}}]}]},
 		{"type":"image","attrs":{"src":"/api/attachments.redirect?id=` + b + `"}},
 		{"type":"attachment","attrs":{"href":"/api/attachments.redirect?id=` + c + `"}},
+		{"type":"image","attrs":{"src":null}},
+		{"type":"paragraph","content":[{"type":"text","text":"y","marks":[{"type":"link","attrs":{"href":1}}]}]},
 		{"type":"paragraph","content":[{"type":"text","text":"/api/attachments.redirect?id=` + a + `"}]}
 	]}`)
 	if got := content.AttachmentIDs(doc); !slices.Equal(got, []string{a, b, c}) {
