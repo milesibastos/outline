@@ -3,7 +3,8 @@ package oauth
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"strings"
 	"time"
@@ -20,9 +21,6 @@ import (
 // This file ports UploadOAuthClientLogoTask, RevokeDynamicOAuthClientsTask,
 // TeamUpdatedProcessor and the OAuthClient hooks that delete copied logos.
 
-// RevokeDynamicClientsTask revokes the grants of MCP clients in a team.
-const RevokeDynamicClientsTask = "RevokeDynamicOAuthClientsTask"
-
 const (
 	// maxLogoSize is the largest client logo, in bytes.
 	maxLogoSize = 256 * 1024
@@ -38,25 +36,24 @@ type logoProps struct {
 	LogoURL string `json:"logoUrl"`
 }
 
-// keyedEnqueuer is a job queue that de-duplicates jobs by key, as
-// jobs.Queue does.
-type keyedEnqueuer interface {
-	EnqueueWith(app core.App, name string, props any, opts jobs.Options) error
+// JobKey is UploadOAuthClientLogoTask.jobId.
+func (p logoProps) JobKey() string {
+	return "upload-oauth-client-logo:" + p.OAuthClientID + ":" + security.SHA256(p.LogoURL)
 }
+
+// revokeProps are RevokeDynamicOAuthClientsTask's props.
+type revokeProps struct {
+	TeamID string `json:"teamId"`
+}
+
+// JobKey is RevokeDynamicOAuthClientsTask.jobId.
+func (p revokeProps) JobKey() string { return "revoke-dynamic-oauth-clients:" + p.TeamID }
 
 // scheduleLogoUpload schedules the copy of a client's logo, as
 // UploadOAuthClientLogoTask.scheduleOptional does: a failure is only
 // logged.
 func (h *handlers) scheduleLogoUpload(app core.App, clientID, logoURL string) {
-	props := logoProps{OAuthClientID: clientID, LogoURL: logoURL}
-	var err error
-	if q, ok := h.deps.Jobs.(keyedEnqueuer); ok {
-		key := "upload-oauth-client-logo:" + clientID + ":" + security.SHA256(logoURL)
-		err = q.EnqueueWith(app, UploadLogoTask, props, jobs.Options{Key: key})
-	} else {
-		err = h.deps.Jobs.Enqueue(app, UploadLogoTask, props)
-	}
-	if err != nil {
+	if err := h.deps.Jobs.Enqueue(app, UploadLogoTask, logoProps{OAuthClientID: clientID, LogoURL: logoURL}); err != nil {
 		app.Logger().Warn("Failed to schedule "+UploadLogoTask, "error", err)
 	}
 }
@@ -84,7 +81,8 @@ func (h *handlers) uploadLogo(ctx context.Context, app core.App, props logoProps
 		return nil
 	}
 
-	hash := security.SHA256(string(body))
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:])
 	if strings.Contains(c.GetString("avatarUrl"), hash) {
 		return nil
 	}
@@ -128,7 +126,7 @@ var logoFileName = regexp.MustCompile(`^[0-9a-f]{64}\.[^/]+$`)
 func logoKeyFromURL(clientID, avatarURL string) string {
 	prefix := logoKeyPrefix(clientID)
 	i := strings.LastIndex(avatarURL, prefix)
-	if avatarURL == "" || i < 0 {
+	if i < 0 {
 		return ""
 	}
 	key := avatarURL[i:]
@@ -180,21 +178,7 @@ func revokeDynamicClients(app core.App, teamID string) (int64, error) {
 			"([[oauthClientId]] IN (SELECT [[id]] FROM {{"+ClientsCollection+"}} WHERE [[teamId]] = '') AND "+
 			"[[userId]] IN (SELECT [[id]] FROM {{users}} WHERE [[teamId]] = {:team}))",
 		dbx.Params{"team": teamID})
-	var count int64
-	err := app.RunInTransaction(func(tx core.App) error {
-		authentications, err := revokeGrants(tx, where)
-		if err != nil {
-			return err
-		}
-		res, err := tx.NonconcurrentDB().Delete(CodesCollection, where).Execute()
-		if err != nil {
-			return err
-		}
-		codes, err := res.RowsAffected()
-		count = authentications + codes
-		return err
-	})
-	return count, err
+	return revokeGrantsAndCodes(app, where)
 }
 
 // mcpTurnedOff reports whether a teams.update event turned the team's MCP
@@ -203,32 +187,17 @@ func mcpTurnedOff(ev events.Event) bool {
 	if ev.Changes == nil {
 		return false
 	}
-	// The preferences may be raw JSON or decoded, depending on whether the
-	// event went through the job queue.
-	raw, err := json.Marshal(ev.Changes.Attributes["preferences"])
-	if err != nil {
-		return false
-	}
-	var prefs map[string]any
-	if json.Unmarshal(raw, &prefs) != nil {
-		return false
-	}
+	// Processors get the event decoded from the job's JSON payload.
+	prefs, _ := ev.Changes.Attributes["preferences"].(map[string]any)
 	off, ok := prefs["mcp"].(bool)
 	return ok && !off
-}
-
-// registerLogoTask registers UploadOAuthClientLogoTask.
-func (h *handlers) registerLogoTask(q *jobs.Queue) {
-	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 2, Priority: jobs.PriorityBackground}, h.uploadLogo)
 }
 
 // registerMCPRevocation registers RevokeDynamicOAuthClientsTask and
 // TeamUpdatedProcessor, which schedules it when a workspace turns MCP off.
 func registerMCPRevocation(q *jobs.Queue) {
-	jobs.Define(q, RevokeDynamicClientsTask, jobs.TaskOptions{},
-		func(_ context.Context, app core.App, props struct {
-			TeamID string `json:"teamId"`
-		}) error {
+	revoke := jobs.Define(q, "RevokeDynamicOAuthClientsTask", jobs.TaskOptions{},
+		func(_ context.Context, app core.App, props revokeProps) error {
 			n, err := revokeDynamicClients(app, props.TeamID)
 			if n > 0 {
 				app.Logger().Info("Revoked grants held by dynamic OAuth clients", "teamId", props.TeamID, "count", n)
@@ -244,7 +213,6 @@ func registerMCPRevocation(q *jobs.Queue) {
 			if !mcpTurnedOff(ev) {
 				return nil
 			}
-			return q.EnqueueWith(app, RevokeDynamicClientsTask, map[string]string{"teamId": ev.TeamID},
-				jobs.Options{Key: "revoke-dynamic-oauth-clients:" + ev.TeamID})
+			return revoke.Schedule(app, revokeProps{TeamID: ev.TeamID})
 		})
 }

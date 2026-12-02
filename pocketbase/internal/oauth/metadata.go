@@ -19,7 +19,6 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -49,13 +48,13 @@ func errInvalidClientMetadata(format string, args ...any) error {
 }
 
 // findOrFetchClient is findOrFetchByClientId: the client with the public
-// client_id, for a user of team. A metadata document client is fetched when
+// client_id, for the actor. A metadata document client is fetched when
 // there is no cached copy or it has expired. It returns nil when there is
 // no such client, the client_id is not a valid metadata document URL or
-// metadata documents are turned off; an AuthorizationError when the team
-// has turned MCP off; and an invalid_client_metadata error when the
-// document cannot be fetched or is not valid.
-func (h *handlers) findOrFetchClient(ctx context.Context, app core.App, clientID string, team *core.Record) (*Client, error) {
+// metadata documents are turned off; an AuthorizationError when the
+// actor's team has turned MCP off; and an invalid_client_metadata error
+// when the document cannot be fetched or is not valid.
+func (h *handlers) findOrFetchClient(ctx context.Context, app core.App, clientID string, actor *policy.Actor) (*Client, error) {
 	if !IsMetadataDocumentClientID(clientID) {
 		return FindClientByClientID(app, clientID)
 	}
@@ -64,7 +63,7 @@ func (h *handlers) findOrFetchClient(ctx context.Context, app core.App, clientID
 	}
 	// Metadata documents only serve MCP, so do not fetch one for a team that
 	// has turned it off.
-	if !policy.MCPEnabled(team) {
+	if actor.Preference("mcp") == false {
 		return nil, api.AuthorizationError()
 	}
 	if !IsValidClientIDURL(clientID) {
@@ -89,11 +88,11 @@ func (h *handlers) findOrFetchClient(ctx context.Context, app core.App, clientID
 	// An existing client is kept when the fetch fails, so that issued tokens
 	// continue to work, but it cannot be authorized again until a fetch
 	// succeeds.
-	doc, expiresAt, err := h.fetchMetadataDocument(ctx, app, clientID)
+	doc, err := h.fetchMetadataDocument(ctx, app, clientID)
 	if err != nil {
 		return nil, err
 	}
-	client, err := h.saveMetadataClient(app, clientID, existing, doc, expiresAt)
+	client, err := h.saveMetadataClient(app, clientID, existing, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -161,20 +160,24 @@ func (h *handlers) isInstallationHost(app core.App, hostname string) (bool, erro
 			return true, nil
 		}
 	}
-	teams, err := app.CountRecords("teams", dbx.HashExp{"domain": host, "deletedAt": ""})
+	// The domain indexes only cover non-empty domains, so say so for SQLite
+	// to use them.
+	nonEmpty := dbx.NewExp("[[domain]] != ''")
+	teams, err := app.CountRecords("teams", dbx.HashExp{"domain": host, "deletedAt": ""}, nonEmpty)
 	if err != nil || teams > 0 {
 		return teams > 0, err
 	}
-	shares, err := app.CountRecords("shares", dbx.HashExp{"domain": host})
+	shares, err := app.CountRecords("shares", dbx.HashExp{"domain": host}, nonEmpty)
 	return shares > 0, err
 }
 
 // metadataDocument is the part of a validated metadata document that is
-// kept.
+// kept, and when the cached copy expires.
 type metadataDocument struct {
 	clientID, clientName string
 	redirectURIs         []string
 	clientURI, logoURI   string
+	expiresAt            time.Time
 }
 
 // get sends a GET request for a URL a client supplied, with the
@@ -206,18 +209,17 @@ func (h *handlers) get(ctx context.Context, rawURL, accept string, limit int64, 
 var jsonContentType = regexp.MustCompile(`(?i)^application/(?:[\w.-]+\+)?json$`)
 
 // fetchMetadataDocument is fetchMetadataDocument: the validated document
-// at clientID and when the cached copy expires. Only a 200 response with a
-// valid document is accepted.
-func (h *handlers) fetchMetadataDocument(ctx context.Context, app core.App, clientID string) (metadataDocument, time.Time, error) {
+// at clientID. Only a 200 response with a valid document is accepted.
+func (h *handlers) fetchMetadataDocument(ctx context.Context, app core.App, clientID string) (metadataDocument, error) {
 	res, body, err := h.get(ctx, clientID, "application/json", maxMetadataDocumentSize, metadataFetchTimeout)
 	if err != nil {
 		// Network errors can describe internal hosts, so they are only
 		// logged.
 		app.Logger().Warn("Failed to fetch OAuth client metadata document", "clientId", clientID, "error", err)
-		return metadataDocument{}, time.Time{}, errInvalidClientMetadata("The client metadata document could not be fetched")
+		return metadataDocument{}, errInvalidClientMetadata("The client metadata document could not be fetched")
 	}
 	if res.StatusCode != http.StatusOK {
-		return metadataDocument{}, time.Time{}, errInvalidClientMetadata("The client metadata document responded with status %d", res.StatusCode)
+		return metadataDocument{}, errInvalidClientMetadata("The client metadata document responded with status %d", res.StatusCode)
 	}
 
 	contentType := "an unknown type"
@@ -226,21 +228,22 @@ func (h *handlers) fetchMetadataDocument(ctx context.Context, app core.App, clie
 		contentType = strings.TrimSpace(mediaType)
 	}
 	if !jsonContentType.MatchString(contentType) {
-		return metadataDocument{}, time.Time{}, errInvalidClientMetadata("The client metadata document must be JSON, not %s", contentType)
+		return metadataDocument{}, errInvalidClientMetadata("The client metadata document must be JSON, not %s", contentType)
 	}
 
 	var raw any
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return metadataDocument{}, time.Time{}, errInvalidClientMetadata("The client metadata document is not valid JSON")
+		return metadataDocument{}, errInvalidClientMetadata("The client metadata document is not valid JSON")
 	}
 	doc, err := parseMetadataDocument(raw)
 	if err != nil {
-		return metadataDocument{}, time.Time{}, err
+		return metadataDocument{}, err
 	}
 	if doc.clientID != clientID {
-		return metadataDocument{}, time.Time{}, errInvalidClientMetadata("The client_id in the client metadata document does not match its URL")
+		return metadataDocument{}, errInvalidClientMetadata("The client_id in the client metadata document does not match its URL")
 	}
-	return doc, cacheExpiry(res.Header, time.Now()), nil
+	doc.expiresAt = cacheExpiry(res.Header, time.Now())
+	return doc, nil
 }
 
 // privateKeyMembers are the JWK members that hold private or symmetric key
@@ -257,7 +260,10 @@ func parseMetadataDocument(raw any) (metadataDocument, error) {
 		return invalid(path, fmt.Sprintf("Invalid input: expected %s, received %s", want, jsonType(v)))
 	}
 	length := func(path, kind string, n, min, max int) error {
-		unit := map[string]string{"string": "characters", "array": "items"}[kind]
+		unit := "characters"
+		if kind == "array" {
+			unit = "items"
+		}
 		if n < min {
 			return invalid(path, fmt.Sprintf("Too small: expected %s to have >=%d %s", kind, min, unit))
 		}
@@ -266,24 +272,25 @@ func parseMetadataDocument(raw any) (metadataDocument, error) {
 		}
 		return nil
 	}
-	// str reads an optional string field; required ones must be present.
-	str := func(m map[string]any, key string, required bool) (string, bool, error) {
-		if _, ok := m[key]; !ok && !required {
-			return "", false, nil
-		}
+	// str reads a string member; optional ones are checked for presence
+	// first.
+	str := func(m map[string]any, key string) (string, error) {
 		v := field(m, key)
-		s, isString := v.(string)
-		if !isString {
-			return "", false, expected(key, "string", v)
+		s, ok := v.(string)
+		if !ok {
+			return "", expected(key, "string", v)
 		}
-		return s, true, nil
+		return s, nil
 	}
 	httpsURL := func(m map[string]any, key string, max int) (string, error) {
-		s, ok, err := str(m, key, false)
-		if err != nil || !ok {
+		if _, ok := m[key]; !ok {
+			return "", nil
+		}
+		s, err := str(m, key)
+		if err != nil {
 			return "", err
 		}
-		if u, err := url.Parse(s); err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		if !isAbsoluteURL(s) || !strings.HasPrefix(strings.ToLower(s), "https:") {
 			return "", invalid(key, "Invalid URL")
 		}
 		return s, length(key, "string", utf8.RuneCountInString(s), 0, max)
@@ -295,10 +302,10 @@ func parseMetadataDocument(raw any) (metadataDocument, error) {
 		return doc, expected("", "object", raw)
 	}
 	var err error
-	if doc.clientID, _, err = str(m, "client_id", true); err != nil {
+	if doc.clientID, err = str(m, "client_id"); err != nil {
 		return doc, err
 	}
-	if doc.clientName, _, err = str(m, "client_name", true); err != nil {
+	if doc.clientName, err = str(m, "client_name"); err != nil {
 		return doc, err
 	}
 	if err := length("client_name", "string", utf8.RuneCountInString(doc.clientName), 1, MaxNameLength); err != nil {
@@ -337,12 +344,12 @@ func parseMetadataDocument(raw any) (metadataDocument, error) {
 	// Clients can list several methods, with the singular field as their
 	// preference. Only public clients are supported, so "none" must be one
 	// of them.
-	method, hasMethod, err := str(m, "token_endpoint_auth_method", false)
-	if err != nil {
-		return doc, err
-	}
 	methods := []string{"none"}
-	if hasMethod {
+	if _, ok := m["token_endpoint_auth_method"]; ok {
+		method, err := str(m, "token_endpoint_auth_method")
+		if err != nil {
+			return doc, err
+		}
 		methods = []string{method}
 	}
 	if v, ok := m["token_endpoint_auth_methods_supported"]; ok {
@@ -480,18 +487,14 @@ func cacheExpiry(header http.Header, now time.Time) time.Time {
 // saveMetadataClient is saveClient: it creates or updates the cached
 // client of a metadata document. The logo is not stored here; a background
 // task copies it to file storage.
-func (h *handlers) saveMetadataClient(app core.App, clientID string, existing *Client, doc metadataDocument, expiresAt time.Time) (*Client, error) {
-	expires, err := types.ParseDateTime(expiresAt)
-	if err != nil {
-		return nil, err
-	}
+func (h *handlers) saveMetadataClient(app core.App, clientID string, existing *Client, doc metadataDocument) (*Client, error) {
 	data := map[string]any{
 		"name":              doc.clientName,
 		"redirectUris":      doc.redirectURIs,
 		"developerUrl":      doc.clientURI,
 		"clientType":        ClientPublic,
 		"published":         false,
-		"metadataExpiresAt": expires,
+		"metadataExpiresAt": doc.expiresAt,
 	}
 	if doc.logoURI == "" {
 		data["avatarUrl"] = ""

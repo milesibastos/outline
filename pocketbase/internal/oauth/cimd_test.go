@@ -36,11 +36,10 @@ func newClientID() string {
 // serveDocument serves a metadata document for clientID.
 func serveDocument(t *testing.T, web *testutil.Web, clientID string, redirectURIs ...string) {
 	t.Helper()
-	doc := map[string]any{"client_id": clientID, "client_name": "Example MCP Client", "redirect_uris": redirectURIs}
 	if len(redirectURIs) == 0 {
-		doc["redirect_uris"] = []string{cimdRedirectURI}
-		doc["token_endpoint_auth_method"] = "none"
+		redirectURIs = []string{cimdRedirectURI}
 	}
+	doc := map[string]any{"client_id": clientID, "client_name": "Example MCP Client", "redirect_uris": redirectURIs}
 	web.Handle(clientID, testutil.WebResponse{Header: map[string]string{"Content-Type": "application/json"}, Body: jsonString(t, doc)})
 }
 
@@ -164,10 +163,17 @@ func TestMetadataDocumentClients(t *testing.T) {
 	})
 }
 
+// infoFixture is a self-hosted workspace whose metadata documents come
+// from web.
+func infoFixture(t *testing.T) (*fixture, *testutil.Web) {
+	t.Helper()
+	web := &testutil.Web{}
+	return setupWith(t, auth.Config{}, oauth.Config{HTTPClient: web.Client()}), web
+}
+
 func TestInfoMetadataDocument(t *testing.T) {
 	t.Run("fetches a client by its metadata document URL", func(t *testing.T) {
-		web := &testutil.Web{}
-		f := setupWith(t, auth.Config{}, oauth.Config{HTTPClient: web.Client()})
+		f, web := infoFixture(t)
 		clientID := newClientID()
 		serveDocument(t, web, clientID, cimdRedirectURI)
 
@@ -182,8 +188,7 @@ func TestInfoMetadataDocument(t *testing.T) {
 	})
 
 	t.Run("not when MCP is disabled", func(t *testing.T) {
-		web := &testutil.Web{}
-		f := setupWith(t, auth.Config{}, oauth.Config{HTTPClient: web.Client()})
+		f, web := infoFixture(t)
 		f.team.Set("preferences", map[string]any{"mcp": false})
 		if err := f.app.Save(f.team); err != nil {
 			t.Fatal(err)
@@ -198,8 +203,7 @@ func TestInfoMetadataDocument(t *testing.T) {
 	})
 
 	t.Run("a distinct error when a metadata document cannot be fetched", func(t *testing.T) {
-		web := &testutil.Web{}
-		f := setupWith(t, auth.Config{}, oauth.Config{HTTPClient: web.Client()})
+		f, web := infoFixture(t)
 		clientID := newClientID()
 		web.Handle(clientID, testutil.WebResponse{Status: http.StatusNotFound})
 

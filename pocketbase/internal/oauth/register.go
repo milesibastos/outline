@@ -56,7 +56,7 @@ func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 		return se.Next()
 	})
 	if q != nil {
-		h.registerLogoTask(q)
+		jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 2, Priority: jobs.PriorityBackground}, h.uploadLogo)
 		RegisterProcessors(q)
 	}
 }
@@ -95,6 +95,27 @@ func RegisterProcessors(q *jobs.Queue) {
 			))
 			return err
 		})
+}
+
+// revokeGrantsAndCodes revokes the authentications matching where and
+// deletes the authorization codes matching it, in one transaction, and
+// returns how many it revoked and deleted.
+func revokeGrantsAndCodes(app core.App, where dbx.Expression) (int64, error) {
+	var count int64
+	err := app.RunInTransaction(func(tx core.App) error {
+		authentications, err := revokeGrants(tx, where)
+		if err != nil {
+			return err
+		}
+		res, err := tx.NonconcurrentDB().Delete(CodesCollection, where).Execute()
+		if err != nil {
+			return err
+		}
+		codes, err := res.RowsAffected()
+		count = authentications + codes
+		return err
+	})
+	return count, err
 }
 
 // revokeGrants soft deletes the live oauth_authentications matching where,

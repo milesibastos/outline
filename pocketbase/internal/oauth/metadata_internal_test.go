@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -80,15 +82,12 @@ func (f *cimdFixture) serve(t *testing.T, clientID string, body any, status int,
 		text = string(raw)
 	}
 	h := map[string]string{"Content-Type": "application/json"}
-	for k, v := range header {
-		h[k] = v
-	}
+	maps.Copy(h, header)
 	f.web.Handle(clientID, testutil.WebResponse{Status: status, Header: h, Body: text})
 }
 
-func (f *cimdFixture) find(t *testing.T, clientID string) (*Client, error) {
-	t.Helper()
-	return f.h.findOrFetchClient(context.Background(), f.app, clientID, f.team)
+func (f *cimdFixture) find(clientID string) (*Client, error) {
+	return f.h.findOrFetchClient(context.Background(), f.app, clientID, policy.NewActor(nil, f.team))
 }
 
 // cached is buildMetadataDocumentOAuthClient: a fresh cached metadata
@@ -247,7 +246,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		if err := f.app.Save(f.team); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.find(t, id); err == nil || f.web.Requests(id) != 0 {
+		if _, err := f.find(id); err == nil || f.web.Requests(id) != 0 {
 			t.Fatalf("err = %v, requests = %d", err, f.web.Requests(id))
 		}
 	})
@@ -256,7 +255,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		f := newCIMDFixture(t, Config{DisableCIMD: true})
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, nil)
-		if c, err := f.find(t, id); c != nil || err != nil || f.web.Requests(id) != 0 {
+		if c, err := f.find(id); c != nil || err != nil || f.web.Requests(id) != 0 {
 			t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(id))
 		}
 	})
@@ -275,7 +274,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		if err := f.app.Save(c.Record); err != nil {
 			t.Fatal(err)
 		}
-		found, err := f.find(t, c.ClientID())
+		found, err := f.find(c.ClientID())
 		if err != nil || found == nil || found.Id != c.Id {
 			t.Fatalf("found %v, %v", found, err)
 		}
@@ -284,7 +283,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("fetches and stores a new client", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, map[string]string{"Cache-Control": "max-age=3600"})
-		c, err := f.find(t, id)
+		c, err := f.find(id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +303,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("a fresh cached client without fetching", func(t *testing.T) {
 		cached := f.cached(t, nil)
 		f.serve(t, cached.ClientID(), buildDocument(cached.ClientID(), nil), 200, nil)
-		c, err := f.find(t, cached.ClientID())
+		c, err := f.find(cached.ClientID())
 		if err != nil || c.Id != cached.Id || f.web.Requests(cached.ClientID()) != 0 {
 			t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(cached.ClientID()))
 		}
@@ -314,7 +313,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		cached := f.cached(t, map[string]any{"metadataExpiresAt": time.Now().Add(-time.Second)})
 		id := cached.ClientID()
 		f.serve(t, id, buildDocument(id, map[string]any{"client_name": "Renamed Client"}), 200, nil)
-		c, err := f.find(t, id)
+		c, err := f.find(id)
 		if err != nil || f.web.Requests(id) != 1 || c.Id != cached.Id || c.GetString("name") != "Renamed Client" ||
 			!c.GetDateTime("metadataExpiresAt").Time().After(time.Now()) {
 			t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(id))
@@ -324,11 +323,11 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("fetches a no-cache document again on the next request", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, map[string]string{"Cache-Control": "no-cache, max-age=86400"})
-		first, err := f.find(t, id)
+		first, err := f.find(id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		second, err := f.find(t, id)
+		second, err := f.find(id)
 		if err != nil || second.Id != first.Id || f.web.Requests(id) != 2 {
 			t.Fatalf("second = %v, err = %v, requests = %d", second, err, f.web.Requests(id))
 		}
@@ -337,7 +336,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("uploads the logo in the background", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, nil)
-		c, err := f.find(t, id)
+		c, err := f.find(id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +353,7 @@ func TestFindOrFetchClient(t *testing.T) {
 			"metadataExpiresAt": time.Now().Add(-time.Second),
 		})
 		f.serve(t, cached.ClientID(), buildDocument(cached.ClientID(), nil), 200, nil)
-		c, err := f.find(t, cached.ClientID())
+		c, err := f.find(cached.ClientID())
 		if err != nil || c.GetString("avatarUrl") != cached.GetString("avatarUrl") {
 			t.Fatalf("client = %v, err = %v", c, err)
 		}
@@ -366,7 +365,7 @@ func TestFindOrFetchClient(t *testing.T) {
 			"metadataExpiresAt": time.Now().Add(-time.Second),
 		})
 		f.serve(t, cached.ClientID(), buildDocument(cached.ClientID(), map[string]any{"logo_uri": nil}), 200, nil)
-		c, err := f.find(t, cached.ClientID())
+		c, err := f.find(cached.ClientID())
 		if err != nil || c.GetString("avatarUrl") != "" {
 			t.Fatalf("client = %v, err = %v", c, err)
 		}
@@ -376,7 +375,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		cached := f.cached(t, map[string]any{"metadataExpiresAt": time.Now().Add(-time.Second)})
 		cached, _ = FindClient(f.app, cached.Id)
 		f.serve(t, cached.ClientID(), "error", 500, nil)
-		_, err := f.find(t, cached.ClientID())
+		_, err := f.find(cached.ClientID())
 		expectInvalidMetadata(t, err, "status 500")
 		reloaded, _ := FindClient(f.app, cached.Id)
 		if reloaded.GetString("name") != cached.GetString("name") ||
@@ -394,7 +393,7 @@ func TestFindOrFetchClient(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				c, err := f.h.findOrFetchClient(context.Background(), f.app, id, f.team)
+				c, err := f.find(id)
 				if err == nil && c == nil {
 					err = errors.New("no client")
 				}
@@ -411,7 +410,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	})
 
 	t.Run("not an invalid client_id URL", func(t *testing.T) {
-		if c, err := f.find(t, "https://example.com/a/../client"); c != nil || err != nil {
+		if c, err := f.find("https://example.com/a/../client"); c != nil || err != nil {
 			t.Fatalf("client = %v, err = %v", c, err)
 		}
 	})
@@ -420,7 +419,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		t.Run("rejects status "+http.StatusText(status), func(t *testing.T) {
 			id := buildClientID()
 			f.serve(t, id, buildDocument(id, nil), status, nil)
-			_, err := f.find(t, id)
+			_, err := f.find(id)
 			expectInvalidMetadata(t, err, "")
 		})
 	}
@@ -429,7 +428,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		id, target := buildClientID(), buildClientID()
 		f.serve(t, target, buildDocument(id, nil), 200, nil)
 		f.web.Handle(id, testutil.WebResponse{Status: 302, Header: map[string]string{"Location": target}})
-		_, err := f.find(t, id)
+		_, err := f.find(id)
 		expectInvalidMetadata(t, err, "status 302")
 		if f.web.Requests(target) != 0 {
 			t.Fatal("followed the redirect")
@@ -439,7 +438,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("rejects a document larger than the limit", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, map[string]any{"padding": strings.Repeat("x", maxMetadataDocumentSize)}), 200, nil)
-		_, err := f.find(t, id)
+		_, err := f.find(id)
 		expectInvalidMetadata(t, err, "could not be fetched")
 	})
 
@@ -447,7 +446,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			id := buildClientID()
 			f.serve(t, id, buildDocument(id, overrides), 200, nil)
-			_, err := f.find(t, id)
+			_, err := f.find(id)
 			expectInvalidMetadata(t, err, message)
 			if c, _ := FindClientByClientID(f.app, id); c != nil {
 				t.Fatal("the invalid client was stored")
@@ -458,7 +457,7 @@ func TestFindOrFetchClient(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			id := buildClientID()
 			f.serve(t, id, buildDocument(id, overrides), 200, nil)
-			c, err := f.find(t, id)
+			c, err := f.find(id)
 			if err != nil || c == nil || (check != nil && !check(c)) {
 				t.Fatalf("client = %v, err = %v", c, err)
 			}
@@ -468,7 +467,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("rejects invalid JSON", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, "{ not json", 200, nil)
-		_, err := f.find(t, id)
+		_, err := f.find(id)
 		expectInvalidMetadata(t, err, "not valid JSON")
 	})
 	invalid("rejects a client_id that does not match the URL", map[string]any{"client_id": buildClientID()}, "does not match its URL")
@@ -499,14 +498,14 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("rejects a document that is not JSON", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, map[string]string{"Content-Type": "text/plain"})
-		_, err := f.find(t, id)
+		_, err := f.find(id)
 		expectInvalidMetadata(t, err, "must be JSON")
 	})
 
 	t.Run("accepts a structured JSON content type", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, map[string]string{"Content-Type": "application/ld+json; charset=utf-8"})
-		if c, err := f.find(t, id); c == nil || err != nil {
+		if c, err := f.find(id); c == nil || err != nil {
 			t.Fatalf("client = %v, err = %v", c, err)
 		}
 	})
@@ -514,7 +513,7 @@ func TestFindOrFetchClient(t *testing.T) {
 	t.Run("not a document hosted by this installation", func(t *testing.T) {
 		id := "https://" + uuid.NewString() + ".outline.dev/client.json"
 		f.serve(t, id, buildDocument(id, nil), 200, nil)
-		if c, err := f.find(t, id); c != nil || err != nil || f.web.Requests(id) != 0 {
+		if c, err := f.find(id); c != nil || err != nil || f.web.Requests(id) != 0 {
 			t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(id))
 		}
 	})
@@ -531,9 +530,7 @@ func TestUploadLogo(t *testing.T) {
 	logoURL := func() string { return "https://" + uuid.NewString() + ".example.com/logo.png" }
 	serveLogo := func(url, body string, status int, header map[string]string) {
 		h := map[string]string{"Content-Type": "image/png"}
-		for k, v := range header {
-			h[k] = v
-		}
+		maps.Copy(h, header)
 		f.web.Handle(url, testutil.WebResponse{Status: status, Header: h, Body: body})
 	}
 	upload := func(c *Client, url string) error {

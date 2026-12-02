@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -16,12 +15,12 @@ import (
 // schedules the task, so each test publishes a teams.update event and
 // checks what the task revoked.
 
-// teamUpdated publishes a teams.update event for team with the preferences
+// teamUpdated publishes a teams.update event for f.team with the preferences
 // changing from previous to attributes, and waits for the jobs it queues.
-func teamUpdated(t *testing.T, f *fixture, team *core.Record, attributes, previous map[string]any) {
+func teamUpdated(t *testing.T, f *fixture, attributes, previous map[string]any) {
 	t.Helper()
 	publish(t, f.app, newQueue(t, f.app), events.Event{
-		Name: "teams.update", TeamID: team.Id, ActorID: team.Id, ModelID: team.Id,
+		Name: "teams.update", TeamID: f.team.Id, ActorID: f.team.Id, ModelID: f.team.Id,
 		Changes: &events.Changes{
 			Attributes: map[string]any{"preferences": attributes},
 			Previous:   map[string]any{"preferences": previous},
@@ -29,9 +28,9 @@ func teamUpdated(t *testing.T, f *fixture, team *core.Record, attributes, previo
 	})
 }
 
-func mcpOff(t *testing.T, f *fixture, team *core.Record) {
+func mcpOff(t *testing.T, f *fixture) {
 	t.Helper()
-	teamUpdated(t, f, team, map[string]any{"mcp": false}, map[string]any{"mcp": true})
+	teamUpdated(t, f, map[string]any{"mcp": false}, map[string]any{"mcp": true})
 }
 
 func (f *fixture) codeExists(t *testing.T, code string) bool {
@@ -50,7 +49,7 @@ func TestRevokeDynamicOAuthClients(t *testing.T) {
 		g := f.grant(t, client, f.user, "", "read")
 		code := f.code(t, codeOpts{client: client, user: f.user})
 
-		mcpOff(t, f, f.team)
+		mcpOff(t, f)
 		if live(t, f.app, g.record) || f.codeExists(t, code) {
 			t.Fatal("expected the grant and the code to be revoked")
 		}
@@ -61,7 +60,7 @@ func TestRevokeDynamicOAuthClients(t *testing.T) {
 		client := f.client(t, clientOpts{team: f.team, creator: f.admin})
 		g := f.grant(t, client, f.user, "", "read")
 
-		mcpOff(t, f, f.team)
+		mcpOff(t, f)
 		if !live(t, f.app, g.record) {
 			t.Fatal("revoked a grant of a user created client")
 		}
@@ -72,7 +71,7 @@ func TestRevokeDynamicOAuthClients(t *testing.T) {
 		client := f.client(t, clientOpts{team: f.other})
 		g := f.grant(t, client, f.outsider, "", "read")
 
-		mcpOff(t, f, f.team)
+		mcpOff(t, f)
 		if !live(t, f.app, g.record) {
 			t.Fatal("revoked a grant of another team")
 		}
@@ -85,7 +84,7 @@ func TestRevokeDynamicOAuthClients(t *testing.T) {
 		outside := f.grant(t, client, f.outsider, "", "read")
 		code := f.code(t, codeOpts{client: client, user: f.user})
 
-		mcpOff(t, f, f.team)
+		mcpOff(t, f)
 		if live(t, f.app, inside.record) || f.codeExists(t, code) {
 			t.Fatal("expected the team's grant and code to be revoked")
 		}
@@ -105,7 +104,7 @@ func TestTeamUpdatedProcessor(t *testing.T) {
 			client := f.client(t, clientOpts{team: f.team})
 			g := f.grant(t, client, f.user, "", "read")
 
-			teamUpdated(t, f, f.team, change[0], change[1])
+			teamUpdated(t, f, change[0], change[1])
 			if !live(t, f.app, g.record) {
 				t.Fatal("revoked a grant")
 			}

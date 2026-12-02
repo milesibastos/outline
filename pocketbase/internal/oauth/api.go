@@ -132,7 +132,7 @@ func (h *handlers) clientInfo(r *service.Request, b api.Body) error {
 
 	var c *Client
 	if clientID != "" {
-		c, err = h.findOrFetchClient(r.Ctx, r.E.App, clientID, r.Actor.Team)
+		c, err = h.findOrFetchClient(r.Ctx, r.E.App, clientID, r.Actor)
 	} else {
 		c, err = FindClient(r.E.App, id)
 	}

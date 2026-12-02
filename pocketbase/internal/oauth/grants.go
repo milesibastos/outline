@@ -106,13 +106,8 @@ func findAuthentication(app core.App, field, token string) (*core.Record, *core.
 // revokeGrant deletes every authentication and authorization code of a
 // grant, after a refresh token was reused (RFC 9700).
 func revokeGrant(app core.App, grantID string) error {
-	return app.RunInTransaction(func(tx core.App) error {
-		if _, err := revokeGrants(tx, dbx.HashExp{"grantId": grantID}); err != nil {
-			return err
-		}
-		_, err := tx.NonconcurrentDB().Delete(CodesCollection, dbx.HashExp{"grantId": grantID}).Execute()
-		return err
-	})
+	_, err := revokeGrantsAndCodes(app, dbx.HashExp{"grantId": grantID})
+	return err
 }
 
 // refreshTokenGrant finds the authentication of a refresh token for the
