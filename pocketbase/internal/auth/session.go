@@ -176,10 +176,20 @@ func (s *session) authorize(e *core.RequestEvent) error {
 		}
 		return nil
 	}
-	if s.scope != nil && !api.CanAccess(e.Request.URL.Path, s.scope) {
+	if s.scope != nil && !apiKeyCanAccess(e.Request.URL.Path, s.scope) {
 		return errAuthorization("API key does not have access to this resource")
 	}
 	return nil
+}
+
+// apiKeyCanAccess is ApiKey.canAccess for a scoped key: the MCP endpoint
+// needs any well-formed scope (tools check their own), and API routes a
+// scope that covers them.
+func apiKeyCanAccess(path string, scope []string) bool {
+	if strings.HasPrefix(path, "/mcp") {
+		return slices.ContainsFunc(scope, func(s string) bool { return IsValidScope(s, true) })
+	}
+	return api.CanAccess(path, scope)
 }
 
 // set makes the session the request's, once authorize has let it through,
