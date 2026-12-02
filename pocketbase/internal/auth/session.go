@@ -133,8 +133,12 @@ func RequireAppSession() *hook.Handler[*core.RequestEvent] {
 
 // CheckAppSession is RequireAppSession for a route that answers errors in
 // its own format: it refuses a request not made with a session.
-func CheckAppSession(e *core.RequestEvent) *Error {
-	if CurrentAuthType(e) != AuthTypeApp {
+func CheckAppSession(e *core.RequestEvent) *Error { return CheckAuthType(e, AuthTypeApp) }
+
+// CheckAuthType is auth({ type }): it refuses a request authenticated other
+// than as one of the allowed types.
+func CheckAuthType(e *core.RequestEvent, allowed ...string) *Error {
+	if !slices.Contains(allowed, CurrentAuthType(e)) {
 		return errAuthorization("Invalid authentication type")
 	}
 	return nil
@@ -176,16 +180,16 @@ func (s *session) authorize(e *core.RequestEvent) error {
 		}
 		return nil
 	}
-	if s.scope != nil && !apiKeyCanAccess(e.Request.URL.Path, s.scope) {
+	if s.scope != nil && !scopeCanAccess(e.Request.URL.Path, s.scope) {
 		return errAuthorization("API key does not have access to this resource")
 	}
 	return nil
 }
 
-// apiKeyCanAccess is ApiKey.canAccess for a scoped key: the MCP endpoint
-// needs any well-formed scope (tools check their own), and API routes a
-// scope that covers them.
-func apiKeyCanAccess(path string, scope []string) bool {
+// scopeCanAccess is the canAccess of scoped API keys and OAuth tokens: the
+// MCP endpoint needs any well-formed scope (its tools check their own), and
+// API routes a scope that covers them.
+func scopeCanAccess(path string, scope []string) bool {
 	if strings.HasPrefix(path, "/mcp") {
 		return slices.ContainsFunc(scope, func(s string) bool { return IsValidScope(s, true) })
 	}

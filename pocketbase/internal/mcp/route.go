@@ -13,12 +13,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/users"
 )
 
 // This file ports server/routes/mcp: the /mcp endpoint.
-
-// userFlagMCP is UserFlag.MCP, set on users who used the MCP endpoint.
-const userFlagMCP = "mcp"
 
 // Register binds the /mcp endpoint. deps must already have its defaults
 // applied (service.Deps.WithDefaults).
@@ -45,7 +43,8 @@ type handlers struct {
 // tokens.
 func rateLimitKey(e *core.RequestEvent) string {
 	key := "mcp:ip:" + e.RealIP()
-	if token, ok := strings.CutPrefix(e.Request.Header.Get("Authorization"), "Bearer "); ok {
+	token, _ := strings.CutPrefix(e.Request.Header.Get("Authorization"), "Bearer ")
+	if strings.HasPrefix(token, auth.APIKeyPrefix) || strings.HasPrefix(token, auth.OAuthAccessTokenPrefix) {
 		key += ":" + security.SHA256(token)
 	}
 	return key
@@ -65,7 +64,7 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 	}
 
 	if err := h.authenticate(e); err != nil {
-		return writeAPIError(e, err, h.deps.Auth)
+		return h.challenge(e, err)
 	}
 	user, team := auth.CurrentUser(e)
 	if origin := e.Request.Header.Get("Origin"); origin != "" && !h.allowedOrigin(origin, team) {
@@ -74,7 +73,7 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 		return nil
 	}
 	if !policy.MCPEnabled(team) {
-		return writeAPIError(e, api.NotFoundError(), h.deps.Auth)
+		return api.NotFoundError()
 	}
 	if err := markMCPUser(e.App, user); err != nil {
 		return err
@@ -95,8 +94,8 @@ func (h *handlers) authenticate(e *core.RequestEvent) error {
 	if err := auth.Authenticate(e, h.deps.Auth); err != nil {
 		return err
 	}
-	if auth.CurrentAuthType(e) == auth.AuthTypeApp {
-		return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Invalid authentication type"}
+	if err := auth.CheckAuthType(e, auth.AuthTypeAPI, auth.AuthTypeOAuth); err != nil {
+		return err
 	}
 	return nil
 }
@@ -112,25 +111,20 @@ func (h *handlers) allowedOrigin(origin string, team *core.Record) bool {
 	return false
 }
 
-// writeAPIError answers an error in the API's format. A 401 carries a
-// WWW-Authenticate challenge pointing at the protected resource metadata,
-// so clients can start authorization (RFC 9728, MCP authorization spec).
-func writeAPIError(e *core.RequestEvent, err error, cfg auth.Config) error {
-	ae := api.ToError(e, err)
-	if ae.Status == http.StatusUnauthorized {
-		e.Response.Header().Set("WWW-Authenticate", oauth.MCPBearerChallenge(oauth.Issuer(e, cfg)))
+// challenge adds a WWW-Authenticate challenge pointing at the protected
+// resource metadata to a 401, so clients can start authorization (RFC 9728,
+// MCP authorization spec). The envelope answers the error.
+func (h *handlers) challenge(e *core.RequestEvent, err error) error {
+	if ae := api.KnownError(err); ae != nil && ae.Status == http.StatusUnauthorized {
+		e.Response.Header().Set("WWW-Authenticate", oauth.MCPBearerChallenge(oauth.Issuer(e, h.deps.Auth)))
 	}
-	return e.JSON(ae.Status, map[string]any{"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message})
+	return err
 }
 
 // markMCPUser sets the user's MCP flag, saving only when it changes.
 func markMCPUser(app core.App, user *core.Record) error {
-	flags := map[string]int{}
-	_ = user.UnmarshalJSONField("flags", &flags)
-	if flags[userFlagMCP] == 1 {
+	if !users.SetFlag(user, users.FlagMCP, true) {
 		return nil
 	}
-	flags[userFlagMCP] = 1
-	user.Set("flags", flags)
 	return app.UnsafeWithoutHooks().Save(user)
 }

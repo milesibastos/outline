@@ -50,6 +50,9 @@ type message struct {
 
 	// hasMethod tells "method": "" from a missing method.
 	hasMethod bool
+
+	// params and meta are Params and its _meta object, decoded once.
+	params, meta map[string]json.RawMessage
 }
 
 // response is a JSON-RPC response to a request.
@@ -74,25 +77,24 @@ func parseMessage(raw json.RawMessage) (*message, bool) {
 	if err := json.Unmarshal(raw, &m); err != nil || m.JSONRPC != "2.0" {
 		return nil, false
 	}
-	if method, ok := fields["method"]; ok {
-		if json.Unmarshal(method, &m.Method) != nil {
-			return nil, false
-		}
-		m.hasMethod = true
-	}
+	_, m.hasMethod = fields["method"]
 	if _, ok := fields["id"]; ok && !validID(m.ID) {
 		return nil, false
 	}
 	if p, ok := fields["params"]; ok && !isObject(p) && !bytes.Equal(bytes.TrimSpace(p), []byte("null")) {
 		return nil, false
 	}
-	switch {
-	case m.hasMethod:
-		return &m, true
-	case m.ID != nil && (m.Result != nil || m.Error != nil):
-		return &m, true
+	if !m.hasMethod && (m.ID == nil || m.Result == nil && m.Error == nil) {
+		return nil, false
 	}
-	return nil, false
+	_ = json.Unmarshal(m.Params, &m.params)
+	if m.params == nil {
+		m.params = map[string]json.RawMessage{}
+	}
+	if raw, ok := m.params["_meta"]; ok {
+		_ = json.Unmarshal(raw, &m.meta)
+	}
+	return &m, true
 }
 
 func validID(id json.RawMessage) bool {
@@ -112,33 +114,11 @@ func isObject(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '{'
 }
 
-func (m *message) isRequest() bool      { return m.hasMethod && m.ID != nil }
-func (m *message) isNotification() bool { return m.hasMethod && m.ID == nil }
-
-// params decodes the message's params, an empty object when there are none.
-func (m *message) params() map[string]json.RawMessage {
-	var p map[string]json.RawMessage
-	_ = json.Unmarshal(m.Params, &p)
-	if p == nil {
-		p = map[string]json.RawMessage{}
-	}
-	return p
-}
-
-// meta is the message's params._meta object, or nil.
-func (m *message) meta() map[string]json.RawMessage {
-	raw, ok := m.params()["_meta"]
-	if !ok {
-		return nil
-	}
-	var meta map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &meta)
-	return meta
-}
+func (m *message) isRequest() bool { return m.hasMethod && m.ID != nil }
 
 // stringParam returns a string param, and whether it is one.
 func (m *message) stringParam(name string) (string, bool) {
-	raw, ok := m.params()[name]
+	raw, ok := m.params[name]
 	if !ok {
 		return "", false
 	}

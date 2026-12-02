@@ -3,7 +3,6 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -86,15 +85,11 @@ func ErrorResult(message string) *Result {
 	return &Result{Content: []Content{Text(message)}, IsError: true}
 }
 
-// ErrorText is errToString: the message an error is reported with.
+// ErrorText is errToString: the message an error is reported with, which
+// is the API's message for the errors the API reports.
 func ErrorText(err error) string {
-	var ae *api.Error
-	var errorer api.Errorer
-	switch {
-	case errors.As(err, &ae):
+	if ae := api.KnownError(err); ae != nil {
 		return ae.Message
-	case errors.As(err, &errorer):
-		return errorer.APIError().Message
 	}
 	return err.Error()
 }

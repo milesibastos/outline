@@ -1,5 +1,7 @@
 package mcp
 
+import "sync"
+
 // IconNames are iconNames (shared/utils/IconNames.ts): the named icons a
 // document or collection may use, served as the outline://icons resource.
 // TestIconNames keeps the list in sync with the TypeScript file.
@@ -45,8 +47,11 @@ func iconsResource() Resource {
 		Title:       "Icon names",
 		Description: "The names of the icons available for document and collection icons.",
 		MimeType:    "application/json",
-		Read: func() (ResourceContents, error) {
-			return ResourceContents{URI: iconNamesResourceURI, MimeType: "application/json", Text: stringify(IconNames)}, nil
-		},
+		Read:        func() (ResourceContents, error) { return iconsContents(), nil },
 	}
 }
+
+// iconsContents is the icons resource, encoded once.
+var iconsContents = sync.OnceValue(func() ResourceContents {
+	return ResourceContents{URI: iconNamesResourceURI, MimeType: "application/json", Text: stringify(IconNames)}
+})

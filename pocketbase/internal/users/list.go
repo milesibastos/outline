@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -37,9 +38,6 @@ var statusFilters = []string{"invited", "viewers", "admins", "members", "active"
 
 // roleByStatus are the statuses that are shorthand for a role.
 var roleByStatus = map[string]string{"viewers": policy.RoleViewer, "admins": policy.RoleAdmin, "members": policy.RoleMember}
-
-// likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // legacyFilter is legacyUserParamsToFilter: the deprecated top-level
 // parameters as one filter expression, or nil.
@@ -203,7 +201,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 	if q.query != "" {
 		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		params := dbx.Params{"query": "%" + likeEscaper.Replace(q.query) + "%"}
+		params := dbx.Params{"query": repo.LikeContains(q.query)}
 		search := []dbx.Expression{dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`, params)}
 		if canReadEmails {
 			search = append(search, dbx.NewExp(`[[email]] LIKE {:query} ESCAPE '\'`, params))
@@ -243,7 +241,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		data[i] = present.UserWith(u, present.UserOptions{
 			IncludeEmail:    policy.CanUser(actor, "readEmail", u),
 			IncludeDetails:  policy.CanUser(actor, "readDetails", u),
-			DefaultLanguage: h.defaultLanguage(),
+			DefaultLanguage: h.deps.Auth.Language(),
 			InvitedBy:       inviters[u.GetString("invitedById")],
 		})
 	}

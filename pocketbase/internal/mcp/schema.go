@@ -2,9 +2,12 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -93,11 +96,9 @@ func (s Schema) JSONSchema() map[string]any {
 }
 
 func (f Field) jsonSchema() map[string]any {
-	out := map[string]any{}
+	var out map[string]any
 	if f.JSON != nil {
-		for k, v := range f.JSON {
-			out[k] = v
-		}
+		out = maps.Clone(f.JSON)
 	} else {
 		out = f.typeSchema()
 		if f.Nullable {
@@ -277,12 +278,12 @@ func (f Field) parse(v any, present bool) (any, bool, string) {
 		out := make([]string, len(items))
 		for i, item := range items {
 			s, ok := item.(string)
-			path := fmt.Sprintf("%s.%d", f.Name, i)
+			msg := checkFormat(s, f.Format)
 			if !ok {
-				return issue(path, "Invalid input: expected string, received "+typeName(item))
+				msg = "Invalid input: expected string, received " + typeName(item)
 			}
-			if msg := checkFormat(s, f.Format); msg != "" {
-				return issue(path, msg)
+			if msg != "" {
+				return issue(fmt.Sprintf("%s.%d", f.Name, i), msg)
 			}
 			out[i] = s
 		}
@@ -295,14 +296,14 @@ func (f Field) parse(v any, present bool) (any, bool, string) {
 	if f.Trim {
 		s = strings.TrimSpace(s)
 	}
-	if len(f.Enum) > 0 && !contains(f.Enum, s) {
+	if len(f.Enum) > 0 && !slices.Contains(f.Enum, s) {
 		quoted := make([]string, len(f.Enum))
 		for i, e := range f.Enum {
 			quoted[i] = strconv.Quote(e)
 		}
 		return issue("", "Invalid option: expected one of "+strings.Join(quoted, "|"))
 	}
-	if f.MaxLength > 0 && len([]rune(s)) > f.MaxLength {
+	if f.MaxLength > 0 && utf8.RuneCountInString(s) > f.MaxLength {
 		return issue("", fmt.Sprintf("Too big: expected string to have <=%d characters", f.MaxLength))
 	}
 	if msg := checkFormat(s, f.Format); msg != "" {
@@ -393,7 +394,10 @@ func jsNumber(s string) float64 {
 }
 
 func checkFormat(s, format string) string {
-	if _, ok := urls.CanonicalUUID(s); format == "uuid" && !ok {
+	if format != "uuid" {
+		return ""
+	}
+	if _, ok := urls.CanonicalUUID(s); !ok {
 		return "Invalid UUID"
 	}
 	return ""
@@ -414,13 +418,4 @@ func typeName(v any) string {
 		return "array"
 	}
 	return "object"
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

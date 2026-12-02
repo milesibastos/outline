@@ -107,28 +107,25 @@ func (s *Server) capabilities() map[string]any {
 }
 
 // errMethodNotFound is answered for a method the server does not serve.
-func errMethodNotFound(name string) *Error {
-	return protocolError(codeMethodNotFound, "Method not found")
-}
+var errMethodNotFound = protocolError(codeMethodNotFound, "Method not found")
 
-// dispatch answers a request in the given era. A nil result is answered as
-// an empty object.
+// dispatch answers a request in the given era.
 func (s *Server) dispatch(m *message, modern bool) (any, error) {
 	switch m.Method {
 	case "initialize":
 		if modern {
-			return nil, errMethodNotFound(m.Method)
+			return nil, errMethodNotFound
 		}
 		return s.initialize(m), nil
 	case "server/discover":
 		if !modern {
-			return nil, errMethodNotFound(m.Method)
+			return nil, errMethodNotFound
 		}
 		return s.discover(), nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return s.listTools(modern), nil
+		return s.listTools(), nil
 	case "tools/call":
 		return s.callTool(m)
 	case "resources/list":
@@ -141,7 +138,7 @@ func (s *Server) dispatch(m *message, modern bool) (any, error) {
 	if fn, ok := s.methods[m.Method]; ok {
 		return fn(m)
 	}
-	return nil, errMethodNotFound(m.Method)
+	return nil, errMethodNotFound
 }
 
 // initialize negotiates a 2025-era version: the client's when it is served,
@@ -173,7 +170,7 @@ func (s *Server) discover() any {
 	return out
 }
 
-func (s *Server) listTools(modern bool) any {
+func (s *Server) listTools() any {
 	tools := make([]any, len(s.tools))
 	for i, t := range s.tools {
 		tools[i] = t.definition()
@@ -196,7 +193,7 @@ func (s *Server) callTool(m *message) (any, error) {
 	t := s.tools[i]
 
 	var args map[string]any
-	if raw, ok := m.params()["arguments"]; ok {
+	if raw, ok := m.params["arguments"]; ok {
 		if err := json.Unmarshal(raw, &args); err != nil {
 			return nil, InvalidParams("Invalid params: arguments: Invalid input: expected record")
 		}

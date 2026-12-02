@@ -1,14 +1,13 @@
 package mcp
 
 import (
-	"strings"
-
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
 
 // This file ports server/mcp/tools/users.ts.
@@ -22,12 +21,6 @@ var pagination = []Field{
 // page reads the pagination fields, with their defaults.
 func page(args Args) (offset, limit int) {
 	return args.Int("offset", 0), args.Int("limit", 25)
-}
-
-// likeContains is QueryHelper.likeContains: a LIKE pattern matching s
-// anywhere, with LIKE's wildcards escaped for ESCAPE '\'.
-func likeContains(s string) string {
-	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
 }
 
 func userTools(c *call) []*Tool {
@@ -78,7 +71,7 @@ func (c *call) listUsers(args Args) (*Result, error) {
 	}
 	if query := args.String("query"); query != "" {
 		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		params := dbx.Params{"query": likeContains(query)}
+		params := dbx.Params{"query": repo.LikeContains(query)}
 		search := []dbx.Expression{dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`, params)}
 		if policy.CanReadTeamEmails(actor) {
 			search = append(search, dbx.NewExp(`[[email]] LIKE {:query} ESCAPE '\'`, params))
@@ -105,14 +98,6 @@ func (c *call) presentUser(u *core.Record) map[string]any {
 	return present.UserWith(u, present.UserOptions{
 		IncludeEmail:    policy.CanUser(c.Actor, "readEmail", u),
 		IncludeDetails:  policy.CanUser(c.Actor, "readDetails", u),
-		DefaultLanguage: c.defaultLanguage(),
+		DefaultLanguage: c.deps.Auth.Language(),
 	})
-}
-
-// defaultLanguage is DEFAULT_LANGUAGE.
-func (c *call) defaultLanguage() string {
-	if l := c.deps.Auth.DefaultLanguage; l != "" {
-		return l
-	}
-	return "en_US"
 }

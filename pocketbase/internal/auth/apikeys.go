@@ -17,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
 
 // API keys, a port of server/models/ApiKey.ts, the API key branch of
@@ -29,7 +30,7 @@ import (
 
 const (
 	apiKeysCollection = "apiKeys"
-	apiKeyPrefix      = "ol_api_"
+	APIKeyPrefix      = "ol_api_" // starts every API key
 	apiKeySecretLen   = 38
 )
 
@@ -37,7 +38,7 @@ const (
 var apiKeyBody = regexp.MustCompile(`^\w{38}$`)
 
 func isAPIKey(token string) bool {
-	return apiKeyBody.MatchString(strings.Replace(token, apiKeyPrefix, "", 1))
+	return apiKeyBody.MatchString(strings.Replace(token, APIKeyPrefix, "", 1))
 }
 
 // apiKeySession loads the user an API key belongs to, checking the key
@@ -189,7 +190,7 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	value := apiKeyPrefix + security.RandomString(apiKeySecretLen)
+	value := APIKeyPrefix + security.RandomString(apiKeySecretLen)
 	key := core.NewRecord(collection)
 	key.Load(map[string]any{
 		"name":      body.Name,
@@ -261,7 +262,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		// dbx.Like escapes with backslashes but names no escape character,
 		// which SQLite's LIKE needs, so "_" and "%" would never match.
 		q = q.AndWhere(dbx.NewExp(`[[apiKeys.name]] LIKE {:query} ESCAPE '\'`,
-			dbx.Params{"query": "%" + likeEscaper.Replace(body.Query) + "%"}))
+			dbx.Params{"query": repo.LikeContains(body.Query)}))
 	}
 
 	var keys []*core.Record
@@ -372,9 +373,6 @@ func isoDate(d types.DateTime) any {
 	}
 	return d.Time().UTC().Format("2006-01-02T15:04:05.000Z")
 }
-
-// likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // membersCanCreateAPIKeys is the team's membersCanCreateApiKey preference,
 // on unless turned off.

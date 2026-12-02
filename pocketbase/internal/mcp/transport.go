@@ -1,7 +1,7 @@
 package mcp
 
 import (
-	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,14 +63,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveModern(w, r, route)
 		return
 	}
-	s.serveLegacy(w, r, body)
+	s.serveLegacy(w, r, route.messages)
 }
 
-// route is how a request is served.
+// route is how a request is served: the 2026-07-28 exchange of one
+// message, or the 2025-era messages of a body.
 type route struct {
-	modern  bool
-	message *message
-	version string
+	modern   bool
+	messages []*message
+	version  string
 }
 
 // rejection is an answer given before a request is served.
@@ -79,8 +80,8 @@ type rejection struct {
 	err    *Error
 }
 
-func reject(status, code int, format string, args ...any) (route, *rejection) {
-	return route{}, &rejection{status, protocolError(code, format, args...)}
+func reject(status, code int, format string, args ...any) *rejection {
+	return &rejection{status, protocolError(code, format, args...)}
 }
 
 // classify is classifyInboundRequest: the era of a request, read from its
@@ -93,80 +94,83 @@ func classify(r *http.Request, body []byte, parsed any) (route, *rejection) {
 
 	if items, ok := parsed.([]any); ok {
 		if len(items) == 0 {
-			return reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: empty JSON-RPC batch")
+			return route{}, reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: empty JSON-RPC batch")
 		}
 		var raw []json.RawMessage
 		_ = json.Unmarshal(body, &raw)
-		for _, item := range raw {
+		messages := make([]*message, len(raw))
+		for i, item := range raw {
 			m, ok := parseMessage(item)
-			if ok && m.hasMethod && m.meta()[metaProtocolVersion] != nil {
-				return reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later")
+			if ok && m.hasMethod && m.meta[metaProtocolVersion] != nil {
+				return route{}, reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later")
 			}
 			if !ok {
-				return reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: JSON-RPC batch contains an invalid message")
+				return route{}, reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: JSON-RPC batch contains an invalid message")
 			}
+			messages[i] = m
 		}
-		return route{}, nil
+		return route{messages: messages}, nil
 	}
 	m, ok := parseMessage(body)
 	if !ok {
-		return reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: the request body is not a valid JSON-RPC message")
+		return route{}, reject(http.StatusBadRequest, codeInvalidRequest, "Bad Request: the request body is not a valid JSON-RPC message")
 	}
+	legacy := route{messages: []*message{m}}
 	if !m.hasMethod {
 		// A posted response.
-		return route{}, nil
+		return legacy, nil
 	}
-	meta := m.meta()
+	meta := m.meta
 	_, claimed := meta[metaProtocolVersion]
 
 	if m.isRequest() {
 		if m.Method == "initialize" && !(claimed && validEnvelope(meta) == "" && isModern(claimVersion(meta))) {
 			if headerModern {
-				return mismatch(headerVersion, "an initialize request (legacy handshake) was sent with a modern MCP-Protocol-Version header")
+				return route{}, mismatch(headerVersion, "an initialize request (legacy handshake) was sent with a modern MCP-Protocol-Version header")
 			}
-			return route{}, nil
+			return legacy, nil
 		}
 		if claimed {
 			if problem := validEnvelope(meta); problem != "" {
-				return reject(http.StatusBadRequest, codeInvalidParams, "Invalid _meta envelope for protocol revision 2026-07-28: %s", problem)
+				return route{}, reject(http.StatusBadRequest, codeInvalidParams, "Invalid _meta envelope for protocol revision 2026-07-28: %s", problem)
 			}
 			version := claimVersion(meta)
 			if headerVersion != "" && headerVersion != version {
-				return mismatch(headerVersion, fmt.Sprintf("the body envelope names protocol version %s but the MCP-Protocol-Version header names %s", version, headerVersion))
+				return route{}, mismatch(headerVersion, fmt.Sprintf("the body envelope names protocol version %s but the MCP-Protocol-Version header names %s", version, headerVersion))
 			}
 			if methodHeader != "" && methodHeader != m.Method {
-				return mismatch(methodHeader, fmt.Sprintf("the body names method %s but the Mcp-Method header names %s", m.Method, methodHeader))
+				return route{}, mismatch(methodHeader, fmt.Sprintf("the body names method %s but the Mcp-Method header names %s", m.Method, methodHeader))
 			}
-			return route{modern: isModern(version), message: m, version: version}, nil
+			return route{modern: isModern(version), messages: []*message{m}, version: version}, nil
 		}
 		if headerModern {
-			return reject(http.StatusBadRequest, codeInvalidParams, "Invalid params: the MCP-Protocol-Version header names protocol revision %s, but the request is missing the required per-request envelope key(s): %s", headerVersion, strings.Join(missingEnvelopeKeys(meta), ", "))
+			return route{}, reject(http.StatusBadRequest, codeInvalidParams, "Invalid params: the MCP-Protocol-Version header names protocol revision %s, but the request is missing the required per-request envelope key(s): %s", headerVersion, strings.Join(missingEnvelopeKeys(meta), ", "))
 		}
-		return route{}, nil
+		return legacy, nil
 	}
 
 	// A notification.
 	if claimed {
 		version := claimVersion(meta)
 		if version == "" {
-			return reject(http.StatusBadRequest, codeInvalidParams, "Invalid _meta envelope for protocol revision 2026-07-28: %s: expected a protocol version string", metaProtocolVersion)
+			return route{}, reject(http.StatusBadRequest, codeInvalidParams, "Invalid _meta envelope for protocol revision 2026-07-28: %s: expected a protocol version string", metaProtocolVersion)
 		}
 		if headerVersion != "" && headerVersion != version {
-			return mismatch(headerVersion, fmt.Sprintf("the notification envelope names protocol version %s but the MCP-Protocol-Version header names %s", version, headerVersion))
+			return route{}, mismatch(headerVersion, fmt.Sprintf("the notification envelope names protocol version %s but the MCP-Protocol-Version header names %s", version, headerVersion))
 		}
 		headerModern, headerVersion = isModern(version), version
 	}
 	if headerModern {
 		if methodHeader != "" && methodHeader != m.Method {
-			return mismatch(methodHeader, fmt.Sprintf("the notification body names method %s but the Mcp-Method header names %s", m.Method, methodHeader))
+			return route{}, mismatch(methodHeader, fmt.Sprintf("the notification body names method %s but the Mcp-Method header names %s", m.Method, methodHeader))
 		}
-		return route{modern: true, message: m, version: headerVersion}, nil
+		return route{modern: true, messages: []*message{m}, version: headerVersion}, nil
 	}
-	return route{}, nil
+	return legacy, nil
 }
 
-func mismatch(header, body string) (route, *rejection) {
-	return route{}, &rejection{http.StatusBadRequest, &Error{
+func mismatch(header, body string) *rejection {
+	return &rejection{http.StatusBadRequest, &Error{
 		Code:    codeHeaderMismatch,
 		Message: "Bad Request: the request headers and body disagree: " + body,
 		Data:    map[string]any{"mismatch": map[string]any{"header": header, "body": body}},
@@ -222,7 +226,7 @@ func missingEnvelopeKeys(meta map[string]json.RawMessage) []string {
 
 // serveModern serves one 2026-07-28 exchange.
 func (s *Server) serveModern(w http.ResponseWriter, r *http.Request, rt route) {
-	m := rt.message
+	m := rt.messages[0]
 	if !slices.Contains(modernProtocolVersions, rt.version) {
 		writeError(w, http.StatusBadRequest, m.ID, &Error{
 			Code:    codeUnsupportedProtocolVersion,
@@ -262,12 +266,10 @@ func (s *Server) serveModern(w http.ResponseWriter, r *http.Request, rt route) {
 // resource in Mcp-Name.
 func checkStandardHeaders(r *http.Request, m *message) *rejection {
 	if r.Header.Get("MCP-Protocol-Version") == "" {
-		_, rej := mismatch("(missing)", fmt.Sprintf("the body envelope names protocol version %s but the required MCP-Protocol-Version header is absent", claimVersion(m.meta())))
-		return rej
+		return mismatch("(missing)", fmt.Sprintf("the body envelope names protocol version %s but the required MCP-Protocol-Version header is absent", claimVersion(m.meta)))
 	}
 	if r.Header.Get("Mcp-Method") == "" {
-		_, rej := mismatch("(missing)", fmt.Sprintf("the body names method %s but the required Mcp-Method header is absent", m.Method))
-		return rej
+		return mismatch("(missing)", fmt.Sprintf("the body names method %s but the required Mcp-Method header is absent", m.Method))
 	}
 	field := map[string]string{"tools/call": "name", "prompts/get": "name", "resources/read": "uri"}[m.Method]
 	if field == "" {
@@ -279,17 +281,14 @@ func checkStandardHeaders(r *http.Request, m *message) *rejection {
 		if !ok {
 			return nil
 		}
-		_, rej := mismatch("(missing)", fmt.Sprintf("the body carries params.%s=%q but the required Mcp-Name header is absent", field, value))
-		return rej
+		return mismatch("(missing)", fmt.Sprintf("the body carries params.%s=%q but the required Mcp-Name header is absent", field, value))
 	}
 	decoded, valid := decodeParamValue(header)
 	if !valid {
-		_, rej := mismatch(header, "the Mcp-Name header carries an invalid Base64 sentinel value")
-		return rej
+		return mismatch(header, "the Mcp-Name header carries an invalid Base64 sentinel value")
 	}
 	if ok && decoded != value {
-		_, rej := mismatch(header, fmt.Sprintf("the body carries params.%s=%q but the Mcp-Name header names %q", field, value, decoded))
-		return rej
+		return mismatch(header, fmt.Sprintf("the body carries params.%s=%q but the Mcp-Name header names %q", field, value, decoded))
 	}
 	return nil
 }
@@ -333,7 +332,7 @@ func (s *Server) listen(w http.ResponseWriter, m *message) {
 		writeJSON(w, http.StatusOK, response{JSONRPC: "2.0", ID: m.ID, Error: InvalidParams("Invalid params: 'notifications' is required and must be a valid SubscriptionFilter")})
 		return
 	}
-	writeSSEHeaders(w, http.StatusOK)
+	writeSSEHeaders(w)
 	writeEvent(w, map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "notifications/subscriptions/acknowledged",
@@ -348,40 +347,24 @@ func (s *Server) listen(w http.ResponseWriter, m *message) {
 	}})
 }
 
-// serveLegacy serves a 2025-era POST statelessly, as
-// WebStandardStreamableHTTPServerTransport without sessions. body is nil
-// when it is not JSON.
-func (s *Server) serveLegacy(w http.ResponseWriter, r *http.Request, body []byte) {
+// serveLegacy serves 2025-era messages statelessly, as
+// WebStandardStreamableHTTPServerTransport without sessions. messages is
+// nil when the body is not JSON.
+func (s *Server) serveLegacy(w http.ResponseWriter, r *http.Request, messages []*message) {
 	accept := r.Header.Get("Accept")
 	if !strings.Contains(accept, "application/json") || !strings.Contains(accept, "text/event-stream") {
 		writeError(w, http.StatusNotAcceptable, nil, protocolError(codeConnectionClosed, "Not Acceptable: Client must accept both application/json and text/event-stream"))
 		return
 	}
-	if body == nil {
+	if messages == nil {
 		writeError(w, http.StatusBadRequest, nil, protocolError(codeParseError, "Parse error: Invalid JSON"))
 		return
 	}
-	var raw []json.RawMessage
-	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
-		_ = json.Unmarshal(body, &raw)
-		if len(raw) > maxBatchSize {
-			writeError(w, http.StatusBadRequest, nil, protocolError(codeInvalidRequest, "Invalid Request: Batch must not exceed %d messages", maxBatchSize))
-			return
-		}
-	} else {
-		raw = []json.RawMessage{body}
+	if len(messages) > maxBatchSize {
+		writeError(w, http.StatusBadRequest, nil, protocolError(codeInvalidRequest, "Invalid Request: Batch must not exceed %d messages", maxBatchSize))
+		return
 	}
-	messages := make([]*message, len(raw))
-	initialize := false
-	for i, item := range raw {
-		m, ok := parseMessage(item)
-		if !ok {
-			writeError(w, http.StatusBadRequest, nil, protocolError(codeParseError, "Parse error: Invalid JSON-RPC message"))
-			return
-		}
-		messages[i] = m
-		initialize = initialize || m.isRequest() && m.Method == "initialize"
-	}
+	initialize := slices.ContainsFunc(messages, func(m *message) bool { return m.isRequest() && m.Method == "initialize" })
 	if initialize && len(messages) > 1 {
 		writeError(w, http.StatusBadRequest, nil, protocolError(codeInvalidRequest, "Invalid Request: Only one initialization request is allowed"))
 		return
@@ -395,17 +378,16 @@ func (s *Server) serveLegacy(w http.ResponseWriter, r *http.Request, body []byte
 		return
 	}
 
-	writeSSEHeaders(w, http.StatusOK)
+	writeSSEHeaders(w)
 	for _, m := range messages {
 		if !m.isRequest() {
 			continue
 		}
 		res := response{JSONRPC: "2.0", ID: m.ID}
-		result, err := s.dispatch(m, false)
-		if err != nil {
+		if result, err := s.dispatch(m, false); err != nil {
 			res.Error = asProtocolError(err)
 		} else {
-			res.Result = toObject(result)
+			res.Result = result
 		}
 		writeEvent(w, res)
 	}
@@ -422,8 +404,11 @@ func decodeParamValue(v string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	decoded, err := decodeBase64(inner)
-	return decoded, err == nil
+	b, err := base64.StdEncoding.DecodeString(inner)
+	if err != nil {
+		b, err = base64.RawStdEncoding.DecodeString(inner)
+	}
+	return string(b), err == nil
 }
 
 // asProtocolError is the JSON-RPC error of a failed request: its own when it
@@ -475,9 +460,6 @@ func writeError(w http.ResponseWriter, status int, id json.RawMessage, err *Erro
 	if id == nil {
 		id = nullID
 	}
-	if status == http.StatusMethodNotAllowed {
-		w.Header().Set("Allow", "POST")
-	}
 	writeJSON(w, status, response{JSONRPC: "2.0", ID: id, Error: err})
 }
 
@@ -487,12 +469,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = io.WriteString(w, stringify(v))
 }
 
-func writeSSEHeaders(w http.ResponseWriter, status int) {
+func writeSSEHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache, no-transform")
 	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 }
 
 func writeEvent(w http.ResponseWriter, v any) {

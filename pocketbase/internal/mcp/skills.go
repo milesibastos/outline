@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
@@ -11,7 +10,7 @@ import (
 	"mime"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -35,27 +34,24 @@ const skillCacheTTL = 60 * 60 * 1000
 
 type skillFile struct {
 	uri, mimeType string
-	content       []byte
+	size          int
 	digest        string
+
+	// contents is the file as a resource read.
+	contents ResourceContents
 }
 
 type skill struct {
 	uri         string
 	frontmatter map[string]any
 	files       []skillFile
-}
 
-var (
-	loadSkillsOnce sync.Once
-	loadedSkills   []skill
-	loadSkillsErr  error
-)
+	// manifest is the skill as skills/list and skills/get present it.
+	manifest map[string]any
+}
 
 // skills reads the embedded skills once.
-func skills() ([]skill, error) {
-	loadSkillsOnce.Do(func() { loadedSkills, loadSkillsErr = readSkills(skillFiles, "skills") })
-	return loadedSkills, loadSkillsErr
-}
+var skills = sync.OnceValues(func() ([]skill, error) { return readSkills(skillFiles, "skills") })
 
 var skillName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
@@ -85,36 +81,44 @@ func readSkills(fsys fs.FS, root string) ([]skill, error) {
 			}
 			rel := strings.TrimPrefix(p, base+"/")
 			sum := sha256.Sum256(content)
-			files = append(files, skillFile{
+			f := skillFile{
 				uri:      fmt.Sprintf("%s/%s/%s", skillURIPrefix, dir, rel),
 				mimeType: mimeType(rel),
-				content:  content,
+				size:     len(content),
 				digest:   "sha256:" + hex.EncodeToString(sum[:]),
-			})
+			}
+			f.contents = ResourceContents{URI: f.uri, MimeType: f.mimeType}
+			if isText(f.mimeType) {
+				f.contents.Text = string(content)
+			} else {
+				f.contents.Blob = base64.StdEncoding.EncodeToString(content)
+			}
+			files = append(files, f)
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
-		sort.Slice(files, func(i, j int) bool { return files[i].uri < files[j].uri })
+		slices.SortFunc(files, func(a, b skillFile) int { return strings.Compare(a.uri, b.uri) })
 
-		var manifest *skillFile
-		for i := range files {
-			if files[i].uri == uri {
-				manifest = &files[i]
-			}
-		}
-		if manifest == nil {
+		i := slices.IndexFunc(files, func(f skillFile) bool { return f.uri == uri })
+		if i < 0 {
 			return nil, fmt.Errorf("skill %q is missing SKILL.md", dir)
 		}
-		frontmatter, err := parseFrontmatter(manifest.content)
+		frontmatter, err := parseFrontmatter([]byte(files[i].contents.Text))
 		if err != nil {
 			return nil, fmt.Errorf("skill %q: %w", dir, err)
 		}
 		if frontmatter["name"] != dir {
 			return nil, fmt.Errorf("skill name %q must match its directory %q", frontmatter["name"], dir)
 		}
-		out = append(out, skill{uri: uri, frontmatter: frontmatter, files: files})
+		resources := make([]any, len(files))
+		for i, f := range files {
+			resources[i] = map[string]any{"uri": f.uri, "digest": f.digest, "size": f.size}
+		}
+		out = append(out, skill{uri: uri, frontmatter: frontmatter, files: files, manifest: map[string]any{
+			"uri": uri, "frontmatter": frontmatter, "resources": resources,
+		}})
 	}
 	return out, nil
 }
@@ -143,11 +147,8 @@ func parseFrontmatter(markdown []byte) (map[string]any, error) {
 // mimeType is mime.lookup: the type of a file by its extension.
 func mimeType(name string) string {
 	ext := path.Ext(name)
-	switch ext {
-	case ".md", ".markdown":
+	if ext == ".md" || ext == ".markdown" {
 		return "text/markdown"
-	case "":
-		return "application/octet-stream"
 	}
 	if t := mime.TypeByExtension(ext); t != "" {
 		t, _, _ = strings.Cut(t, ";")
@@ -175,15 +176,7 @@ func (s *Server) addSkills() error {
 				r.Name = sk.frontmatter["name"].(string)
 				r.Description = sk.frontmatter["description"].(string)
 			}
-			r.Read = func() (ResourceContents, error) {
-				c := ResourceContents{URI: f.uri, MimeType: f.mimeType}
-				if isText(f.mimeType) {
-					c.Text = string(f.content)
-				} else {
-					c.Blob = base64.StdEncoding.EncodeToString(f.content)
-				}
-				return c, nil
-			}
+			r.Read = func() (ResourceContents, error) { return f.contents, nil }
 			s.AddResource(r)
 		}
 	}
@@ -195,7 +188,7 @@ func (s *Server) addSkills() error {
 	s.handle("skills/list", func(*message) (any, error) {
 		list := make([]any, len(all))
 		for i, sk := range all {
-			list[i] = sk.present()
+			list[i] = sk.manifest
 		}
 		return map[string]any{"resultType": "complete", "skills": list, "ttlMs": skillCacheTTL, "cacheScope": "public"}, nil
 	})
@@ -206,26 +199,10 @@ func (s *Server) addSkills() error {
 		}
 		for _, sk := range all {
 			if sk.uri == uri {
-				return map[string]any{"resultType": "complete", "skill": sk.present(), "ttlMs": skillCacheTTL, "cacheScope": "public"}, nil
+				return map[string]any{"resultType": "complete", "skill": sk.manifest, "ttlMs": skillCacheTTL, "cacheScope": "public"}, nil
 			}
 		}
 		return nil, InvalidParams("No skill is served at %s", uri)
 	})
 	return nil
-}
-
-func (sk skill) present() map[string]any {
-	resources := make([]any, len(sk.files))
-	for i, f := range sk.files {
-		resources[i] = map[string]any{"uri": f.uri, "digest": f.digest, "size": len(f.content)}
-	}
-	return map[string]any{"uri": sk.uri, "frontmatter": sk.frontmatter, "resources": resources}
-}
-
-func decodeBase64(s string) (string, error) {
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		b, err = base64.RawStdEncoding.DecodeString(s)
-	}
-	return string(bytes.Clone(b)), err
 }

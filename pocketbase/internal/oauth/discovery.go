@@ -22,10 +22,8 @@ func (h *handlers) issuer(e *core.RequestEvent) string { return Issuer(e, h.deps
 // so each workspace subdomain is its own issuer, and otherwise the origin
 // of the URL setting, so a proxy that strips the port does not change it.
 func Issuer(e *core.RequestEvent, cfg auth.Config) string {
-	if !cfg.CloudHosted && cfg.URL != "" {
-		if u, err := url.Parse(cfg.URL); err == nil && u.Host != "" {
-			return origin(u)
-		}
+	if o := Origin(cfg.URL); !cfg.CloudHosted && o != "" {
+		return o
 	}
 	return origin(&url.URL{Scheme: api.RequestScheme(e), Host: e.Request.Host})
 }
