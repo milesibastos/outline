@@ -24,6 +24,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -69,6 +70,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
+	stars.Register(app, deps)
 	realtime.Register(app, queue, deps)
 	collab.RegisterProcessor(queue, deps.Collab)
 
