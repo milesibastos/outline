@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -30,10 +31,11 @@ const webhookTeamsKey = "gitlabWebhookTeamIds"
 // it that matches the hook's token. The hook then applies to those teams
 // only.
 func (p *Plugin) webhookSecret(e *core.RequestEvent) (string, error) {
-	instance := strings.TrimRight(e.Request.Header.Get("X-Gitlab-Instance"), "/")
-	if instance == "" || instance == defaultURL {
+	instance := hookInstance(e)
+	if instance == "" {
 		return p.cfg.ClientSecret, nil
 	}
+
 	// The authentications of the instance's integrations, whose team is
 	// the integration's.
 	var list []*core.Record
@@ -68,13 +70,33 @@ func (p *Plugin) webhookSecret(e *core.RequestEvent) (string, error) {
 	return secret, nil
 }
 
-// webhookProps are the props of GitLabWebhookTask: the hook's id, its
-// payload, and the team it applies to, or every team when empty.
-type webhookProps struct {
-	HookID  string          `json:"hookId"`
-	Payload json.RawMessage `json:"payload"`
-	TeamID  string          `json:"teamId"`
+// hookInstance is the self-hosted instance that sent a system hook, named
+// by its X-Gitlab-Instance header, or empty for gitlab.com.
+func hookInstance(e *core.RequestEvent) string {
+	instance := strings.TrimRight(e.Request.Header.Get("X-Gitlab-Instance"), "/")
+	if instance == defaultURL {
+		return ""
+	}
+	return instance
 }
+
+// webhookProps are the props of GitLabWebhookTask: the hook's id, its
+// payload, the team it applies to, or every team when empty, and the
+// instance that sent it, or gitlab.com when empty.
+type webhookProps struct {
+	HookID   string          `json:"hookId"`
+	Payload  json.RawMessage `json:"payload"`
+	TeamID   string          `json:"teamId"`
+	Instance string          `json:"instance,omitempty"`
+}
+
+// scope is the integrations a system hook applies to: those of its team,
+// or of every team, on the instance that sent it. Ids of projects, groups
+// and users are only unique within an instance.
+type scope struct{ teamID, instance string }
+
+// where matches the integrations of the scope that also match e.
+func (s scope) where(e dbx.Expression) dbx.Expression { return dbx.And(e, ofInstance(s.instance)) }
 
 // receiveWebhook is gitlab.webhooks: a system hook is handled by
 // GitLabWebhookTask, once for each team it applies to.
@@ -90,9 +112,11 @@ func (p *Plugin) receiveWebhook(e *core.RequestEvent) error {
 	if len(teamIDs) == 0 {
 		teamIDs = []string{""}
 	}
+	instance := hookInstance(e)
 	err = e.App.RunInTransaction(func(tx core.App) error {
 		for _, teamID := range teamIDs {
-			if err := p.webhook.Schedule(tx, webhookProps{HookID: e.Request.Header.Get("X-Gitlab-Webhook-UUID"), Payload: raw, TeamID: teamID}); err != nil {
+			props := webhookProps{HookID: e.Request.Header.Get("X-Gitlab-Webhook-UUID"), Payload: raw, TeamID: teamID, Instance: instance}
+			if err := p.webhook.Schedule(tx, props); err != nil {
 				return err
 			}
 		}
@@ -145,32 +169,39 @@ func id(v any) string {
 // sources of the integrations up to date with renamed, moved, created and
 // deleted projects and namespaces.
 func (p *Plugin) handleWebhook(ctx context.Context, app core.App, props webhookProps) error {
+	// Other hooks give some of these fields other types, such as the
+	// changes of a merge request, which is an object: what decodes is read,
+	// as Node reads the payload untyped, and the rest is left empty.
 	var payload webhookPayload
 	if err := json.Unmarshal(props.Payload, &payload); err != nil {
-		return err
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) {
+			return err
+		}
 	}
+	s := scope{teamID: props.TeamID, instance: props.Instance}
 	switch payload.EventName {
 	case "":
 		app.Logger().Warn("Received GitLab webhook without event name", "hookId", props.HookID)
 		return nil
 	case "project_update", "project_transfer", "project_rename":
-		return updateProject(app, props.TeamID, payload)
+		return updateProject(app, s, payload)
 	case "repository_update":
-		return createProject(app, props.TeamID, payload)
+		return createProject(app, s, payload)
 	case "project_destroy":
-		return destroyProject(app, props.TeamID, payload)
+		return destroyProject(app, s, payload)
 	case "group_rename", "user_rename":
-		return updateNamespace(app, props.TeamID, payload)
+		return updateNamespace(app, s, payload)
 	case "user_destroy", "group_destroy":
-		return destroyNamespace(app, props.TeamID, payload)
+		return destroyNamespace(app, s, payload)
 	}
 	return nil
 }
 
-// forEach runs fn on the GitLab integrations of the team, or of every team
-// when it is empty, that match where, or warns that the event has none.
-func forEach(app core.App, teamID string, where dbx.Expression, event string, fn func(*core.Record) error) error {
-	list, err := find(app, teamID, where)
+// forEach runs fn on the GitLab integrations of the scope that match
+// where, or warns that the event has none.
+func forEach(app core.App, s scope, where dbx.Expression, event string, fn func(*core.Record) error) error {
+	list, err := find(app, s.teamID, s.where(where))
 	if err != nil {
 		return err
 	}
@@ -211,15 +242,12 @@ func parentPath(path string) string {
 }
 
 // updateNamespace renames the owner of the sources of a renamed group or
-// user, in the first integration that has one.
-func updateNamespace(app core.App, teamID string, payload webhookPayload) error {
+// user, in every integration that has one, where Node renames it in the
+// first only.
+func updateNamespace(app core.App, sc scope, payload webhookPayload) error {
 	name := cmp.Or(payload.OldFullPath, payload.OldUsername)
-	rec, err := findOne(app, teamID, hasSource("$.owner.name", name))
-	if err != nil {
-		return err
-	}
-	if rec == nil {
-		app.Logger().Warn("GitLab namespace_update event without integration")
+	if name == "" {
+		app.Logger().Warn("GitLab namespace_update event without old name")
 		return nil
 	}
 	newName := cmp.Or(payload.FullPath, payload.Username)
@@ -227,19 +255,19 @@ func updateNamespace(app core.App, teamID string, payload webhookPayload) error 
 		app.Logger().Warn("GitLab namespace_update event without new name")
 		return nil
 	}
-	return change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+	return forEach(app, sc, hasSource("$.owner.name", name), "namespace_update", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
 		for i, s := range sources {
 			if s.Owner.Name == name {
 				sources[i].Owner = integrations.Owner{ID: cmp.Or(id(payload.GroupID), s.Owner.ID), Name: newName}
 			}
 		}
 		return sources
-	})(rec)
+	}))
 }
 
 // destroyNamespace drops the sources of a deleted group from the
 // integrations, or deletes the integrations of a deleted user.
-func destroyNamespace(app core.App, teamID string, payload webhookPayload) error {
+func destroyNamespace(app core.App, s scope, payload webhookPayload) error {
 	// Sources of the namespace go when its path is known, as Node does even
 	// for a user's hook that has one.
 	var fn func(*core.Record) error
@@ -255,18 +283,18 @@ func destroyNamespace(app core.App, teamID string, payload webhookPayload) error
 	}
 	switch userID := id(payload.UserID); {
 	case userID != "":
-		return forEach(app, teamID, ofAccount(userID), "namespace_destroy", fn)
+		return forEach(app, s, ofAccount(userID), "namespace_destroy", fn)
 	case payload.FullPath != "":
-		return forEach(app, teamID, hasSource("$.owner.name", payload.FullPath), "namespace_destroy", fn)
+		return forEach(app, s, hasSource("$.owner.name", payload.FullPath), "namespace_destroy", fn)
 	}
 	app.Logger().Warn("GitLab namespace_destroy event without user_id or full_path")
 	return nil
 }
 
 // destroyProject drops a deleted project from the integrations' sources.
-func destroyProject(app core.App, teamID string, payload webhookPayload) error {
+func destroyProject(app core.App, s scope, payload webhookPayload) error {
 	projectID := id(payload.ProjectID)
-	return forEach(app, teamID, hasSource("$.id", projectID), "project_destroy", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+	return forEach(app, s, hasSource("$.id", projectID), "project_destroy", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
 		return slices.DeleteFunc(sources, func(s integrations.IssueSource) bool { return s.ID == projectID })
 	}))
 }
@@ -276,14 +304,15 @@ var newRepository = strings.Repeat("0", 40)
 
 // createProject adds a project created by a user to the sources of the
 // first integration that connects them: a repository_update whose changes
-// start from no commit.
-func createProject(app core.App, teamID string, payload webhookPayload) error {
+// start from no commit. A new branch or tag starts from none too, so a
+// project already among the sources is not added again.
+func createProject(app core.App, s scope, payload webhookPayload) error {
 	created := slices.ContainsFunc(payload.Changes, func(c refChange) bool { return c.Before == newRepository })
 	projectID := id(payload.ProjectID)
 	if !created || payload.Project == nil || projectID == "" {
 		return nil
 	}
-	rec, err := findOne(app, teamID, ofAccount(id(payload.UserID)))
+	rec, err := findOne(app, s.teamID, s.where(ofAccount(id(payload.UserID))))
 	if err != nil {
 		return err
 	}
@@ -291,25 +320,29 @@ func createProject(app core.App, teamID string, payload webhookPayload) error {
 		app.Logger().Warn("GitLab project_create event without integration")
 		return nil
 	}
+
+	// The payload does not have the namespace's id.
 	source := integrations.IssueSource{
-		ID:   projectID,
-		Name: payload.Project.Name,
-		// The payload does not have the namespace's id.
+		ID:      projectID,
+		Name:    payload.Project.Name,
 		Owner:   integrations.Owner{Name: parentPath(payload.Project.PathWithNamespace)},
 		Service: Service,
 	}
 	return change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+		if slices.ContainsFunc(sources, func(s integrations.IssueSource) bool { return s.ID == projectID }) {
+			return sources
+		}
 		return append(sources, source)
 	})(rec)
 }
 
 // updateProject renames or moves a project in the integrations' sources.
-func updateProject(app core.App, teamID string, payload webhookPayload) error {
+func updateProject(app core.App, s scope, payload webhookPayload) error {
 	if payload.Name == "" || payload.PathWithNamespace == "" {
 		return nil
 	}
 	projectID := id(payload.ProjectID)
-	return forEach(app, teamID, hasSource("$.id", projectID), "project_update", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+	return forEach(app, s, hasSource("$.id", projectID), "project_update", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
 		if i := slices.IndexFunc(sources, func(s integrations.IssueSource) bool { return s.ID == projectID }); i >= 0 {
 			sources[i].Name = payload.Name
 			sources[i].Owner = integrations.Owner{ID: id(payload.ProjectNamespaceID), Name: parentPath(payload.PathWithNamespace)}

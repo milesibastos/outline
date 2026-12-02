@@ -86,4 +86,22 @@ func TestRefreshTokenIfNeeded(t *testing.T) {
 	if got != "old" {
 		t.Errorf("failed refresh %q", got)
 	}
+
+	// A token refreshed without an expiry loses the old one, which would
+	// otherwise ask for a refresh on every use.
+	c := save(time.Now(), "r")
+	before := calls.Load()
+	noExpiry := func(context.Context, string) (*integrations.TokenResponse, error) {
+		calls.Add(1)
+		return &integrations.TokenResponse{AccessToken: "forever"}, nil
+	}
+	for range 2 {
+		if got := integrations.RefreshTokenIfNeeded(t.Context(), app, secretKey, c, noExpiry); got != "forever" {
+			t.Errorf("token without expiry %q", got)
+		}
+	}
+	rec, _ = app.FindRecordById(integrations.AuthenticationsCollection, c.Record.Id)
+	if n := calls.Load() - before; n != 1 || !rec.GetDateTime("expiresAt").IsZero() {
+		t.Errorf("refreshed %d times, expires at %v", n, rec.GetDateTime("expiresAt"))
+	}
 }
