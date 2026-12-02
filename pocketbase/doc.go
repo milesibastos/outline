@@ -59,6 +59,9 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/revisions/: document revisions: the Revision model queries,
+    the revisions.* endpoints, and the processors that make revisions
+    (DebounceProcessor, RevisionsProcessor).
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
@@ -477,6 +480,10 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
+  - The proxy counts open collaboration connections per document
+    (collaborationSessionExists). DocumentStateProcessor and
+    FlattenDocumentStateTask replace large state that is mostly edit
+    history once the document is idle and nobody has it open.
   - internal/content calls the sidecar's conversion routes.
 */
 package main
