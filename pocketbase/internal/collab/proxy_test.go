@@ -127,6 +127,7 @@ func TestProxyCountsCollaborationSessions(t *testing.T) {
 
 	first := dialRoom(t, srv, "document.abc.2", "websocket", "")
 	second := dialRoom(t, srv, "document.abc", "websocket", "")
+
 	// Other protocols and rooms are not collaboration sessions.
 	dialRoom(t, srv, "document.other", "test", "")
 	if !SessionExists(app, "abc") || SessionExists(app, "other") {
@@ -153,13 +154,22 @@ func waitFor(t *testing.T, cond func() bool) {
 
 func TestDocumentIDOf(t *testing.T) {
 	for room, want := range map[string]string{
-		"document.abc":   "abc",
-		"document.abc.3": "abc",
-		"document.abc.x": "",
-		"document.":      "",
-		"collection.abc": "",
-		"document.a.1.2": "",
-		"":               "",
+		"document.abc":     "abc",
+		"document.abc.3":   "abc",
+		"document.abc.x":   "",
+		"document.":        "",
+		"collection.abc":   "",
+		"document.a.1.2":   "",
+		"":                 "",
+		"x/document.abc.1": "abc",
+
+		// Names the sidecar refuses, as parseDocumentName.
+		"document.abc.0":  "",
+		"document.abc.-1": "",
+		"document.abc.+1": "",
+		"document.abc.01": "",
+		"document.abc/":   "",
+		"document%2Eabc":  "",
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/collaboration/"+room, nil)
 		if got := documentIDOf(r); got != want {

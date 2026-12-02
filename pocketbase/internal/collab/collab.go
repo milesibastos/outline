@@ -129,6 +129,7 @@ func Register(app core.App, cfg Config) {
 			return err
 		}
 		se.Router.Any("/collaboration/{path...}", proxy)
+		sessionsOf(se.App).serving(time.Now())
 
 		g := se.Router.Group("/internal")
 		g.Bind(requireSecret(cfg.Secret))

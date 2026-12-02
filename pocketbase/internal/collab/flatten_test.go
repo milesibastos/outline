@@ -66,6 +66,7 @@ func newFlattenEnv(t *testing.T, state string) *flattenEnv {
 		"title": "Doc", "urlId": urls.NewURLID(), "teamId": team.Id,
 		"createdById": user.Id, "lastModifiedById": user.Id, "text": "Hello",
 	})
+
 	// Without hooks and leaving updatedAt, as the Node test's setState.
 	if _, err := app.DB().Update("documents", dbx.Params{"state": state}, dbx.HashExp{"id": doc.Id}).Execute(); err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestFlattenReplacesLargeStateThatIsMostlyHistory(t *testing.T) {
 	if !bytes.Contains(data, []byte("Hello")) {
 		t.Errorf("state lost the content: %s", data)
 	}
+
 	// Silent, like the Node update.
 	if doc.GetDateTime("updatedAt").String() != e.doc.GetDateTime("updatedAt").String() {
 		t.Error("updatedAt changed")
@@ -146,10 +148,27 @@ func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced while a session is open")
 	}
+
 	// Once the last session closes.
 	s.close(e.app, e.doc.Id)
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
+	}
+}
+
+func TestFlattenWaitsForClientsToReconnectAfterStart(t *testing.T) {
+	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
+	s := sessionsOf(e.app)
+
+	// Clients connected to the previous process have not connected again.
+	s.serving(time.Now())
+	if e.flatten(time.Now()) {
+		t.Fatal("state was replaced while clients may be reconnecting")
+	}
+
+	s.serving(time.Now().Add(-reconnectGrace))
+	if !e.flatten(time.Now()) {
+		t.Fatal("state was not replaced after clients had time to reconnect")
 	}
 }
 

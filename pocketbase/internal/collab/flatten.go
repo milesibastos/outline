@@ -20,24 +20,6 @@ import (
 // This file ports server/commands/documentStateFlattener.ts,
 // DocumentStateProcessor and FlattenDocumentStateTask.
 
-const (
-	// flattenStateLength is the state length, in bytes, above which state
-	// is replaced with state that has no edit history.
-	flattenStateLength = 250_000
-	// flattenMinFractionSaved is the minimum fraction of the length that the
-	// new state must save.
-	flattenMinFractionSaved = 0.2
-	// flattenMinBytesSaved is the minimum number of bytes that the new state
-	// must save.
-	flattenMinBytesSaved = 1_000
-)
-
-// Job names, as the Node classes.
-const (
-	documentStateProcessor   = "DocumentStateProcessor"
-	flattenDocumentStateTask = "FlattenDocumentStateTask"
-)
-
 // FlattenProps is the payload of FlattenDocumentStateTask. Outline also
 // passes the actor that notifies the collaboration server, which the
 // sidecar's reload does not need.
@@ -58,6 +40,26 @@ func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps) {
 	q.Processor(documentStateProcessor, []string{"documents.update.debounced"}, f.process)
 	sessionsOf(app).onClosed(f.closed)
 }
+
+const (
+	// flattenStateLength is the state length, in bytes, above which state
+	// is replaced with state that has no edit history.
+	flattenStateLength = 250_000
+
+	// flattenMinFractionSaved is the minimum fraction of the length that the
+	// new state must save.
+	flattenMinFractionSaved = 0.2
+
+	// flattenMinBytesSaved is the minimum number of bytes that the new state
+	// must save.
+	flattenMinBytesSaved = 1_000
+)
+
+// Job names, as the Node classes.
+const (
+	documentStateProcessor   = "DocumentStateProcessor"
+	flattenDocumentStateTask = "FlattenDocumentStateTask"
+)
 
 // flattener flattens collaborative state, and schedules
 // FlattenDocumentStateTask with schedule.
@@ -109,6 +111,7 @@ func (f flattener) flatten(ctx context.Context, app core.App, documentID string,
 	}
 	err := app.DB().Select("COALESCE(octet_length(state), 0) AS length", "stateGeneration", "updatedAt").
 		From("documents").Where(dbx.HashExp{"id": documentID}).One(&doc)
+
 	// A change after the given time means that the document is not idle, and
 	// users with the document open would see their editor reset.
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!largeState(doc.Length) ||
