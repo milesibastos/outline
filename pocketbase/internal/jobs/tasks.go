@@ -60,6 +60,11 @@ func (q *Queue) Processor(name string, eventNames []string, perform func(ctx con
 	q.ProcessorWith(name, eventNames, ProcessorOptions{}, perform)
 }
 
+// ProcessorIf is ProcessorWith with only ShouldQueue.
+func (q *Queue) ProcessorIf(name string, eventNames []string, shouldQueue func(app core.App, ev events.Event) bool, perform func(ctx context.Context, app core.App, ev events.Event) error) {
+	q.ProcessorWith(name, eventNames, ProcessorOptions{ShouldQueue: shouldQueue}, perform)
+}
+
 // ProcessorOptions are the options of a processor registered with
 // ProcessorWith.
 type ProcessorOptions struct {

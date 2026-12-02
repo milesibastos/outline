@@ -110,7 +110,7 @@ func saveStructure(ctx context.Context, app core.App, c *core.Record, nodes []No
 // published subtree, goes last at the root of c's structure, or under its
 // parent. Documents already in the structure are left where they are.
 func AppendToStructure(app core.App, c *core.Record, docs []*core.Record) error {
-	nodes := structureOf(c)
+	nodes := Structure(c)
 	for _, d := range docs {
 		if findNode(nodes, d.Id) != nil {
 			continue
