@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"slices"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
@@ -22,8 +24,6 @@ const (
 	CommentingEveryone = "everyone"
 
 	FeatureDocumentOwners = "documentOwners"
-	// FeatureAuditLog is not on the Community plan.
-	FeatureAuditLog = "auditLog"
 )
 
 // roleRanks orders the roles, as UserRoleHelper.
@@ -34,19 +34,6 @@ var roleRanks = map[string]int{RoleGuest: 0, RoleViewer: 1, RoleMember: 2, RoleA
 func RoleAtLeast(role, min string) bool {
 	return roleRanks[role] >= roleRanks[min]
 }
-
-// teamPreferenceDefaults are the TeamPreferenceDefaults the policies read.
-var teamPreferenceDefaults = map[string]any{
-	"personalDocs":            true,
-	"viewersCanExport":        true,
-	"commenting":              CommentingMembers,
-	"membersCanDeleteAccount": true,
-	"emailDisplay":            "members",
-}
-
-// communityFeatures are the features of the Community plan, the plan every
-// team is on in a self-hosted Outline (Team.plan, PlanHelper.features).
-var communityFeatures = map[string]bool{FeatureDocumentOwners: true}
 
 // Actor is the user a policy is checked for, with their workspace.
 type Actor struct {
@@ -76,14 +63,13 @@ func (a *Actor) Preference(key string) any {
 			_ = a.Team.UnmarshalJSONField("preferences", &a.prefs)
 		}
 	}
-	if v := a.prefs[key]; v != nil {
-		return v
-	}
-	return teamPreferenceDefaults[key]
+	return preference(a.prefs, key)
 }
 
 // Entitled is teamHasEntitlement for the actor's team.
-func (a *Actor) Entitled(feature string) bool { return a.Team != nil && communityFeatures[feature] }
+func (a *Actor) Entitled(feature string) bool {
+	return a.Team != nil && slices.Contains(Entitlements, feature)
+}
 
 // Membership is a user or group membership of the actor that grants a
 // permission on a collection or document.

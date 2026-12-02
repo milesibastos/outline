@@ -293,8 +293,14 @@ func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record
 	})
 
 	// When cloud hosted, sign-in finishes on the URL setting's host, so
-	// send the browser on to the workspace.
-	return e.Redirect(http.StatusFound, teamURL(h.cfg, team)+"/home")
+	// send the browser on to the workspace. The cookie only reaches a custom
+	// domain when the sign-in finished on it, so otherwise the browser goes
+	// to the workspace's subdomain, or stays on this host.
+	target := teamURL(h.cfg, team)
+	if domain := team.GetString("domain"); domain != "" && !strings.EqualFold(domain, requestHost(e)) {
+		target = subdomainURL(h.cfg, team)
+	}
+	return e.Redirect(http.StatusFound, target+"/home")
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {
@@ -341,7 +347,7 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	accounts, err := e.App.FindCachedCollectionByNameOrId(AccountsCollection)
+	configured, err := SignInProviders(e.App)
 	if err != nil {
 		return err
 	}
@@ -362,20 +368,11 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	}
 
 	list := []providerConfig{}
-	for _, p := range accounts.OAuth2.Providers {
+	for _, p := range configured {
 		if on, known := enabled[p.Name]; known && !on {
 			continue
 		}
-		if _, ok := providers[p.Name]; !ok {
-			continue
-		}
-		display := p.DisplayName
-		if display == "" {
-			if provider, err := p.InitProvider(); err == nil {
-				display = provider.DisplayName()
-			}
-		}
-		list = append(list, providerConfig{ID: p.Name, Name: display, AuthURL: "/auth/" + p.Name})
+		list = append(list, providerConfig{ID: p.Name, Name: p.DisplayName, AuthURL: "/auth/" + p.Name})
 	}
 	if emailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
