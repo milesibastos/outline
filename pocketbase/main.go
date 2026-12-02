@@ -25,6 +25,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/github"
+	"github.com/milesibastos/outline/pocketbase/internal/gitlab"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
@@ -110,9 +111,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	gitlabPlugin := gitlab.Register(app, deps, queue, gitlab.ConfigFromEnv())
 
 	// Unfurl providers, in the plugins' order; Iframely goes last.
-	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
@@ -122,7 +124,7 @@ func main() {
 	notifications.RegisterTasks(queue, deps)
 	integrations.Register(app, deps)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
-	integrations.RegisterTasks(queue, githubPlugin.Integrations())
+	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))

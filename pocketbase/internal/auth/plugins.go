@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
@@ -20,6 +22,18 @@ import (
 // AuthTypeSlack is a request from Slack, made as the user whose Slack
 // account is linked (the hooks of the Slack plugin).
 const AuthTypeSlack = "slack"
+
+// GenerateOAuthStateNonce is generateOAuthStateNonce: a random nonce, kept
+// for ten minutes in a cookie, for the state of an OAuth flow the server
+// starts. The callback checks it with VerifyOAuthStateNonce.
+func GenerateOAuthStateNonce(e *core.RequestEvent, cfg Config, cookieName string) string {
+	nonce := security.RandomString(32)
+	e.SetCookie(&http.Cookie{
+		Name: cookieName, Value: nonce, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Expires: time.Now().Add(10 * time.Minute), Domain: cookieDomain(cfg, requestHost(e)),
+	})
+	return nonce
+}
 
 // VerifyOAuthStateNonce is verifyOAuthStateNonce: the nonce in an OAuth
 // state must match the one-time cookie the web app set when it started the
