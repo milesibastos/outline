@@ -9,10 +9,10 @@ import (
 // Helpers for the API endpoints that create workspaces and manage how
 // people sign in to them (internal/teams).
 
-// TeamURL is Team.url: the workspace's custom domain, else its subdomain
-// when cloud hosted, else the URL setting (the request's origin when it is
-// not set).
-func TeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
+// TeamBaseURL is Team.url for a request: the workspace's custom domain,
+// else its subdomain when cloud hosted, else the URL setting (the request's
+// origin when it is not set).
+func TeamBaseURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
 

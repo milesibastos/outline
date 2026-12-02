@@ -67,7 +67,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	}
 	return api.OK(r.E, map[string]any{"success": true, "data": map[string]any{
 		"team":        h.presentTeam(r.E, team, nil),
-		"transferUrl": auth.TeamURL(r.E, h.cfg, team) + "/auth/redirect?token=" + token,
+		"transferUrl": auth.TeamBaseURL(r.E, h.cfg, team) + "/auth/redirect?token=" + token,
 	}})
 }
 
