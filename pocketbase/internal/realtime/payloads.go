@@ -48,17 +48,6 @@ func presentSubscription(s *core.Record) map[string]any {
 	}
 }
 
-// presentUserDetails is presentUser with includeDetails, for the user
-// themselves.
-func presentUserDetails(u *core.Record) map[string]any {
-	out := present.User(u)
-	out["email"] = present.Nullable(u.GetString("email"))
-	out["language"] = present.Nullable(u.GetString("language"))
-	out["preferences"] = present.JSON(u, "preferences")
-	out["notificationSettings"] = present.JSON(u, "notificationSettings")
-	return out
-}
-
 // findUser returns a user by id, or nil.
 func findUser(app core.App, id string) *core.Record {
 	if id == "" {
@@ -66,22 +55,6 @@ func findUser(app core.App, id string) *core.Record {
 	}
 	u, _ := app.FindRecordById("users", id)
 	return u
-}
-
-// presentGroupUser is server/presenters/groupUser.ts, with createdBy.
-func presentGroupUser(app core.App, gu *core.Record) map[string]any {
-	out := map[string]any{
-		"id":          gu.GetString("userId") + "-" + gu.GetString("groupId"),
-		"userId":      gu.GetString("userId"),
-		"groupId":     gu.GetString("groupId"),
-		"permission":  gu.GetString("permission"),
-		"createdById": gu.GetString("createdById"),
-		"createdAt":   present.Time(gu.GetDateTime("createdAt")),
-	}
-	if by := findUser(app, gu.GetString("createdById")); by != nil {
-		out["createdBy"] = present.User(by)
-	}
-	return out
 }
 
 // presentComment is server/presenters/comment.ts, without anchor text.

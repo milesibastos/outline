@@ -25,18 +25,6 @@ func RealtimeSession(e *core.RequestEvent, cfg Config) (*Session, error) {
 // WriteError answers with Outline's error for err.
 func WriteError(e *core.RequestEvent, err *Error) error { return apiError(e, err) }
 
-// TeamURL is Team.url: the workspace's custom domain, its subdomain when
-// cloud hosted, or the URL setting.
-func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		return DomainURL(cfg, domain)
-	}
-	if u := teamURL(cfg, team); u != "" {
-		return u
-	}
-	return cfg.URL
-}
-
 // DomainURL is the URL of a custom domain, with the URL setting's scheme
 // and port, as Team.url and Share.canonicalUrl build it.
 func DomainURL(cfg Config, domain string) string {
