@@ -35,6 +35,9 @@ func documentPath(document *core.Record) string {
 }
 
 // DisplayTitle is Document.displayTitle.
+//
+// @param document the document.
+// @return its title, or "Untitled" when it has none.
 func DisplayTitle(document *core.Record) string {
 	if title := document.GetString("title"); title != "" {
 		return title
