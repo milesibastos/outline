@@ -53,7 +53,8 @@ ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketba
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
-todo    server/middlewares/{apexAuthRedirect,apexRedirect,appHeaders,csp,shareDomains,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+todo    server/middlewares/{apexAuthRedirect,apexRedirect,shareDomains,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+ported  server/middlewares/{appHeaders,csp}.ts      pocketbase/internal/web/csp.go
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
 partial server/routes/api/middlewares/editor.ts     pocketbase/internal/documents pocketbase/internal/collab # editor version checks
 partial server/routes/api/index.ts                  pocketbase/main.go pocketbase/internal/service # each ported group registers in main.go
@@ -73,7 +74,8 @@ ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/document
 dropped server/utils/SearchProviderManager.ts       # one search implementation (FTS5)
 partial server/utils/permissions.ts                 pocketbase/internal/policy
 ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # files.Archive
-todo    server/utils/{prefetchTags,readManifestFile,sitemap}.{ts,tsx} # F8.1
+todo    server/utils/sitemap.ts                     # F8.1
+ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
 
 # --- Background work ---------------------------------------------------------
@@ -151,7 +153,7 @@ ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
-todo    server/presenters/env.ts                    # F8.1
+ported  server/presenters/env.ts                    pocketbase/internal/web/env.go
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -180,8 +182,10 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 # --- Other routes and services ----------------------------------------------
 
 partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
-todo    server/routes/{app,assets,index,errors,workspace}.ts # F8.1
+todo    server/routes/errors.ts                     # F8.1
+partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # cloud sessions-cookie redirect and dev /test routes not ported
 todo    server/routes/discovery/**                  # F8.1
+ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
 todo    server/routes/{shares,embeds}.ts            # F8.2
 todo    server/routes/oauth/**                      # F8.3
 todo    server/{routes/,}mcp/**                     # F7.4
