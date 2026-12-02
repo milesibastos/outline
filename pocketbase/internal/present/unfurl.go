@@ -105,3 +105,29 @@ func displayTitle(doc *core.Record) string {
 	}
 	return "Untitled"
 }
+
+// The types of the unfurls of plugins (UnfurlResourceType).
+const (
+	UnfurlTypeURL     = "url"
+	UnfurlTypeIssue   = "issue"
+	UnfurlTypePR      = "pull"
+	UnfurlTypeProject = "project"
+)
+
+// UnfurlExternal is presentUnfurl for the unfurls of plugins: issues, pull
+// requests and projects are passed on as the plugin made them, and URLs
+// (presentURL) keep only their own fields, so that no other metadata is
+// exposed.
+func UnfurlExternal(u map[string]any) map[string]any {
+	switch u["type"] {
+	case UnfurlTypeIssue, UnfurlTypePR, UnfurlTypeProject:
+		return u
+	}
+	out := map[string]any{"type": UnfurlTypeURL}
+	for _, k := range []string{"url", "title", "description", "color", "thumbnailUrl", "faviconUrl"} {
+		if v, ok := u[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
