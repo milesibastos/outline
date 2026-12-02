@@ -5,6 +5,7 @@ package imports
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -61,7 +63,7 @@ func Register(app core.App, deps service.Deps) {
 	app.OnRecordCreate(Collection).BindFunc(checkInProgress)
 	routes := []service.Route{
 		{Name: "imports.create", Fn: create, Role: policy.RoleAdmin, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
-		{Name: "imports.list", Fn: list, Role: policy.RoleAdmin},
+		{Name: "imports.list", Fn: listImports, Role: policy.RoleAdmin},
 		{Name: "imports.info", Fn: info, Role: policy.RoleAdmin},
 		{Name: "imports.delete", Fn: remove, Role: policy.RoleAdmin},
 		{Name: "imports.cancel", Fn: cancel, Role: policy.RoleAdmin},
@@ -79,7 +81,7 @@ func Register(app core.App, deps service.Deps) {
 func checkInProgress(e *core.RecordEvent) error {
 	n, err := e.App.CountRecords(Collection, dbx.HashExp{
 		"teamId":    e.Record.GetString("teamId"),
-		"state":     anySlice(policy.ImportActiveStates),
+		"state":     list.ToInterfaceSlice(policy.ImportActiveStates),
 		"deletedAt": "",
 	})
 	if err != nil {
@@ -89,14 +91,6 @@ func checkInProgress(e *core.RecordEvent) error {
 		return api.UnprocessableEntityError("An import is already in progress")
 	}
 	return e.Next()
-}
-
-func anySlice(s []string) []any {
-	out := make([]any, len(s))
-	for i, v := range s {
-		out[i] = v
-	}
-	return out
 }
 
 // find is Import.findByPk with rejectOnEmpty: an import that is not
@@ -121,8 +115,9 @@ func load(r *service.Request, app core.App, id, action string) (*core.Record, er
 	return rec, nil
 }
 
-// respond answers with imports and the actor's policies on them.
-func respond(r *service.Request, recs []*core.Record, extra map[string]any) error {
+// respond answers with imports and the actor's policies on them: the
+// first import, or all of them with the page when page is set.
+func respond(r *service.Request, recs []*core.Record, page map[string]any) error {
 	users, err := present.ByID(r.E.App, "users", recordField(recs, "createdById"))
 	if err != nil {
 		return err
@@ -131,12 +126,9 @@ func respond(r *service.Request, recs []*core.Record, extra map[string]any) erro
 	for i, rec := range recs {
 		data[i] = present.Import(rec, users[rec.GetString("createdById")])
 	}
-	body := map[string]any{"policies": policy.ImportPolicies(r.Actor, recs)}
-	if extra != nil {
-		body["data"] = data
-		for k, v := range extra {
-			body[k] = v
-		}
+	body := map[string]any{"data": data, "policies": policy.ImportPolicies(r.Actor, recs)}
+	if page != nil {
+		body["pagination"] = page
 	} else {
 		body["data"] = data[0]
 	}
@@ -234,39 +226,34 @@ func readInput(b api.Body) ([]map[string]any, error) {
 	out := make([]map[string]any, len(raw))
 	for i, item := range raw {
 		ib := api.Body(item)
-		key := func(k string) string { return fmt.Sprintf("input.%d.%s", i, k) }
 		parsed := map[string]any{}
-		if ib.Has("permission") {
-			p, err := readPermission(ib, "permission")
-			if err != nil {
-				return nil, api.ValidationError("%s: must be one of %s", key("permission"), strings.Join(policy.Permissions, ", "))
-			}
-			parsed["permission"] = p
-		}
-		if ib.Has("synthetic") {
-			var v bool
-			if json.Unmarshal(ib["synthetic"], &v) != nil || ib.IsNull("synthetic") {
-				return nil, api.ValidationError("%s: Invalid input: expected boolean", key("synthetic"))
-			}
-			parsed["synthetic"] = v
-		}
-		if ib.Has("type") {
-			v, _, err := ib.OneOf("type", pageTypes...)
-			if err != nil || ib.IsNull("type") {
-				return nil, api.ValidationError("%s: must be one of %s", key("type"), strings.Join(pageTypes, ", "))
-			}
-			parsed["type"] = v
-		}
-		if ib.Has("externalId") {
-			var v string
-			if json.Unmarshal(ib["externalId"], &v) != nil || ib.IsNull("externalId") {
-				return nil, api.ValidationError("%s: Invalid input: expected string", key("externalId"))
-			}
-			parsed["externalId"] = v
+		prefix := fmt.Sprintf("input.%d.", i)
+		err := errors.Join(
+			readItem[string](ib, parsed, "permission", prefix, policy.Permissions...),
+			readItem[bool](ib, parsed, "synthetic", prefix),
+			readItem[string](ib, parsed, "type", prefix, pageTypes...),
+			readItem[string](ib, parsed, "externalId", prefix),
+		)
+		if err != nil {
+			return nil, api.ValidationError("%s", strings.SplitN(err.Error(), "\n", 2)[0])
 		}
 		out[i] = parsed
 	}
 	return out, nil
+}
+
+// readItem copies an optional key of an input item to out, when it is a T
+// and, with values, one of them. null is refused, as zod's optional() does.
+func readItem[T comparable](ib api.Body, out map[string]any, key, prefix string, values ...T) error {
+	if !ib.Has(key) {
+		return nil
+	}
+	v, ok, err := api.Get[T](ib, key)
+	if err != nil || !ok || len(values) > 0 && !slices.Contains(values, v) {
+		return fmt.Errorf("%s%s: Invalid input", prefix, key)
+	}
+	out[key] = v
+	return nil
 }
 
 func create(r *service.Request, b api.Body) error {
@@ -308,7 +295,7 @@ func create(r *service.Request, b api.Body) error {
 			input["permission"] = in.permission
 		}
 		imp.Load(map[string]any{
-			"name":    truncate(files.AttachmentName(a), maxNameLength),
+			"name":    truncateWithEllipsis(files.AttachmentName(a), maxNameLength),
 			"input":   []any{input},
 			"scratch": map[string]any{"storageKey": a.GetString("key")},
 		})
@@ -330,7 +317,7 @@ func create(r *service.Request, b api.Body) error {
 		}
 		_ = integration.UnmarshalJSONField("settings", &settings)
 		imp.Load(map[string]any{
-			"name":          truncate(settings.ExternalWorkspace.Name, maxNameLength),
+			"name":          truncateWithEllipsis(settings.ExternalWorkspace.Name, maxNameLength),
 			"input":         in.input,
 			"integrationId": in.integrationID,
 		})
@@ -384,9 +371,9 @@ func authorizeDestination(r *service.Request, app core.App, in *createBody) erro
 	return nil
 }
 
-// truncate is lodash's truncate: s cut to n characters, the last three of
+// truncateWithEllipsis is lodash's truncate: s cut to n characters, the last three of
 // them "...", when it is longer.
-func truncate(s string, n int) string {
+func truncateWithEllipsis(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
@@ -395,7 +382,7 @@ func truncate(s string, n int) string {
 
 // --- imports.list ----------------------------------------------------------
 
-func list(r *service.Request, b api.Body) error {
+func listImports(r *service.Request, b api.Body) error {
 	page, err := api.Paginate(r.E, b)
 	if err != nil {
 		return err
@@ -424,11 +411,16 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	total, err := app.CountRecords(Collection, where)
-	if err != nil {
-		return err
+	// A first page that is not full holds every import.
+	total := len(recs)
+	if page.Offset > 0 || total == page.Limit {
+		n, err := app.CountRecords(Collection, where)
+		if err != nil {
+			return err
+		}
+		total = int(n)
 	}
-	return respond(r, recs, map[string]any{"pagination": page.Page(int(total))})
+	return respond(r, recs, page.Page(total))
 }
 
 // --- imports.info ----------------------------------------------------------

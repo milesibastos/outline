@@ -51,13 +51,5 @@ func CanImport(a *Actor, action string, imp *core.Record) bool {
 
 // ImportPolicies serializes the actor's abilities on each import.
 func ImportPolicies(a *Actor, imports []*core.Record) []Policy {
-	out := make([]Policy, len(imports))
-	for i, rec := range imports {
-		abilities := make(map[string]Ability, len(ImportActions))
-		for _, action := range ImportActions {
-			abilities[action] = CanImport(a, action, rec)
-		}
-		out[i] = Policy{ID: rec.Id, Abilities: abilities}
-	}
-	return out
+	return oauthPolicies(imports, ImportActions, func(action string, rec *core.Record) bool { return CanImport(a, action, rec) })
 }

@@ -141,17 +141,12 @@ func IsURLOrRelativePath(text string) bool {
 	return isURL(text, urlOptions{requireTLD: true})
 }
 
-// ContainsURL is containsUrl: whether text holds something that looks like
-// a URL.
-func ContainsURL(text string) bool { return containsURLPattern.MatchString(text) }
-
 var (
 	redirectURIForbidden = regexp.MustCompile(`[\s#*]`)
 	httpAuthority        = regexp.MustCompile(`(?i)^https?://`)
 	whitespace           = regexp.MustCompile(`\s`)
 	hostLabel            = regexp.MustCompile(`^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]*[\p{L}\p{N}_])?$`)
 	urlScheme            = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
-	containsURLPattern   = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
 
 	// unsafeURLChars are the characters validator.js isURL refuses anywhere
 	// in a URL: whitespace and angle brackets.
