@@ -59,6 +59,8 @@ storage, search and collaboration follow.
     clients; see the package doc.
   - internal/encrypted/: AES-256-CBC encryption of secret columns with
     SECRET_KEY, compatible with the Node server's.
+  - internal/web/: serves the web app (the client build, assets, locales,
+    robots.txt) with window.env and the Content Security Policy.
   - internal/users/: the users.* and userMemberships.* endpoints and the
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
