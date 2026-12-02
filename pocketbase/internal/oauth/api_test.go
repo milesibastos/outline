@@ -387,6 +387,21 @@ func TestRotateSecret(t *testing.T) {
 	}
 }
 
+// A secret the Node server stored reads the same: the @Encrypted decorator
+// encrypts JSON.stringify(value).
+func TestNodeClientSecret(t *testing.T) {
+	f := setup(t)
+	c := f.client(t, clientOpts{team: f.team, creator: f.admin})
+	// '"ol_sk_secret"' encrypted with secretKey and an IV of 16 bytes of 7.
+	c.Set("clientSecret", "BwcHBwcHBwcHBwcHBwcHB2mdxXFMUgd/PtnFhQ60JT4=")
+	if err := f.app.Save(c.Record); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.secret(t, c); got != "ol_sk_secret" {
+		t.Fatalf("secret = %q", got)
+	}
+}
+
 func TestDeleteClient(t *testing.T) {
 	f := setup(t)
 	c := f.client(t, clientOpts{team: f.team, creator: f.admin})

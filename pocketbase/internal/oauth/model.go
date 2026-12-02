@@ -10,7 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/encrypted"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -85,13 +85,19 @@ func (c Client) RedirectURIs() []string {
 // Secret decrypts the client secret, which is empty for a metadata
 // document client.
 func (c Client) Secret(secretKey string) (string, error) {
-	return encrypted.Decrypt(secretKey, c.GetString("clientSecret"))
+	var secret string
+	if stored := c.GetString("clientSecret"); stored != "" {
+		if err := vault.Decrypt(secretKey, stored, &secret); err != nil {
+			return "", err
+		}
+	}
+	return secret, nil
 }
 
 // RotateSecret sets a new client secret, encrypted with secretKey, without
 // saving the client.
 func (c Client) RotateSecret(secretKey string) error {
-	value, err := encrypted.Encrypt(secretKey, ClientSecretPrefix+security.RandomString(32))
+	value, err := vault.Encrypt(secretKey, ClientSecretPrefix+security.RandomString(32))
 	if err != nil {
 		return err
 	}
