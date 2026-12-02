@@ -24,7 +24,7 @@ func (h *handlers) sitemap(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	team, err := h.requestTeam(e)
+	team, err := requestTeam(e, h.deps.Auth)
 	if err != nil {
 		return err
 	}
@@ -45,15 +45,21 @@ func (h *handlers) sitemap(e *core.RequestEvent) error {
 
 // requestTeam is getTeamFromContext behind the shareDomains middleware: on
 // a share's custom domain, the share's workspace.
-func (h *handlers) requestTeam(e *core.RequestEvent) (*core.Record, error) {
-	share, err := RootShare(e, h.deps.Auth)
+func requestTeam(e *core.RequestEvent, cfg auth.Config) (*core.Record, error) {
+	root, err := RootShare(e, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if share != nil {
-		return auth.LiveRecord(e.App, "teams", share.GetString("teamId"))
+	return RequestTeam(e, cfg, root)
+}
+
+// RequestTeam is requestTeam for a request whose root share, from
+// RootShare, is known: its workspace, or else the request's.
+func RequestTeam(e *core.RequestEvent, cfg auth.Config, root *core.Record) (*core.Record, error) {
+	if root != nil {
+		return auth.LiveRecord(e.App, "teams", root.GetString("teamId"))
 	}
-	return auth.TeamForRequest(e, h.deps.Auth)
+	return auth.TeamForRequest(e, cfg)
 }
 
 // RootShare is the shareDomains middleware: when cloud hosted, the
