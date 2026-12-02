@@ -59,6 +59,8 @@ storage, search and collaboration follow.
     clients; see the package doc.
   - internal/encrypted/: AES-256-CBC encryption of secret columns with
     SECRET_KEY, compatible with the Node server's.
+  - internal/fetch/: HTTP client for user supplied URLs that blocks private
+    addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client

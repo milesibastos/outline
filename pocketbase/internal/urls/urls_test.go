@@ -79,3 +79,26 @@ func TestCanonicalUUID(t *testing.T) {
 		}
 	}
 }
+
+// Ports the isInternalUrl tests of shared/utils/urls.test.ts, plus a few
+// more cases.
+func TestIsInternal(t *testing.T) {
+	base := "https://example.com:3000"
+	for href, want := range map[string]bool{
+		"":                             false,
+		"https://example.com:4000":     false,
+		"https://example.com":          false,
+		"/drafts":                      true,
+		"https://example.com:3000/doc": true,
+		"https://EXAMPLE.com:3000/doc": true,
+		"https://other.com:3000/doc":   false,
+		"mailto:someone@example.com":   false,
+	} {
+		if got := IsInternal(base, href); got != want {
+			t.Errorf("IsInternal(%q) = %v, want %v", href, got, want)
+		}
+	}
+	if IsInternal("", "https://example.com/") {
+		t.Error("IsInternal with no base URL")
+	}
+}
