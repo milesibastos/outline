@@ -1,6 +1,9 @@
 package porting
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 func TestPatterns(t *testing.T) {
 	cases := []struct {
@@ -71,5 +74,11 @@ partial server/helpers/Doc.tsx          pocketbase/internal/content
 	}
 	if r := m.Lookup("plugins/x.ts"); r != nil {
 		t.Fatalf("unmapped path: %+v", r)
+	}
+}
+
+func TestSynced(t *testing.T) {
+	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(Synced()) {
+		t.Fatalf("synced.txt holds %q, want a full commit id", Synced())
 	}
 }
