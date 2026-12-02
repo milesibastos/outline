@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -123,6 +124,16 @@ func newReaders(app core.App, d *core.Record) (*readers, error) {
 	return &readers{app: app, doc: d, team: team, seen: map[string]bool{}}, nil
 }
 
+// documentReaders is newReaders for the document with the id, or nil when
+// it is missing or deleted.
+func documentReaders(app core.App, id string) (*readers, error) {
+	d, err := documents.Find(app, id, false)
+	if err != nil || d == nil {
+		return nil, err
+	}
+	return newReaders(app, d)
+}
+
 func (r *readers) can(user *core.Record) (bool, error) {
 	// Templates are not Documents in Outline.
 	if r.doc.GetBool("template") {
@@ -137,6 +148,24 @@ func (r *readers) can(user *core.Record) (bool, error) {
 	}
 	r.seen[user.Id] = ok
 	return ok, nil
+}
+
+// filter returns the users that pass keep and may read the document.
+func (r *readers) filter(users []*core.Record, keep func(*core.Record) bool) ([]*core.Record, error) {
+	var out []*core.Record
+	for _, u := range users {
+		if keep != nil && !keep(u) {
+			continue
+		}
+		ok, err := r.can(u)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, u)
+		}
+	}
+	return out, nil
 }
 
 // canRead is canUserAccessDocument for one user.
@@ -237,28 +266,21 @@ func publishRecipients(app core.App, r *readers, actorID string) ([]*core.Record
 	if err != nil {
 		return nil, err
 	}
-	var out []*core.Record
-	for _, u := range users {
-		ok, err := r.can(u)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			out = append(out, u)
-		}
-	}
-	return out, nil
+	return r.filter(users, nil)
 }
 
 // mention is a mention node's attributes (MentionAttrs).
 type mention struct {
+	ID      string `json:"id"`
 	Type    string `json:"type"`
 	ModelID string `json:"modelId"`
 	ActorID string `json:"actorId"`
 }
 
 // parseMentions is ProsemirrorHelper.parseMentions: the mentions in the
-// content in document order, the first of each mentioned model only.
+// content in document order, the first of each mention id within its type.
+// The tasks parse one type at a time in Node, so a mention of another type
+// never hides one, even when both lack an id.
 func parseMentions(content json.RawMessage) []mention {
 	type node struct {
 		Type    string          `json:"type"`
@@ -275,8 +297,11 @@ func parseMentions(content json.RawMessage) []mention {
 	walk = func(n node) {
 		if n.Type == "mention" {
 			var m mention
-			if json.Unmarshal(n.Attrs, &m) == nil && !seen[[2]string{m.Type, m.ModelID}] {
-				seen[[2]string{m.Type, m.ModelID}] = true
+			if json.Unmarshal(n.Attrs, &m) != nil {
+				return
+			}
+			if key := [2]string{m.Type, m.ID}; !seen[key] {
+				seen[key] = true
 				out = append(out, m)
 			}
 			return
@@ -289,10 +314,26 @@ func parseMentions(content json.RawMessage) []mention {
 	return out
 }
 
+// mentionsOf returns the mentions of one type, the first of each mentioned
+// model only, as the tasks skip a model they already handled.
+func mentionsOf(ms []mention, mentionType string) []mention {
+	var out []mention
+	seen := map[string]bool{}
+	for _, m := range ms {
+		if m.Type == mentionType && !seen[m.ModelID] {
+			seen[m.ModelID] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // notification is a new notification's fields.
 type notification struct {
 	Event, UserID, ActorID, TeamID                  string
 	DocumentID, CollectionID, GroupID, MembershipID string
+	CommentID, AccessRequestID                      string
+	Data                                            map[string]any
 }
 
 // createNotifications is Notification.create for each notification, in one
@@ -312,16 +353,19 @@ func createNotifications(ctx context.Context, app core.App, pub events.Publisher
 				"event": n.Event, "userId": n.UserID, "actorId": n.ActorID, "teamId": n.TeamID,
 				"documentId": n.DocumentID, "outlineCollectionId": n.CollectionID,
 				"groupId": n.GroupID, "membershipId": n.MembershipID,
+				"commentId": n.CommentID, "accessRequestId": n.AccessRequestID,
 			})
+			if n.Data != nil {
+				rec.Set("data", n.Data)
+			}
 			if err := tx.SaveWithContext(reqctx.WithoutEvent(ctx), rec); err != nil {
 				return err
 			}
 			data := map[string]any{}
-			if n.MembershipID != "" {
-				data["membershipId"] = n.MembershipID
-			}
-			if n.GroupID != "" {
-				data["groupId"] = n.GroupID
+			for k, v := range map[string]string{"commentId": n.CommentID, "membershipId": n.MembershipID, "groupId": n.GroupID} {
+				if v != "" {
+					data[k] = v
+				}
 			}
 			published := reqctx.WithEvent(reqctx.WithActor(ctx, reqctx.Actor{UserID: n.ActorID, TeamID: n.TeamID}),
 				reqctx.EventOptions{SkipPersist: true, Data: data})
