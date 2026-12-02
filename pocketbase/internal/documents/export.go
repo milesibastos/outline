@@ -3,7 +3,6 @@ package documents
 import (
 	"encoding/base64"
 	"encoding/json"
-	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -156,7 +155,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	// Without external attachments the document is self-contained and is
 	// served as is.
 	if len(external) == 0 {
-		r.E.Response.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName + "." + ext}))
+		r.E.Response.Header().Set("Content-Disposition", files.ContentDisposition("attachment", fileName+"."+ext))
 		return r.E.Blob(http.StatusOK, contentType, []byte(strings.NewReplacer(replacements...).Replace(text)))
 	}
 	return h.streamArchive(r, fileName+".zip", external, replacements, func(a *core.Record) (string, string) {
@@ -259,7 +258,7 @@ func textBundleInfoJSON(baseURL string, d *core.Record) []byte {
 func (h *handlers) streamArchive(r *service.Request, fileName string, attachments []*core.Record, replacements []string, place func(a *core.Record) (entry, ref string), finish func(z *files.Archive, text string) error, text string) error {
 	hdr := r.E.Response.Header()
 	hdr.Set("Content-Type", "application/zip")
-	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
+	hdr.Set("Content-Disposition", files.ContentDisposition("attachment", fileName))
 	r.E.Response.WriteHeader(http.StatusOK)
 	z := files.NewArchive(r.Ctx, r.E.Response, h.deps.Storage, r.E.App.Logger())
 	err := func() error {

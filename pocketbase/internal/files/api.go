@@ -564,7 +564,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 	hdr.Set("Access-Control-Allow-Origin", "*")
 	hdr.Set("Cache-Control", "max-age=604800, immutable")
 	hdr.Set("Content-Type", contentType)
-	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fileName}))
+	hdr.Set("Content-Disposition", ContentDisposition(disposition, fileName))
 
 	// Serve opens the file before writing anything, so a missing file or a
 	// storage error can still be answered without the file's headers, which
