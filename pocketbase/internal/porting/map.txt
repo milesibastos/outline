@@ -43,7 +43,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
-ported  server/models/{Import,ImportTask}.ts        pocketbase/internal/imports pocketbase/internal/policy/import.go # checkInProgress, states; ImportTask has no behavior
+ported  server/models/{Import,ImportTask}.ts        pocketbase/internal/imports pocketbase/internal/policy/import.go # name validators and checkInProgress as record hooks, states; ImportTask has no behavior
 partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
@@ -315,6 +315,7 @@ todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+partial plugins/{notion,slab}/server/index.ts       pocketbase/internal/imports # the Hook.ImportSchema bodies of imports.create; the processors and tasks are F2.11
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

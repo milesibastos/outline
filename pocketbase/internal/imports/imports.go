@@ -55,12 +55,27 @@ const maxNameLength = 100
 // Notion import's input item may name.
 var pageTypes = []string{"page", "database"}
 
-// Register binds the imports.* endpoints, and the Import model's check
-// that a workspace has no other import in progress, which every import
-// created goes through (collections.import too). deps must have its
-// defaults filled (service.Deps.WithDefaults).
+// Register binds the imports.* endpoints, and the Import model's name
+// validators and its check that a workspace has no other import in
+// progress, which every import created goes through (collections.import
+// too). deps must have its defaults filled (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps) {
-	app.OnRecordCreate(Collection).BindFunc(checkInProgress)
+	app.OnRecordCreate(Collection).BindFunc(func(e *core.RecordEvent) error {
+		// Sequelize runs the validators before the BeforeCreate hook.
+		if err := validateName(e.Record); err != nil {
+			return err
+		}
+		return checkInProgress(e)
+	})
+	app.OnRecordUpdate(Collection).BindFunc(func(e *core.RecordEvent) error {
+		// Sequelize validates a changed name on every save.
+		if e.Record.GetString("name") != e.Record.Original().GetString("name") {
+			if err := validateName(e.Record); err != nil {
+				return err
+			}
+		}
+		return e.Next()
+	})
 	routes := []service.Route{
 		{Name: "imports.create", Fn: create, Role: policy.RoleAdmin, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 		{Name: "imports.list", Fn: listImports, Role: policy.RoleAdmin},
@@ -74,11 +89,33 @@ func Register(app core.App, deps service.Deps) {
 	})
 }
 
+// validateName is the Import model's validators of name: Length and
+// NotContainsUrl.
+func validateName(imp *core.Record) error {
+	name := imp.GetString("name")
+	if utf8.RuneCountInString(name) > maxNameLength {
+		return api.ValidationError("name must be %d characters or less", maxNameLength)
+	}
+	if urls.ContainsURL(name) {
+		return api.ValidationError("Must not contain a URL")
+	}
+	return nil
+}
+
 // checkInProgress is Import.checkInProgress: an import is not created
 // while another of its workspace is running. It runs in the create's
 // transaction, and SQLite has one writer, so two creates cannot both pass,
-// where Outline takes an advisory lock.
+// where Outline takes an advisory lock. A create that is not in a
+// transaction yet (imports not audited by events.Register) gets one here.
 func checkInProgress(e *core.RecordEvent) error {
+	if !e.App.IsTransactional() {
+		original := e.App
+		defer func() { e.App = original }()
+		return original.RunInTransaction(func(tx core.App) error {
+			e.App = tx
+			return checkInProgress(e)
+		})
+	}
 	n, err := e.App.CountRecords(Collection, dbx.HashExp{
 		"teamId":    e.Record.GetString("teamId"),
 		"state":     list.ToInterfaceSlice(policy.ImportActiveStates),
@@ -163,10 +200,10 @@ func readCreate(b api.Body) (*createBody, error) {
 		return nil, api.ValidationError("service: Required")
 	}
 	in.service = svc
-	if in.collectionID, err = b.OptionalUUID("collectionId"); err != nil {
+	if in.collectionID, err = readDestination(b, "collectionId"); err != nil {
 		return nil, err
 	}
-	if in.documentID, err = b.OptionalUUID("documentId"); err != nil {
+	if in.documentID, err = readDestination(b, "documentId"); err != nil {
 		return nil, err
 	}
 	if slices.Contains(FileServices, svc) {
@@ -202,6 +239,15 @@ func (in *createBody) hasPermission() bool {
 	return slices.ContainsFunc(in.input, func(item map[string]any) bool { return item["permission"] != nil })
 }
 
+// readDestination reads an optional destination id. Unlike
+// Body.OptionalUUID, null is refused, as z.uuid().optional() does.
+func readDestination(b api.Body, key string) (string, error) {
+	if b.IsNull(key) {
+		return "", api.ValidationError("%s: Invalid input: expected string, received null", key)
+	}
+	return b.OptionalUUID(key)
+}
+
 // readPermission reads an optional CollectionPermission. Unlike Body.OneOf,
 // null is refused, as z.enum().optional() does.
 func readPermission(b api.Body, key string) (string, error) {
@@ -216,7 +262,7 @@ func readPermission(b api.Body, key string) (string, error) {
 // NotionImportInputItemSchema, keeping only the keys the schema knows as
 // zod does.
 func readInput(b api.Body) ([]map[string]any, error) {
-	var raw []map[string]json.RawMessage
+	var raw []json.RawMessage
 	if !b.Set("input") || json.Unmarshal(b["input"], &raw) != nil {
 		return nil, api.ValidationError("input: Invalid input: expected array")
 	}
@@ -224,8 +270,13 @@ func readInput(b api.Body) ([]map[string]any, error) {
 		return nil, api.ValidationError("input: Too small: expected array to have >=1 items")
 	}
 	out := make([]map[string]any, len(raw))
-	for i, item := range raw {
-		ib := api.Body(item)
+	for i, rawItem := range raw {
+		// null decodes to a nil map, and zod refuses it as it does any
+		// other value that is not an object.
+		var ib api.Body
+		if json.Unmarshal(rawItem, &ib) != nil || ib == nil {
+			return nil, api.ValidationError("input.%d: Invalid input: expected object", i)
+		}
 		parsed := map[string]any{}
 		prefix := fmt.Sprintf("input.%d.", i)
 		err := errors.Join(
@@ -322,9 +373,6 @@ func create(r *service.Request, b api.Body) error {
 			"integrationId": in.integrationID,
 		})
 	}
-	if urls.ContainsURL(imp.GetString("name")) {
-		return api.ValidationError("Must not contain a URL")
-	}
 	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), imp); err != nil {
 		return err
 	}
@@ -411,6 +459,7 @@ func listImports(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// A first page that is not full holds every import.
 	total := len(recs)
 	if page.Offset > 0 || total == page.Limit {

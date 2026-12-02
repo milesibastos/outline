@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // locales are the languages of shared/utils/date.ts locales.
@@ -26,9 +26,6 @@ var locales = []string{
 }
 
 var (
-	// urlRe is containsUrl, which NotContainsUrl rejects in names.
-	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
-
 	notificationBadges = []string{"disabled", "count", "indicator"}
 	sidebarSections    = []string{"starred", "shared", "collections", "personal"}
 )
@@ -169,7 +166,7 @@ func validateName(name string) error {
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLength {
 		return api.ValidationError("User name must be between 1 and %d characters", maxNameLength)
 	}
-	if urlRe.MatchString(name) {
+	if urls.ContainsURL(name) {
 		return api.ValidationError("name: Must not contain a URL")
 	}
 	return nil
