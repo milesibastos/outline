@@ -4,22 +4,34 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-func setup(t *testing.T) (*testutil.Client, http.Handler) {
+type fixture struct {
+	app     core.App
+	handler http.Handler
+	team    *core.Record
+	user    *testutil.Client
+}
+
+func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	deps := service.Deps{}.WithDefaults(app)
 	deps.Auth.URL = "https://app.outline.test"
 	Register(app, deps)
-	handler := testutil.Handler(t, app)
-	user := testutil.User(t, app, testutil.Team(t, app, "Acme"), "user@acme.test", "member")
+	f := &fixture{app: app, handler: testutil.Handler(t, app), team: testutil.Team(t, app, "Acme")}
+	f.user = testutil.NewClient(t, app, f.handler, testutil.User(t, app, f.team, "user@acme.test", "member"))
 
 	// The resolver of urls.test.ts: valid.custom.domain is a CNAME of the
 	// server's domain, and other hosts have no CNAME (Go answers the host).
@@ -31,17 +43,18 @@ func setup(t *testing.T) (*testutil.Client, http.Handler) {
 		return host + ".", nil
 	}
 	t.Cleanup(func() { lookupCNAME = lookup })
-	return testutil.NewClient(t, app, handler, user), handler
+	return f
 }
 
 func TestCheckEmbed(t *testing.T) {
-	user, handler := setup(t)
+	f := setup(t)
+	user := f.user
 	// should fail with status 400 bad request when url is missing
 	user.Post("/api/urls.checkEmbed", nil).Expect(t, http.StatusBadRequest)
 	// should fail with status 400 bad request when url is not a valid URL
 	user.Post("/api/urls.checkEmbed", map[string]any{"url": "not-a-url"}).Expect(t, http.StatusBadRequest)
 	user.Post("/api/urls.checkEmbed", map[string]any{"url": "javascript:alert(1)"}).Expect(t, http.StatusBadRequest)
-	testutil.Anonymous(t, handler).Post("/api/urls.checkEmbed", map[string]any{"url": "https://example.com"}).Expect(t, http.StatusUnauthorized)
+	testutil.Anonymous(t, f.handler).Post("/api/urls.checkEmbed", map[string]any{"url": "https://example.com"}).Expect(t, http.StatusUnauthorized)
 
 	// should return a result for valid URLs: a known embed needs no request.
 	res := user.Post("/api/urls.checkEmbed", map[string]any{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}).Expect(t, http.StatusOK)
@@ -56,7 +69,7 @@ func TestCheckEmbed(t *testing.T) {
 }
 
 func TestValidateCustomDomain(t *testing.T) {
-	user, _ := setup(t)
+	user := setup(t).user
 	// should succeed with custom domain pointing at server
 	user.Post("/api/urls.validateCustomDomain", map[string]any{"hostname": "valid.custom.domain"}).Expect(t, http.StatusOK)
 	// should fail with another domain
@@ -65,24 +78,21 @@ func TestValidateCustomDomain(t *testing.T) {
 }
 
 func TestValidateCustomDomainInUse(t *testing.T) {
-	app := testutil.App(t)
-	deps := service.Deps{}.WithDefaults(app)
-	Register(app, deps)
-	team := testutil.Team(t, app, "Acme")
-	testutil.Set(t, app, team, "domain", "docs.acme.test")
-	user := testutil.NewClient(t, app, testutil.Handler(t, app), testutil.User(t, app, team, "user@acme.test", "member"))
-	user.Post("/api/urls.validateCustomDomain", map[string]any{"hostname": "https://Docs.acme.test/home"}).
+	f := setup(t)
+	testutil.Set(t, f.app, f.team, "domain", "docs.acme.test")
+	f.user.Post("/api/urls.validateCustomDomain", map[string]any{"hostname": "https://Docs.acme.test/home"}).
 		ExpectError(t, http.StatusBadRequest, "Domain is already in use")
 }
 
 // The cases of shared/editor/embeds/index.test.ts.
 func TestEmbedRegexes(t *testing.T) {
 	match := func(id, url string) bool {
-		i := slices.IndexFunc(embeds, func(e embed) bool { return e.id == id })
+		list := embeds()
+		i := slices.IndexFunc(list, func(e embed) bool { return e.id == id })
 		if i < 0 {
 			t.Fatalf("embed %s not found", id)
 		}
-		return embeds[i].match(url)
+		return list[i].match(url)
 	}
 	for _, c := range []struct {
 		id, url string
@@ -122,38 +132,44 @@ func TestEmbedRegexes(t *testing.T) {
 }
 
 func TestCheckEmbeddabilityHeaders(t *testing.T) {
+	// The test server is on loopback, which the client must be told to allow.
+	client := httpClient
+	httpClient = fetch.Client(time.Second, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")})
+	t.Cleanup(func() { httpClient = client })
+
 	for _, c := range []struct {
-		header, value, reason string
+		status        int
+		header, value string
+		reason        string
 	}{
-		{"", "", ""},
-		{"X-Frame-Options", "SAMEORIGIN", "x-frame-options"},
-		{"Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'", "csp-frame-ancestors"},
-		{"Content-Security-Policy", "frame-ancestors *", ""},
-		{"Content-Security-Policy", "frame-ancestors https://example.com", "csp-frame-ancestors"},
-		{"Cross-Origin-Embedder-Policy", "require-corp", "coep"},
-		{"Cross-Origin-Embedder-Policy", "unsafe-none", ""},
+		{http.StatusOK, "", "", ""},
+		{http.StatusOK, "X-Frame-Options", "SAMEORIGIN", "x-frame-options"},
+		{http.StatusOK, "Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'", "csp-frame-ancestors"},
+		{http.StatusOK, "Content-Security-Policy", "frame-ancestors *", ""},
+		{http.StatusOK, "Content-Security-Policy", "frame-ancestors https://example.com", "csp-frame-ancestors"},
+		{http.StatusOK, "Cross-Origin-Embedder-Policy", "require-corp", "coep"},
+		{http.StatusOK, "Cross-Origin-Embedder-Policy", "unsafe-none", ""},
+		{http.StatusNotFound, "", "", "http-error"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if c.header != "" {
 				w.Header().Set(c.header, c.value)
 			}
+			w.WriteHeader(c.status)
 		}))
-		client := httpClient
-		// The test server is on loopback, which the fetch client refuses.
-		httpClient = srv.Client()
-		got := checkEmbeddability(context.Background(), srv.URL)
-		httpClient = client
+		got := fetchCheck(context.Background(), srv.URL)
 		srv.Close()
 		if got.Reason != c.reason || got.Embeddable != (c.reason == "") {
-			t.Errorf("%s: %s: got %+v", c.header, c.value, got)
+			t.Errorf("%d %s: %s: got %+v", c.status, c.header, c.value, got)
 		}
 	}
+
+	// Without the allowance, a private address is refused, which counts as
+	// a timeout.
+	httpClient = fetch.Client(time.Second, nil)
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	client := httpClient
-	defer func() { httpClient = client }()
-	httpClient = srv.Client()
-	if got := checkEmbeddability(context.Background(), srv.URL); got.Reason != "http-error" {
-		t.Fatalf("expected an http error, got %+v", got)
+	if got := fetchCheck(context.Background(), srv.URL); got != (embedCheck{Embeddable: true, Reason: "timeout"}) {
+		t.Fatalf("expected the loopback address refused, got %+v", got)
 	}
 }

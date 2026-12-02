@@ -70,7 +70,7 @@ func cookieDomain(cfg Config, host string) string {
 		return ""
 	}
 	base := baseDomain(cfg)
-	if base == "" || (host != base && !strings.HasSuffix(host, "."+base)) {
+	if base == "" || IsCustomDomain(cfg, host) {
 		return ""
 	}
 	return base

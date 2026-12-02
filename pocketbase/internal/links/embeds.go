@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 )
 
@@ -31,6 +33,12 @@ func (e embed) match(url string) bool {
 	return false
 }
 
+// accepting sets accept.
+func (e embed) accepting(accept func(m []string) bool) embed {
+	e.accept = accept
+	return e
+}
+
 func newEmbed(id string, patterns ...string) embed {
 	e := embed{id: id}
 	for _, p := range patterns {
@@ -42,29 +50,9 @@ func newEmbed(id string, patterns ...string) embed {
 const uuidPattern = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
 
 // embeds are the descriptors in their order in shared/editor/embeds. The
-// generic iframe embed, which matches any http(s) URL, is last.
-var embeds = func() []embed {
-	gist := newEmbed("github-gist", `^https://gist\.github\.com/([a-zA-Z\d](?:[a-zA-Z\d]|-[a-zA-Z\d])*)/(.*)$`)
-	// ([a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}): at most 39 characters.
-	gist.accept = func(m []string) bool { return len(m[1]) <= 39 }
-
-	diagrams := newEmbed("diagrams", `^https://viewer\.diagrams\.net/(.*)`)
-	// (?!proxy)
-	diagrams.accept = func(m []string) bool { return !strings.HasPrefix(m[1], "proxy") }
-
-	pinterest := newEmbed("pinterest",
-		`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/([^/]+)/?)$`,
-		`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/?)$`,
-	)
-	// (?!pin\/): boards and profiles, not pins.
-	pinterest.accept = func(m []string) bool { return !strings.HasPrefix(m[1], "pin/") }
-
-	youtube := newEmbed("youtube", `(?i)^(?:https?://)?(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)(/.*)$`)
-	youtubeID := regexp.MustCompile(`(?i)^.*(?:watch|embed)?(?:.*v=|v/|/)([a-zA-Z0-9_-]{11})([&?](.*))?$`)
-	// (?=\/).*(?:watch|embed)?(?:.*v=|v/|/)([a-zA-Z0-9_-]{11})([&?](.*))?$
-	// after the host.
-	youtube.accept = func(m []string) bool { return youtubeID.MatchString(m[1]) }
-
+// generic iframe embed, which matches any http(s) URL, is last. They are
+// compiled on first use.
+var embeds = sync.OnceValue(func() []embed {
 	list := []embed{
 		newEmbed("airtable", `^https://airtable.com/(?:embed/)?(app.*/)?(shr.*)$`, `^https://airtable.com/(app.*/)?(pag.*)/form$`),
 		newEmbed("berrycast", `(?i)^https://(www\.)?berrycast.com/conversations/(.*)$`),
@@ -75,16 +63,16 @@ var embeds = func() []embed {
 		newEmbed("clickup", `^https?://share\.clickup\.com/[a-z]/[a-z]/(.*)/(.*)$`, `^https?://sharing\.clickup\.com/[0-9]+/[a-z]/[a-z]/(.*)/(.*)$`),
 		newEmbed("codepen", `^https://codepen.io/(.*?)/(pen|embed)/(.*)$`),
 		newEmbed("dbdiagram", `^https://dbdiagram.io/(embed|e|d)/(\w+)(/.*)?$`),
-		diagrams,
+		// (?!proxy)
+		newEmbed("diagrams", `^https://viewer\.diagrams\.net/(.*)`).
+			accepting(func(m []string) bool { return !strings.HasPrefix(m[1], "proxy") }),
 		newEmbed("descript", `^https?://share\.descript\.com/view/(\w+)$`),
-	}
-	if os.Getenv("DROPBOX_APP_KEY") != "" {
-		list = append(list, newEmbed("dropbox", `^https?://(www.)?dropbox.com/(s|scl)/(.*)$`))
-	}
-	return append(list,
+		newEmbed("dropbox", `^https?://(www.)?dropbox.com/(s|scl)/(.*)$`),
 		newEmbed("figma", `^https://([w.-]+\.)?figma\.com/(file|proto|board|design)/([0-9a-zA-Z]{22,128})(?:/.*)?$`, `^https://([w.-]+\.)?figma\.com/embed(.*)$`),
 		newEmbed("framer", `^https://framer.cloud/(.*)$`),
-		gist,
+		// ([a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}): at most 39 characters.
+		newEmbed("github-gist", `^https://gist\.github\.com/([a-zA-Z\d](?:[a-zA-Z\d]|-[a-zA-Z\d])*)/(.*)$`).
+			accepting(func(m []string) bool { return len(m[1]) <= 39 }),
 		newEmbed("gitlab-snippet", `^https://gitlab\.com/(([a-zA-Z\d-]+)/)*-/snippets/\d+$`),
 		newEmbed("gliffy", `^https?://go\.gliffy\.com/go/share/(.*)$`),
 		newEmbed("google-maps", `^https?://www\.google\.com/maps/embed\?(.*)$`),
@@ -123,22 +111,34 @@ var embeds = func() []embed {
 		newEmbed("typeform", `^https://([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.typeform\.com/to/(.*)$`),
 		newEmbed("valtown", `^https?://(?:www.)?val\.town/(?:v|embed)/(.*)$`),
 		newEmbed("vimeo", `^(http|https)?://(www\.)?vimeo\.com/(?:channels/(?:\w+/)?|groups/([^/]*)/videos/|)(\d+)(?:/|\?)?([\d\w]+)?`),
-		pinterest,
+		// (?!pin\/): boards and profiles, not pins.
+		newEmbed("pinterest",
+			`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/([^/]+)/?)$`,
+			`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/?)$`).
+			accepting(func(m []string) bool { return !strings.HasPrefix(m[1], "pin/") }),
 		newEmbed("whimsical", `^https?://whimsical\.com/[0-9a-zA-Z_~-]*-([a-zA-Z0-9]+)/?$`),
-		youtube,
+		// (?=\/).*(?:watch|embed)?(?:.*v=|v\/|\/) after the host, without the
+		// lookahead.
+		newEmbed("youtube", `(?i)^(?:https?://)?(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/(?:.*(?:v=|v/|/))?([a-zA-Z0-9_-]{11})([&?](.*))?$`),
 		newEmbed("plant-uml", `(?i)^(?:https?://)?(?:www\.)?editor\.plantuml\.com/uml/([a-zA-Z0-9_-]+)([&?].*)?$`),
 		newEmbed("embed", `^https?://(.*)$`),
-	)
-}()
+	}
+	// Dropbox is only offered with a Dropbox app.
+	if os.Getenv("DROPBOX_APP_KEY") == "" {
+		list = slices.DeleteFunc(list, func(e embed) bool { return e.id == "dropbox" })
+	}
+	return list
+})
 
 // matchingEmbed is getMatchingEmbed: the id of the first embed that matches
 // url, or "".
 func matchingEmbed(url string) string {
-	i := slices.IndexFunc(embeds, func(e embed) bool { return e.match(url) })
+	list := embeds()
+	i := slices.IndexFunc(list, func(e embed) bool { return e.match(url) })
 	if i < 0 {
 		return ""
 	}
-	return embeds[i].id
+	return list[i].id
 }
 
 // embedCheck is EmbedCheckResult.
@@ -155,10 +155,24 @@ func checkEmbeddability(ctx context.Context, url string) embedCheck {
 	case "":
 		return embedCheck{Reason: "no-match"}
 	case "embed":
+		return cachedFetchCheck(ctx, url)
 	default:
+		// A known embed.
 		return embedCheck{Embeddable: true}
 	}
+}
 
+// cachedFetchCheck is fetchCheck cached for a day, as urls.checkEmbed's
+// CacheHelper.getDataOrSet: concurrent checks of a URL fetch it once.
+func cachedFetchCheck(ctx context.Context, url string) embedCheck {
+	result, _, _ := cache.GetOrSet(cache.Default, "embed:"+url, cache.DefaultTTL, func() (embedCheck, bool, error) {
+		return fetchCheck(ctx, url), true, nil
+	})
+	return result
+}
+
+// fetchCheck requests url and reads its framing headers.
+func fetchCheck(ctx context.Context, url string) embedCheck {
 	// GET, as HEAD is unreliable for many servers.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -199,17 +213,14 @@ func blockedByXFrameOptions(value string) bool {
 // directive leaves this server out.
 func blockedByCSP(value string) bool {
 	for policy := range strings.SplitSeq(value, ",") {
+		// No directive leaves sources empty, which blocks nothing.
 		var sources []string
-		found := false
 		for directive := range strings.SplitSeq(policy, ";") {
 			parts := strings.Fields(directive)
 			if len(parts) > 0 && strings.EqualFold(parts[0], "frame-ancestors") {
-				sources, found = parts[1:], true
+				sources = parts[1:]
 				break
 			}
-		}
-		if !found {
-			continue
 		}
 		if len(sources) == 1 && (sources[0] == "'none'" || sources[0] == "'self'") {
 			return true
