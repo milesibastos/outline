@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -32,6 +33,7 @@ const (
 	collectionAddOwnerTask = "CollectionAddOwnerNotificationsTask"
 	groupUserTask          = "GroupUserNotificationsTask"
 	accessRequestTask      = "DocumentAccessRequestNotificationsTask"
+	revisionCreatedTask    = "RevisionCreatedNotificationsTask"
 	commentCreatedTask     = "CommentCreatedNotificationsTask"
 	commentUpdatedTask     = "CommentUpdatedNotificationsTask"
 	groupMentionedTask     = "GroupMentionedInCommentNotificationsTask"
@@ -44,11 +46,9 @@ const (
 	documentSubscriptionRemoveUserTask   = "DocumentSubscriptionRemoveUserTask"
 )
 
-// notificationEvents are the events NotificationsProcessor handles. Node's
-// processor also handles revisions.create; its task comes with the
-// revisions port.
+// notificationEvents are the events NotificationsProcessor handles.
 var notificationEvents = []string{
-	"documents.publish", "documents.add_user", "documents.add_owner", "documents.add_group",
+	"documents.publish", "revisions.create", "documents.add_user", "documents.add_owner", "documents.add_group",
 	"access_requests.create", "collections.create", "collections.add_user", "collections.add_owner",
 	"groups.add_user", "groups.remove_user",
 	"comments.create", "comments.update", "comments.add_reaction", "comments.remove_reaction",
@@ -64,8 +64,9 @@ var subscriptionEvents = []string{
 // tasks runs the notification processors and tasks. Every task's payload
 // is the event, as in Node.
 type tasks struct {
-	jobs queue
-	pub  events.Publisher
+	jobs    queue
+	pub     events.Publisher
+	content content.Converter
 }
 
 // queue is the job queue: service.Enqueuer, and EnqueueWith to de-duplicate
@@ -86,9 +87,10 @@ type task struct {
 // DocumentSubscriptionProcessor, which create notifications and
 // subscriptions as documents, collections and groups change,
 // NotificationsRevokeProcessor, which deletes them when access is lost, and
-// their tasks. Notifications are published to the queue for the email processor.
-func RegisterTasks(q *jobs.Queue) {
-	t := &tasks{jobs: q, pub: q}
+// their tasks. Notifications are published to the queue for the email
+// processor. deps.Content reads the text of revisions.
+func RegisterTasks(q *jobs.Queue, deps service.Deps) {
+	t := &tasks{jobs: q, pub: q, content: deps.Content}
 	for name, def := range t.all() {
 		jobs.Define(q, name, def.opts, def.run)
 	}
@@ -111,6 +113,7 @@ func (t *tasks) all() map[string]task {
 		collectionAddUserTask:  {t.collectionAddUser, background},
 		collectionAddOwnerTask: {t.collectionAddOwner, background},
 		groupUserTask:          {t.groupUser, background},
+		revisionCreatedTask:    {t.revisionCreated, background},
 		accessRequestTask:      {t.documentAccessRequest, background},
 		commentCreatedTask:     {t.commentCreated, background},
 		commentUpdatedTask:     {t.commentUpdated, jobs.TaskOptions{Priority: jobs.PriorityBackground, MaxAttempts: 1}},
@@ -174,6 +177,10 @@ func (t *tasks) notifications(_ context.Context, app core.App, ev events.Event) 
 			return nil
 		}
 		task = groupUserTask
+	case "revisions.create":
+		// Node also schedules ShareSubscriptionNotificationsTask, which
+		// comes with the shares port.
+		task = revisionCreatedTask
 	case "access_requests.create":
 		task = accessRequestTask
 	case "comments.create":
@@ -263,75 +270,15 @@ func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.E
 		return err
 	}
 	d := readers.doc
-
-	// createSubscriptionsForDocument.
-	var collaborators []*core.Record
-	if ids := d.GetStringSlice("collaboratorIds"); len(ids) > 0 {
-		err := app.RecordQuery("users").
-			AndWhere(dbx.HashExp{"id": list.ToInterfaceSlice(ids), "deletedAt": ""}).All(&collaborators)
-		if err != nil {
-			return err
-		}
-	}
-	if err := subscribeAll(ctx, app, collaborators, d, ev); err != nil {
+	if err := subscribeCollaborators(ctx, app, d, ev); err != nil {
 		return err
 	}
 
-	var ns []notification
-	notify := func(event, userID, actorID, groupID string) {
-		ns = append(ns, notification{
-			Event: event, UserID: userID, ActorID: actorID, GroupID: groupID,
-			TeamID: d.GetString("teamId"), DocumentID: d.Id,
-		})
-	}
-	mentions := parseMentions(json.RawMessage(d.GetString("content")))
-	mentioned := map[string]bool{}
-	var toSubscribe []*core.Record
-	for _, m := range mentionsOf(mentions, "user") {
-		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
-		if err != nil {
-			return err
-		}
-		recipient, err := findUser(app, m.ModelID)
-		if err != nil {
-			return err
-		}
-		if recipient == nil || recipient.Id == actorID {
-			continue
-		}
-		if ok, err := readers.can(recipient); err != nil {
-			return err
-		} else if !ok {
-			continue
-		}
-		toSubscribe = append(toSubscribe, recipient)
-		if subscribedTo(recipient, "documents.mentioned") {
-			notify("documents.mentioned", recipient.Id, actorID, "")
-			mentioned[recipient.Id] = true
-		}
-	}
-	if err := subscribeAll(ctx, app, toSubscribe, d, ev); err != nil {
+	base := notification{TeamID: d.GetString("teamId"), DocumentID: d.Id}
+	ns, mentioned, err := notifyDocumentMentions(ctx, app, readers, ev, base,
+		parseMentions(json.RawMessage(d.GetString("content"))))
+	if err != nil {
 		return err
-	}
-
-	// Members of mentioned groups are notified but not subscribed.
-	for _, m := range mentionsOf(mentions, "group") {
-		if ok, err := mentionable(app, m.ModelID); err != nil {
-			return err
-		} else if !ok {
-			continue
-		}
-		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
-		if err != nil {
-			return err
-		}
-		members, err := groupMembers(app, m.ModelID, actorID, "documents.group_mentioned", readers)
-		if err != nil {
-			return err
-		}
-		for _, u := range members {
-			notify("documents.group_mentioned", u.Id, actorID, m.ModelID)
-		}
 	}
 
 	// Last, everyone who turned on notifications of new documents and was
@@ -343,10 +290,91 @@ func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.E
 	}
 	for _, r := range recipients {
 		if !mentioned[r.Id] {
-			notify("documents.publish", r.Id, editor, "")
+			n := base
+			n.Event, n.UserID, n.ActorID = "documents.publish", r.Id, editor
+			ns = append(ns, n)
 		}
 	}
 	return createNotifications(ctx, app, t.pub, ns...)
+}
+
+// subscribeCollaborators is createSubscriptionsForDocument: it subscribes
+// the document's collaborators, respecting opt-outs.
+func subscribeCollaborators(ctx context.Context, app core.App, d *core.Record, ev events.Event) error {
+	ids := d.GetStringSlice("collaboratorIds")
+	if len(ids) == 0 {
+		return nil
+	}
+	var collaborators []*core.Record
+	err := app.RecordQuery("users").
+		AndWhere(dbx.HashExp{"id": list.ToInterfaceSlice(ids), "deletedAt": ""}).All(&collaborators)
+	if err != nil {
+		return err
+	}
+	return subscribeAll(ctx, app, collaborators, d, ev)
+}
+
+// notifyDocumentMentions subscribes the users mentioned in the document
+// who may read it, and returns their notifications, then those of the
+// members of mentioned groups, who are not subscribed, each a copy of base.
+// ms are the mentions to handle. It also returns the users notified of a
+// mention.
+func notifyDocumentMentions(ctx context.Context, app core.App, r *readers, ev events.Event, base notification,
+	ms []mention) ([]notification, map[string]bool, error) {
+	var ns []notification
+	notify := func(event, userID, actorID, groupID string) {
+		n := base
+		n.Event, n.UserID, n.ActorID, n.GroupID = event, userID, actorID, groupID
+		ns = append(ns, n)
+	}
+	mentioned := map[string]bool{}
+	var toSubscribe []*core.Record
+	for _, m := range mentionsOf(ms, "user") {
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return nil, nil, err
+		}
+		recipient, err := findUser(app, m.ModelID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if recipient == nil || recipient.Id == actorID {
+			continue
+		}
+		if ok, err := r.can(recipient); err != nil {
+			return nil, nil, err
+		} else if !ok {
+			continue
+		}
+		toSubscribe = append(toSubscribe, recipient)
+		if subscribedTo(recipient, "documents.mentioned") {
+			notify("documents.mentioned", recipient.Id, actorID, "")
+			mentioned[recipient.Id] = true
+		}
+	}
+	if err := subscribeAll(ctx, app, toSubscribe, r.doc, ev); err != nil {
+		return nil, nil, err
+	}
+
+	for _, m := range mentionsOf(ms, "group") {
+		if ok, err := mentionable(app, m.ModelID); err != nil {
+			return nil, nil, err
+		} else if !ok {
+			continue
+		}
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return nil, nil, err
+		}
+		members, err := groupMembers(app, m.ModelID, actorID, "documents.group_mentioned", r)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, u := range members {
+			notify("documents.group_mentioned", u.Id, actorID, m.ModelID)
+		}
+	}
+	return ns, mentioned, nil
 }
 
 // documentAddUser is DocumentAddUserNotificationsTask: it notifies a user
