@@ -75,8 +75,7 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, integrations.Audited)...)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, oauth.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, integrations.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
