@@ -71,7 +71,7 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) *Plugi
 		httpClient = fetch.NewClient(fetch.Options{Timeout: 10 * time.Second})
 	}
 	p := &Plugin{cfg: cfg, deps: deps, gl: &client{
-		http:       httpClient,
+		api:        integrations.APIClient{HTTP: httpClient, Service: "GitLab"},
 		defaultURL: strings.TrimRight(cmp.Or(cfg.DefaultURL, defaultURL), "/"),
 	}}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {

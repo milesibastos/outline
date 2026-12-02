@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
@@ -31,7 +32,7 @@ const nonceCookie = "gitlabOAuthNonce"
 const callbackPath = "/api/gitlab.callback"
 
 // errorURL is GitLabUtils.errorUrl.
-func errorURL(reason string) string { return settingsPath + "?error=" + url.QueryEscape(reason) }
+func errorURL(reason string) string { return integrations.SettingsError(settingsPath, reason) }
 
 // oauthState is OAuthState in GitLabUtils.ts.
 type oauthState struct {

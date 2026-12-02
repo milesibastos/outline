@@ -1,11 +1,9 @@
 package gitlab
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,7 +20,7 @@ const maxPages = 10
 
 // client calls GitLab's API.
 type client struct {
-	http *http.Client
+	api integrations.APIClient
 
 	// defaultURL is gitlab.com, for tests.
 	defaultURL string
@@ -37,48 +35,13 @@ func (c *client) base(instance string) string {
 }
 
 // get calls the REST API as the token and decodes the response into out.
-// It returns the response's headers. A response that is not a success
-// fails without its body, which may hold secrets.
 func (c *client) get(ctx context.Context, instance, token, path string, out any) (http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base(instance)+"/api/v4"+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("Error while requesting %s from GitLab; status: %d", path, res.StatusCode)
-	}
-	return res.Header, json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(out)
+	return c.api.Get(ctx, c.base(instance)+"/api/v4", path, token, out)
 }
 
 // requestToken asks the instance for an access token (GitLab.requestToken).
 func (c *client) requestToken(ctx context.Context, instance string, body map[string]string) (*integrations.TokenResponse, error) {
-	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, oauthURL(c.base(instance))+"/token", bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	res, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Error while requesting access token from GitLab; status: %d", res.StatusCode)
-	}
-	var token integrations.TokenResponse
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&token); err != nil {
-		return nil, err
-	}
-	return &token, nil
+	return c.api.RequestToken(ctx, oauthURL(c.base(instance))+"/token", body)
 }
 
 // glUser is a GitLab user (UserSchema).
