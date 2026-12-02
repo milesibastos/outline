@@ -22,6 +22,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/records"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -921,5 +922,24 @@ func TestProviderOutage(t *testing.T) {
 				t.Fatalf("redirected to %q, want %q", loc, tc.want)
 			}
 		})
+	}
+}
+
+// A workspace, user and provider made by a sign-in start at the column
+// defaults of Outline's schema, as rows inserted in Postgres do. The web
+// app reads user.notificationSettings as an object, and failed with null.
+func TestProvisionAppliesColumnDefaults(t *testing.T) {
+	e := setup(t, auth.Config{})
+	profile := auth.Profile{Provider: "oidc", ProviderDisplayName: "SSO", ProviderID: "sso.example.com",
+		Subject: "s-ana", Email: "ana@example.com", EmailVerified: true, Name: "Ana", TeamName: "Acme"}
+	result, err := auth.Provision(e.app, auth.Config{}, "", profile, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(records.JSON(result.User, "notificationSettings")); got != "{}" {
+		t.Fatalf("notificationSettings = %s, want {}", got)
+	}
+	if result.Team.GetBool("inviteRequired") || result.Team.GetString("defaultUserRole") != "member" {
+		t.Fatalf("team defaults not applied: %v", result.Team.FieldsData())
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Passkeys, a port of plugins/passkeys/server:
@@ -276,7 +277,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		passkey = core.NewRecord(collection)
+		passkey = records.New(collection)
 		passkey.Load(newFields)
 		return tx.Save(passkey)
 	})
