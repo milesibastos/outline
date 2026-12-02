@@ -30,6 +30,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
@@ -82,6 +83,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
+	revisions.Register(app, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)

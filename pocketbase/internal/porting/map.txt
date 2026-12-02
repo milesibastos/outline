@@ -38,6 +38,7 @@ partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notific
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
+partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
@@ -173,6 +174,7 @@ ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifica
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
+ported  server/policies/revision.ts                 pocketbase/internal/policy/revision.go
 ported  server/policies/{user,userMembership}.ts    pocketbase/internal/policy/user.go pocketbase/internal/policy/users.go
 ported  server/policies/group.ts                    pocketbase/internal/policy/group.go
 ported  server/policies/webhookSubscription.ts      pocketbase/internal/policy/webhooksubscription.go
@@ -194,6 +196,7 @@ ported  server/presenters/{collection,document,user,membership,groupMembership,g
 ported  server/presenters/externalGroup.ts          pocketbase/internal/present/group.go
 ported  server/presenters/{comment,reaction}.ts     pocketbase/internal/present/comment.go
 ported  server/presenters/policy.ts                 pocketbase/internal/policy
+ported  server/presenters/revision.ts               pocketbase/internal/present/revision.go
 ported  server/presenters/{star,pin}.ts             pocketbase/internal/present/star.go
 ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
@@ -226,7 +229,7 @@ ported  server/routes/api/accessRequests/**         pocketbase/internal/accessre
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
-todo    server/routes/api/revisions/**              # F2.13
+partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
 todo    server/routes/api/developer/**            # F3.12
