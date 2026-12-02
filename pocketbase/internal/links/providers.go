@@ -1,7 +1,6 @@
 package links
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,7 +42,8 @@ type UnfurlProvider struct {
 	// other error fails the request.
 	Unfurl func(ctx context.Context, app core.App, url string, actor *policy.Actor) (Unfurl, error)
 
-	// CacheExpiry is how long an unfurl is cached, an hour when it is 0.
+	// CacheExpiry is how long an unfurl is cached, or an hour when it is 0
+	// (the defaultCacheExpiry of urls.unfurl).
 	CacheExpiry time.Duration
 
 	// Fallback marks a provider that unfurls any URL, so it is asked after
@@ -72,37 +72,42 @@ func sortProviders(providers []*UnfurlProvider) []UnfurlProvider {
 	return out
 }
 
-// The cache expiries of unfurls: an unfurl of a provider without its own
-// expiry (urls.unfurl's defaultCacheExpiry), and an UnfurlError without
-// one.
 const (
-	unfurlExpiry      = time.Hour
+	// unfurlExpiry is how long an unfurl is cached when its provider sets
+	// no expiry, as urls.unfurl's defaultCacheExpiry.
+	unfurlExpiry = time.Hour
+
+	// unfurlErrorExpiry is how long an UnfurlError is cached by default.
 	unfurlErrorExpiry = time.Minute
+
+	// providerTimeout bounds the providers' calls for one unfurl, which
+	// the request that starts them does not cancel.
+	providerTimeout = 30 * time.Second
 )
 
 // unfurlPrefix is RedisPrefixHelper.getUnfurlPrefix: the prefix of a
 // team's cached unfurls.
 func unfurlPrefix(teamID string) string { return "unfurl:" + teamID + ":" }
 
-// unfurlGenerations counts how often each team's unfurls were cleared, so
-// that an unfurl that was being made when they were is not cached after.
-var unfurlGenerations = struct {
+// unfurlClears counts the clears of each team's cached unfurls, so that an
+// unfurl that started before a clear is not cached after it.
+var unfurlClears = struct {
 	sync.Mutex
 	teams map[string]uint64
 }{teams: map[string]uint64{}}
 
-// unfurlGeneration is how often the team's unfurls were cleared.
-func unfurlGeneration(teamID string) uint64 {
-	unfurlGenerations.Lock()
-	defer unfurlGenerations.Unlock()
-	return unfurlGenerations.teams[teamID]
+// clearCount returns how many times the team's unfurls were cleared.
+func clearCount(teamID string) uint64 {
+	unfurlClears.Lock()
+	defer unfurlClears.Unlock()
+	return unfurlClears.teams[teamID]
 }
 
-// clearUnfurls drops the team's cached unfurls, and those being made.
+// clearUnfurls drops the team's cached unfurls.
 func clearUnfurls(teamID string) {
-	unfurlGenerations.Lock()
-	unfurlGenerations.teams[teamID]++
-	unfurlGenerations.Unlock()
+	unfurlClears.Lock()
+	unfurlClears.teams[teamID]++
+	unfurlClears.Unlock()
 	cache.Default.Clear(unfurlPrefix(teamID))
 }
 
@@ -129,44 +134,57 @@ func clearUnfurlsOnChange(app core.App) {
 
 // external unfurls an external URL with the first provider that knows it,
 // presented and cached per user for the provider's expiry. It returns nil
-// when no provider unfurls the URL, or the provider failed to.
+// when no provider unfurls the URL, or the provider failed to. The unfurl
+// is shared with other requests, so it must not be changed.
 func (u *unfurler) external(ctx context.Context, app core.App, actor *policy.Actor, url string) (Unfurl, error) {
 	// The key holds a hash of url, so that a long one is not kept in
 	// memory.
+	teamID := actor.TeamID()
 	sum := sha256.Sum256([]byte(url))
-	key := unfurlPrefix(actor.TeamID()) + actor.ID() + ":" + hex.EncodeToString(sum[:])
+	key := unfurlPrefix(teamID) + actor.ID() + ":" + hex.EncodeToString(sum[:])
 
-	// The result is shared and stored, so a provider's request is not
-	// canceled with the request that starts it.
-	ctx = context.WithoutCancel(ctx)
 	unfurl, _, err := cache.GetOrSetTTL(cache.Default, key, func() (Unfurl, time.Duration, bool, error) {
-		generation := unfurlGeneration(actor.TeamID())
-		unfurl, expiry, ok, err := u.unfurlExternal(ctx, app, actor, url)
+		cleared := clearCount(teamID)
+		unfurl, ttl, ok, err := u.ask(ctx, app, actor, url)
 
-		// An unfurl made while the team's unfurls were cleared, such as
-		// with an integration that was just removed, is not kept.
-		if ok && unfurlGeneration(actor.TeamID()) != generation {
-			ok = false
-		}
-		return unfurl, expiry, ok, err
+		// An unfurl that a clear of the team's unfurls overtook may be
+		// stale, so it is returned but not cached.
+		return unfurl, ttl, ok && clearCount(teamID) == cleared, err
 	})
 	return unfurl, err
 }
 
-// unfurlExternal asks the providers in turn, and returns the unfurl of the
-// first that knows url, how long it is cached, and whether one did.
-func (u *unfurler) unfurlExternal(ctx context.Context, app core.App, actor *policy.Actor, url string) (Unfurl, time.Duration, bool, error) {
+// ask asks the providers in turn for the unfurl of url. It returns the
+// presented unfurl, or nil for an UnfurlError, with how long to cache it,
+// and ok false when no provider knows url.
+func (u *unfurler) ask(ctx context.Context, app core.App, actor *policy.Actor, url string) (unfurl Unfurl, ttl time.Duration, ok bool, err error) {
+	// The result is shared and stored, so a provider's request is not
+	// canceled with the request that starts it, only after a timeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerTimeout)
+	defer cancel()
 	for _, p := range u.providers {
 		unfurl, err := p.Unfurl(ctx, app, url, actor)
 		var unfurlErr *UnfurlError
 		switch {
 		case errors.As(err, &unfurlErr):
-			return nil, cmp.Or(unfurlErr.CacheExpiry, unfurlErrorExpiry), true, nil
+			var expiry time.Duration
+			if unfurlErr != nil {
+				expiry = unfurlErr.CacheExpiry
+			}
+			return nil, orDefault(expiry, unfurlErrorExpiry), true, nil
 		case err != nil:
 			return nil, 0, false, err
 		case unfurl != nil:
-			return present.UnfurlExternal(unfurl), cmp.Or(p.CacheExpiry, unfurlExpiry), true, nil
+			return present.UnfurlExternal(unfurl), orDefault(p.CacheExpiry, unfurlExpiry), true, nil
 		}
 	}
 	return nil, 0, false, nil
+}
+
+// orDefault returns d, or def when d is not positive.
+func orDefault(d, def time.Duration) time.Duration {
+	if d <= 0 {
+		return def
+	}
+	return d
 }

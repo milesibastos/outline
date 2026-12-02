@@ -98,6 +98,14 @@ func TimeAgo(t, now time.Time) string {
 	return fmt.Sprintf("%d %s ago", count, unit)
 }
 
+// displayTitle is Document.displayTitle.
+func displayTitle(doc *core.Record) string {
+	if title := doc.GetString("title"); title != "" {
+		return title
+	}
+	return "Untitled"
+}
+
 // The types of the unfurls of plugins (UnfurlResourceType).
 const (
 	UnfurlTypeURL     = "url"
@@ -122,12 +130,4 @@ func UnfurlExternal(u map[string]any) map[string]any {
 		}
 	}
 	return out
-}
-
-// displayTitle is Document.displayTitle.
-func displayTitle(doc *core.Record) string {
-	if title := doc.GetString("title"); title != "" {
-		return title
-	}
-	return "Untitled"
 }

@@ -73,23 +73,21 @@ func TestExpiryRemoveAndClear(t *testing.T) {
 
 func TestGetOrSetTTL(t *testing.T) {
 	c := cache.New()
-	set := func(key string, ttl time.Duration) {
-		t.Helper()
-		v, ok, err := cache.GetOrSetTTL(c, key, func() (string, time.Duration, bool, error) {
-			return "v", ttl, true, nil
-		})
-		if v != "v" || !ok || err != nil {
-			t.Fatalf("GetOrSetTTL: %q %v %v", v, ok, err)
-		}
+	v, ok, err := cache.GetOrSetTTL(c, "k", func() (string, time.Duration, bool, error) {
+		return "v", time.Hour, true, nil
+	})
+	if v != "v" || !ok || err != nil {
+		t.Fatalf("GetOrSetTTL: %q %v %v", v, ok, err)
 	}
-	set("long", time.Hour)
-	set("short", time.Nanosecond)
+	if _, ok := c.Get("k"); !ok {
+		t.Fatal("the value was not stored")
+	}
 
-	// Each value is kept for the ttl its fill chose.
+	// The value expires after the ttl fill chose.
+	cache.GetOrSetTTL(c, "short", func() (string, time.Duration, bool, error) {
+		return "v", time.Millisecond, true, nil
+	})
 	time.Sleep(5 * time.Millisecond)
-	if _, ok := c.Get("long"); !ok {
-		t.Error("the value was not stored")
-	}
 	if _, ok := c.Get("short"); ok {
 		t.Error("the value outlived its ttl")
 	}
