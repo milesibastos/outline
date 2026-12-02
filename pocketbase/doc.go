@@ -270,7 +270,9 @@ deleted, unpublished) is removed, and a new title, icon or color reaches
 its node. Moves, restores and publishing place documents in the structure
 themselves, as they choose the position. Descendants of an archived,
 deleted, restored or moved document are updated in bulk without the save
-hooks, where Outline saves each one.
+hooks, where Outline saves each one. Templates share the documents table
+but are Outline's Template model: they only get a urlId from these hooks,
+and the documents.* endpoints do not find them.
 
 # Sign-in
 

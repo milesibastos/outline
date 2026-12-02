@@ -130,6 +130,32 @@ func Load(r *service.Request, app core.App, id, action string, rejectOnEmpty boo
 	return c, authorize(r, action, c)
 }
 
+// UpdateDocuments changes the documents matching where in bulk, as the
+// actor, without their hooks (Document.update with hooks: false).
+func UpdateDocuments(r *service.Request, tx core.App, where dbx.Expression, params dbx.Params) error {
+	params["lastModifiedById"] = r.Actor.ID()
+	if _, ok := params["updatedAt"]; !ok {
+		params["updatedAt"] = types.NowDateTime().String()
+	}
+	_, err := tx.DB().Update(documentsName, params, where).Execute()
+	return err
+}
+
+// DeletePins removes the pins matching where, with their events
+// (Pin.destroy with individualHooks).
+func DeletePins(r *service.Request, tx core.App, where dbx.Expression) error {
+	var pins []*core.Record
+	if err := tx.RecordQuery("pins").AndWhere(where).All(&pins); err != nil {
+		return err
+	}
+	for _, pin := range pins {
+		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func authorize(r *service.Request, action string, c *policy.Collection) error {
 	if !policy.CanCollection(r.Actor, action, c) {
 		return api.AuthorizationError()
@@ -1269,17 +1295,6 @@ func liveDocuments(c *core.Record) dbx.HashExp {
 	return dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
 }
 
-// UpdateDocuments changes the documents matching where in bulk, as the
-// actor, without their hooks (Document.update with hooks: false).
-func UpdateDocuments(r *service.Request, tx core.App, where dbx.Expression, params dbx.Params) error {
-	params["lastModifiedById"] = r.Actor.ID()
-	if _, ok := params["updatedAt"]; !ok {
-		params["updatedAt"] = types.NowDateTime().String()
-	}
-	_, err := tx.DB().Update(documentsName, params, where).Execute()
-	return err
-}
-
 func (h *handlers) delete(r *service.Request, b api.Body) error {
 	id, err := b.ID("id")
 	if err != nil {
@@ -1325,21 +1340,6 @@ func deleteDocuments(r *service.Request, tx core.App, c *core.Record) error {
 	}
 	stamp := types.NowDateTime().String()
 	return UpdateDocuments(r, tx, liveDocuments(c), dbx.Params{"deletedById": r.Actor.ID(), "deletedAt": stamp, "updatedAt": stamp})
-}
-
-// DeletePins removes the pins matching where, with their events
-// (Pin.destroy with individualHooks).
-func DeletePins(r *service.Request, tx core.App, where dbx.Expression) error {
-	var pins []*core.Record
-	if err := tx.RecordQuery("pins").AndWhere(where).All(&pins); err != nil {
-		return err
-	}
-	for _, pin := range pins {
-		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (h *handlers) archive(r *service.Request, b api.Body) error {
