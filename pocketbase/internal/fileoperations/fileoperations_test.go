@@ -301,6 +301,11 @@ func TestRedirect(t *testing.T) {
 			t.Fatalf("expected a redirect, got %d: %s", res.Code, res.Body.String())
 		}
 		f.post(admin, "fileOperations.redirect", map[string]any{}).Expect(t, http.StatusBadRequest)
+
+		// A POST reads the query's id without one in the body, and an
+		// invalid query id is refused even with one, as Node validates both.
+		f.post(admin, "fileOperations.redirect?id="+op.Id, map[string]any{}).Expect(t, http.StatusFound)
+		f.post(admin, "fileOperations.redirect?id=nope", map[string]any{"id": op.Id}).Expect(t, http.StatusBadRequest)
 	})
 }
 
