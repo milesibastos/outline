@@ -254,7 +254,23 @@ func SidecarFromEnv() *Sidecar {
 	return NewSidecar(url, os.Getenv("SIDECAR_SECRET"))
 }
 
+// importTimeout bounds an import's calls, which convert whole files and
+// can outlast the client's timeout: Outline's import task has no limit,
+// and PocketBase's five-minute server timeouts bound the request anyway.
+const importTimeout = 5 * time.Minute
+
 func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
+	return s.callWith(ctx, s.Client, method, in, out)
+}
+
+// callImport is call with at least importTimeout.
+func (s *Sidecar) callImport(ctx context.Context, method string, in, out any) error {
+	client := *s.Client
+	client.Timeout = max(client.Timeout, importTimeout)
+	return s.callWith(ctx, &client, method, in, out)
+}
+
+func (s *Sidecar) callWith(ctx context.Context, client *http.Client, method string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -267,7 +283,7 @@ func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
 	if s.Secret != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Secret)
 	}
-	res, err := s.Client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("sidecar %s: %w", method, err)
 	}
@@ -356,7 +372,7 @@ func (s *Sidecar) RestoreRevision(ctx context.Context, r RevisionRestore) (*Upda
 // with bytes.
 func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
 	out := &ConvertedImport{}
-	if err := s.call(ctx, "documents.convertImport", f, out); err != nil {
+	if err := s.callImport(ctx, "documents.convertImport", f, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -364,7 +380,7 @@ func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedIm
 
 func (s *Sidecar) SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error) {
 	out := &SerializedImport{}
-	if err := s.call(ctx, "documents.serializeImport", map[string]any{"content": content, "title": title}, out); err != nil {
+	if err := s.callImport(ctx, "documents.serializeImport", map[string]any{"content": content, "title": title}, out); err != nil {
 		return nil, err
 	}
 	return out, nil

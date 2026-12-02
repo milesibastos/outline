@@ -24,18 +24,6 @@ func UserPolicies(a *Actor, users []*core.Record) []Policy {
 // CanListUsers is the listUsers ability on the actor's team.
 func CanListUsers(a *Actor) bool { return !a.IsGuest() }
 
-// CanReadEmails is the readEmail ability on the actor's team: whether the
-// actor may read the emails of its users.
-func CanReadEmails(a *Actor) bool {
-	switch a.Preference("emailDisplay") {
-	case "none":
-		return a.IsAdmin()
-	case "members":
-		return a.IsAdmin() || a.role() == RoleMember
-	}
-	return true
-}
-
 // canUser answers server/policies/user.ts for a user target.
 func (a *Actor) canUser(action string, u *core.Record) bool {
 	sameTeam := u.GetString("teamId") == a.TeamID()
@@ -51,7 +39,7 @@ func (a *Actor) canUser(action string, u *core.Record) bool {
 		if self {
 			return true
 		}
-		return sameTeam && CanReadEmails(a)
+		return sameTeam && a.readsTeamEmails()
 	case "delete":
 		return teamAdmin || self && a.Preference("membersCanDeleteAccount") == true
 	case "activate", "suspend":

@@ -13,6 +13,23 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
+// TeamURL is Team.url: the workspace's custom domain on the URL setting's
+// scheme and port, its subdomain when cloud hosted, or the URL setting.
+func TeamURL(cfg Config, team *core.Record) string {
+	if domain := team.GetString("domain"); domain != "" {
+		if u, err := url.Parse(cfg.URL); err == nil {
+			if port := u.Port(); port != "" {
+				domain += ":" + port
+			}
+			return u.Scheme + "://" + domain
+		}
+	}
+	if u := teamURL(cfg, team); u != "" {
+		return u
+	}
+	return cfg.URL
+}
+
 // teamForHost is getTeamFromContext in server/utils/passport.ts. In a
 // self-hosted deployment it is the newest workspace; when cloud hosted it is
 // the workspace whose custom domain or subdomain the request came from.
@@ -94,23 +111,6 @@ func teamURL(cfg Config, team *core.Record) string {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
-}
-
-// TeamURL is Team.url: the workspace's custom domain on the URL setting's
-// scheme and port, its subdomain when cloud hosted, or the URL setting.
-func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		if u, err := url.Parse(cfg.URL); err == nil {
-			if port := u.Port(); port != "" {
-				domain += ":" + port
-			}
-			return u.Scheme + "://" + domain
-		}
-	}
-	if u := teamURL(cfg, team); u != "" {
-		return u
-	}
-	return cfg.URL
 }
 
 // teamBaseURL is Team.url: the workspace's own URL when cloud hosted,
