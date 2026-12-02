@@ -10,7 +10,9 @@
 //   - CleanupDeletedDocumentsTask, CleanupDynamicOAuthClientsTask and
 //     CleanupDemotedUserTask;
 //   - CleanupDeletedTeamsTask with CleanupDeletedTeamTask, which permanently
-//     delete teams 30 days after they were deleted (teamPermanentDeleter).
+//     delete teams 30 days after they were deleted (teamPermanentDeleter);
+//   - document insights: RollupDocumentInsightsTask,
+//     RollupWeeklyDocumentInsightsTask and UpdateDocumentsPopularityScoreTask.
 //
 // Outline splits some of these runs into partitions spread over a window so
 // that several workers share them. One process owns the SQLite database here,
@@ -130,6 +132,8 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
 				return DeleteDynamicOAuthClients(ctx, app, storage, now, limit)
 			}},
+		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
+		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
 	}
 	for _, t := range tasks {
 		q.Cron(t.name, t.every, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
@@ -142,6 +146,14 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 	}
 
 	registerTeams(q)
+	popularity := PopularityConfigFromEnv()
+	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
+		n, err := UpdatePopularityScores(ctx, app, popularity, props.ScheduledAt, time.Now())
+		if n > 0 {
+			app.Logger().Info("Updated document popularity scores", "count", n)
+		}
+		return err
+	})
 	jobs.Define(q, CleanupDemotedUserTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
 		func(ctx context.Context, app core.App, props CleanupDemotedUserProps) error {
 			return CleanupDemotedUser(ctx, app, props.UserID)
