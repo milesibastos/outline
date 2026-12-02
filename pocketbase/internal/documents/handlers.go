@@ -49,6 +49,14 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.add_group", Fn: h.addGroup, Limit: perHour(100)},
 		{Name: "documents.remove_group", Fn: h.removeGroup, Limit: perHour(100)},
 		{Name: "documents.duplicate", Fn: h.duplicate, Limit: perMinute(25)},
+		{Name: "documents.templatize", Fn: h.templatize, Limit: perMinute(25), Role: policy.RoleMember},
+		{Name: "templates.create", Fn: h.createTemplateHandler, Limit: perMinute(25)},
+		{Name: "templates.list", Fn: h.listTemplates},
+		{Name: "templates.info", Fn: h.templateInfo},
+		{Name: "templates.delete", Fn: h.deleteTemplate},
+		{Name: "templates.restore", Fn: h.restoreTemplate},
+		{Name: "templates.duplicate", Fn: h.duplicateTemplate},
+		{Name: "templates.update", Fn: h.updateTemplate},
 		{Name: "documents.empty_trash", Fn: h.emptyTrash, Limit: perHour(10), Role: policy.RoleAdmin},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {

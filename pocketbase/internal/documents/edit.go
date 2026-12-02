@@ -195,8 +195,8 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return api.ValidationError("collectionId or parentDocumentId is required to publish")
 	}
 	if templateID != "" {
-		// Templates are applied with ProseMirror in the sidecar, which comes
-		// with the templates.* endpoints.
+		// Applying a template formats {date}, {time} and {datetime} in the
+		// user's locale with Intl, which the sidecar would have to do.
 		return api.InvalidRequestError("creating a document from a template is not supported yet")
 	}
 
@@ -546,17 +546,16 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 		}
 	}
 	if u.templateID != "" && u.templateID != d.GetString("templateId") {
-		// Template.findByPk with read on it: templates are documents, and
-		// their policies come with the templates.* endpoints, so the
-		// template must be one of the workspace's.
-		n, err := app.CountRecords(documentsName, dbx.HashExp{
-			"id": u.templateID, "teamId": r.Actor.TeamID(), "template": true, "deletedAt": "",
-		})
+		// Template.findByPk with read on it.
+		t, err := findTemplate(app, u.templateID, false)
 		if err != nil {
 			return nil, nil, err
 		}
-		if n == 0 {
+		if t == nil {
 			return nil, nil, api.AuthorizationError()
+		}
+		if _, err := authorizeTemplate(r, app, t, "read", false); err != nil {
+			return nil, nil, err
 		}
 	}
 	return d, target, nil

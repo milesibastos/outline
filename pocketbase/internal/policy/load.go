@@ -154,16 +154,29 @@ func LoadDocuments(app core.App, actor *Actor, recs []*core.Record, withDeleted 
 		return nil, nil
 	}
 	ids := make([]string, len(recs))
-	collectionIDs := make([]string, len(recs))
 	for i, r := range recs {
 		ids[i] = r.Id
-		collectionIDs[i] = r.GetString("outlineCollectionId")
 	}
 	memberships, err := memberships(app, actor.ID(), "documentId", ids)
 	if err != nil {
 		return nil, err
 	}
+	out, err := LoadTemplates(app, actor, recs, withDeleted)
+	for _, d := range out {
+		d.Memberships = memberships[d.Id]
+	}
+	return out, err
+}
 
+// LoadTemplates loads the collections of templates, which share the
+// documents table, with the actor's memberships on them. Templates have no
+// memberships of their own. Deleted collections are left out unless
+// withDeleted is set.
+func LoadTemplates(app core.App, actor *Actor, recs []*core.Record, withDeleted bool) ([]*Document, error) {
+	collectionIDs := make([]string, len(recs))
+	for i, r := range recs {
+		collectionIDs[i] = r.GetString("outlineCollectionId")
+	}
 	collections := map[string]*Collection{}
 	if collectionIDs = list.NonzeroUniques(collectionIDs); len(collectionIDs) > 0 {
 		crecs, err := app.FindRecordsByIds("collections", collectionIDs, func(q *dbx.SelectQuery) error {
@@ -186,7 +199,7 @@ func LoadDocuments(app core.App, actor *Actor, recs []*core.Record, withDeleted 
 
 	out := make([]*Document, len(recs))
 	for i, r := range recs {
-		out[i] = &Document{Record: r, Memberships: memberships[r.Id], Collection: collections[r.GetString("outlineCollectionId")]}
+		out[i] = &Document{Record: r, Collection: collections[r.GetString("outlineCollectionId")]}
 	}
 	return out, nil
 }

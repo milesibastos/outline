@@ -157,6 +157,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	if ns, ok := namespaces[namespace]; ok {
 		namespace = ns
 	}
+
+	// Templates share the documents table but are Outline's Template model.
+	template := namespace == "documents" && rec.GetBool("template")
+	if template {
+		namespace = "templates"
+	}
 	if opts.Namespace != "" {
 		namespace = opts.Namespace
 	}
@@ -181,7 +187,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	// event is named collections.add_user but its parent is its collection.
 	switch rec.Collection().Name {
 	case "documents":
-		ev.DocumentID = rec.Id
+		if !template {
+			ev.DocumentID = rec.Id
+		}
 	case "collections":
 		ev.CollectionID = rec.Id
 	case "teams":
