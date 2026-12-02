@@ -267,6 +267,7 @@ type ExportSource struct {
 	Name         string
 	CollectionID string
 	DocumentID   string
+
 	// IncludeAttachments is left to the column's default when nil.
 	IncludeAttachments *bool
 	Options            map[string]any

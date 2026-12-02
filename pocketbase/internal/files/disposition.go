@@ -14,6 +14,7 @@ var (
 	// latin1Text is TEXT_REGEXP: a name that fits a quoted ISO-8859-1
 	// string.
 	latin1Text = regexp.MustCompile(`^[\x20-\x7e\x{80}-\x{ff}]+$`)
+
 	// hexEscape is HEX_ESCAPE_REGEXP: a name that looks percent-encoded
 	// gets the extended parameter, so clients do not decode it.
 	hexEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)

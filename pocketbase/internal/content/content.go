@@ -98,8 +98,10 @@ type Update struct {
 
 // MarkdownOptions are the options of ProsemirrorToMarkdown.
 type MarkdownOptions struct {
-	// Title is written as a level 1 heading first, when set.
-	Title string
+	// Title is written as a level 1 heading first, when set, even when it
+	// is empty, as DocumentHelper.toMarkdown does for an untitled document.
+	Title *string
+
 	// CommonMark writes portable CommonMark in place of Outline's own
 	// markdown, for markdown that leaves Outline.
 	CommonMark bool
@@ -110,6 +112,7 @@ type HTMLOptions struct {
 	Title          string `json:"title,omitempty"`
 	Centered       bool   `json:"centered,omitempty"`
 	IncludeMermaid bool   `json:"includeMermaid,omitempty"`
+
 	// HeadingPrefix is the document's headingPrefix preference.
 	HeadingPrefix string `json:"headingPrefix,omitempty"`
 }
@@ -127,10 +130,13 @@ type Updated struct {
 type Converter interface {
 	// MarkdownToProsemirror parses markdown, as DocumentHelper's parser.
 	MarkdownToProsemirror(ctx context.Context, markdown string) (Data, error)
+
 	// ProsemirrorToMarkdown serializes content as markdown.
 	ProsemirrorToMarkdown(ctx context.Context, content Data, opts MarkdownOptions) (string, error)
+
 	// ProsemirrorToHTML renders content as an HTML page, for export.
 	ProsemirrorToHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error)
+
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
@@ -278,8 +284,8 @@ func (s *Sidecar) MarkdownToProsemirror(ctx context.Context, markdown string) (D
 
 func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, opts MarkdownOptions) (string, error) {
 	in := map[string]any{"content": content, "commonMark": opts.CommonMark}
-	if opts.Title != "" {
-		in["title"] = opts.Title
+	if opts.Title != nil {
+		in["title"] = *opts.Title
 	}
 	var out struct{ Markdown string }
 	err := s.call(ctx, "prosemirror.toMarkdown", in, &out)
