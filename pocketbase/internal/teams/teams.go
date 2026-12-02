@@ -76,9 +76,9 @@ type handlers struct {
 	cfg  auth.Config
 }
 
-// teamDomains returns the names of the workspace's allowed domains, oldest
+// AllowedDomains returns the names of the workspace's allowed domains, oldest
 // first.
-func teamDomains(app core.App, teamID string) ([]string, error) {
+func AllowedDomains(app core.App, teamID string) ([]string, error) {
 	names := []string{}
 	err := app.DB().Select("name").From("team_domains").
 		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
@@ -89,7 +89,7 @@ func teamDomains(app core.App, teamID string) ([]string, error) {
 // allowed domains, or nil to leave them out.
 func (h *handlers) presentTeam(e *core.RequestEvent, team *core.Record, domains []string) map[string]any {
 	return present.Team(team, present.TeamInfo{
-		URL:                auth.TeamURL(e, h.cfg, team),
+		URL:                auth.TeamBaseURL(e, h.cfg, team),
 		EmailSigninEnabled: auth.EmailSigninEnabled(e.App, team),
 		AllowedDomains:     domains,
 	})
