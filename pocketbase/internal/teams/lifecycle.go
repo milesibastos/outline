@@ -119,10 +119,7 @@ func (h *handlers) createAdmin(ctx context.Context, tx core.App, team *core.Reco
 	if err != nil {
 		return nil, err
 	}
-	language := h.cfg.DefaultLanguage
-	if language == "" {
-		language = "en_US"
-	}
+	language := h.cfg.Language()
 	user.Load(map[string]any{
 		"teamId":    team.Id,
 		"name":      name,

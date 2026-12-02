@@ -88,8 +88,8 @@ func navigationNode(app core.App, d *core.Record, includeArchived bool) (Node, e
 	return shallowNode(d, build(d.Id)), nil
 }
 
-// structureOf returns the collection's documentStructure.
-func structureOf(c *core.Record) []Node {
+// Structure is Collection.documentStructure: the collection's document tree.
+func Structure(c *core.Record) []Node {
 	var nodes []Node
 	_ = c.UnmarshalJSONField("documentStructure", &nodes)
 	return nodes

@@ -5,6 +5,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Templates renders templates as presentTemplate.
@@ -20,7 +21,7 @@ func (p *Presenter) Templates(templates []*core.Record) ([]map[string]any, error
 	out := make([]map[string]any, len(templates))
 	for i, t := range templates {
 		path := urls.TemplatePath(t.GetString("title"), t.GetString("urlId"))
-		data := rawJSON(t, "content")
+		data := records.JSON(t, "content")
 		if data == nil {
 			data = content.Empty
 		}

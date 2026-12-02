@@ -9,7 +9,7 @@ import {
   convertForImport,
   serializeForImport,
 } from "@server/commands/documentImporter";
-import { parser, schema } from "@server/editor";
+import { parser, schema, serializer } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
@@ -104,6 +104,18 @@ export function prosemirrorToMarkdown(
 ): string {
   const text = ProsemirrorHelper.toMarkdown(toNode({ content }), options);
   return options.title !== undefined ? `# ${options.title}\n\n${text}` : text;
+}
+
+/**
+ * Serializes content as Markdown without normalizing the serializer's
+ * output, which patch edits match against, as DocumentHelper.toMarkdownDiff
+ * does.
+ *
+ * @param content the ProseMirror content.
+ * @returns the Markdown.
+ */
+export function serializeProsemirror(content: ProsemirrorData): string {
+  return serializer.serialize(toNode({ content }));
 }
 
 /**

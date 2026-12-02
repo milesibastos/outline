@@ -17,6 +17,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -185,7 +186,7 @@ func (h *handlers) subscribe(r *service.Request, b api.Body) error {
 		}
 		return mail.Schedule(tx, &mail.ShareSubscriptionConfirmEmail{
 			Recipient:     mail.Recipient{To: email},
-			DocumentTitle: mail.DisplayTitle(ps.document),
+			DocumentTitle: content.DisplayTitle(ps.document),
 			ConfirmURL:    confirmURL(h.deps.Auth, sub),
 			TeamName:      teamName,
 		})

@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // SignedURLExpiry is how long the attachment URLs in public content work
@@ -39,7 +40,7 @@ type PublicOptions struct {
 // shows, with content prepared by publicData. Fields that only members
 // see are left out.
 func (p *Presenter) PublicDocument(ctx context.Context, d *core.Record, opts PublicOptions) (map[string]any, error) {
-	data, err := content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text"))
+	data, err := content.DocumentData(ctx, p.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +175,7 @@ func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign 
 	var title, icon, teamID string
 	if d != nil {
 		var err error
-		if data, err = content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text")); err != nil {
+		if data, err = content.DocumentData(ctx, p.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text")); err != nil {
 			return "", err
 		}
 		title, icon, teamID = d.GetString("title"), d.GetString("icon"), d.GetString("teamId")
@@ -215,7 +216,7 @@ func (p *Presenter) Summary(ctx context.Context, d *core.Record) string {
 	if p.Content == nil {
 		return ""
 	}
-	data, err := content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text"))
+	data, err := content.DocumentData(ctx, p.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
 	if err != nil {
 		return ""
 	}

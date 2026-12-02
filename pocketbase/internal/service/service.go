@@ -139,6 +139,15 @@ type Request struct {
 // NewRequest builds the Request of a route behind auth.RequireUser or
 // auth.OptionalUser. Without a signed-in user, Actor is nil.
 func NewRequest(e *core.RequestEvent, d Deps) *Request {
+	user, team := auth.CurrentUser(e)
+	return NewRequestAs(e, d, user, team, auth.CurrentAuthType(e))
+}
+
+// NewRequestAs builds the Request of a route that finds its user by other
+// means than a session, such as Slack's hooks, which name a Slack user.
+// authType is recorded on audit events and search queries. A nil user
+// makes an anonymous request: no Actor, and only the IP in its context.
+func NewRequestAs(e *core.RequestEvent, d Deps, user, team *core.Record, authType string) *Request {
 	r := &Request{
 		E: e,
 		Present: &present.Presenter{
@@ -147,14 +156,13 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 			APIVersion: present.APIVersion(e.Request.Header.Get("x-api-version")),
 		},
 	}
-	user, team := auth.CurrentUser(e)
 	if user == nil {
 		r.Ctx = reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()})
 		return r
 	}
 	r.Actor = policy.NewActor(user, team)
 	r.Ctx = reqctx.WithActor(e.Request.Context(), reqctx.Actor{
-		UserID: user.Id, TeamID: team.Id, AuthType: auth.CurrentAuthType(e), IP: e.RealIP(),
+		UserID: user.Id, TeamID: team.Id, AuthType: authType, IP: e.RealIP(),
 	})
 	r.Present.ViewerID = user.Id
 	return r
