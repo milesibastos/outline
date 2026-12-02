@@ -18,6 +18,8 @@ type Stub struct {
 
 	// ImportError, when set, is what ConvertImport fails with.
 	ImportError error
+	// ImportContent, when set, is the content ConvertImport returns.
+	ImportContent Data
 	// ReloadError, when set, is what Reload fails with, after recording
 	// the reload.
 	ReloadError error
@@ -118,6 +120,9 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 	content, err := s.MarkdownToProsemirror(ctx, text)
 	if err != nil {
 		return nil, err
+	}
+	if s.ImportContent != nil {
+		content = s.ImportContent
 	}
 	return &ConvertedImport{Content: content, Title: title}, nil
 }

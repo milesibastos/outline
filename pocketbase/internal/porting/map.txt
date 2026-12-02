@@ -132,7 +132,7 @@ ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/coll
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-partial server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; images are not copied to attachments yet
+ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go pocketbase/internal/documents/importimages.go # the sidecar calls its convertForImport and serializeForImport halves; Go copies the images in between
 todo    server/commands/documentStateFlattener.ts   # F4.2
 todo    server/commands/{userInviter,teamUpdater,teamCreator,teamPermanentDeleter,groupsSyncer}.ts # F3.1, F3.7, F4.4
 todo    server/commands/shareLoader.ts              # F3.3, F8.2

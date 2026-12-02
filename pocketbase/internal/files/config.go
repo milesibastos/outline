@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
@@ -60,6 +61,11 @@ type Config struct {
 	// FetchClient downloads the files of attachments.createFromUrl.
 	// Defaults to NewFetchClient.
 	FetchClient *http.Client
+
+	// RequestTimeout is REQUEST_TIMEOUT, in milliseconds in the environment:
+	// the time an import shares between downloading its images. Defaults to
+	// 10 seconds.
+	RequestTimeout time.Duration
 }
 
 // ConfigFromEnv builds a Config from Outline's environment variables, with
@@ -80,6 +86,7 @@ func ConfigFromEnv() Config {
 		WorkspaceImportMaxSize: firstInt(defaultMaxSize, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		ExportMaxSize:          firstInt(0, "MAXIMUM_EXPORT_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
+		RequestTimeout:         time.Duration(firstInt(0, "REQUEST_TIMEOUT")) * time.Millisecond,
 		Auth:                   auth.ConfigFromEnv(),
 	}
 	c.withDefaults()
@@ -113,6 +120,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.FetchClient == nil {
 		c.FetchClient = NewFetchClient()
+	}
+	if c.RequestTimeout <= 0 {
+		c.RequestTimeout = 10 * time.Second
 	}
 }
 

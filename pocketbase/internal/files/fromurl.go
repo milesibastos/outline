@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -91,26 +92,56 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if err := h.uploadFromURL(rec, *body.URL, h.cfg.MaxUploadSize(body.Preset)); err != nil {
+	if err := h.fill(e.Request.Context(), rec, *body.URL, body.Preset); err != nil {
 		e.App.Logger().Warn("Failed to upload attachment from URL", "url", loggedURL(*body.URL), "id", rec.Id, "error", err)
-		// The stored file, if any, goes with the record.
-		if delErr := h.app.Delete(rec); delErr != nil {
-			e.App.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
-		}
 		return api.InvalidRequestError("Failed to upload file from URL")
 	}
 	return api.OK(e, map[string]any{"data": PresentAttachment(rec)})
 }
 
+// CreateFromURL is attachmentCreator with a URL, as
+// ProsemirrorHelper.replaceImagesWithAttachments calls it: it stores the
+// file at rawURL as a new attachment of the preset owned by actor, in no
+// document. It fails, leaving no attachment, when the URL is this server's
+// or the file cannot be fetched or stored; ctx bounds the download.
+func CreateFromURL(ctx context.Context, app core.App, cfg Config, storage *Storage, actor *Actor, name, rawURL string, preset Preset) (*core.Record, error) {
+	cfg.withDefaults()
+	h := &handlers{app: app, cfg: cfg, storage: storage}
+	id := uuid.NewString()
+	rec, err := h.saveAttachment(actor, newAttachment{
+		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: preset, ContentType: defaultContentType,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := h.fill(ctx, rec, rawURL, preset); err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// fill uploads the file at rawURL to the new attachment rec. When that
+// fails it deletes rec, and with it the stored file, if any.
+func (h *handlers) fill(ctx context.Context, rec *core.Record, rawURL string, preset Preset) error {
+	err := h.uploadFromURL(ctx, rec, rawURL, h.cfg.MaxUploadSize(preset))
+	if err == nil {
+		return nil
+	}
+	if delErr := h.app.Delete(rec); delErr != nil {
+		h.app.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
+	}
+	return err
+}
+
 // uploadFromURL ports UploadAttachmentFromUrlTask and storeFromUrl: it
 // stores the file at rawURL under the attachment's key and records its size
 // and content type. URLs of this server are not copied.
-func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64) error {
+func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL string, maxSize int64) error {
 	// Check the URL as it is fetched, with stray "%" signs encoded.
 	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
 		return errors.New("the URL points at this server")
 	}
-	body, contentType, err := h.open(rawURL, maxSize)
+	body, contentType, err := h.open(ctx, rawURL, maxSize)
 	if err != nil {
 		return err
 	}
@@ -130,7 +161,7 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 
 // open returns the content and content type at rawURL: a data: URL, or a
 // remote URL fetched with the browser user agent.
-func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, error) {
+func (h *handlers) open(ctx context.Context, rawURL string, maxSize int64) (io.ReadCloser, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
@@ -139,7 +170,7 @@ func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, er
 		return io.NopCloser(bytes.NewReader(content)), contentType, nil
 	}
 
-	req, err := http.NewRequest(http.MethodGet, escapeStrayPercents(rawURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, escapeStrayPercents(rawURL), nil)
 	if err != nil {
 		return nil, "", err
 	}

@@ -157,7 +157,12 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	if err != nil {
 		return "", err
 	}
-	serialized, err := h.deps.Content.SerializeImport(r.Ctx, converted.Content, converted.Title)
+	// documentImporter copies external images to attachments in between.
+	doc, err := replaceImagesWithAttachments(r, h.deps, converted.Content)
+	if err != nil {
+		return "", err
+	}
+	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
 	if err != nil {
 		return "", err
 	}

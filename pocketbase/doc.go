@@ -364,9 +364,14 @@ then serializes the content (SerializeImport) to its markdown and Y.js
 state, refusing state over maxStateLength. As in documentCreator, the
 content is rebuilt from that markdown and the imported state is kept. Any
 failure of the import is an invalid_request with its message, as Outline
-reports the task's error. Images and data: links are not copied to
-attachments yet (ProsemirrorHelper.replaceImagesWithAttachments), and the
-sidecar takes bodies up to 50MB, the file base64 encoded.
+reports the task's error. Between the two sidecar calls the Go server
+copies the document's external images and videos, and the files of its
+data: links, to attachments (replaceImagesWithAttachments in
+internal/documents/importimages.go, ProsemirrorHelper's): ten downloads at
+a time, sharing REQUEST_TIMEOUT (files.Config.RequestTimeout) at up to 10
+seconds each, through files.CreateFromURL and its SSRF-safe client. A
+file that fails to download keeps its URL. The sidecar takes bodies up to
+50MB, the file base64 encoded.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through
