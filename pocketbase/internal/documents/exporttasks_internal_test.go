@@ -493,3 +493,245 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 	entries, _ := unzip(t, data)
 	wantEntries(t, entries, "Docs/Page.textbundle/info.json", "Docs/Page.textbundle/text.markdown")
 }
+
+// --- ExportOKFZipTask -------------------------------------------------------
+
+// set saves the record with the field changed.
+func (f *exportFixture) set(t *testing.T, rec *core.Record, field string, value any) {
+	t.Helper()
+	rec.Set(field, value)
+	if err := f.app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportOKFZipFrontmatterAndIndex(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	f.set(t, c, "description", "About the collection")
+	d := f.doc(t, c, "Test1", "First line of body")
+	f.set(t, d, "version", 2)
+	f.structure(t, c, node(d))
+
+	// should write frontmatter and a root index
+	entries := f.exportCollection(t, c, "okf")
+	wantEntries(t, entries, "Docs/Test1.md", "index.md")
+	want := "---\n" +
+		"type: Document\n" +
+		"title: Test1\n" +
+		"description: First line of body\n" +
+		"resource: https://outline.test" + urls.DocumentPath("Test1", d.GetString("urlId")) + "\n" +
+		"status: stable\n" +
+		"generated:\n" +
+		"  by: human:ana@acme.test\n" +
+		"  at: '" + d.GetDateTime("updatedAt").Time().UTC().Format("2006-01-02T15:04:05.000Z") + "'\n" +
+		"---\n\n" +
+		"# Test1\n\nFirst line of body"
+	if got := entries["Docs/Test1.md"]; got != want {
+		t.Fatalf("unexpected document\n%s\nwant\n%s", got, want)
+	}
+	if got := entries["index.md"]; got != "---\nokf_version: '0.2'\n---\n\n# Collections\n\n* [Docs](Docs/) - About the collection\n" {
+		t.Fatalf("unexpected index %q", got)
+	}
+}
+
+func TestExportOKFZipReservedNames(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	f.structure(t, c, node(f.doc(t, c, "index")), node(f.doc(t, c, "LOG")))
+
+	// should not use reserved file names for documents
+	wantEntries(t, f.exportCollection(t, c, "okf"), "Docs/LOG (1).md", "Docs/index (1).md", "index.md")
+}
+
+func TestExportOKFZipLinks(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	target := f.doc(t, c, "Target")
+	source := f.doc(t, c, "Source", "See "+urls.DocumentPath("Target", target.GetString("urlId")))
+	f.structure(t, c, node(target), node(source))
+
+	// should rewrite internal links but keep the resource URL
+	text := f.exportCollection(t, c, "okf")["Docs/Source.md"]
+	if !strings.Contains(text, "resource: https://outline.test"+urls.DocumentPath("Source", source.GetString("urlId"))) {
+		t.Fatalf("unexpected frontmatter %q", text)
+	}
+	if !strings.Contains(text, "See ./Target.md") || strings.Contains(text, urls.DocumentPath("Target", target.GetString("urlId"))) {
+		t.Fatalf("unexpected text %q", text)
+	}
+}
+
+func TestExportOKFZipDocumentTree(t *testing.T) {
+	f := newExportFixture(t)
+	f.set(t, f.team, "domain", "docs.acme.test")
+	c := f.collection(t, "Docs")
+	root := f.doc(t, c, "Guide", "Intro", "Summary line")
+	child := f.doc(t, c, "Step")
+	f.set(t, child, "archivedAt", types.NowDateTime())
+	f.structure(t, c, node(root, node(child)))
+
+	entries, _, err := f.export(t, f.fileOperation(t, "okf", map[string]any{"documentId": root.Id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A document export lists its root document, described by its summary
+	// (the second line without a version), and resources are on the
+	// team's custom domain.
+	wantEntries(t, entries, "Guide.md", "Guide/Step.md", "index.md")
+	if got := entries["index.md"]; got != "---\nokf_version: '0.2'\n---\n\n# Documents\n\n* [Guide](Guide.md) - Summary line\n" {
+		t.Fatalf("unexpected index %q", got)
+	}
+	if text := entries["Guide/Step.md"]; !strings.Contains(text, "resource: https://docs.acme.test/doc/") || !strings.Contains(text, "status: deprecated\n") {
+		t.Fatalf("unexpected frontmatter %q", text)
+	}
+}
+
+// --- ExportJSONTask ---------------------------------------------------------
+
+// exportJSONOf runs ExportJSONTask for the operation and returns the
+// collection files, decoded, and metadata.json.
+func (f *exportFixture) exportJSONOf(t *testing.T, op, user *core.Record) (map[string]collectionJSON, map[string]any, map[string]string) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := exportJSON(context.Background(), f.app, f.deps, op, user, &buf); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := unzip(t, buf.Bytes())
+	collections := map[string]collectionJSON{}
+	var metadata map[string]any
+	for name, data := range entries {
+		switch {
+		case name == "metadata.json":
+			if err := json.Unmarshal([]byte(data), &metadata); err != nil {
+				t.Fatal(err)
+			}
+		case strings.HasSuffix(name, ".json"):
+			var c collectionJSON
+			if err := json.Unmarshal([]byte(data), &c); err != nil {
+				t.Fatal(err)
+			}
+			collections[name] = c
+		}
+	}
+	return collections, metadata, entries
+}
+
+func TestExportJSONNoAttachments(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	f.set(t, c, "description", "No attachments")
+	d := f.doc(t, c, "Page", "No attachments")
+	f.structure(t, c, node(d))
+
+	// should not query attachments when no attachment IDs are present: here,
+	// the export has none.
+	collections, _, entries := f.exportJSONOf(t, f.fileOperation(t, "json", nil), f.user)
+	wantEntries(t, entries, "Docs.json", "metadata.json")
+	if out := collections["Docs.json"]; len(out.Attachments) != 0 || len(out.Documents) != 1 {
+		t.Fatalf("unexpected export %+v", out)
+	}
+}
+
+func TestExportJSONPersonalCollections(t *testing.T) {
+	f := newExportFixture(t)
+	other := testutil.User(t, f.app, f.team, "bo@acme.test", "member")
+	shared := f.collection(t, "Shared")
+	own := f.collection(t, "Mine")
+	f.set(t, own, "ownerId", f.user.Id)
+	others := f.collection(t, "Theirs")
+	f.set(t, others, "ownerId", other.Id)
+
+	// should only export a personal collection to its owner
+	exported := func(collectionID string) []string {
+		op := f.fileOperation(t, "json", map[string]any{
+			"outlineCollectionId": collectionID,
+			"options":             map[string]any{"includeAttachments": false, "includePrivate": true},
+		})
+		var opts exportOptions
+		_ = op.UnmarshalJSONField("options", &opts)
+		recs, err := exportedCollections(f.app, f.deps, op, f.user, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, r := range recs {
+			ids = append(ids, r.Id)
+		}
+		return ids
+	}
+	if got := exported(""); !slices.Equal(got, []string{shared.Id}) {
+		t.Fatalf("unexpected workspace export %v", got)
+	}
+	if got := exported(own.Id); !slices.Equal(got, []string{own.Id}) {
+		t.Fatalf("unexpected export %v", got)
+	}
+	if got := exported(others.Id); len(got) != 0 {
+		t.Fatalf("unexpected export %v", got)
+	}
+}
+
+func TestExportJSONEmailVisibility(t *testing.T) {
+	for display, visible := range map[string]bool{"none": false, "members": true} {
+		t.Run(display, func(t *testing.T) {
+			f := newExportFixture(t)
+			f.set(t, f.team, "preferences", map[string]any{"emailDisplay": display})
+			member := testutil.User(t, f.app, f.team, "member@acme.test", "member")
+			c := f.collection(t, "Docs")
+			d := f.doc(t, c, "Page")
+			f.structure(t, c, node(d))
+			op := f.fileOperation(t, "json", map[string]any{"userId": member.Id, "options": map[string]any{"includeAttachments": false}})
+
+			// should respect email visibility for document authors
+			collections, _, _ := f.exportJSONOf(t, op, member)
+			want := any(nil)
+			if visible {
+				want = "ana@acme.test"
+			}
+			if got := collections["Docs.json"].Documents[d.Id]["createdByEmail"]; got != want {
+				t.Fatalf("unexpected email %v", got)
+			}
+		})
+	}
+}
+
+func TestExportJSONContents(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	twin := f.collection(t, "Docs")
+	a := f.attachment(t, "image.png", []byte("image-bytes"))
+	parent := f.doc(t, c, "Parent", files.RedirectURL(a.Id))
+	child := f.doc(t, c, "Child")
+	f.set(t, child, "parentDocumentId", parent.Id)
+	f.structure(t, c, node(parent, node(child)))
+	f.structure(t, twin, node(f.doc(t, twin, "Other")))
+
+	collections, metadata, entries := f.exportJSONOf(t, f.fileOperation(t, "json", nil), f.user)
+
+	// Collections with the same name get their own files, attachments are
+	// written at their keys, and metadata.json says who exported.
+	wantEntries(t, entries, "Docs (1).json", "Docs.json", "metadata.json", a.GetString("key"))
+	if entries[a.GetString("key")] != "image-bytes" {
+		t.Fatal("the attachment was not written")
+	}
+	out := collections["Docs.json"]
+	if out.Collection["id"] != c.Id || out.Collection["url"] != nil || out.Collection["description"] != nil || out.Collection["documentStructure"] == nil || out.Collection["data"] == nil {
+		t.Fatalf("unexpected collection %v", out.Collection)
+	}
+	doc := out.Documents[child.Id]
+	if doc["title"] != "Child" || doc["parentDocumentId"] != parent.Id || doc["createdByName"] != "ana@acme.test" || doc["createdByEmail"] != "ana@acme.test" || doc["data"] == nil {
+		t.Fatalf("unexpected document %v", doc)
+	}
+	if att := out.Attachments[a.Id]; att["key"] != a.GetString("key") || att["name"] != "image.png" || att["url"] != nil {
+		t.Fatalf("unexpected attachment %v", att)
+	}
+	if metadata["exportVersion"] != float64(1) || metadata["version"] != outlineVersion || metadata["createdById"] != f.user.Id || metadata["createdByEmail"] != "ana@acme.test" {
+		t.Fatalf("unexpected metadata %v", metadata)
+	}
+
+	// A document cannot be exported as JSON.
+	err := exportJSON(context.Background(), f.app, f.deps, f.fileOperation(t, "json", map[string]any{"documentId": parent.Id}), f.user, io.Discard)
+	if err == nil || err.Error() != "JSON export unsupported for individual document." {
+		t.Fatalf("unexpected error %v", err)
+	}
+}
