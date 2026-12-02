@@ -192,9 +192,8 @@ func (c *call) commentData(id string) string {
 }
 
 // authorizeComment checks the action on a comment and the document action
-// on its document, as the comments routes do, without calling one: a
-// route outside the credential's scope would refuse a tool the scope
-// allows. Like the routes, it needs commenting enabled and a uuid id.
+// on its document, as the comments routes do, without calling one. Like
+// the routes, it needs commenting enabled and a uuid id.
 func (c *call) authorizeComment(id, action, documentAction string) error {
 	if !policy.CommentingEnabled(c.Actor) {
 		return api.ValidationError("Commenting is currently disabled")

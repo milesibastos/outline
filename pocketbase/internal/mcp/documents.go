@@ -283,6 +283,7 @@ func (c *call) exactDocument(query, collectionID, ownerID string) (map[string]an
 		(doc.Collection == nil || !slices.Contains(doc.Collection.GetStringSlice("ownerIds"), ownerID)) {
 		return nil, nil
 	}
+
 	// The text is not returned, so it is not converted (see withoutText).
 	p := *c.Present
 	p.APIVersion = 3
@@ -339,18 +340,24 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		// Importing HTML (DocumentImportTask) comes with documents.import.
 		return nil, api.InvalidRequestError("creating a document from HTML is not supported yet")
 	}
-	body := args.copyTo(map[string]any{"publish": !args.Has("publish") || args.Bool("publish")},
-		"title", "text", "icon", "color", "fullWidth", "ownerIds", "templateId")
-
-	// The API takes uuids, where the tool also takes urlIds.
-	var err error
-	if id := args.String("collectionId"); id != "" {
-		if body["collectionId"], err = c.collectionUUID(id); err != nil {
-			return nil, err
-		}
+	if args.Has("templateId") {
+		// Applying a template comes with documents.create, which refuses it
+		// too, but only after checking the location and the id's format.
+		return nil, api.InvalidRequestError("creating a document from a template is not supported yet")
 	}
+	body := args.copyTo(map[string]any{"publish": !args.Has("publish") || args.Bool("publish")},
+		"title", "text", "icon", "color", "fullWidth", "ownerIds")
+
+	// The API takes uuids, where the tool also takes urlIds. A parent
+	// decides the collection, so the collection is only resolved when there
+	// is none, as authorizeDocumentCreate does.
+	var err error
 	if id := args.String("parentDocumentId"); id != "" {
 		if body["parentDocumentId"], err = c.uuidOf(id, documents.Find); err != nil {
+			return nil, err
+		}
+	} else if id := args.String("collectionId"); id != "" {
+		if body["collectionId"], err = c.collectionUUID(id); err != nil {
 			return nil, err
 		}
 	}
@@ -381,6 +388,11 @@ func (c *call) moveDocument(args Args) (*Result, error) {
 			return nil, err
 		}
 		if parentID == id {
+			// The document is authorized first, as the Node tool loads it
+			// with the move check before comparing it with the parent.
+			if _, err := documents.Load(c.Request, c.E.App, id, "move", false); err != nil {
+				return nil, err
+			}
 			return nil, api.ValidationError("Cannot nest a document inside itself")
 		}
 		body["parentDocumentId"] = parentID
@@ -395,6 +407,7 @@ func (c *call) moveDocument(args Args) (*Result, error) {
 	if err := c.api("documents.move", body, &moved, withoutText); err != nil {
 		return nil, err
 	}
+
 	// The moved documents are the document and its descendants.
 	for _, doc := range moved.Documents {
 		if doc["id"] == id {
@@ -444,10 +457,11 @@ func (c *call) updateDocument(args Args) (*Result, error) {
 	body := args.copyTo(map[string]any{"id": stored.Id},
 		"title", "text", "editMode", "findText", "icon", "color", "publish", "fullWidth", "ownerIds")
 
-	// The collection is only used when publishing a draft that has none, so
-	// the personal collection is only looked up then.
+	// The collection is only used when publishing a draft that has none
+	// (authorizeDocumentPublish), so it is only looked up then; otherwise it
+	// is left out, as the Node tool ignores it.
 	if target := args.String("collectionId"); target != "" &&
-		(target != documents.PersonalCollectionID || args.Bool("publish") && stored.GetString("outlineCollectionId") == "") {
+		args.Bool("publish") && stored.GetString("outlineCollectionId") == "" {
 		if body["collectionId"], err = c.collectionUUID(target); err != nil {
 			return nil, err
 		}
