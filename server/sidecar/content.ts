@@ -175,6 +175,24 @@ export interface MarkdownUpdate extends DocumentSource {
 }
 
 /**
+ * Changes a collaborative state to doc with a single change.
+ *
+ * @param state the state, base64 encoded, if there is one.
+ * @param doc the new document.
+ * @returns the new state, base64 encoded, or undefined without a state.
+ */
+function applyToState(
+  state: string | null | undefined,
+  doc: Node
+): string | undefined {
+  return state
+    ? Buffer.from(
+        MarkdownEditHelper.applyToState(Buffer.from(state, "base64"), doc)
+      ).toString("base64")
+    : undefined;
+}
+
+/**
  * Applies Markdown to a document, like DocumentHelper.applyMarkdownToDocument.
  * Collaborative state is updated with a single change when the document has
  * state, so open editors receive the edit.
@@ -194,15 +212,11 @@ export function applyMarkdownUpdate(update: MarkdownUpdate): {
     update.findText,
     update.actorId
   );
-  const state = update.state
-    ? Buffer.from(
-        MarkdownEditHelper.applyToState(
-          Buffer.from(update.state, "base64"),
-          doc
-        )
-      ).toString("base64")
-    : undefined;
-  return { content: doc.toJSON() as ProsemirrorData, text, state };
+  return {
+    content: doc.toJSON() as ProsemirrorData,
+    text,
+    state: applyToState(update.state, doc),
+  };
 }
 
 /** A document restored to a revision, for documents.restore. */
@@ -230,18 +244,10 @@ export function restoreRevision(restore: RevisionRestore): {
   const revision = toNode(restore.revision);
   // match the editor's normalized form so open editors do not repair it
   const doc = withTrailingNode(revision);
-  const state = restore.state
-    ? Buffer.from(
-        MarkdownEditHelper.applyToState(
-          Buffer.from(restore.state, "base64"),
-          doc
-        )
-      ).toString("base64")
-    : undefined;
   return {
     content: doc.toJSON() as ProsemirrorData,
     text: ProsemirrorHelper.toMarkdown(revision),
-    state,
+    state: applyToState(restore.state, doc),
   };
 }
 

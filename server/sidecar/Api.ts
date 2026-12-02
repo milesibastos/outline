@@ -264,10 +264,15 @@ function revision(body: Body): DocumentSource {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw ValidationError("revision must be an object");
   }
-  const source = value as Body;
+  return documentSource(value as Body);
+}
+
+/** Reads a document's state, content and text. */
+function documentSource(body: Body): DocumentSource {
   return {
-    content: source.content ? content(source, "content") : undefined,
-    text: optionalString(source, "text"),
+    state: optionalString(body, "state"),
+    content: body.content ? content(body, "content") : undefined,
+    text: optionalString(body, "text"),
   };
 }
 
@@ -280,9 +285,7 @@ function update(body: Body): MarkdownUpdate {
     );
   }
   return {
-    state: optionalString(body, "state"),
-    content: body.content ? content(body, "content") : undefined,
-    text: optionalString(body, "text"),
+    ...documentSource(body),
     markdown: string(body, "markdown"),
     editMode: editMode as TextEditMode,
     findText: optionalString(body, "findText"),

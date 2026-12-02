@@ -296,7 +296,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 	// meanwhile, such as the collaboration server creating its first
 	// state, the restore starts again from the new state, as Node waits
 	// for the row lock and reads the state under it.
-	for attempt := 1; ; attempt++ {
+	for range maxRestoreAttempts {
 		var restored *restoredRevision
 		if revisionID != "" {
 			if restored, err = h.restoreRevision(r, id, revisionID); err != nil {
@@ -304,14 +304,14 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 			}
 		}
 		err = writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
-			if d.GetString("deletedAt") == "" && d.GetString("archivedAt") == "" {
+			if d.IsActive() {
 				if !policy.CanDocument(r.Actor, "update", d) {
 					return api.AuthorizationError()
 				}
 				if revisionID == "" {
 					return api.ValidationError("revisionId is required")
 				}
-				if restored == nil || !restored.current(d.Record) {
+				if restored == nil || changedSince(restored.base, d.Record) {
 					return errDocumentChanged
 				}
 				restored.apply(d.Record)
@@ -319,14 +319,11 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 			}
 			return restore(r, tx, d, collectionID)
 		})
-		if errors.Is(err, errDocumentChanged) {
-			if attempt < maxRestoreAttempts {
-				continue
-			}
-			return api.DocumentConflictError("Document was modified during the restore")
+		if !errors.Is(err, errDocumentChanged) {
+			return err
 		}
-		return err
 	}
+	return api.DocumentConflictError("Document was modified during the restore")
 }
 
 // maxRestoreAttempts bounds how often documents.restore starts again when
@@ -353,7 +350,7 @@ func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*
 	if err != nil {
 		return nil, err
 	}
-	if d.GetString("deletedAt") != "" || d.GetString("archivedAt") != "" {
+	if !d.IsActive() {
 		return nil, nil
 	}
 	if !policy.CanDocument(r.Actor, "update", d) {
@@ -370,23 +367,15 @@ func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*
 	if rev.GetString("documentId") != d.Id {
 		return nil, api.AuthorizationError()
 	}
-	out, err := h.deps.Content.RestoreRevision(r.Ctx, content.RevisionRestore{
-		State:    d.GetString("state"),
-		Revision: content.RevisionSource{Content: storedContent(rev), Text: rev.GetString("text")},
-	})
+	source := content.RevisionSource{Content: storedContent(rev)}
+	if source.Content == nil {
+		source.Text = rev.GetString("text")
+	}
+	out, err := h.deps.Content.RestoreRevision(r.Ctx, content.RevisionRestore{State: d.GetString("state"), Revision: source})
 	if err != nil {
 		return nil, err
 	}
 	return &restoredRevision{base: d.Record, revision: rev, out: out}, nil
-}
-
-// current reports whether d is still the document the revision was
-// restored from. The collaboration server's first state changes only the
-// state, every other write also stamps updatedAt.
-func (rr *restoredRevision) current(d *core.Record) bool {
-	return d.GetString("state") == rr.base.GetString("state") &&
-		d.GetInt("stateGeneration") == rr.base.GetInt("stateGeneration") &&
-		d.GetString("updatedAt") == rr.base.GetString("updatedAt")
 }
 
 // apply sets the restored content, text and state, and the revision's
@@ -394,9 +383,8 @@ func (rr *restoredRevision) current(d *core.Record) bool {
 func (rr *restoredRevision) apply(d *core.Record) {
 	d.Set("content", types.JSONRaw(rr.out.Content))
 	d.Set("text", rr.out.Text)
-	if rr.out.State != "" {
-		d.Set("state", rr.out.State)
-	}
+	// Without state before, the sidecar returns none.
+	d.Set("state", rr.out.State)
 	for _, key := range []string{"title", "icon", "color"} {
 		d.Set(key, rr.revision.GetString(key))
 	}

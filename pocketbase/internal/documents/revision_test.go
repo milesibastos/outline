@@ -1,7 +1,6 @@
 package documents_test
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,14 +15,15 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-// markdown is the stub's content for text.
-func markdown(t *testing.T, text string) content.Data {
+// stubState is the stub's collaborative state of a paragraph of text.
+func stubState(t *testing.T, text string) string {
 	t.Helper()
-	data, err := (&content.Stub{}).MarkdownToProsemirror(t.Context(), text)
+	data, err := json.Marshal(paragraphs(text))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return data
+	state, _ := (&content.Stub{}).ProsemirrorToState(t.Context(), data)
+	return state
 }
 
 // revision creates a revision of d by user, as Revision.createFromDocument
@@ -72,11 +72,12 @@ func sameJSON(t *testing.T, a, b string) bool {
 // stateText is the text of the stub's state.
 func stateText(t *testing.T, state string) string {
 	t.Helper()
-	data, err := base64.StdEncoding.DecodeString(state)
+	stub := &content.Stub{}
+	data, err := stub.StateToProsemirror(t.Context(), state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := (&content.Stub{}).ProsemirrorToPlainText(t.Context(), data)
+	text, err := stub.ProsemirrorToPlainText(t.Context(), data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +88,9 @@ func stateText(t *testing.T, state string) string {
 func TestRestoreRevision(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)
-	d := f.doc(t, f.open, f.member, "Original", map[string]any{"content": markdown(t, "original"), "text": "original", "icon": "🎉", "color": "#FF0000"})
+	d := f.doc(t, f.open, f.member, "Original", map[string]any{"content": paragraphs("original"), "text": "original", "icon": "🎉", "color": "#FF0000"})
 	rev := f.revision(t, d, f.member, nil)
-	f.edit(t, d.Id, map[string]any{"content": markdown(t, "updated"), "text": "updated", "title": "Updated", "icon": "", "color": ""})
+	f.edit(t, d.Id, map[string]any{"content": paragraphs("updated"), "text": "updated", "title": "Updated", "icon": "", "color": ""})
 
 	// should restore the document to a previous version
 	data := member.Post("/api/documents.restore", map[string]any{"id": d.Id, "revisionId": rev.Id}).Expect(t, http.StatusOK).Data()
@@ -163,10 +164,10 @@ func TestRestoreRevisionKeepsCollection(t *testing.T) {
 func TestRestoreRevisionState(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)
-	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"content": markdown(t, "original"), "text": "original"})
+	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"content": paragraphs("original"), "text": "original"})
 	rev := f.revision(t, d, f.member, nil)
-	updated := markdown(t, "updated")
-	f.edit(t, d.Id, map[string]any{"content": updated, "state": base64.StdEncoding.EncodeToString(updated)})
+	updated := map[string]any{"content": paragraphs("updated"), "state": stubState(t, "updated")}
+	f.edit(t, d.Id, updated)
 
 	member.Post("/api/documents.restore", map[string]any{"id": d.Id, "revisionId": rev.Id}).Expect(t, http.StatusOK)
 	if text := stateText(t, f.find(t, "documents", d.Id).GetString("state")); text != "original" {
@@ -176,7 +177,7 @@ func TestRestoreRevisionState(t *testing.T) {
 		t.Fatalf("expected the editors to reload, got %v", f.stub.Reloaded)
 	}
 
-	f.edit(t, d.Id, map[string]any{"content": updated, "state": base64.StdEncoding.EncodeToString(updated)})
+	f.edit(t, d.Id, updated)
 	f.stub.ReloadError = errors.New("collaboration server unavailable")
 	member.Post("/api/documents.restore", map[string]any{"id": d.Id, "revisionId": rev.Id}).Expect(t, http.StatusOK)
 	if len(f.stub.Reloaded) != 2 {
@@ -192,13 +193,12 @@ func TestRestoreRevisionState(t *testing.T) {
 // restored the revision.
 func TestRestoreRevisionAfterInitialState(t *testing.T) {
 	f := setup(t)
-	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"content": markdown(t, "original"), "text": "original"})
+	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"content": paragraphs("original"), "text": "original"})
 	rev := f.revision(t, d, f.member, nil)
-	updated := markdown(t, "updated")
-	f.edit(t, d.Id, map[string]any{"content": updated, "text": "updated"})
+	f.edit(t, d.Id, map[string]any{"content": paragraphs("updated"), "text": "updated"})
 
 	// The collaboration server's first state changes the state alone.
-	initial := base64.StdEncoding.EncodeToString(updated)
+	initial := stubState(t, "updated")
 	var states []string
 	f.stub.OnRestoreRevision = func(r content.RevisionRestore) {
 		states = append(states, r.State)
@@ -217,13 +217,13 @@ func TestRestoreRevisionAfterInitialState(t *testing.T) {
 	}
 
 	// A document that keeps changing is a conflict.
-	states = nil
+	attempts := 0
 	f.stub.OnRestoreRevision = func(content.RevisionRestore) {
-		states = append(states, "")
+		attempts++
 		f.edit(t, d.Id, map[string]any{"text": "changed"})
 	}
 	f.as(t, f.member).Post("/api/documents.restore", map[string]any{"id": d.Id, "revisionId": rev.Id}).Expect(t, http.StatusConflict)
-	if len(states) != 3 {
-		t.Fatalf("expected three attempts, got %d", len(states))
+	if attempts != 3 {
+		t.Fatalf("expected three attempts, got %d", attempts)
 	}
 }
