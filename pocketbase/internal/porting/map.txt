@@ -82,6 +82,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls poc
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -208,7 +209,7 @@ ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
 ported  server/routes/api/events/**                 pocketbase/internal/activity # F3.8
-todo    server/routes/api/urls/**                   # F3.8
+partial server/routes/api/urls/**                   pocketbase/internal/links # F3.8; urls.unfurl not ported yet
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
 ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9

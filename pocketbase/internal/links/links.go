@@ -22,12 +22,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// httpClient fetches the pages checkEmbed reads the headers of.
-var httpClient = fetch.NewClient(fetch.Options{Timeout: 3 * time.Second})
-
-// lookupCNAME resolves a custom domain's CNAME record. Tests replace it.
-var lookupCNAME = net.DefaultResolver.LookupCNAME
-
 // Register binds the urls.* endpoints.
 func Register(app core.App, deps service.Deps) {
 	hundredPerHour := &service.Limit{Requests: 100, Window: time.Hour}
@@ -40,6 +34,12 @@ func Register(app core.App, deps service.Deps) {
 		return se.Next()
 	})
 }
+
+// httpClient fetches the pages checkEmbed reads the headers of.
+var httpClient = fetch.NewClient(fetch.Options{Timeout: 3 * time.Second})
+
+// lookupCNAME resolves a custom domain's CNAME record. Tests replace it.
+var lookupCNAME = net.DefaultResolver.LookupCNAME
 
 // isURL is isUrl in shared/utils/urls.ts with its default options: an
 // absolute URL with a host, of any protocol but the script and file ones.
@@ -63,6 +63,9 @@ func readURL(b api.Body) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
+	// z.url() trims the url before checking it, and passes on the trimmed one.
+	s = strings.TrimSpace(s)
 	if !isURL(s) {
 		return "", api.ValidationError("url: Must be a valid url")
 	}
@@ -116,19 +119,28 @@ func validateCustomDomain(cfg auth.Config) service.Handler {
 			return api.ValidationError("Domain is already in use")
 		}
 
+		// Look up the rooted name. Otherwise the resolver tries its search
+		// domains first and may answer for another name, which Node's
+		// resolveCname does not do.
+		name := hostname
+		if name != "" && !strings.HasSuffix(name, ".") {
+			name += "."
+		}
 		ctx, cancel := context.WithTimeout(r.Ctx, 10*time.Second)
 		defer cancel()
-		cname, err := lookupCNAME(ctx, hostname)
+		cname, err := lookupCNAME(ctx, name)
 		var dnsErr *net.DNSError
 		switch {
 		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
 			return &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "No CNAME record found"}
 		case err != nil:
 			return api.ValidationError("Invalid domain")
+
 		// Go answers the host itself when it has no CNAME, where Node's
 		// resolveCname fails.
 		case cname == "" || strings.EqualFold(strings.TrimSuffix(cname, "."), strings.TrimSuffix(hostname, ".")):
 			return api.ValidationError("No CNAME record found")
+
 		// The record must point at the base domain, or a subdomain of it.
 		case auth.IsCustomDomain(cfg, cname):
 			return api.ValidationError("CNAME is not configured correctly")
@@ -137,8 +149,9 @@ func validateCustomDomain(cfg auth.Config) service.Handler {
 	}
 }
 
-// domainInUse reports whether a record of collection has domain. The
-// domain != ” term lets SQLite use the partial unique index on domain.
+// domainInUse reports whether a record of collection has domain. The term
+// that excludes an empty domain lets SQLite use the partial unique index on
+// domain.
 func domainInUse(app core.App, collection, domain string, where ...dbx.Expression) (bool, error) {
 	where = append(where, dbx.HashExp{"domain": domain}, dbx.NewExp("domain != ''"))
 	n, err := app.CountRecords(collection, where...)
