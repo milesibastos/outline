@@ -10,7 +10,8 @@ import {
 } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { safeEqual } from "@server/utils/crypto";
-import type { HTMLOptions, MarkdownUpdate } from "./content";
+import { anchorComment, commentMarks, prepareComment } from "./comments";
+import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
   markdownToProsemirror,
@@ -45,6 +46,8 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   passes the group's members as userIds, and groupId is refused.
  *   collectionId matches the collection the document was in when the
  *   connection was authorized.
+ * - comments.prepare, comments.anchor and documents.commentMarks serve the
+ *   comments.* endpoints, see ./comments.
  */
 export class Api {
   constructor(
@@ -85,6 +88,24 @@ export class Api {
         ),
       }),
       "documents.applyUpdate": (body) => applyMarkdownUpdate(update(body)),
+      "documents.commentMarks": (body) => ({
+        marks: commentMarks(source(body)),
+      }),
+      "comments.prepare": (body) =>
+        prepareComment({
+          data: body.data as ProsemirrorData | null | undefined,
+          text: optionalString(body, "text"),
+        }),
+      "comments.anchor": (body) =>
+        anchorComment({
+          ...source(body),
+          commentId: string(body, "commentId"),
+          userId: string(body, "userId"),
+          anchorText: optionalString(body, "anchorText"),
+          anchorPrefix: optionalString(body, "anchorPrefix"),
+          anchorSuffix: optionalString(body, "anchorSuffix"),
+          anchorNodeId: optionalString(body, "anchorNodeId"),
+        }),
       "collaboration.reload": async (body) => {
         await apiUpdates.reload(string(body, "documentId"));
         return { ok: true };
@@ -236,6 +257,14 @@ function htmlOptions(body: Body): HTMLOptions {
   };
 }
 
+function source(body: Body): DocumentSource {
+  return {
+    state: optionalString(body, "state"),
+    content: body.content ? content(body, "content") : undefined,
+    text: optionalString(body, "text"),
+  };
+}
+
 function update(body: Body): MarkdownUpdate {
   // The Go client sends its zero value, an empty string, for the default.
   const editMode = optionalString(body, "editMode") || TextEditMode.Replace;
@@ -245,9 +274,7 @@ function update(body: Body): MarkdownUpdate {
     );
   }
   return {
-    state: optionalString(body, "state"),
-    content: body.content ? content(body, "content") : undefined,
-    text: optionalString(body, "text"),
+    ...source(body),
     markdown: string(body, "markdown"),
     editMode: editMode as TextEditMode,
     findText: optionalString(body, "findText"),
