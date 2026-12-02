@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // This file ports server/mcp/tools/fetch.ts.
@@ -143,8 +144,17 @@ func (c *call) fetch(args Args) (*Result, error) {
 }
 
 func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
+	// Document.findByPk finds neither deleted documents nor templates,
+	// which documents.info would answer.
+	rec, err := documents.Find(c.E.App, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil || rec.GetBool("template") {
+		return nil, api.NotFoundError()
+	}
 	var doc map[string]any
-	if err := c.api("documents.info", map[string]any{"id": id}, &doc); err != nil {
+	if err := c.api("documents.info", map[string]any{"id": rec.Id}, &doc); err != nil {
 		return nil, err
 	}
 	docID := asString(doc["id"])
@@ -201,14 +211,16 @@ func (c *call) fetchCollection(id string) (*Result, error) {
 	}
 
 	// Admins can read a private collection's metadata without access to
-	// its documents.
-	var tree []documents.Node
-	if err := c.api("collections.documents", map[string]any{"id": colID}, &tree); forbidden(err) {
-		return Success(metadata), nil
-	} else if err != nil {
+	// its documents. The tree is read here rather than through
+	// collections.documents, which the credential's scope may not reach.
+	readable, err := c.collection(colID, "readDocument")
+	if err != nil {
 		return nil, err
 	}
-	return SuccessList([]any{metadata, c.presentNavigationNodes(tree)}), nil
+	if readable == nil {
+		return Success(metadata), nil
+	}
+	return SuccessList([]any{metadata, c.presentNavigationNodes(documents.Structure(readable.Record))}), nil
 }
 
 func (c *call) fetchUser(id string) (*Result, error) {
@@ -224,6 +236,9 @@ func (c *call) fetchUser(id string) (*Result, error) {
 }
 
 func (c *call) fetchAttachment(id string) (*Result, error) {
+	if u, ok := urls.CanonicalUUID(id); ok {
+		id = u
+	}
 	rec, err := c.E.App.FindRecordById("attachments", id)
 	if err != nil {
 		return nil, api.NotFoundError()
