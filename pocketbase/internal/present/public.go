@@ -2,6 +2,8 @@ package present
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -152,4 +154,81 @@ func (p *Presenter) signAttachments(ids []string, teamID string, sign func(strin
 		}
 	}
 	return out, nil
+}
+
+// PublicMarkdown is DocumentHelper.toMarkdown with includeTitle, signedUrls
+// and commonMark for a share page: the document, or else the collection, as
+// CommonMark under its title (after its emoji icon), with the team's
+// attachments signed by sign.
+func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign func(key string) (string, error)) (string, error) {
+	if p.Content == nil {
+		return "", errors.New("present: no content converter")
+	}
+	var data content.Data
+	var title, icon, teamID string
+	if d != nil {
+		var err error
+		if data, err = content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text")); err != nil {
+			return "", err
+		}
+		title, icon, teamID = d.GetString("title"), d.GetString("icon"), d.GetString("teamId")
+	} else {
+		raw, err := p.collectionData(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		data, title, icon, teamID = raw.(content.Data), c.GetString("name"), c.GetString("icon"), c.GetString("teamId")
+	}
+	signed, err := p.signAttachments(content.AttachmentIDs(data), teamID, sign)
+	if err != nil {
+		return "", err
+	}
+	if data, err = content.Public(data, content.PublicOptions{SignedURLs: signed}); err != nil {
+		return "", err
+	}
+	text, err := p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{CommonMark: true})
+	if err != nil {
+		return "", err
+	}
+
+	// The heading is written here rather than by the converter, which leaves
+	// out an empty title that toMarkdown still heads the markdown with.
+	if isEmojiIcon(icon) {
+		title = icon + " " + title
+	}
+	return "# " + title + "\n\n" + text, nil
+}
+
+// Summary is Document.getSummary: the document's summary, or else the first
+// line of its text, after the title line for a document from before
+// versions. It is "" when the text cannot be converted.
+func (p *Presenter) Summary(ctx context.Context, d *core.Record) string {
+	if v := d.GetString("summary"); v != "" {
+		return v
+	}
+	if p.Content == nil {
+		return ""
+	}
+	data, err := content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text"))
+	if err != nil {
+		return ""
+	}
+	text, err := p.Content.ProsemirrorToPlainText(ctx, data)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}
+	i := 1
+	if d.GetInt("version") != 0 {
+		i = 0
+	}
+	if i < len(lines) {
+		return lines[i]
+	}
+	return ""
 }
