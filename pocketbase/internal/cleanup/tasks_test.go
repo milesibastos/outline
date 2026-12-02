@@ -106,10 +106,12 @@ func TestDeleteTrashedDocuments(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("deleted %d, %v", n, err)
 	}
+
 	// Documents not deleted, or deleted less than 30 days ago, stay.
 	if !f.exists(t, "documents", active.Id) || !f.exists(t, "documents", recent.Id) {
 		t.Fatal("a document outside the cutoff was destroyed")
 	}
+
 	// Published and draft documents deleted more than 30 days ago go.
 	if f.exists(t, "documents", old.Id) || f.exists(t, "documents", draft.Id) {
 		t.Fatal("a document deleted more than 30 days ago was kept")
@@ -155,18 +157,21 @@ func TestCleanupDemotedUser(t *testing.T) {
 	if !keyDeleted(suspended) {
 		t.Error("the suspended user's API key was kept")
 	}
+
 	// should retain api keys for viewer, member (and admin)
 	for _, u := range []*core.Record{viewer, member, f.admin} {
 		if keyDeleted(u) {
 			t.Errorf("the API key of %s was deleted", u.GetString("email"))
 		}
 	}
+
 	// should disable webhooks for suspended user and member
 	for _, u := range []*core.Record{suspended, member} {
 		if hookEnabled(u) {
 			t.Errorf("the webhook of %s was kept enabled", u.GetString("email"))
 		}
 	}
+
 	// should retain webhooks for admin
 	if !hookEnabled(f.admin) {
 		t.Error("the admin's webhook was disabled")
@@ -175,6 +180,30 @@ func TestCleanupDemotedUser(t *testing.T) {
 	// A missing user is ignored.
 	if err := cleanup.CleanupDemotedUser(context.Background(), f.app, "missing"); err != nil {
 		t.Fatal(err)
+	}
+
+	// So is a deleted one, which Outline's paranoid findByPk does not find.
+	deleted := testutil.User(t, f.app, f.team, "deleted@example.com", "member")
+	deletedHook := f.webhook(t, deleted)
+	f.set(t, deleted, dbx.Params{"deletedAt": f.now})
+	if err := cleanup.CleanupDemotedUser(context.Background(), f.app, deleted.Id); err != nil {
+		t.Fatal(err)
+	}
+	if !f.get(t, "webhook_subscriptions", deletedHook.Id).GetBool("enabled") {
+		t.Error("the deleted user's webhook was disabled")
+	}
+}
+
+// A user of a suspended workspace counts as suspended (User.isSuspended).
+func TestCleanupDemotedUserSuspendedTeam(t *testing.T) {
+	f := setup(t)
+	f.set(t, f.team, dbx.Params{"suspendedAt": f.now})
+	key := f.apiKey(t, f.admin)
+	if err := cleanup.CleanupDemotedUser(context.Background(), f.app, f.admin.Id); err != nil {
+		t.Fatal(err)
+	}
+	if f.get(t, "apiKeys", key.Id).GetString("deletedAt") == "" {
+		t.Error("the key of an admin of a suspended workspace was kept")
 	}
 }
 
@@ -255,6 +284,7 @@ func TestDeleteDynamicOAuthClients(t *testing.T) {
 	inactive := f.dynamicClient(t, f.ago(60*day), map[string]any{"lastActiveAt": f.ago(31 * day)})
 	active := f.dynamicClient(t, f.ago(60*day), map[string]any{"lastActiveAt": f.ago(29 * day)})
 	recentlyActiveOld := f.dynamicClient(t, f.ago(365*day), map[string]any{"lastActiveAt": f.ago(time.Hour)})
+
 	// Clients made by a user are never cleaned up.
 	userMade := f.dynamicClient(t, f.ago(365*day), map[string]any{"createdById": f.admin.Id, "teamId": f.team.Id})
 
@@ -290,6 +320,7 @@ func TestDeleteDynamicOAuthClients(t *testing.T) {
 	if n != 5 {
 		t.Errorf("deleted %d clients, want 5", n)
 	}
+
 	// The expired client's authentication went with it.
 	if c, _ := f.app.CountRecords("oauth_authentications", dbx.HashExp{"oauthClientId": withExpiredTokens.Id}); c != 0 {
 		t.Error("the deleted client's authentications were kept")
@@ -319,6 +350,7 @@ func TestOAuthClientLogoKey(t *testing.T) {
 	for url, want := range map[string]string{
 		files.URLForKey(key):           key,
 		"https://example.com/logo.png": "",
+
 		// Another client's logo, a name that is not a hash, a URL this
 		// installation did not build.
 		files.URLForKey("public/oauth-clients/c2/" + fmt.Sprintf("%064x", 1) + ".png"): "",
@@ -452,6 +484,26 @@ func TestErrorTimedOutImports(t *testing.T) {
 	}
 }
 
+// An import that already errored keeps its own error; its stuck task is
+// still marked errored.
+func TestErrorTimedOutImportsKeepsTerminalImport(t *testing.T) {
+	f := setup(t)
+	errored := f.importRecord(t, "errored", f.ago(2*day))
+	f.set(t, errored, dbx.Params{"error": "Invalid token"})
+	task := f.importTask(t, errored, "created", f.ago(25*time.Hour))
+
+	n, err := cleanup.ErrorTimedOutImports(f.app, f.now, 100)
+	if err != nil || n != 0 {
+		t.Fatalf("errored %d imports, %v", n, err)
+	}
+	if got := f.get(t, "imports", errored.Id).GetString("error"); got != "Invalid token" {
+		t.Fatalf("the import's error became %q", got)
+	}
+	if got := f.get(t, "import_tasks", task.Id).GetString("state"); got != "errored" {
+		t.Fatalf("the stuck task is %q", got)
+	}
+}
+
 func TestDeleteOldImportTasks(t *testing.T) {
 	f := setup(t)
 	done := f.importRecord(t, "completed", f.ago(2*day))
@@ -473,6 +525,7 @@ func TestDeleteOldImportTasks(t *testing.T) {
 	if !f.exists(t, "import_tasks", recentTask.Id) || !f.exists(t, "import_tasks", runningTask.Id) {
 		t.Fatal("a task of a recent or running import was deleted")
 	}
+
 	// The import itself stays.
 	if !f.exists(t, "imports", done.Id) {
 		t.Fatal("the import was deleted")

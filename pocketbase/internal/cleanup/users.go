@@ -25,7 +25,8 @@ type CleanupDemotedUserProps struct {
 // CleanupDemotedUser is CleanupDemotedUserTask: when the user may no longer
 // create webhook subscriptions, the ones they created are disabled, and
 // when they may no longer create API keys, their keys are deleted (soft, as
-// ApiKey is paranoid). A missing user is ignored.
+// ApiKey is paranoid). A missing or deleted user is ignored, as Outline's
+// paranoid findByPk does not find them.
 func CleanupDemotedUser(ctx context.Context, app core.App, userID string) error {
 	user, err := app.FindRecordById("users", userID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -33,6 +34,9 @@ func CleanupDemotedUser(ctx context.Context, app core.App, userID string) error 
 	}
 	if err != nil {
 		return err
+	}
+	if !user.GetDateTime("deletedAt").IsZero() {
+		return nil
 	}
 	actor, err := policy.ActorFor(app, user)
 	if err != nil {

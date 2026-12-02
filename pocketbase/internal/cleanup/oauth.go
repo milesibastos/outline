@@ -2,6 +2,8 @@ package cleanup
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -18,7 +20,7 @@ import (
 const metadataDocumentClientIDPrefix = "https://"
 
 // DeleteDynamicOAuthClients is CleanupDynamicOAuthClientsTask. It permanently
-// deletes, up to limit of each kind, deleted ones included:
+// deletes, up to limit of each kind (no limit when 0), deleted ones included:
 //
 //   - dynamically registered clients (no creator) never used within 48 hours
 //     of being created, or unused for 30 days;
@@ -43,18 +45,36 @@ func DeleteDynamicOAuthClients(ctx context.Context, app core.App, storage *files
 
 	total := 0
 	for _, where := range []dbx.Expression{dynamic, metadata} {
-		var clients []*core.Record
-		if err := app.RecordQuery("oauth_clients").AndWhere(where).Limit(int64(limit)).All(&clients); err != nil {
+		var ids []string
+		err := app.DB().Select("id").From("oauth_clients").Where(where).Limit(sqlLimit(limit)).Column(&ids)
+		if err != nil {
 			return total, err
 		}
-		for _, c := range clients {
+		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			if err := app.DeleteWithContext(ctx, c); err != nil {
+
+			// The client is loaded again with the conditions in the
+			// transaction that deletes it, so that one used since the ids
+			// were selected keeps its new tokens.
+			c := &core.Record{}
+			err := app.RunInTransaction(func(tx core.App) error {
+				err := tx.RecordQuery("oauth_clients").AndWhere(where).
+					AndWhere(dbx.HashExp{"oauth_clients.id": id}).Limit(1).One(c)
+				if err != nil {
+					return err
+				}
+				return tx.DeleteWithContext(ctx, c)
+			})
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
 				return total, err
 			}
 			total++
+
 			// A failed delete must not fail the cleanup, as in Outline.
 			if key := oauthClientLogoKey(c.Id, c.GetString("avatarUrl")); key != "" {
 				if err := storage.Delete(key); err != nil {
