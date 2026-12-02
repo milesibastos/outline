@@ -22,16 +22,6 @@ import (
 // This file ports server/routes/api/oauthClients and
 // server/routes/api/oauthAuthentications.
 
-// FindOrFetchClient finds a client by its public client_id for actor's
-// workspace. Clients identified by a metadata document are only found once
-// fetching their document is ported, so they are not found yet.
-func FindOrFetchClient(app core.App, clientID string, _ *policy.Actor) (*Client, error) {
-	if IsMetadataDocumentClientID(clientID) {
-		return nil, nil
-	}
-	return FindClientByClientID(app, clientID)
-}
-
 const maxAPIRedirectURIs = 10
 
 type handlers struct {
@@ -143,7 +133,7 @@ func (h *handlers) clientInfo(r *service.Request, b api.Body) error {
 
 	var c *Client
 	if clientID != "" {
-		c, err = FindOrFetchClient(r.E.App, clientID, r.Actor)
+		c, err = h.findOrFetchClient(r.Ctx, r.E.App, clientID, r.Actor)
 	} else {
 		c, err = FindClient(r.E.App, id)
 	}

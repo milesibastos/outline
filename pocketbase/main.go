@@ -97,7 +97,9 @@ func main() {
 	batch.Register(app, deps)
 	realtime.Register(app, queue, deps)
 	collab.RegisterProcessor(queue, deps.Collab)
-	oauth.Register(app, deps, oauth.ConfigFromEnv(), queue)
+	oauthConfig := oauth.ConfigFromEnv()
+	oauthConfig.Storage = storage
+	oauth.Register(app, deps, oauthConfig, queue)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.

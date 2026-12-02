@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Access tokens of Outline's OAuth provider (internal/oauth), the OAuth
@@ -150,4 +151,11 @@ func oauthCanAccess(path string, scope []string) bool {
 func touchOAuth(e *core.RequestEvent, authn, client *core.Record) {
 	touchLastActive(e, authn)
 	touchLastActive(e, client)
+}
+
+// IsCustomDomain is parseDomain(host).custom: whether host is neither the
+// base domain of the URL setting nor one of its subdomains. host must be
+// lowercased, without a port or a trailing dot.
+func IsCustomDomain(cfg Config, host string) bool {
+	return isCustomDomain(urls.BaseDomain(cfg.URL), host)
 }

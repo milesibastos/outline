@@ -220,15 +220,9 @@ func (h *handlers) saveRegistered(app core.App, e *core.RequestEvent, c Client, 
 		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
 			return err
 		}
-		if logoURL == "" {
-			return nil
+		if logoURL != "" {
+			events.AfterCommit(tx, func() { h.scheduleLogoUpload(e.App, c.Id, logoURL) })
 		}
-		events.AfterCommit(tx, func() {
-			props := map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL}
-			if err := h.deps.Jobs.Enqueue(e.App, UploadLogoTask, props); err != nil {
-				e.App.Logger().Warn("Could not queue the OAuth client's logo upload", "clientId", c.ClientID(), "error", err)
-			}
-		})
 		return nil
 	})
 }

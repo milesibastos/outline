@@ -1,6 +1,7 @@
 package oauth_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -115,8 +116,8 @@ func TestRegister(t *testing.T) {
 			t.Fatal("the logo was stored before it was uploaded")
 		}
 		jobs := f.jobs.Named(oauth.UploadLogoTask)
-		want := map[string]any{"oauthClientId": c.Id, "logoUrl": "https://example.com/logo.png"}
-		if len(jobs) != 1 || fmt.Sprint(jobs[0]) != fmt.Sprint(want) {
+		want := `{"oauthClientId":"` + c.Id + `","logoUrl":"https://example.com/logo.png"}`
+		if len(jobs) != 1 || jsonString(t, jobs[0]) != want {
 			t.Fatalf("jobs = %v", jobs)
 		}
 	})
@@ -518,4 +519,14 @@ func TestRegisteredClientFlow(t *testing.T) {
 	res = f.token(t, map[string]string{"grant_type": "authorization_code", "code": code,
 		"redirect_uri": client.RedirectURIs()[0], "client_id": r.clientID, "code_verifier": verifier})
 	expectTokens(t, res)
+}
+
+// jsonString is v encoded as JSON, as a job queue stores task props.
+func jsonString(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

@@ -29,7 +29,7 @@ dropped server/models/decorators/**                 # Sequelize decorators
 ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook and OAuth client secrets; other encrypted columns still store plain values
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
-partial server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/migrations # validators, credential generation and token lookups; copied logo cleanup is F8.3
+ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/internal/oauth/tasks.go pocketbase/migrations # validators, credential generation, token lookups and copied logo cleanup
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
@@ -93,6 +93,7 @@ partial server/utils/permissions.ts                 pocketbase/internal/policy
 ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # files.Archive
 ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
+ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
 todo    server/utils/sitemap.ts                     # F8.1
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
@@ -118,7 +119,7 @@ todo    server/queues/processors/{RevisionsProcessor,DocumentStateProcessor}.ts 
 todo    server/queues/tasks/{FlattenDocumentStateTask,DocumentUpdateTextTask}.ts # F4.2
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
-todo    server/queues/processors/{User*Processor,TeamUpdatedProcessor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
+todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
 todo    server/queues/processors/NotificationsRevokeProcessor.ts # F4.5
 todo    server/queues/tasks/*NotificationsTask.ts     # F4.5: revisions and shares
 partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # revisions and shares come with their ports
@@ -132,10 +133,12 @@ todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
-todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,RevokeDynamicOAuthClientsTask,CacheIssueSourcesTask}.ts # F4.6
+todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,CacheIssueSourcesTask}.ts # F4.6
 todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
 ported  server/queues/tasks/{CleanupOldEventsTask,CleanupOldSearchQueriesTask,CleanupOAuthAuthorizationCodeTask}.ts pocketbase/internal/cleanup
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
+ported  server/queues/processors/TeamUpdatedProcessor.ts pocketbase/internal/oauth/tasks.go # only revokes MCP grants; add further teams.update work here
+ported  server/queues/tasks/{RevokeDynamicOAuthClientsTask,UploadOAuthClientLogoTask}.ts pocketbase/internal/oauth/tasks.go
 partial server/services/worker.ts                   pocketbase/internal/jobs
 partial server/services/cron.ts                     pocketbase/internal/jobs # app.Cron() schedules the cron tasks
 ported  server/services/websockets.ts               pocketbase/internal/realtime # F5.1: PocketBase realtime (SSE)
@@ -223,7 +226,7 @@ ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/p
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
-partial server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth # oauthClients.info does not fetch client ID metadata documents yet (F8.3)
+ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
 todo    server/routes/api/developer/**            # F3.12
 ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
