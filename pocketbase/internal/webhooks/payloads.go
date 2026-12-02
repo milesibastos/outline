@@ -78,6 +78,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 		if ns == "collections" {
 			key, parentID, parentKey = "outlineCollectionId", ev.CollectionID, "collection"
 		}
+
 		// The document's text is left out of group membership payloads.
 		parent := func(withText bool) (any, error) {
 			if ns == "collections" {
@@ -198,7 +199,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "shares":
 		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentShare(app, teamURL(), r)
+			return presentShare(app, teamURL(), d.deps.Auth.URL, r)
 		}))
 
 	case "webhookSubscriptions":

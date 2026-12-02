@@ -47,6 +47,7 @@ func (t Task[T]) ScheduleWith(app core.App, props T, opts Options) error {
 type processor struct {
 	name   string
 	events []string
+
 	// shouldQueue, when set, decides whether an event is queued at all.
 	shouldQueue func(app core.App, ev events.Event) bool
 }
@@ -82,6 +83,7 @@ func (q *Queue) Publish(app core.App, ev events.Event) error {
 		}
 	}
 	q.mu.RUnlock()
+
 	// shouldQueue may query the database, so it runs outside the lock.
 	for _, p := range matched {
 		if p.shouldQueue != nil && !p.shouldQueue(app, ev) {

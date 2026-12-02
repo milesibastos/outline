@@ -4,6 +4,7 @@ package webhooks_test
 // plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts.
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -100,7 +102,9 @@ func setupDelivery(t *testing.T, client *http.Client) *deliveryFixture {
 	t.Helper()
 	f := &deliveryFixture{fixture: setup(t, false), jobs: &testutil.Jobs{}}
 	f.queue = jobs.New(f.app, jobs.Config{})
-	deps := service.Deps{SecretKey: secretKey, Content: &content.Stub{}, Jobs: f.jobs}.WithDefaults(f.app)
+	deps := service.Deps{
+		Auth: auth.Config{URL: "http://localhost:3000"}, SecretKey: secretKey, Content: &content.Stub{}, Jobs: f.jobs,
+	}.WithDefaults(f.app)
 	f.d = webhooks.NewDeliverer(f.queue, deps, webhooks.DeliveryConfig{
 		FailureWindow: 24 * time.Hour, FailureRate: 80, Client: client,
 	})
@@ -561,6 +565,154 @@ func TestFewFailuresKeepTheSubscription(t *testing.T) {
 	}
 	if got, _ := f.app.FindRecordById(webhooks.Subscriptions, sub.Id); !got.GetBool("enabled") {
 		t.Fatal("9 failed deliveries disabled the subscription")
+	}
+}
+
+// Disabling changes enabled alone: an update made while the delivery was in
+// flight is kept, as subscription.disable() updates one column.
+func TestDisablingKeepsChangesMadeDuringTheDelivery(t *testing.T) {
+	var f *deliveryFixture
+	var sub *core.Record
+	r := receive(t, func(w http.ResponseWriter) {
+		got, err := f.app.FindRecordById(webhooks.Subscriptions, sub.Id)
+		if err != nil {
+			t.Error(err)
+		} else {
+			got.Set("name", "Renamed")
+			got.Set("url", "https://new.example.com")
+			if err := f.app.Save(got); err != nil {
+				t.Error(err)
+			}
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	f = setupDelivery(t, r.Client())
+	sub = f.subscription(t, map[string]any{"url": r.URL})
+	for range 10 {
+		testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": sub.Id, "status": "failed"})
+	}
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.app.FindRecordById(webhooks.Subscriptions, sub.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetBool("enabled") || got.GetString("name") != "Renamed" || got.GetString("url") != "https://new.example.com" {
+		t.Fatalf("subscription %v", got.PublicExport())
+	}
+}
+
+// A deleted creator is not emailed, as User is paranoid in Node.
+func TestDisablingDoesNotEmailADeletedCreator(t *testing.T) {
+	r := receive(t, respond(http.StatusInternalServerError, ""))
+	f := setupDelivery(t, r.Client())
+	f.app.Settings().SMTP.Enabled = true
+	creator := testutil.User(t, f.app, f.team, "gone@acme.test", "admin")
+	creator.Set("deletedAt", types.NowDateTime())
+	if err := f.app.Save(creator); err != nil {
+		t.Fatal(err)
+	}
+	sub := f.subscription(t, map[string]any{"url": r.URL, "createdById": creator.Id})
+	for range 10 {
+		testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": sub.Id, "status": "failed"})
+	}
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.app.FindRecordById(webhooks.Subscriptions, sub.Id); got.GetBool("enabled") {
+		t.Fatal("the subscription is still enabled")
+	}
+	if emails := f.jobs.Named("EmailTask"); len(emails) != 0 {
+		t.Fatalf("emailed %v", emails)
+	}
+}
+
+// A delivery interrupted by the server stopping fails the job, which the
+// queue runs again, and is not recorded as a failure of the subscriber.
+func TestInterruptedDeliveryIsRetried(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := f.d.PerformContext(ctx, f.app, sub.Id, f.signin(f.member)); err == nil {
+		t.Fatal("an interrupted delivery succeeded")
+	}
+	if d := f.deliveries(t, sub); len(d) != 0 {
+		t.Fatalf("recorded %d deliveries", len(d))
+	}
+}
+
+// A secret that cannot be decrypted fails the delivery, recorded as Node
+// records it, rather than leaving a pending delivery for each retry.
+func TestUndecryptableSecretFailsTheDelivery(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	sub.Set("secret", "not-encrypted")
+	if err := f.app.Save(sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got()) != 0 {
+		t.Fatal("sent an unsigned delivery")
+	}
+	d := f.deliveries(t, sub)
+	if len(d) != 1 || d[0].GetString("status") != "failed" || d[0].GetInt("statusCode") != 0 {
+		t.Fatalf("deliveries %v", d)
+	}
+}
+
+// The stored body is cut at 1024 characters as JavaScript counts them, and
+// a repeated header keeps every value, as Headers.entries() joins them.
+func TestDeliveryStoresTextAndRepeatedHeaders(t *testing.T) {
+	r := receive(t, func(w http.ResponseWriter) {
+		w.Header().Add("X-Many", "a")
+		w.Header().Add("X-Many", "b")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, strings.Repeat("é", 600)+strings.Repeat("😀", 600))
+	})
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	d := f.deliveries(t, sub)[0]
+	if want := strings.Repeat("é", 600) + strings.Repeat("😀", 212); d.GetString("responseBody") != want {
+		t.Fatalf("stored %d bytes", len(d.GetString("responseBody")))
+	}
+	var headers map[string]string
+	_ = d.UnmarshalJSONField("responseHeaders", &headers)
+	if headers["x-many"] != "a, b" {
+		t.Fatalf("response headers %v", headers)
+	}
+}
+
+// Shares are presented as presentShare without options: a custom domain is
+// the url, and lastAccessedAt, which only admins see, is left out.
+func TestDeliveryOfAShare(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	doc := f.document(t, f.member, f.collection(t, f.member, false))
+	share := testutil.Save(t, f.app, "shares", map[string]any{
+		"teamId": f.team.Id, "userId": f.member.Id, "documentId": doc.Id, "published": true,
+		"domain": "docs.acme.test", "lastAccessedAt": types.NowDateTime(),
+	})
+	ev := events.Event{Name: "shares.update", ModelID: share.Id, DocumentID: doc.Id, TeamID: f.team.Id, ActorID: f.member.Id}
+	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := r.body(t)["payload"].(map[string]any)
+	model, _ := payload["model"].(map[string]any)
+	if model["url"] != "http://docs.acme.test:3000" || model["documentId"] != doc.Id {
+		t.Fatalf("share %v", model)
+	}
+	if _, ok := model["lastAccessedAt"]; ok {
+		t.Fatalf("share %v", model)
 	}
 }
 

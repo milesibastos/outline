@@ -25,7 +25,12 @@ func (d Deliverer) Process(app core.App, ev events.Event) error {
 
 // Perform is DeliverWebhookTask.perform.
 func (d Deliverer) Perform(app core.App, subscriptionID string, ev events.Event) error {
-	return d.d.perform(context.Background(), app, deliverProps{SubscriptionID: subscriptionID, Event: ev})
+	return d.PerformContext(context.Background(), app, subscriptionID, ev)
+}
+
+// PerformContext is Perform with the job's context.
+func (d Deliverer) PerformContext(ctx context.Context, app core.App, subscriptionID string, ev events.Event) error {
+	return d.d.perform(ctx, app, deliverProps{SubscriptionID: subscriptionID, Event: ev})
 }
 
 // ShouldQueue is WebhookProcessor.shouldQueue.

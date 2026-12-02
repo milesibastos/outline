@@ -1,13 +1,16 @@
 package webhooks
 
 import (
+	"cmp"
 	"context"
+	"net/url"
 	"path"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -77,9 +80,11 @@ func presentFileOperation(app core.App, f *core.Record) map[string]any {
 	return present.FileOperation(f, name, user)
 }
 
-// presentShare is server/presenters/share.ts for an admin of the team,
-// which is how webhook payloads present it.
-func presentShare(app core.App, teamURL string, s *core.Record) map[string]any {
+// presentShare is server/presenters/share.ts without options, as webhook
+// payloads present it: not for an admin, so without lastAccessedAt.
+// baseURL is the server's URL, whose protocol and port a share on a custom
+// domain keeps.
+func presentShare(app core.App, teamURL, baseURL string, s *core.Record) map[string]any {
 	var sourceTitle, sourcePath, documentTitle, documentURL any
 	if c, _ := app.FindRecordById("collections", s.GetString("outlineCollectionId")); c != nil {
 		sourceTitle, sourcePath = c.GetString("name"), urls.CollectionPath(c.GetString("name"), c.GetString("urlId"))
@@ -90,10 +95,6 @@ func presentShare(app core.App, teamURL string, s *core.Record) map[string]any {
 			sourceTitle, sourcePath = documentTitle, documentURL
 		}
 	}
-	url := teamURL + "/s/" + s.Id
-	if s.GetString("urlId") != "" {
-		url = teamURL + "/s/" + s.GetString("urlId")
-	}
 	out := map[string]any{
 		"id":                    s.Id,
 		"sourceTitle":           sourceTitle,
@@ -103,7 +104,7 @@ func presentShare(app core.App, teamURL string, s *core.Record) map[string]any {
 		"documentTitle":         documentTitle,
 		"documentUrl":           documentURL,
 		"published":             s.GetBool("published"),
-		"url":                   url,
+		"url":                   shareURL(teamURL, baseURL, s),
 		"urlId":                 present.Nullable(s.GetString("urlId")),
 		"includeChildDocuments": s.GetBool("includeChildDocuments"),
 		"allowIndexing":         s.GetBool("allowIndexing"),
@@ -118,13 +119,32 @@ func presentShare(app core.App, teamURL string, s *core.Record) map[string]any {
 		"createdAt":             present.Time(s.GetDateTime("createdAt")),
 		"updatedAt":             present.Time(s.GetDateTime("updatedAt")),
 	}
-	if t := s.GetDateTime("lastAccessedAt"); !t.IsZero() {
-		out["lastAccessedAt"] = present.Time(t)
-	}
 	if u, _ := app.FindRecordById("users", s.GetString("userId")); u != nil {
 		out["createdBy"] = present.User(u)
 	}
 	return out
+}
+
+// shareURL is Share.canonicalUrl: the custom domain, with the server's
+// protocol and port, or the share's path on the team's url.
+func shareURL(teamURL, baseURL string, s *core.Record) string {
+	if domain := s.GetString("domain"); domain != "" {
+		base, err := url.Parse(baseURL)
+		if err != nil || base.Scheme == "" {
+			return "https://" + domain
+		}
+
+		// URL.port is empty for the scheme's default port.
+		port := base.Port()
+		if (base.Scheme == "https" && port == "443") || (base.Scheme == "http" && port == "80") {
+			port = ""
+		}
+		if port != "" {
+			return base.Scheme + "://" + domain + ":" + port
+		}
+		return base.Scheme + "://" + domain
+	}
+	return teamURL + "/s/" + cmp.Or(s.GetString("urlId"), s.Id)
 }
 
 // teamPreferences are TeamPreference's values: presentTeam drops other keys.
@@ -136,6 +156,7 @@ var teamPreferences = []string{
 }
 
 // presentTeam is server/presenters/team.ts, on the Community plan.
+// guestSignin is Team.emailSigninEnabled, which needs email to be set up.
 func presentTeam(app core.App, teamURL string, t *core.Record) map[string]any {
 	domains := []string{}
 	var rows []*core.Record
@@ -165,7 +186,7 @@ func presentTeam(app core.App, teamURL string, t *core.Record) map[string]any {
 		"memberTeamCreate":       t.GetBool("memberTeamCreate"),
 		"defaultCollectionId":    present.Nullable(t.GetString("defaultCollectionId")),
 		"documentEmbeds":         t.GetBool("documentEmbeds"),
-		"guestSignin":            t.GetBool("guestSignin"),
+		"guestSignin":            t.GetBool("guestSignin") && mail.Enabled(app),
 		"passkeysEnabled":        t.GetBool("passkeysEnabled"),
 		"subdomain":              present.Nullable(t.GetString("subdomain")),
 		"domain":                 present.Nullable(t.GetString("domain")),
