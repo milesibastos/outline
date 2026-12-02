@@ -158,9 +158,9 @@ type Route struct {
 	// admins and members in).
 	Role string
 
-	// Middleware runs after the shared middleware and the rate limit, such
-	// as auth.RequireAppSession for a route an API key must not reach.
-	Middleware []*hook.Handler[*core.RequestEvent]
+	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
+	// does on routes that change how people sign in.
+	AppOnly bool
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -184,7 +184,9 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		if rt.Limit != nil {
 			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
 		}
-		middleware = append(middleware, rt.Middleware...)
+		if rt.AppOnly {
+			middleware = append(middleware, auth.RequireAppSession())
+		}
 		action := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
 				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {

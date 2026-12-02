@@ -1,11 +1,16 @@
 package service_test
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -31,4 +36,46 @@ func TestBindRejectsDuplicateRoute(t *testing.T) {
 		}
 	}()
 	_, _ = r.BuildMux()
+}
+
+// A cookie session needs a CSRF token on the routes that change data, and
+// not on the ones a read-only API key may call, as in verifyCSRFToken.
+func TestCSRFOnlyOnRoutesThatChangeData(t *testing.T) {
+	app := testutil.App(t)
+	deps := service.Deps{SecretKey: "test-secret"}.WithDefaults(app)
+
+	// Each route answers with the status the CSRF check should leave it.
+	cases := map[string]int{
+		"things.list":   http.StatusOK,
+		"things.update": http.StatusForbidden,
+		"things.create": http.StatusForbidden,
+	}
+	var routes []service.Route
+	for name := range cases {
+		routes = append(routes, service.Route{Name: name, Fn: func(r *service.Request, b api.Body) error {
+			return r.E.NoContent(http.StatusOK)
+		}})
+	}
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		service.Bind(se.Router, deps, routes)
+		return se.Next()
+	})
+	handler := testutil.Handler(t, app)
+	user := testutil.User(t, app, testutil.Team(t, app, "Acme"), "ada@acme.com", "member")
+	session := testutil.Session(t, app, user)
+
+	for route, want := range cases {
+		// A session cookie and a CSRF cookie, but no CSRF header.
+		req := httptest.NewRequest(http.MethodPost, "/api/"+route, nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: session})
+		req.AddCookie(&http.Cookie{Name: api.CSRFCookieName, Value: "anything"})
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Errorf("%s without a CSRF token: got %d, want %d", route, res.Code, want)
+		}
+		if want == http.StatusForbidden && !strings.Contains(res.Body.String(), `"csrf_error"`) {
+			t.Errorf("%s without a CSRF token: got %s, want a csrf_error", route, res.Body.String())
+		}
+	}
 }

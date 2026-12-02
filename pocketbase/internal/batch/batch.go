@@ -30,10 +30,8 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -72,7 +70,7 @@ func Register(app core.App, deps service.Deps) {
 			Limit: &service.Limit{Requests: 25, Window: time.Minute},
 
 			// Calls run as the batch's session, which an API key cannot be.
-			Middleware: []*hook.Handler[*core.RequestEvent]{auth.RequireAppSession()},
+			AppOnly: true,
 		}})
 		return se.Next()
 	})
