@@ -7,8 +7,13 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 func TestCreate(t *testing.T) {
@@ -49,6 +54,14 @@ func TestCreate(t *testing.T) {
 	}
 	if f.events(t, "documents.publish", id) != 1 || f.events(t, "documents.add_owner", id) != 1 || f.events(t, "documents.add_user", id) != 1 {
 		t.Fatal("expected publish, add_owner and add_user events")
+	}
+	// The publish event holds what publishing changed, compared to the
+	// stored draft, and no content.
+	if changes := f.changes(t, "documents.publish", id); changes["publishedAt"] == nil || changes["teamId"] != nil || changes["title"] != nil {
+		t.Fatalf("unexpected publish changes %v", changes)
+	}
+	if changes := f.changes(t, "documents.create", draft.Id); changes["title"] == nil || changes["text"] != nil || changes["content"] != nil {
+		t.Fatalf("unexpected create changes %v", changes)
 	}
 	m, err := f.app.FindFirstRecordByFilter("user_permissions", "documentId = {:d} && userId = {:u}", dbx.Params{"d": id, "u": f.other.Id})
 	if err != nil || m.GetString("permission") != "admin" {
@@ -93,6 +106,9 @@ func TestUpdate(t *testing.T) {
 	if f.events(t, "documents.update", id) != 1 || f.find(t, "documents", id).GetString("preferences") != `{"headingPrefix":"numeric"}` {
 		t.Fatal("expected an update event and the preferences")
 	}
+	if changes := f.changes(t, "documents.update", id); changes["title"] != "Renamed" || changes["text"] != nil || changes["content"] != nil {
+		t.Fatalf("unexpected update changes %v", changes)
+	}
 	member.Post("/api/documents.update", map[string]any{"id": id, "ownerIds": []string{f.other.Id}}).Expect(t, http.StatusForbidden)
 	// An owner's membership reaches the published descendants.
 	child := f.doc(t, f.open, f.member, "Child", map[string]any{"parentDocumentId": id})
@@ -135,10 +151,81 @@ func TestUpdate(t *testing.T) {
 	// The reason of an archived document, which only it changes.
 	member.Post("/api/documents.update", map[string]any{"id": id, "deprecatedReason": "Old"}).Expect(t, http.StatusForbidden)
 	member.Post("/api/documents.archive", map[string]any{"id": id}).Expect(t, http.StatusOK)
+	archivedAt := f.find(t, "documents", id).GetString("updatedAt")
 	data = member.Post("/api/documents.update", map[string]any{"id": id, "deprecatedReason": "Old"}).Expect(t, http.StatusOK).Data()
 	if f.find(t, "documents", id).GetString("deprecatedReason") != "Old" || data["archivedAt"] == nil {
 		t.Fatalf("expected the reason saved, got %v", data)
 	}
+	// The reason is saved silently: the notice still shows the archive time.
+	if got := f.find(t, "documents", id).GetString("updatedAt"); got != archivedAt {
+		t.Fatalf("expected updatedAt %s kept, got %s", archivedAt, got)
+	}
+}
+
+func TestSourcedGroupMemberships(t *testing.T) {
+	f := setup(t)
+	parent := f.doc(t, f.open, f.member, "Parent", nil)
+	child := f.doc(t, f.open, f.member, "Child", map[string]any{"parentDocumentId": parent.Id})
+	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Team", "teamId": f.team.Id, "createdById": f.admin.Id})
+	removed := testutil.Save(t, f.app, "groups", map[string]any{"name": "Removed", "teamId": f.team.Id, "createdById": f.admin.Id})
+	ctx := reqctx.WithoutEvent(t.Context())
+	save := func(data map[string]any) *core.Record {
+		rec, err := records.NewIn(f.app, "group_permissions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Load(data)
+		if err := f.app.SaveWithContext(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	live := func(docID, groupID string) int {
+		n, err := f.app.CountRecords("group_permissions", dbx.HashExp{"documentId": docID, "groupId": groupID, "deletedAt": ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int(n)
+	}
+
+	// A group membership reaches the published child, and a removed one
+	// is not copied when a draft is published under the parent.
+	source := save(map[string]any{"documentId": parent.Id, "groupId": group.Id, "permission": "read_write", "createdById": f.admin.Id})
+	save(map[string]any{"documentId": parent.Id, "groupId": removed.Id, "permission": "read_write", "createdById": f.admin.Id, "deletedAt": types.NowDateTime()})
+	if live(child.Id, group.Id) != 1 {
+		t.Fatal("expected the child to get the group's membership")
+	}
+	draft := f.as(t, f.member).Post("/api/documents.create", map[string]any{"title": "Draft", "parentDocumentId": parent.Id}).Expect(t, http.StatusOK).Data()
+	draftID := draft["id"].(string)
+	f.as(t, f.member).Post("/api/documents.update", map[string]any{"id": draftID, "publish": true}).Expect(t, http.StatusOK)
+	if live(draftID, group.Id) != 1 || live(draftID, removed.Id) != 0 {
+		t.Fatal("expected only the live group membership copied")
+	}
+
+	// Removing the group from the parent removes it from the descendants.
+	source.Set("deletedAt", types.NowDateTime())
+	if err := f.app.SaveWithContext(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	if live(child.Id, group.Id) != 0 || live(draftID, group.Id) != 0 {
+		t.Fatal("expected the copies removed with their source")
+	}
+}
+
+// changes returns the changed attributes of the document's event.
+func (f *fixture) changes(t *testing.T, name, documentID string) map[string]any {
+	t.Helper()
+	ev, err := f.app.FindFirstRecordByFilter("events", "name = {:n} && documentId = {:d}", dbx.Params{"n": name, "d": documentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changes struct {
+		Attributes map[string]any `json:"attributes"`
+	}
+	if err := ev.UnmarshalJSONField("changes", &changes); err != nil {
+		t.Fatal(err)
+	}
+	return changes.Attributes
 }
 
 func TestUpdatePublish(t *testing.T) {
