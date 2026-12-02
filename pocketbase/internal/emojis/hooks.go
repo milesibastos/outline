@@ -27,7 +27,15 @@ func bindHooks(app core.App) {
 		return e.Next()
 	})
 	app.OnRecordUpdate(collection).BindFunc(func(e *core.RecordEvent) error {
-		if e.Record.GetString("attachmentId") != e.Record.Original().GetString("attachmentId") {
+		orig := e.Record.Original()
+
+		// Sequelize validates a changed name on every save.
+		if e.Record.GetString("name") != orig.GetString("name") || e.Record.GetString("teamId") != orig.GetString("teamId") {
+			if err := validateName(e.App, e.Record); err != nil {
+				return err
+			}
+		}
+		if e.Record.GetString("attachmentId") != orig.GetString("attachmentId") {
 			if err := checkUniqueAttachment(e.App, e.Record); err != nil {
 				return err
 			}
@@ -53,7 +61,8 @@ func validateName(app core.App, emoji *core.Record) error {
 	if !nameChars.MatchString(name) {
 		return api.ValidationError("emoji name can only contain lowercase letters, numbers, and underscores")
 	}
-	n, err := app.CountRecords(collection, dbx.HashExp{"name": name, "teamId": emoji.GetString("teamId")})
+	n, err := app.CountRecords(collection, dbx.HashExp{"name": name, "teamId": emoji.GetString("teamId")},
+		dbx.Not(dbx.HashExp{"id": emoji.Id}))
 	if err != nil {
 		return err
 	}
