@@ -29,6 +29,9 @@ storage, search and collaboration follow.
   - internal/repo/, internal/events/, internal/reqctx/,
     internal/fractional/: data access for stars, pins and reactions, with
     their hooks and audit events; see docs/data-access-spike.md.
+  - internal/pgimport/: the import-postgres command, which copies an
+    existing Outline Postgres database into PocketBase; see Importing from
+    Postgres below.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
@@ -244,6 +247,19 @@ SMTP_* variables (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 SMTP_SECURE, SMTP_FROM_EMAIL) are saved on PocketBase's mail settings at
 startup, and email is enabled when SMTP is (Outline's EMAIL_ENABLED). Emails
 are sent during the request for now; they move to the job queue later.
+
+# Importing from Postgres
+
+	go run . import-postgres --dsn postgres://user@localhost/outline \
+	  --files-dir /var/lib/outline/data
+
+copies an Outline Postgres database, migrated to the version the
+collections were generated from, into an empty PocketBase database: every
+table, accounts and provider identities for sign-in, documents' Y.js state,
+attachment records and, with --files-dir, the files of local storage. It
+rebuilds the search indexes and then verifies the copy against Postgres
+(row counts, values per column, binary values, relations, search and
+accounts). internal/pgimport's package doc has the details.
 
 # File storage
 

@@ -26,13 +26,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/dbutils"
-)
 
-// renamedColumns lists Outline columns whose names PocketBase reserves.
-var renamedColumns = map[string]string{
-	// "collectionId" is a reserved dynamic field on every PocketBase record.
-	core.FieldNameCollectionId: "outlineCollectionId",
-}
+	"github.com/milesibastos/outline/pocketbase/internal/schema"
+)
 
 // Size limits for unbounded columns. PocketBase applies small defaults
 // (5000 characters, 1MB of JSON) when these are left at zero.
@@ -187,7 +183,7 @@ func main() {
 			nullable[c.Table] = map[string]bool{}
 			collections = append(collections, coll)
 		}
-		nullable[c.Table][fieldName(c.Name)] = c.Nullable
+		nullable[c.Table][schema.FieldName(c.Name)] = c.Nullable
 		if c.Name == "id" {
 			continue
 		}
@@ -269,15 +265,8 @@ func collectionID(table string) string {
 	return fmt.Sprintf("pbc_%d", crc32.ChecksumIEEE([]byte(table)))
 }
 
-func fieldName(col string) string {
-	if renamed, ok := renamedColumns[col]; ok {
-		return renamed
-	}
-	return col
-}
-
 func toField(c column, enums map[string][]string) core.Field {
-	name := fieldName(c.Name)
+	name := schema.FieldName(c.Name)
 
 	// PocketBase blanks an optional relation when its target is deleted, where
 	// Postgres refuses the delete of a row that a NO ACTION or RESTRICT key
@@ -405,12 +394,12 @@ func toIndex(idx index, nullable map[string]bool) (string, bool) {
 			return "", false
 		}
 		conds = append(conds, identRe.ReplaceAllStringFunc(where, func(s string) string {
-			return `"` + fieldName(strings.Trim(s, `"`)) + `"`
+			return `"` + schema.FieldName(strings.Trim(s, `"`)) + `"`
 		}))
 	}
 
 	for i, col := range idx.Columns[:idx.ColumnCount] {
-		col = fieldName(col)
+		col = schema.FieldName(col)
 		ic := dbutils.IndexColumn{Name: col}
 		if idx.Descending[i] {
 			ic.Sort = "DESC"
