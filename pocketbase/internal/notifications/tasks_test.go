@@ -193,6 +193,7 @@ func TestRegisterTasks(t *testing.T) {
 	want := []string{
 		"DocumentSubscriptionProcessor", "DocumentSubscriptionProcessor", // add_owner, remove_group
 		"NotificationsProcessor", "NotificationsProcessor", // publish, add_owner
+		"NotificationsRevokeProcessor", // remove_group
 	}
 	if fmt.Sprint(jobNames) != fmt.Sprint(want) {
 		t.Fatalf("queued %v, want %v", jobNames, want)
