@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -29,8 +28,8 @@ import (
 const (
 	baseURL   = "https://app.outline.test"
 	secretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	linearAPI = "https://api.linear.test"
 	apiHost   = "api.linear.test"
+	linearAPI = "https://" + apiHost
 )
 
 func TestParseURL(t *testing.T) {
@@ -132,7 +131,8 @@ const issueData = `{"data":{"issue":{
 	"identifier":"ENG-1","title":"Fix it","description":null,"url":"https://linear.app/acme/issue/ENG-1/fix-it",
 	"createdAt":"2026-01-02T03:04:05.000Z","creator":null,"botActor":null,
 	"state":{"type":"started","name":"Review","color":"#f00"},
-	"labels":{"nodes":[{"name":"bug","color":"#eb5757"}]},"team":{"id":"team-1"}}}}`
+	"labels":{"nodes":[{"name":"bug","color":"#eb5757"}]},
+	"team":{"states":{"nodes":[{"name":"Review","position":2},{"name":"In Progress","position":1},{"name":"QA","position":3}]}}}}}`
 
 func TestUnfurl(t *testing.T) {
 	f := setup(t)
@@ -149,8 +149,7 @@ func TestUnfurl(t *testing.T) {
 	f.integration(t, "other", "other-token", time.Now().Add(time.Hour))
 	f.integration(t, "acme", "acme-token", time.Now().Add(time.Hour))
 	tokens := f.graphql(map[string]string{
-		"query Issue":  issueData,
-		"query States": `{"data":{"workflowStates":{"nodes":[{"name":"Review","position":2},{"name":"In Progress","position":1},{"name":"QA","position":3}]}}}`,
+		"query Issue": issueData,
 		"query Project": `{"data":{"project":{"id":"p1","name":"Roadmap","color":null,"description":"Plans","url":"https://linear.app/acme/project/roadmap-a1b2",
 			"progress":0.25,"createdAt":"2026-01-01T00:00:00.000Z","targetDate":"2026-06-30","lead":{"name":"Ada","avatarUrl":null},
 			"status":{"type":"started","name":"In Progress","color":"#0f0"},"labels":{"nodes":[]}}}}`,
@@ -174,7 +173,7 @@ func TestUnfurl(t *testing.T) {
 	if !reflect.DeepEqual(u, want) {
 		t.Errorf("issue\n got %#v\nwant %#v", u, want)
 	}
-	if len(*tokens) != 2 || (*tokens)[0] != "acme-token" {
+	if len(*tokens) != 1 || (*tokens)[0] != "acme-token" {
 		t.Errorf("tokens %v", *tokens)
 	}
 
@@ -213,7 +212,7 @@ func TestUnfurlRefreshesToken(t *testing.T) {
 	f := setup(t)
 	i := f.integration(t, "acme", "old", time.Now().Add(time.Minute))
 	f.linear.Set("POST "+apiHost+"/oauth/token", 200, `{"access_token":"new","refresh_token":"refresh-new","token_type":"Bearer","expires_in":3600,"scope":"read"}`)
-	tokens := f.graphql(map[string]string{"query Issue": issueData, "query States": `{"data":{"workflowStates":{"nodes":[]}}}`})
+	tokens := f.graphql(map[string]string{"query Issue": issueData})
 	if _, err := f.unfurl(t, "https://linear.app/acme/issue/ENG-1/fix-it", f.admin); err != nil {
 		t.Fatal(err)
 	}
@@ -232,14 +231,13 @@ func TestUnfurlRefreshesToken(t *testing.T) {
 }
 
 func TestCompletionPercentage(t *testing.T) {
-	f := setup(t)
-	states := func(names ...string) {
-		nodes := make([]map[string]any, len(names))
+	states := func(names ...string) []workflowState {
+		out := make([]workflowState, len(names))
 		for i, n := range names {
-			nodes[i] = map[string]any{"name": n, "position": i}
+			// Out of order, as the API may list them.
+			out[len(names)-1-i] = workflowState{Name: n, Position: float64(i)}
 		}
-		raw, _ := json.Marshal(map[string]any{"data": map[string]any{"workflowStates": map[string]any{"nodes": nodes}}})
-		f.graphql(map[string]string{"query States": string(raw)})
+		return out
 	}
 	for _, tc := range []struct {
 		states []string
@@ -253,8 +251,7 @@ func TestCompletionPercentage(t *testing.T) {
 		{[]string{"A", "B", "C"}, state{Type: "started", Name: "C"}, 0.75},
 		{[]string{"A", "B", "C"}, state{Type: "started", Name: "Z"}, 0.5},
 	} {
-		states(tc.states...)
-		if got := f.p.completionPercentage(context.Background(), "token", "team", &tc.state); got != tc.want {
+		if got := completionPercentage(states(tc.states...), &tc.state); got != tc.want {
 			t.Errorf("%v %+v = %v, want %v", tc.states, tc.state, got, tc.want)
 		}
 	}
@@ -263,12 +260,9 @@ func TestCompletionPercentage(t *testing.T) {
 // callback calls linear.callback as the user, with the nonce cookie.
 func (f *fixture) callback(t *testing.T, user *core.Record, query url.Values, nonce string) testutil.Response {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, callbackPath+"?"+query.Encode(), nil)
-	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, user))
-	if nonce != "" {
-		req.AddCookie(&http.Cookie{Name: nonceCookie, Value: nonce})
-	}
-	return testutil.Serve(f.handler, req)
+	c := testutil.NewClient(t, f.app, f.handler, user)
+	c.Header.Set("Cookie", nonceCookie+"="+nonce)
+	return c.Get(callbackPath + "?" + query.Encode())
 }
 
 // Mirrors plugins/linear/server/api/linear.test.ts.

@@ -89,8 +89,8 @@ func ValidateCallback(e *core.RequestEvent) error {
 	return e.Next()
 }
 
-// ValidateExclusiveCallback is the query schema of the Linear and Figma
-// callbacks, where the code and the error also exclude each other
+// ValidateExclusiveCallback is the query schema of the Slack, Linear and
+// Figma callbacks, where the code and the error also exclude each other
 // (auth.CheckCodeOrError).
 func ValidateExclusiveCallback(e *core.RequestEvent) error {
 	if !e.Request.URL.Query().Has("state") {

@@ -6,8 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
-
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Creator creates attachments outside a request, as attachmentCreator does
@@ -24,17 +22,12 @@ func NewCreator(app core.App, cfg Config, storage *Storage) *Creator {
 // rawURL, downloaded with header, as a new attachment of the preset owned
 // by actor. It returns nil when the file could not be fetched, is empty or,
 // for an avatar, is not an image, as storeFromUrl does; that is logged.
+// URLs of this server are not copied.
 func (c *Creator) CreateFromURL(actor *Actor, name, rawURL string, preset Preset, header http.Header) (*core.Record, error) {
 	h := c.h
-	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
-		return nil, nil
-	}
-	content, contentType, err := h.download(rawURL, h.cfg.MaxUploadSize(preset), header)
+	content, contentType, err := h.fetchFile(rawURL, h.cfg.MaxUploadSize(preset), header)
 	if err != nil {
 		h.app.Logger().Warn("Error fetching URL to upload", "url", loggedURL(rawURL), "error", err)
-		return nil, nil
-	}
-	if len(content) == 0 {
 		return nil, nil
 	}
 	if preset == PresetAvatar {
@@ -43,7 +36,6 @@ func (c *Creator) CreateFromURL(actor *Actor, name, rawURL string, preset Preset
 			return nil, nil
 		}
 	}
-	contentType = storedContentType(contentType)
 
 	id := uuid.NewString()
 	key := AttachmentKey(id, name, actor.ID)

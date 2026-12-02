@@ -199,7 +199,7 @@ func (f *fixture) post(t *testing.T, path string, form map[string]string) testut
 	}
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 // postJSON sends a hook request with a JSON body, as Slack's Events API does.
@@ -208,16 +208,7 @@ func (f *fixture) postJSON(t *testing.T, path string, body any) testutil.Respons
 	raw, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw)))
 	req.Header.Set("Content-Type", "application/json")
-	return f.serve(t, req)
-}
-
-func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
+	return testutil.Serve(f.handler, req)
 }
 
 // --- hooks.unfurl --------------------------------------------------------------

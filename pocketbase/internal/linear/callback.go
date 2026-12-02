@@ -56,10 +56,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		if err != nil {
 			return err
 		}
-		ws := workspace{ID: org.ID, Name: org.Name, Key: org.URLKey}
-		if org.LogoURL != nil {
-			ws.LogoURL = *org.LogoURL
-		}
+		ws := workspace{ID: org.ID, Name: org.Name, Key: org.URLKey, LogoURL: org.LogoURL}
 		rec, err := records.NewIn(tx, integrations.Collection)
 		if err != nil {
 			return err

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,10 +17,6 @@ import (
 // apiURL is Linear's API, whose OAuth endpoints are LinearUtils.tokenUrl
 // and revokeUrl.
 const apiURL = "https://api.linear.app"
-
-// The Linear SDK reads labels and workflow states page by page. A page of
-// 250, the API's largest, holds them all in practice.
-const pageSize = 250
 
 // oauthAccess is Linear.oauthAccess: the token for the code of the
 // callback.
@@ -65,10 +60,10 @@ func (p *Plugin) graphql(ctx context.Context, token, query string, variables map
 
 // organization is the workspace the token is for.
 type organization struct {
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	URLKey  string  `json:"urlKey"`
-	LogoURL *string `json:"logoUrl"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	URLKey  string `json:"urlKey"`
+	LogoURL string `json:"logoUrl"`
 }
 
 // installedWorkspace is Linear.getInstalledWorkspace.
@@ -98,8 +93,8 @@ func (l labels) present() []map[string]any {
 }
 
 type person struct {
-	Name      string  `json:"name"`
-	AvatarURL *string `json:"avatarUrl"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatarUrl"`
 }
 
 type state struct {
@@ -108,16 +103,19 @@ type state struct {
 	Color string `json:"color"`
 }
 
-var issueQuery = fmt.Sprintf(`query Issue($id: String!) {
+// The Linear SDK reads labels and workflow states page by page. A page of
+// 250, the API's largest, holds them all in practice. The started states of
+// the issue's team come with the issue, for its completion.
+const issueQuery = `query Issue($id: String!) {
   issue(id: $id) {
     identifier title description url createdAt
     creator { name avatarUrl }
     botActor { name userDisplayName }
     state { type name color }
-    labels(first: %d) { nodes { name color } }
-    team { id }
+    labels(first: 250) { nodes { name color } }
+    team { states(first: 250, filter: { type: { eq: "started" } }) { nodes { name position } } }
   }
-}`, pageSize)
+}`
 
 // unfurlIssue is Linear.unfurlIssue.
 func (p *Plugin) unfurlIssue(ctx context.Context, token, id string, actor *policy.Actor) (links.Unfurl, error) {
@@ -135,8 +133,10 @@ func (p *Plugin) unfurlIssue(ctx context.Context, token, id string, actor *polic
 			} `json:"botActor"`
 			State  *state  `json:"state"`
 			Labels *labels `json:"labels"`
-			Team   *struct {
-				ID string `json:"id"`
+			Team   struct {
+				States struct {
+					Nodes []workflowState `json:"nodes"`
+				} `json:"states"`
 			} `json:"team"`
 		} `json:"issue"`
 	}
@@ -151,26 +151,18 @@ func (p *Plugin) unfurlIssue(ctx context.Context, token, id string, actor *polic
 		return nil, errors.New("Failed to fetch auxiliary data from Linear")
 	}
 
-	author := map[string]any{"name": nil, "avatarUrl": ""}
+	author := map[string]any{"avatarUrl": ""}
 	switch {
 	case issue.Creator != nil:
-		author["name"] = issue.Creator.Name
-		if issue.Creator.AvatarURL != nil {
-			author["avatarUrl"] = *issue.Creator.AvatarURL
-		}
+		author["name"], author["avatarUrl"] = issue.Creator.Name, issue.Creator.AvatarURL
 	case issue.BotActor != nil && issue.BotActor.UserDisplayName != nil:
 		author["name"] = *issue.BotActor.UserDisplayName
 	case issue.BotActor != nil && issue.BotActor.Name != nil:
 		author["name"] = *issue.BotActor.Name
-	}
-	if author["name"] == nil {
+	default:
 		author["name"] = p.cfg.Translator.T(actor.User, "Unknown")
 	}
 
-	teamID := ""
-	if issue.Team != nil {
-		teamID = issue.Team.ID
-	}
 	return links.Unfurl{
 		"type":        present.UnfurlTypeIssue,
 		"url":         issue.URL,
@@ -181,7 +173,7 @@ func (p *Plugin) unfurlIssue(ctx context.Context, token, id string, actor *polic
 		"labels":      issue.Labels.present(),
 		"state": map[string]any{
 			"type": issue.State.Type, "name": issue.State.Name, "color": issue.State.Color,
-			"completionPercentage": p.completionPercentage(ctx, token, teamID, issue.State),
+			"completionPercentage": completionPercentage(issue.Team.States.Nodes, issue.State),
 		},
 		"createdAt": issue.CreatedAt,
 	}, nil
@@ -192,50 +184,37 @@ type workflowState struct {
 	Position float64 `json:"position"`
 }
 
-var statesQuery = fmt.Sprintf(`query States($team: ID!) {
-  workflowStates(first: %d, filter: { team: { id: { eq: $team } }, type: { eq: "started" } }) { nodes { name position } }
-}`, pageSize)
-
 // completionPercentage is Linear.completionPercentage: how far a started
-// issue is, from its state's place among the team's started states, with
+// issue is, from its state's place among its team's started states, with
 // done coming after them. It is a half for any other issue, or when that
 // cannot be told.
-func (p *Plugin) completionPercentage(ctx context.Context, token, teamID string, s *state) float64 {
+func completionPercentage(started []workflowState, s *state) float64 {
 	const fallback = 0.5
-	if s.Type != "started" || teamID == "" {
+	if s.Type != "started" {
 		return fallback
 	}
-	var data struct {
-		WorkflowStates struct {
-			Nodes []workflowState `json:"nodes"`
-		} `json:"workflowStates"`
-	}
-	if err := p.graphql(ctx, token, statesQuery, map[string]any{"team": teamID}, &data); err != nil {
-		return fallback
-	}
-	states := data.WorkflowStates.Nodes
-	slices.SortStableFunc(states, func(a, b workflowState) int { return cmp.Compare(a.Position, b.Position) })
-	idx := slices.IndexFunc(states, func(st workflowState) bool { return st.Name == s.Name })
+	slices.SortStableFunc(started, func(a, b workflowState) int { return cmp.Compare(a.Position, b.Position) })
+	idx := slices.IndexFunc(started, func(st workflowState) bool { return st.Name == s.Name })
 	switch {
-	case idx == -1, len(states) == 1:
+	case idx == -1, len(started) == 1:
 		return fallback
-	case len(states) == 2:
+	case len(started) == 2:
 		if idx == 0 {
 			return 0.5
 		}
 		return 0.75
 	}
-	return float64(idx+1) / float64(len(states)+1)
+	return float64(idx+1) / float64(len(started)+1)
 }
 
-var projectQuery = fmt.Sprintf(`query Project($id: String!) {
+const projectQuery = `query Project($id: String!) {
   project(id: $id) {
     id name color description url progress createdAt targetDate
     lead { name avatarUrl }
     status { type name color }
-    labels(first: %d) { nodes { name color } }
+    labels(first: 250) { nodes { name color } }
   }
-}`, pageSize)
+}`
 
 // unfurlProject is Linear.unfurlProject.
 func (p *Plugin) unfurlProject(ctx context.Context, token, id string) (links.Unfurl, error) {
@@ -270,11 +249,7 @@ func (p *Plugin) unfurlProject(ctx context.Context, token, id string) (links.Unf
 	}
 	var lead any
 	if project.Lead != nil {
-		avatar := ""
-		if project.Lead.AvatarURL != nil {
-			avatar = *project.Lead.AvatarURL
-		}
-		lead = map[string]any{"name": project.Lead.Name, "avatarUrl": avatar}
+		lead = map[string]any{"name": project.Lead.Name, "avatarUrl": project.Lead.AvatarURL}
 	}
 	return links.Unfurl{
 		"type":        present.UnfurlTypeProject,

@@ -30,7 +30,7 @@ func (f *fixture) connect(t *testing.T, user *core.Record, query url.Values, non
 	if nonce != "" {
 		req.AddCookie(&http.Cookie{Name: nonceCookie, Value: nonce})
 	}
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 func state(t *testing.T, s map[string]any) string {
@@ -244,7 +244,7 @@ func TestConnectErrorAndApexRedirect(t *testing.T) {
 	// they sign in rather than loop.
 	req := httptest.NewRequest(http.MethodGet, "/auth/slack.post?"+url.Values{"code": {"c"}, "state": {s}}.Encode(), nil)
 	req.Host = "app.outline.dev"
-	res = f.serve(t, req).Expect(t, http.StatusFound)
+	res = testutil.Serve(f.handler, req).Expect(t, http.StatusFound)
 	if res.Header().Get("Location") != "/" {
 		t.Fatalf("unexpected redirect %q", res.Header().Get("Location"))
 	}

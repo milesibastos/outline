@@ -58,12 +58,12 @@ func (c APIClient) GraphQL(ctx context.Context, endpoint, token, query string, v
 		return err
 	}
 	defer res.Body.Close()
-	var body struct {
-		Data   json.RawMessage `json:"data"`
+	body := struct {
+		Data   any `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
-	}
+	}{Data: out}
 	// A GraphQL error may come with a status that is not a success.
 	if err := json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(&body); err != nil || (len(body.Errors) == 0 && res.StatusCode != http.StatusOK) {
 		return fmt.Errorf("Error while requesting %s; status: %d", c.Service, res.StatusCode)
@@ -71,7 +71,7 @@ func (c APIClient) GraphQL(ctx context.Context, endpoint, token, query string, v
 	if len(body.Errors) > 0 {
 		return errors.New(body.Errors[0].Message)
 	}
-	return json.Unmarshal(body.Data, out)
+	return nil
 }
 
 // RequestToken posts body to an OAuth token endpoint, with header added,
