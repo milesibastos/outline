@@ -15,21 +15,8 @@ import (
 // The presenters below are the Node presenters webhook payloads need that
 // the present package has no Go port of yet. Each names the file it
 // matches; move it to the present package when that model's API is ported
-// (stars and pins #34, comments #41, groups #36, revisions W10, shares
-// F3.3, views W14, teams W5), and call it from there.
-
-// presentStar is server/presenters/star.ts, and pin.ts, which has the same
-// shape.
-func presentStar(s *core.Record) map[string]any {
-	return map[string]any{
-		"id":           s.Id,
-		"documentId":   present.Nullable(s.GetString("documentId")),
-		"collectionId": present.Nullable(s.GetString("outlineCollectionId")),
-		"index":        present.Nullable(s.GetString("index")),
-		"createdAt":    present.Time(s.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(s.GetDateTime("updatedAt")),
-	}
-}
+// (comments #41, revisions W10, shares F3.3, views W14, teams W5), and
+// call it from there.
 
 // presentView is server/presenters/view.ts.
 func presentView(v, user *core.Record) map[string]any {
@@ -66,16 +53,12 @@ func presentComment(c *core.Record, users map[string]*core.Record) map[string]an
 	}
 }
 
-// presentGroupUser is server/presenters/groupUser.ts, without the user.
+// presentGroupUser is presentGroupUser without includeUser, as webhook
+// payloads present it.
 func presentGroupUser(gu *core.Record) map[string]any {
-	return map[string]any{
-		"id":          gu.GetString("userId") + "-" + gu.GetString("groupId"),
-		"userId":      gu.GetString("userId"),
-		"groupId":     gu.GetString("groupId"),
-		"permission":  gu.GetString("permission"),
-		"createdById": present.Nullable(gu.GetString("createdById")),
-		"createdAt":   present.Time(gu.GetDateTime("createdAt")),
-	}
+	out := present.GroupUser(gu, nil, nil)
+	delete(out, "user")
+	return out
 }
 
 // presentFileOperation is server/presenters/fileOperation.ts, with the

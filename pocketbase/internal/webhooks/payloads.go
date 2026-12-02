@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
 
 // defaultCollectionColor is colorPalette[0]: collections without a color
@@ -185,8 +186,15 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 			}))
 		}
 
-	case "pins", "stars":
-		return model(ev.ModelID, orNil(find(ns, ev.ModelID), presentStar))
+	case "pins":
+		return model(ev.ModelID, orNil(find("pins", ev.ModelID), func(r *core.Record) map[string]any {
+			return present.Pin(repo.ToPin(r))
+		}))
+
+	case "stars":
+		return model(ev.ModelID, orNil(find("stars", ev.ModelID), func(r *core.Record) map[string]any {
+			return present.Star(repo.ToStar(r))
+		}))
 
 	case "shares":
 		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
