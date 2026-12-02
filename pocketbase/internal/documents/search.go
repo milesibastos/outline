@@ -30,11 +30,17 @@ import (
 const (
 	// maxQueryLength is PostgresSearchProvider.maxQueryLength.
 	maxQueryLength = 1000
+
 	// maxContainsMatches caps the quoted phrases and URLs matched as
 	// literal text.
 	maxContainsMatches = 3
+
 	// searchQueryLength is how much of a query search_queries keeps.
 	searchQueryLength = 255
+
+	// minTrigramLength is the shortest text the trigram index matches.
+	minTrigramLength = 3
+
 	// searchQueryWindow is SearchQuery.recencyWindow: a search refining the
 	// previous one within it updates that record instead of adding one.
 	searchQueryWindow = 30 * time.Second
@@ -61,10 +67,13 @@ func searchFilters(teamID string, subtrees map[string][]string) filter.Schema {
 // (BaseSearchSchema with sort and direction).
 type searchRequest struct {
 	query string
+
 	// sort is "" when not sent, which ranks by relevance.
 	sort, direction string
+
 	// filters are the filters, or the deprecated parameters, ANDed.
 	filters []filter.Node
+
 	// schema is the filters' schema with the text column, which the server
 	// matches quoted phrases on.
 	schema filter.Schema
@@ -88,6 +97,7 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 		return nil, err
 	}
 	s.direction = cmp.Or(s.direction, "DESC")
+
 	// The snippet sizes are accepted, but the Postgres provider ignores
 	// them too.
 	for _, key := range []string{"snippetMinWords", "snippetMaxWords"} {
@@ -143,7 +153,9 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 		return nil, api.AuthorizationError()
 	}
 	for _, d := range docs {
-		if !policy.CanDocument(r.Actor, "read", d) {
+		// Document.findByPk never finds templates, so naming one is the
+		// authorization error of a missing document.
+		if d.GetBool("template") || !policy.CanDocument(r.Actor, "read", d) {
 			return nil, api.AuthorizationError()
 		}
 		children, err := childDocumentIDs(app, d.Id, "")
@@ -179,6 +191,7 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	// statusToFilter.
 	var shapes []filter.Node
 	for _, status := range statusFilter {
@@ -227,13 +240,28 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	if strings.TrimSpace(s.query) == "" {
 		return api.ValidationError("query: Invalid input")
 	}
-	q := s.scope(r.Actor, filter.Condition("title", "contains", s.query))
+	q := s.scope(r.Actor)
+	q.where = append(q.where, titleContains(s.query))
 	q.order = s.order()
 	docs, err := q.find(r, s.page.Offset, s.page.Limit)
 	if err != nil {
 		return err
 	}
 	return respondList(r, docs, s.page.Info())
+}
+
+// titleContains matches titles that contain text in any letter case, as
+// iLike does. The trigram index folds case beyond ASCII but matches only
+// text of 3 characters or more; shorter text is compared with instr, whose
+// lower() folds ASCII only.
+func titleContains(text string) dbx.Expression {
+	if utf8.RuneCountInString(text) < minTrigramLength {
+		return dbx.NewExp("instr(lower([[documents.title]]), lower({:titleText})) > 0", dbx.Params{"titleText": text})
+	}
+	return dbx.NewExp(`[[documents.id]] IN (
+		SELECT m.id FROM _documents_title_trgm JOIN _documents_search_ids m ON m.rid = _documents_title_trgm.rowid
+		WHERE _documents_title_trgm MATCH {:titleText}
+	)`, dbx.Params{"titleText": `"` + strings.ReplaceAll(text, `"`, `""`) + `"`})
 }
 
 // --- documents.search ------------------------------------------------------
@@ -301,6 +329,7 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 	if err != nil || total > 0 || s.query == "" || strings.Contains(s.query, `"`) {
 		return results, total, err
 	}
+
 	// URLs already match as literal text, so only the remaining text is
 	// quoted.
 	rest := strings.Join(strings.Fields(removeURLs(s.query, text.urls)), " ")
@@ -326,6 +355,11 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 	cols := []string{"documents.id AS id", "count(*) OVER () AS total"}
 	q := app.DB().Select().From(documentsName).Where(s.scope(r.Actor, contains...).conditions(r.Actor))
 	order := s.order()
+	if s.query != "" && s.sort == "" {
+		// buildFindOptions: a query without a sort orders by relevance, then
+		// the latest update, whatever the direction.
+		order = orderBy(documentsName, "updatedAt", "DESC")
+	}
 	if s.query != "" && text.match != "" {
 		// search ranks the documents matching the terms; documents that
 		// only match quoted phrases rank 0. Its columns are named apart from
@@ -390,9 +424,14 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 }
 
 // searchError is the validation error Outline gives a query the full-text
-// parser refuses. Queries are quoted term by term, so this is a safety net.
+// parser refuses. Queries are quoted term by term, so a syntax error is a
+// safety net, but a long run of exclusions nests each NOT one level deeper
+// than FTS5 allows (256).
 func searchError(err error) error {
-	if err != nil && strings.Contains(err.Error(), "fts5: syntax error") {
+	if err == nil {
+		return nil
+	}
+	if msg := err.Error(); strings.Contains(msg, "fts5: syntax error") || strings.Contains(msg, "fts5 expression tree is too large") {
 		return api.ValidationError("Invalid search query")
 	}
 	return err
@@ -439,6 +478,7 @@ func recordSearchQuery(r *service.Request, query string, results int, took time.
 var (
 	urlRe    = regexp.MustCompile(`(?i)https?://\S+`)
 	quotedRe = regexp.MustCompile(`"([^"]*)"`)
+
 	// tokenRe splits a query into quoted phrases and words.
 	tokenRe = regexp.MustCompile(`"[^"]*"|\S+`)
 )
@@ -447,18 +487,22 @@ var (
 type textQuery struct {
 	// match is the FTS5 query for the whole query, "" when it has no term.
 	match string
+
 	// fullText is whether documents must match it, or only rank by it.
 	fullText bool
+
 	// contains are the quoted phrases and URLs, matched as literal text in
 	// the title or text.
 	contains []string
 	urls     []string
 }
 
+// parseQuery splits a query. URLs are found in the whole query and only the
+// rest is cut to maxQueryLength, as buildQueryWhere does, so a long query
+// keeps its URLs.
 func parseQuery(query string) textQuery {
-	q := truncate(query, maxQueryLength)
-	t := textQuery{match: ftsQuery(q), urls: urlRe.FindAllString(q, -1)}
-	rest := removeURLs(q, t.urls)
+	t := textQuery{match: ftsQuery(truncate(query, maxQueryLength)), urls: urlRe.FindAllString(query, -1)}
+	rest := truncate(removeURLs(query, t.urls), maxQueryLength)
 	for _, m := range quotedRe.FindAllStringSubmatch(rest, -1) {
 		t.contains = append(t.contains, m[1])
 	}
@@ -486,6 +530,7 @@ func ftsQuery(q string) string {
 	prefix := !isQuoted(q)
 	var out, before []string
 	or := false
+
 	// last is the index of the last term in out when it is a word.
 	last := -1
 	for _, tok := range tokenRe.FindAllString(q, -1) {
@@ -587,7 +632,11 @@ func newContextMatcher(query string) *contextMatcher {
 	parts := []string{full}
 	if quoted := quotedRe.FindAllStringSubmatch(query, -1); len(quoted) > 0 {
 		for _, m := range quoted {
-			parts = append(parts, regexp.QuoteMeta(m[1]))
+			// An empty phrase would match between every character, and a
+			// blank one every space.
+			if strings.TrimSpace(m[1]) != "" {
+				parts = append(parts, regexp.QuoteMeta(m[1]))
+			}
 		}
 	} else {
 		for _, w := range strings.Fields(query) {
@@ -618,6 +667,7 @@ func (c *contextMatcher) snippet(text string) string {
 			start = offset + loc[0]
 		}
 	}
+
 	// Ends on the last break within the window, or at the window itself
 	// when the text has none.
 	maxEnd := min(len(text), start+250)

@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,12 @@ func TestParseQuery(t *testing.T) {
 	if q := parseQuery("plain words"); !q.fullText || len(q.contains) != 0 {
 		t.Fatalf("unexpected %+v", q)
 	}
+
+	// URLs are found before the rest is cut to maxQueryLength.
+	long := `"` + strings.Repeat("w", maxQueryLength-2) + `" https://example.com/x`
+	if q := parseQuery(long); len(q.contains) != 2 || q.contains[1] != "https://example.com/x" || q.fullText {
+		t.Fatalf("expected the URL kept in a long query: %+v", q.urls)
+	}
 }
 
 func TestSearchContext(t *testing.T) {
@@ -43,5 +50,8 @@ func TestSearchContext(t *testing.T) {
 	}
 	if got := newContextMatcher("the dog").snippet(text); got != "Intro. The quick brown fox jumps over the lazy <b>dog</b>" {
 		t.Fatalf("expected stop words not highlighted: %q", got)
+	}
+	if got := newContextMatcher(`fox "" " "`).snippet(text); got != "Intro. The quick brown fox jumps over the lazy dog" {
+		t.Fatalf("expected empty phrases not highlighted: %q", got)
 	}
 }

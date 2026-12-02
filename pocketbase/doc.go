@@ -194,6 +194,10 @@ query these tables like PostgresSearchProvider. Differences from Postgres:
     higher is better, as ts_rank was, but the values differ.
   - Context. The snippet around the first match is cut from the stored
     Markdown text, where Outline uses the plain text of the content.
+  - Letter case. documents.search_titles matches titles through
+    _documents_title_trgm, which folds case beyond ASCII, as iLike does;
+    queries under 3 characters, and quoted phrases matched as literal text,
+    compare with SQLite's lower(), which folds ASCII only.
   - Stop words. Postgres's english configuration drops stop words. FTS5
     indexes every word, so a search for "the" matches more, and bm25
     discounts common words in ranking instead.

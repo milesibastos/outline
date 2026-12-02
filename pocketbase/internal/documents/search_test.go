@@ -3,6 +3,7 @@ package documents_test
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -48,6 +49,7 @@ func TestSearch(t *testing.T) {
 	if f.count(t, "search_queries", dbx.HashExp{"userId": f.member.Id, "query": "quarterly", "results": 4}) != 1 {
 		t.Fatal("expected the search recorded")
 	}
+
 	// A refined search updates the record, and later pages are not recorded.
 	member.Post("/api/documents.search", map[string]any{"query": "quarterly report"}).Expect(t, http.StatusOK)
 	member.Post("/api/documents.search", map[string]any{"query": "quarterly", "offset": 1}).Expect(t, http.StatusOK)
@@ -65,10 +67,14 @@ func TestSearch(t *testing.T) {
 	if got := searchTitles(member.Post("/api/documents.search", map[string]any{"query": "north reg"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Quarterly report"}) {
 		t.Fatalf("unexpected prefix results %v", got)
 	}
+
 	// Phrases, punctuation and text the tokenizer splits.
 	for _, q := range []string{`"north region"`, "Value=42x", "=42", `say "hi`, "c++ -- !!"} {
 		member.Post("/api/documents.search", map[string]any{"query": q}).Expect(t, http.StatusOK)
 	}
+
+	// Each exclusion nests the query deeper, past what FTS5 parses.
+	member.Post("/api/documents.search", map[string]any{"query": "x" + strings.Repeat(" -a", 330)}).Expect(t, http.StatusBadRequest)
 	if got := searchTitles(member.Post("/api/documents.search", map[string]any{"query": "e=42"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Quarterly report"}) {
 		t.Fatalf("expected a literal match when the terms match nothing, got %v", got)
 	}
@@ -88,6 +94,10 @@ func TestSearch(t *testing.T) {
 	member.Post("/api/documents.search", map[string]any{"query": "x", "collectionId": f.open.Id, "filters": []any{}}).Expect(t, http.StatusBadRequest)
 	member.Post("/api/documents.search", map[string]any{"query": "x", "collectionId": f.closed.Id}).Expect(t, http.StatusForbidden)
 	member.Post("/api/documents.search", map[string]any{"query": "x", "sort": "popularityScore"}).Expect(t, http.StatusBadRequest)
+
+	// Document.findByPk does not find templates.
+	template := f.doc(t, f.open, f.admin, "Template", map[string]any{"template": true})
+	member.Post("/api/documents.search", map[string]any{"query": "x", "documentId": template.Id}).Expect(t, http.StatusForbidden)
 
 	// Without a query, every readable document, without ranking.
 	data = member.Post("/api/documents.search", map[string]any{"collectionId": f.open.Id, "limit": 2}).Expect(t, http.StatusOK).List()
@@ -111,6 +121,16 @@ func TestSearchTitles(t *testing.T) {
 		t.Fatalf("expected a match inside the title, got %v", got)
 	}
 	member.Post("/api/documents.search_titles", map[string]any{"query": "  "}).Expect(t, http.StatusBadRequest)
+
+	// Letter case is folded beyond ASCII, and short queries still match.
+	f.doc(t, f.open, f.admin, "Отчёт за квартал", nil)
+	if got := titles(member.Post("/api/documents.search_titles", map[string]any{"query": "отчёт"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Отчёт за квартал"}) {
+		t.Fatalf("expected a match in any letter case, got %v", got)
+	}
+	if got := titles(member.Post("/api/documents.search_titles", map[string]any{"query": "AN", "sort": "title", "direction": "ASC"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Annual report"}) {
+		t.Fatalf("expected a short query to match, got %v", got)
+	}
+
 	// Public shares are not searchable yet.
 	member.Post("/api/documents.search_titles", map[string]any{"query": "x", "shareId": "abc"}).Expect(t, http.StatusBadRequest)
 }
