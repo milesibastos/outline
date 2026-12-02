@@ -318,12 +318,9 @@ func TestCreateDocumentUnsupported(t *testing.T) {
 	f := setup(t)
 	token := f.token(t, f.user)
 	c := f.collection(t, f.user, map[string]any{})
-	admin := testutil.User(t, f.app, f.team, "boss@acme.test", "admin")
-	template := f.template(t, admin, nil, "Content from the template")
 
 	for _, args := range []map[string]any{
 		{"title": "HTML Document", "text": "<p>Hello <strong>HTML</strong></p>", "format": "html", "collectionId": c.Id},
-		{"title": "From Template", "collectionId": c.Id, "templateId": template["id"]},
 	} {
 		res := f.callTool(t, token, "create_document", args)
 		if !res.isError() || !strings.Contains(res.texts()[0], "not supported yet") {
@@ -332,6 +329,38 @@ func TestCreateDocumentUnsupported(t *testing.T) {
 	}
 	if n, _ := f.app.CountRecords("documents", dbx.HashExp{"createdById": f.user.Id}); n != 0 {
 		t.Fatalf("%d documents created", n)
+	}
+}
+
+// Ports "creates from a template", "defaults the title to the template
+// title" and "does not allow creating from a template the user cannot
+// access".
+func TestCreateDocumentFromTemplate(t *testing.T) {
+	f := setup(t)
+	token := f.token(t, f.user)
+	c := f.collection(t, f.user, map[string]any{})
+	template := f.template(t, f.user, c, "Content from the template")
+
+	data := f.callTool(t, token, "create_document", map[string]any{"title": "From Template", "collectionId": c.Id, "templateId": template["id"]}).object(t)
+	if data["success"] != true || data["title"] != "From Template" {
+		t.Fatalf("create: %v", data)
+	}
+	d := f.record(t, "documents", data["id"].(string))
+	if d.GetString("templateId") != template["id"] || !strings.Contains(d.GetString("text"), "Content from the template") {
+		t.Fatalf("document %v", d.FieldsData())
+	}
+
+	// By urlId, with the template's title.
+	data = f.callTool(t, token, "create_document", map[string]any{"collectionId": c.Id, "templateId": template["urlId"]}).object(t)
+	if data["success"] != true || data["title"] != template["title"] {
+		t.Fatalf("create with the template's title: %v", data)
+	}
+
+	// A template in a collection the user cannot read.
+	other := testutil.User(t, f.app, f.team, "other@acme.test", "member")
+	hidden := f.template(t, other, f.collection(t, other, map[string]any{}), "Hidden")
+	if res := f.callTool(t, token, "create_document", map[string]any{"title": "From Template", "collectionId": c.Id, "templateId": hidden["id"]}); !res.isError() {
+		t.Fatalf("created from a hidden template: %v", res.texts())
 	}
 }
 

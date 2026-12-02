@@ -1,6 +1,8 @@
 import { TextEditMode } from "@shared/types";
+import { TextHelper } from "@shared/utils/TextHelper";
 import {
   applyMarkdownUpdate,
+  applyTemplate,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
@@ -120,5 +122,45 @@ describe("content", () => {
     const restored = restoreRevision({ revision: { text: "Old **text**" } });
     expect(restored.text).toEqual("Old **text**");
     expect(restored.state).toBeUndefined();
+  });
+
+  // Ports "should replace template variables when a doc is created from a
+  // template" from server/routes/api/documents/documents.test.ts.
+  it("fills in a template's variables", () => {
+    const user = { name: "Ana", language: "pt_BR" };
+    const text = "This document was created by {author} on {date}";
+    const applied = applyTemplate({
+      template: { content: markdownToProsemirror(text) },
+      title: "Notes {date}",
+      user,
+    });
+    expect(applied.title).toEqual(
+      TextHelper.replaceTemplateVariables("Notes {date}", user)
+    );
+    expect(applied.text).toEqual(
+      TextHelper.replaceTemplateVariables(text, user)
+    );
+    expect(applied.text).toMatch(/^This document was created by Ana on /);
+    expect(applied.content.type).toEqual("doc");
+  });
+
+  it("fills in a template stored as text", () => {
+    const applied = applyTemplate({
+      template: { text: "By {author}" },
+      title: "template title",
+      user: { name: "Ana", language: null },
+    });
+    expect(applied.title).toEqual("template title");
+    expect(applied.text).toEqual("By Ana");
+  });
+
+  it("leaves the template's content unchanged", () => {
+    const template = markdownToProsemirror("By {author}");
+    applyTemplate({
+      template: { content: template },
+      title: "",
+      user: { name: "Ana", language: null },
+    });
+    expect(prosemirrorToMarkdown(template)).toEqual("By {author}");
   });
 });

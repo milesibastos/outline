@@ -190,15 +190,16 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if publishNow && parentID == "" && collectionID == "" {
 		return api.ValidationError("collectionId or parentDocumentId is required to publish")
 	}
-	if templateID != "" {
-		// Applying a template formats {date}, {time} and {datetime} in the
-		// user's locale with Intl, which the sidecar would have to do.
-		return api.InvalidRequestError("creating a document from a template is not supported yet")
-	}
 
 	collectionID, err = authorizeCreate(r, collectionID, parentID)
 	if err != nil {
 		return err
+	}
+	var template *core.Record
+	if templateID != "" {
+		if template, err = h.readTemplate(r, templateID); err != nil {
+			return err
+		}
 	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
@@ -206,6 +207,21 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if applied, err = h.applyText(r, u); err != nil {
 			return err
 		}
+	}
+	if template != nil {
+		// Sent text wins over the template's content, and a sent title
+		// over its title.
+		t, err := h.applyTemplate(r, template)
+		if err != nil {
+			return err
+		}
+		if applied == nil {
+			applied = &content.Updated{Content: t.Content, Text: t.Text}
+		}
+		if f.title == nil {
+			f.title = &t.Title
+		}
+		f.fromTemplate(b, template)
 	}
 
 	var ownerIDs []string
@@ -228,6 +244,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			d.Id = id
 		}
 		d.Load(map[string]any{"outlineCollectionId": collectionID, "parentDocumentId": parentID})
+		if template != nil {
+			d.Set("templateId", template.Id)
+		}
 		docID = d.Id
 		if d, err = insert(r, tx, d, publishNow, &index); err != nil {
 			return err
@@ -265,6 +284,52 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return err
 	}
 	return respondDocument(r, docID, false)
+}
+
+// readTemplate is the template of documents.create's templateId, which the
+// actor must be able to read. A missing template is refused as unreadable,
+// as authorize does with null.
+func (h *handlers) readTemplate(r *service.Request, id string) (*core.Record, error) {
+	t, err := findTemplate(r.E.App, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if t == nil {
+		return nil, api.AuthorizationError()
+	}
+	if _, err := authorizeTemplate(r, r.E.App, t, "read", false); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// applyTemplate fills in the template's variables for the actor in the
+// sidecar, as documentCreator does with replaceTemplateVariables.
+func (h *handlers) applyTemplate(r *service.Request, t *core.Record) (*content.AppliedTemplate, error) {
+	source := content.DocumentSource{State: t.GetString("state"), Text: t.GetString("text")}
+	if !records.IsNull(t, "content") {
+		source.Content = content.Data(t.GetString("content"))
+	}
+	return h.deps.Content.ApplyTemplate(r.Ctx, content.TemplateApplication{
+		Template: source,
+		Title:    t.GetString("title"),
+		User:     content.TemplateUser{Name: r.Actor.User.GetString("name"), Language: r.Actor.User.GetString("language")},
+	})
+}
+
+// fromTemplate takes the icon, color and fullWidth that the request does
+// not set from the template, as documentCreator does (icon ?? template.icon).
+func (f *fields) fromTemplate(b api.Body, t *core.Record) {
+	for key, v := range map[string]**string{"icon": &f.icon, "color": &f.color} {
+		if !b.Set(key) {
+			value := t.GetString(key)
+			*v = &value
+		}
+	}
+	if f.fullWidth == nil {
+		fullWidth := t.GetBool("fullWidth")
+		f.fullWidth = &fullWidth
+	}
 }
 
 // insert saves the new document d as documentCreator does, with a

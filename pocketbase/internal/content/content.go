@@ -152,6 +152,9 @@ type Converter interface {
 	// RestoreRevision restores a document to a revision, as
 	// Document.restoreFromRevision does.
 	RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error)
+	// ApplyTemplate fills in a template's {date}, {time}, {datetime} and
+	// {author} variables, as documentCreator does.
+	ApplyTemplate(ctx context.Context, t TemplateApplication) (*AppliedTemplate, error)
 	// ConvertImport converts a file to a document, the first half of
 	// documentImporter.
 	ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error)
@@ -171,6 +174,28 @@ type RevisionRestore struct {
 type RevisionSource struct {
 	Content Data   `json:"content,omitempty"`
 	Text    string `json:"text,omitempty"`
+}
+
+// TemplateApplication is a template and the user a document is created
+// from it for, whose name and language fill in its variables.
+type TemplateApplication struct {
+	Template DocumentSource `json:"template"`
+	Title    string         `json:"title"`
+	User     TemplateUser   `json:"user"`
+}
+
+// TemplateUser is the user a template's variables are filled in for.
+type TemplateUser struct {
+	Name     string `json:"name"`
+	Language string `json:"language,omitempty"`
+}
+
+// AppliedTemplate is a template with its variables filled in: the new
+// document's title, content and markdown text.
+type AppliedTemplate struct {
+	Title   string `json:"title"`
+	Content Data   `json:"content"`
+	Text    string `json:"text"`
 }
 
 // ImportFile is a file to import as a document.
@@ -379,6 +404,14 @@ func (s *Sidecar) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 func (s *Sidecar) RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error) {
 	out := &Updated{}
 	if err := s.call(ctx, "documents.restoreRevision", r, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) ApplyTemplate(ctx context.Context, t TemplateApplication) (*AppliedTemplate, error) {
+	out := &AppliedTemplate{}
+	if err := s.call(ctx, "documents.applyTemplate", t, out); err != nil {
 		return nil, err
 	}
 	return out, nil

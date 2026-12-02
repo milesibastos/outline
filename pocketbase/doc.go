@@ -383,10 +383,13 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl, and so is
-creating into a personal collection that does not exist yet, until
-personal collections are ported.
+commit. Creating from a template (templateId, which the actor must be able
+to read) fills in its {date}, {time}, {datetime} and {author} variables in
+the sidecar (content.Converter.ApplyTemplate), which formats dates with
+Intl in the user's language and its own time zone, as Outline's server
+does; sent text, title, icon, color and fullWidth win over the template's.
+Creating into a personal collection that does not exist yet is refused,
+until personal collections are ported.
 
 documents.restore with a revisionId on an active document is
 Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
