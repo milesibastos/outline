@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -304,10 +305,12 @@ func TestMoveAndGroups(t *testing.T) {
 	}
 	member.Post("/api/collections.remove_group", map[string]any{"id": b["id"], "groupId": group.Id}).Expect(t, http.StatusOK)
 	f.as(t, f.other).Post("/api/collections.info", map[string]any{"id": b["id"]}).Expect(t, http.StatusForbidden)
+
 	// The sidecar knows no groups, so the group's members are disconnected.
 	if last := f.collab.Disconnected[len(f.collab.Disconnected)-1]; !slices.Equal(last.UserIDs, []string{f.other.Id}) {
 		t.Fatalf("expected the group's members to be disconnected, got %+v", last)
 	}
+
 	// Membership events belong to their collection.
 	ev := &core.Record{}
 	if err := f.app.RecordQuery("events").AndWhere(dbx.HashExp{"name": "collections.add_group"}).One(ev); err != nil {
@@ -330,9 +333,129 @@ func TestExport(t *testing.T) {
 		t.Fatalf("expected a file operation, got %v", op)
 	}
 	admin.Post("/api/collections.export_all", map[string]any{}).Expect(t, http.StatusOK)
+
 	// The exports run when their fileOperations.create event is processed.
 	if n, _ := f.app.CountRecords("file_operations"); n != 2 || !f.published.has("fileOperations.create") {
 		t.Fatalf("expected 2 file operations and their events, got %d and %v", n, f.published.events)
 	}
 	f.as(t, f.member).Post("/api/collections.export_all", map[string]any{}).Expect(t, http.StatusForbidden)
+}
+
+func TestLastGroupManager(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	c := f.create(t, member, map[string]any{"name": "Managed"})
+	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Managers", "teamId": f.team.Id, "createdById": f.admin.Id})
+	testutil.Save(t, f.app, "group_users", map[string]any{"groupId": group.Id, "userId": f.member.Id, "createdById": f.admin.Id})
+	member.Post("/api/collections.add_group", map[string]any{"id": c["id"], "groupId": group.Id, "permission": "admin"}).Expect(t, http.StatusOK)
+
+	// With a group managing it, the last user manager can leave.
+	member.Post("/api/collections.remove_user", map[string]any{"id": c["id"], "userId": f.member.Id}).Expect(t, http.StatusOK)
+
+	// The group is now the last manager, so it can be neither downgraded
+	// nor removed.
+	for _, call := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/collections.add_group", map[string]any{"id": c["id"], "groupId": group.Id, "permission": "read"}},
+		{"/api/collections.remove_group", map[string]any{"id": c["id"], "groupId": group.Id}},
+	} {
+		res := member.Post(call.path, call.body).Expect(t, http.StatusBadRequest)
+		if res.JSON["message"] != "At least one user or group must have manage permissions" {
+			t.Fatalf("%s: unexpected error %v", call.path, res.JSON)
+		}
+	}
+}
+
+func TestDeletedMembers(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	c := f.create(t, member, map[string]any{"name": "Private"})
+
+	// A deleted user can be neither a member nor an owner.
+	f.other.Set("deletedAt", "2024-01-01 00:00:00.000Z")
+	if err := f.app.Save(f.other); err != nil {
+		t.Fatal(err)
+	}
+	member.Post("/api/collections.add_user", map[string]any{"id": c["id"], "userId": f.other.Id}).Expect(t, http.StatusForbidden)
+	member.Post("/api/collections.update", map[string]any{"id": c["id"], "ownerIds": []string{f.other.Id}}).Expect(t, http.StatusBadRequest)
+
+	// A deleted group membership grants nothing: it is not listed, not
+	// removed and does not count as a manager.
+	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Gone", "teamId": f.team.Id, "createdById": f.admin.Id})
+	testutil.Save(t, f.app, "group_permissions", map[string]any{
+		"outlineCollectionId": c["id"], "groupId": group.Id, "permission": "admin",
+		"createdById": f.member.Id, "deletedAt": "2024-01-01 00:00:00.000Z",
+	})
+	groups := member.Post("/api/collections.group_memberships", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK).Data()
+	if n := len(groups["groupMemberships"].([]any)); n != 0 {
+		t.Fatalf("expected no group memberships, got %d", n)
+	}
+	member.Post("/api/collections.remove_group", map[string]any{"id": c["id"], "groupId": group.Id}).Expect(t, http.StatusBadRequest)
+	member.Post("/api/collections.remove_user", map[string]any{"id": c["id"], "userId": f.member.Id}).Expect(t, http.StatusBadRequest)
+}
+
+func TestMembershipQueryMatchesLikeCharacters(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	c := f.create(t, member, map[string]any{"name": "Search"})
+	f.other.Set("name", "John_Doe 100%")
+	if err := f.app.Save(f.other); err != nil {
+		t.Fatal(err)
+	}
+	member.Post("/api/collections.add_user", map[string]any{"id": c["id"], "userId": f.other.Id}).Expect(t, http.StatusOK)
+	for _, query := range []string{"john_", "100%", "OHN"} {
+		res := member.Post("/api/collections.memberships", map[string]any{"id": c["id"], "query": query}).Expect(t, http.StatusOK)
+		if n := len(res.Data()["memberships"].([]any)); n != 1 {
+			t.Errorf("query %q: expected 1 membership, got %d", query, n)
+		}
+	}
+}
+
+func TestValidation(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	c := f.create(t, member, map[string]any{"name": "Valid", "description": "Hello"})
+
+	for _, bad := range []struct {
+		path string
+		body map[string]any
+	}{
+		// description and data are exclusive, even when one is null.
+		{"/api/collections.create", map[string]any{"name": "X", "description": nil, "data": map[string]any{"type": "doc"}}},
+		{"/api/collections.update", map[string]any{"id": c["id"], "description": "Hi", "data": nil}},
+
+		// Names are strings of at most 100 characters without a URL.
+		{"/api/collections.create", map[string]any{"name": strings.Repeat("a", 101)}},
+		{"/api/collections.create", map[string]any{"name": "See https://example.com"}},
+		{"/api/collections.update", map[string]any{"id": c["id"], "name": nil}},
+		{"/api/collections.duplicate", map[string]any{"id": c["id"], "name": nil}},
+	} {
+		member.Post(bad.path, bad.body).Expect(t, http.StatusBadRequest)
+	}
+	got := member.Post("/api/collections.info", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK).Data()
+	if got["name"] != "Valid" {
+		t.Fatalf("the collection changed: %v", got)
+	}
+}
+
+func TestExportKeyKeepsNameInOneSegment(t *testing.T) {
+	f := setup(t)
+	admin := f.as(t, f.admin)
+	c := f.create(t, admin, map[string]any{"name": "Q1/Q2 ../plans"})
+	op := admin.Post("/api/collections.export", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK).Data()["fileOperation"].(map[string]any)
+	rec, err := f.app.FindRecordById("file_operations", op["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts := strings.Split(rec.GetString("key"), "/"); len(parts) != 4 || parts[3] != "Q1Q2 ..plans-export.markdown.zip" {
+		t.Fatalf("unexpected key %q", rec.GetString("key"))
+	}
+
+	// A workspace export is named after its file.
+	all := admin.Post("/api/collections.export_all", map[string]any{}).Expect(t, http.StatusOK).Data()["fileOperation"].(map[string]any)
+	if all["name"] != "Acme-export.markdown.zip" {
+		t.Fatalf("unexpected name %v", all["name"])
+	}
 }

@@ -45,3 +45,31 @@ func TestParseLimits(t *testing.T) {
 		t.Fatalf("unexpected %v %v", nodes, err)
 	}
 }
+
+func TestScalar(t *testing.T) {
+	b := &builder{now: time.Date(2024, 3, 31, 12, 0, 0, 0, time.UTC)}
+	for _, c := range []struct {
+		kind     Kind
+		operator string
+		value    any
+		want     any
+	}{
+		// Every datetime matchesKind accepts compares as a stored datetime.
+		{Date, "lt", "2024-01-01T10:00Z", "2024-01-01 10:00:00.000Z"},
+		{Date, "lt", "2024-01-01T10:00+02:00", "2024-01-01 08:00:00.000Z"},
+		{Date, "lt", "2024-01-01T10:00+0200", "2024-01-01 08:00:00.000Z"},
+		{Date, "lt", "2024-01-01T10:00:00.5-01:00", "2024-01-01 11:00:00.500Z"},
+		{Date, "eq", "2024-01-01", "2024-01-01 00:00:00.000Z"},
+		{Date, "gte", "-P1D", "2024-03-30 12:00:00.000Z"},
+
+		// Ids are stored in lowercase.
+		{UUID, "eq", "0F8FAD5B-D9CB-469F-A165-70867728950E", "0f8fad5b-d9cb-469f-a165-70867728950e"},
+	} {
+		if !matchesKind(c.kind, c.value, c.operator) {
+			t.Fatalf("%v is not a valid %s", c.value, c.kind)
+		}
+		if got := b.scalar(c.kind, c.operator, c.value); got != c.want {
+			t.Errorf("scalar(%s, %v) = %v, want %v", c.kind, c.value, got, c.want)
+		}
+	}
+}
