@@ -1,12 +1,12 @@
 package auth
 
 import (
-	"net/http"
 	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
@@ -70,7 +70,7 @@ func (h *handlers) info(e *core.RequestEvent) error {
 		policy.UserPolicies(actor, []*core.Record{user}),
 		policy.GroupPolicies(actor, loaded),
 	)
-	return e.JSON(http.StatusOK, map[string]any{"data": data, "policies": policies})
+	return api.OK(e, map[string]any{"data": data, "policies": policies})
 }
 
 // userGroups is User.groups: the user's memberships of the groups of their
@@ -93,11 +93,20 @@ func userGroups(app core.App, user *core.Record) ([]*core.Record, []*core.Record
 	if err != nil {
 		return nil, nil, err
 	}
-	groups := make([]*core.Record, len(ids))
+
+	// A group removed since the first query is left out with its membership,
+	// so that no nil group reaches the presenters.
+	kept := make([]*core.Record, 0, len(ids))
+	groups := make([]*core.Record, 0, len(ids))
 	for i, id := range ids {
-		groups[i] = byID[id]
+		g, ok := byID[id]
+		if !ok {
+			continue
+		}
+		kept = append(kept, memberships[i])
+		groups = append(groups, g)
 	}
-	return memberships, groups, nil
+	return kept, groups, nil
 }
 
 // availableTeams is User.availableTeams: the workspaces where a user with

@@ -34,7 +34,7 @@ func TestAuthInfo(t *testing.T) {
 	// Another workspace with a user of the same email, an unrelated one,
 	// and one where Ada's user was deleted.
 	team2 := testutil.Team(t, e.app, "Beta")
-	testutil.User(t, e.app, team2, "ada@acme.com", "member")
+	ada2 := testutil.User(t, e.app, team2, "ada@acme.com", "member")
 	testutil.User(t, e.app, testutil.Team(t, e.app, "Gamma"), "grace@acme.com", "member")
 	deletedUser := testutil.User(t, e.app, testutil.Team(t, e.app, "Delta"), "ada@acme.com", "member")
 	deletedUser.Set("deletedAt", types.NowDateTime())
@@ -48,9 +48,18 @@ func TestAuthInfo(t *testing.T) {
 	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": group.Id, "userId": user.Id, "permission": "admin", "createdById": user.Id})
 	deleted := testutil.Save(t, e.app, "groups", map[string]any{"teamId": teamID, "name": "Old", "createdById": user.Id, "deletedAt": types.NowDateTime()})
 	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": deleted.Id, "userId": user.Id, "permission": "member", "createdById": user.Id})
+	other := testutil.Save(t, e.app, "groups", map[string]any{"teamId": team2.Id, "name": "Beta", "createdById": ada2.Id})
+	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": other.Id, "userId": user.Id, "permission": "member", "createdById": ada2.Id})
+
+	// Ada is a member of her workspace, so only her group admin permission
+	// lets her update the group.
+	user.Set("role", "member")
+	if err := e.app.Save(user); err != nil {
+		t.Fatal(err)
+	}
 
 	status, body := b.post("/api/auth.info")
-	if status != http.StatusOK {
+	if status != http.StatusOK || body["ok"] != true || body["status"] != float64(http.StatusOK) {
 		t.Fatalf("auth.info: %d %v", status, body)
 	}
 	data := body["data"].(map[string]any)
@@ -100,8 +109,8 @@ func TestAuthInfo(t *testing.T) {
 		t.Fatalf("unexpected policies %v", got)
 	}
 	groupPolicy := body["policies"].([]any)[2].(map[string]any)["abilities"].(map[string]any)
-	if groupPolicy["update"] != true {
-		t.Fatalf("expected the group admin to update the group, got %v", groupPolicy)
+	if groupPolicy["update"] != true || groupPolicy["delete"] != false {
+		t.Fatalf("expected the group admin to update but not delete the group, got %v", groupPolicy)
 	}
 }
 

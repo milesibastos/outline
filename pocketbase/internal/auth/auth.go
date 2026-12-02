@@ -114,7 +114,7 @@ func Register(app core.App, cfg Config) {
 		se.Router.GET("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
-		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
+		se.Router.POST("/api/auth.info", h.info).Bind(api.Envelope(), RequireUser(cfg))
 		// Signing out changes data, so a cookie request needs the CSRF token,
 		// as the Node server's verifyCSRFToken requires.
 		api.BindCSRFToken(se.Router, cfg.SecretKey)

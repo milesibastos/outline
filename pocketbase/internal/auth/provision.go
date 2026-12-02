@@ -611,8 +611,11 @@ func domainAllowedIn(domains []string, domainOrEmail string) bool {
 	if len(domains) == 0 {
 		return true
 	}
-	domain := domainOrEmail[strings.LastIndex(domainOrEmail, "@")+1:]
-	return slices.ContainsFunc(domains, func(d string) bool { return strings.EqualFold(d, domain) })
+
+	// Lowercase both sides rather than strings.EqualFold, whose Unicode case
+	// folding would also let "ſ" match an allowed "s".
+	domain := strings.ToLower(domainOrEmail[strings.LastIndex(domainOrEmail, "@")+1:])
+	return slices.ContainsFunc(domains, func(d string) bool { return strings.ToLower(d) == domain })
 }
 
 // availableSubdomain is Team.findAvailableSubdomain: the requested subdomain
