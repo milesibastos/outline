@@ -1,12 +1,13 @@
 package fetch_test
 
 import (
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -229,7 +230,8 @@ func TestProxyBlocksRedirectToPrivateTarget(t *testing.T) {
 func TestTimeoutWhenHeadersDoNotArrive(t *testing.T) {
 	srv := newServer(t)
 	c := fetch.NewClient(fetch.Options{AllowPrivateIPAddress: true, Proxy: noProxy, Timeout: 100 * time.Millisecond})
-	if _, err := get(t, c, srv.URL+"/stall-headers"); err == nil || !strings.Contains(err.Error(), "Timeout") {
+	var netErr net.Error
+	if _, err := get(t, c, srv.URL+"/stall-headers"); !errors.As(err, &netErr) || !netErr.Timeout() {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
 }
