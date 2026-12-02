@@ -347,6 +347,10 @@ the details.
     session only opens the workspace it was issued for. Signing out rotates
     the account's token key. API routes use the auth.RequireUser middleware,
     and auth.CurrentUser returns the workspace user and workspace.
+  - API keys ("ol_api_..." bearer tokens, stored hashed in apiKeys) are
+    accepted by auth.RequireUser too, within their scope. Routes that change
+    how someone signs in bind auth.RequireAppSession so a key cannot reach
+    them. apiKeys.create, apiKeys.list and apiKeys.delete manage them.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
   - auth.info also returns a collaborationToken: the same token with a

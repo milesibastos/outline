@@ -113,7 +113,7 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 	user, team := auth.CurrentUser(e)
 	actor := policy.NewActor(user, team)
 	ctx := reqctx.WithActor(e.Request.Context(), reqctx.Actor{
-		UserID: user.Id, TeamID: team.Id, AuthType: authType, IP: e.RealIP(),
+		UserID: user.Id, TeamID: team.Id, AuthType: auth.CurrentAuthType(e), IP: e.RealIP(),
 	})
 	return &Request{
 		E:     e,
@@ -127,12 +127,6 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 		},
 	}
 }
-
-// authType is the AuthenticationType of the request. auth.RequireUser only
-// accepts session tokens, which Outline records as "app" whether they come
-// in the cookie or in an "Authorization: Bearer" header; "api" is for API
-// keys.
-const authType = "app"
 
 // Audited returns the request context with writes audited under the event
 // name (the record's collection is prefixed, or opts.Namespace when set).

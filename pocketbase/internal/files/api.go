@@ -53,7 +53,11 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	g.POST("/attachments.delete", h.delete).Bind(csrf)
 	g.GET("/attachments.redirect", h.redirect)
 	g.POST("/attachments.redirect", h.redirect)
-	g.GET("/files.get", h.get)
+	// Signed downloads are authorized by their signature alone, so the
+	// request's credentials are ignored, as in the Node server.
+	g.GET("/files.get", h.get).Bind(auth.OptionalUserUnless(h.cfg.Auth, func(e *core.RequestEvent) bool {
+		return e.Request.URL.Query().Get("sig") != ""
+	}))
 	// Uploads up to the largest preset limit, plus room for the form fields.
 	// Session uploads check the CSRF token in the handler: signed uploads are
 	// authorized by their signature, not the cookie.

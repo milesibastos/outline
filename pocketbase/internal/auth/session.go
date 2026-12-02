@@ -68,15 +68,30 @@ func newToken(account *core.Record, teamID, scope string, duration time.Duration
 	return security.NewJWT(claims, key, duration)
 }
 
+// Outline's authentication types (AuthenticationType in shared/types).
+const (
+	// AuthTypeApp is a session from signing in.
+	AuthTypeApp = "app"
+	// AuthTypeAPI is an API key.
+	AuthTypeAPI = "api"
+)
+
+const authTypeKey = "outline.authType"
+
 // RequireUser is route middleware for Outline's API. It reads the session
-// from the accessToken cookie or an Authorization bearer token, then loads
-// the account (as e.Auth), the workspace and the workspace user, which
-// CurrentUser returns. It answers 401 when any of them is missing.
+// from the accessToken cookie or an Authorization bearer token, which may
+// also be an API key, then loads the account (as e.Auth, left nil for an
+// API key whose user has none), the workspace and the workspace user, which
+// CurrentUser returns. It answers 401 when any of them is missing, and 403
+// when an API key's scope does not cover the route.
 func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRequireUser",
 		Func: func(e *core.RequestEvent) error {
-			user, team, account, err := sessionUser(e, cfg)
+			s, err := sessionUser(e, cfg)
+			if err == nil {
+				err = s.authorize(e)
+			}
 			if err != nil {
 				var authErr *Error
 				if errors.As(err, &authErr) {
@@ -84,9 +99,21 @@ func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 				}
 				return err
 			}
-			e.Auth = account
-			e.Set(userKey, user)
-			e.Set(teamKey, team)
+			s.set(e)
+			return e.Next()
+		},
+	}
+}
+
+// RequireAppSession is route middleware, bound after RequireUser, for
+// routes that change how someone signs in, which an API key must not reach.
+func RequireAppSession() *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id: "outlineRequireAppSession",
+		Func: func(e *core.RequestEvent) error {
+			if CurrentAuthType(e) != AuthTypeApp {
+				return apiError(e, errAuthorization("Invalid authentication type"))
+			}
 			return e.Next()
 		},
 	}
@@ -99,27 +126,93 @@ func CurrentUser(e *core.RequestEvent) (user, team *core.Record) {
 	return user, team
 }
 
-// BearerToken returns the token of an "Authorization: Bearer" header, or "".
-// A request with one is authenticated by it rather than by the cookie.
-func BearerToken(e *core.RequestEvent) string {
-	if header := e.Request.Header.Get("Authorization"); len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
-		return header[7:]
-	}
-	return ""
+// CurrentAuthType returns how the request RequireUser loaded was
+// authenticated: AuthTypeApp or AuthTypeAPI.
+func CurrentAuthType(e *core.RequestEvent) string {
+	t, _ := e.Get(authTypeKey).(string)
+	return t
 }
 
-func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Record, err error) {
-	token := BearerToken(e)
-	if token == "" {
-		if c, cerr := e.Request.Cookie(SessionCookie); cerr == nil {
-			token = c.Value
-		}
+// session is who a request is authenticated as.
+type session struct {
+	user, team, account *core.Record
+	authType            string
+	// scope is an API key's scope, nil when it may reach every route.
+	scope []string
+	// apiKey is the key of an API key session, nil otherwise.
+	apiKey *core.Record
+}
+
+// authorize refuses a route outside an API key's scope.
+func (s *session) authorize(e *core.RequestEvent) error {
+	if s.scope != nil && !canAccess(e.Request.URL.Path, s.scope) {
+		return errAuthorization("API key does not have access to this resource")
 	}
+	return nil
+}
+
+// set makes the session the request's, once authorize has let it through,
+// and marks an API key used.
+func (s *session) set(e *core.RequestEvent) {
+	if s.account != nil {
+		e.Auth = s.account
+	}
+	e.Set(userKey, s.user)
+	e.Set(teamKey, s.team)
+	e.Set(authTypeKey, s.authType)
+	if s.apiKey != nil {
+		touchAPIKey(e, s.apiKey)
+	}
+}
+
+func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
+	token, fromCookie := "", false
+	if header := e.Request.Header.Get("Authorization"); header != "" {
+		// As parseAuthentication: the header has two parts, and only the
+		// Bearer scheme gives a token.
+		parts := strings.Split(header, " ")
+		if len(parts) != 2 {
+			return nil, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
+		}
+		if strings.EqualFold(parts[0], "Bearer") {
+			token = parts[1]
+		}
+	} else if c, err := e.Request.Cookie(SessionCookie); err == nil {
+		token, fromCookie = c.Value, true
+	}
+	if token == "" {
+		return nil, errAuthenticationRequired()
+	}
+
+	var s *session
+	var err error
+	if isAPIKey(token) {
+		if fromCookie {
+			return nil, errAuthentication("API key must not be passed in the cookie")
+		}
+		s, err = apiKeySession(e, token)
+	} else {
+		s, err = appSession(e, cfg, token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.team.GetDateTime("suspendedAt").IsZero() {
+		return nil, errTeamSuspended()
+	}
+	if !s.user.GetDateTime("suspendedAt").IsZero() {
+		return nil, errUserSuspended()
+	}
+	return s, nil
+}
+
+// appSession loads the session of a PocketBase account token.
+func appSession(e *core.RequestEvent, cfg Config, token string) (*session, error) {
 	s, err := UserForToken(e.App, cfg, token, requestHost(e))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	return s.User, s.Team, s.Account, nil
+	return &session{user: s.User, team: s.Team, account: s.Account, authType: AuthTypeApp}, nil
 }
 
 // Session is what a verified token opens.

@@ -149,6 +149,10 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.SecretKey != "" {
+		// main.go attaches the CSRF cookie through the files package.
+		router.Bind(api.AttachCSRFToken(cfg.SecretKey))
+	}
 	se := &core.ServeEvent{App: app, Router: router}
 	if err := app.OnServe().Trigger(se, func(e *core.ServeEvent) error { return nil }); err != nil {
 		t.Fatal(err)
@@ -281,17 +285,30 @@ func (b *browser) postBody(path, body string) (int, map[string]any) {
 
 func (b *browser) postBodyTo(u, body string) (int, map[string]any) {
 	b.env.t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader(body))
+	res, err := b.Post(u, "application/json", strings.NewReader(body))
+	return decode(b.env.t, res, err)
+}
+
+// csrfPost posts body to path with the browser's cookies and the CSRF token
+// from the cookie the app set, as the web client does for changes.
+func (b *browser) csrfPost(path, body string) (int, map[string]any) {
+	b.env.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, b.url(path), strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	// Like the web client, echo the CSRF cookie in the header.
 	for _, c := range b.Jar.Cookies(req.URL) {
 		if c.Name == api.CSRFCookieName {
 			req.Header.Set(api.CSRFHeaderName, c.Value)
 		}
 	}
 	res, err := b.Do(req)
+	return decode(b.env.t, res, err)
+}
+
+// decode reads a response's status and JSON body.
+func decode(t *testing.T, res *http.Response, err error) (int, map[string]any) {
+	t.Helper()
 	if err != nil {
-		b.env.t.Fatal(err)
+		t.Fatal(err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
@@ -532,7 +549,7 @@ func TestForgedCallbackIsRejected(t *testing.T) {
 }
 
 func TestSignOutRevokesSession(t *testing.T) {
-	e := setup(t, auth.Config{})
+	e := setup(t, auth.Config{SecretKey: "test-secret"})
 	b := e.browser()
 	b.signIn(ada)
 	srvURL, _ := url.Parse(e.srv.URL)
@@ -546,17 +563,11 @@ func TestSignOutRevokesSession(t *testing.T) {
 		t.Fatal("expected a session cookie")
 	}
 
-	// Without the CSRF token a cookie request is refused.
-	res, err := b.Post(e.srv.URL+"/api/auth.delete", "application/json", strings.NewReader("{}"))
-	if err != nil {
-		t.Fatal(err)
+	// Signing out with the cookie needs the CSRF token.
+	if status, data := b.post("/api/auth.delete"); status != http.StatusForbidden || data["error"] != "csrf_error" {
+		t.Fatalf("expected a CSRF error, got %d %v", status, data)
 	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusForbidden {
-		t.Fatalf("auth.delete without a CSRF token: expected 403, got %d", res.StatusCode)
-	}
-
-	if status, _ := b.post("/api/auth.delete"); status != http.StatusOK {
+	if status, _ := b.csrfPost("/api/auth.delete", "{}"); status != http.StatusOK {
 		t.Fatalf("auth.delete: %d", status)
 	}
 	if status, _ := b.info(); status != http.StatusUnauthorized {
@@ -566,7 +577,7 @@ func TestSignOutRevokesSession(t *testing.T) {
 	// The old token no longer works, even when sent as a bearer token.
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err = http.DefaultClient.Do(req)
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
