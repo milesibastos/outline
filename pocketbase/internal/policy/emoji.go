@@ -2,8 +2,8 @@ package policy
 
 import "github.com/pocketbase/pocketbase/core"
 
-// EmojiActions are the abilities on a custom emoji (server/policies/emoji.ts).
-var EmojiActions = []string{"read", "update", "delete"}
+// emojiActions are the abilities on a custom emoji (server/policies/emoji.ts).
+var emojiActions = []string{"read", "update", "delete"}
 
 // CanCreateEmoji is "createEmoji" on the actor's team: anyone but guests.
 func CanCreateEmoji(a *Actor) bool { return a.isTeam(a.Team) && !a.IsGuest() }
@@ -27,8 +27,8 @@ func CanEmoji(a *Actor, action string, emoji *core.Record) bool {
 func EmojiPolicies(a *Actor, emojis []*core.Record) []Policy {
 	out := make([]Policy, len(emojis))
 	for i, e := range emojis {
-		abilities := make(map[string]Ability, len(EmojiActions))
-		for _, action := range EmojiActions {
+		abilities := make(map[string]Ability, len(emojiActions))
+		for _, action := range emojiActions {
 			abilities[action] = CanEmoji(a, action, e)
 		}
 		out[i] = Policy{ID: e.Id, Abilities: abilities}

@@ -149,6 +149,11 @@ func (c *Client) Post(path string, body map[string]any) Response {
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
+	return c.do(req)
+}
+
+// do sends the request as the client's user, with its headers.
+func (c *Client) do(req *http.Request) Response {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

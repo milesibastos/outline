@@ -40,14 +40,18 @@ type Public struct {
 // content is not found; one whose team or collection disallows sharing is
 // an authorization error.
 func LoadPublic(app core.App, id, teamID string) (*Public, error) {
+	// A share of another team is not found either.
 	where := dbx.HashExp{"revokedAt": "", "published": true}
+	if teamID != "" {
+		where["teamId"] = teamID
+	}
 	if uuid, ok := urls.CanonicalUUID(id); ok {
 		where["id"] = uuid
 	} else if slug.MatchString(id) {
 		if teamID == "" {
 			return nil, api.InvalidRequestError("teamId required for fetching share using urlId")
 		}
-		where["urlId"], where["teamId"] = id, teamID
+		where["urlId"] = id
 	} else {
 		return nil, api.NotFoundError()
 	}
@@ -58,6 +62,9 @@ func LoadPublic(app core.App, id, teamID string) (*Public, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if expires := share.GetDateTime("expiresAt"); !expires.IsZero() && !expires.Time().After(time.Now()) {
+		return nil, api.NotFoundError()
 	}
 
 	p := &Public{Share: share}
@@ -76,11 +83,7 @@ func LoadPublic(app core.App, id, teamID string) (*Public, error) {
 		return nil, err
 	}
 
-	expires := share.GetDateTime("expiresAt")
-	if team == nil || !team.GetDateTime("suspendedAt").IsZero() ||
-		(!expires.IsZero() && !expires.Time().After(time.Now())) ||
-		(teamID != "" && share.GetString("teamId") != teamID) ||
-		archived(p.Document) || (share.GetString("outlineCollectionId") != "" && archived(p.Collection)) {
+	if team == nil || !team.GetDateTime("suspendedAt").IsZero() || archived(p.Document) || (share.GetString("outlineCollectionId") != "" && archived(p.Collection)) {
 		return nil, api.NotFoundError()
 	}
 

@@ -11,9 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -44,15 +42,13 @@ const (
 	maxFileSize = 1_000_000
 )
 
-// nameChars is EmojiValidation.allowedNameCharacters.
-var nameChars = regexp.MustCompile(`^[a-z0-9_]*$`)
-
 // contentTypes is AttachmentValidation.emojiContentTypes.
 var contentTypes = []string{"image/png", "image/webp", "image/gif", "image/jpeg", "image/jpg"}
 
 // Register binds the emojis.* endpoints. files signs the image downloads of
 // emojis.redirect. The app must audit Audited (events.Register).
 func Register(app core.App, deps service.Deps, files files.Config) {
+	bindHooks(app)
 	routes := []service.Route{
 		{Name: "emojis.info", Fn: info},
 		{Name: "emojis.list", Fn: list},
@@ -101,9 +97,9 @@ func findEmoji(app core.App, where dbx.HashExp) (*core.Record, error) {
 	return emoji, err
 }
 
-// authorized is findEmoji by id followed by authorize(user, action, emoji).
-func authorized(r *service.Request, app core.App, id, action string) (*core.Record, error) {
-	emoji, err := findEmoji(app, dbx.HashExp{"id": id})
+// authorized is findEmoji followed by authorize(user, action, emoji).
+func authorized(r *service.Request, app core.App, where dbx.HashExp, action string) (*core.Record, error) {
+	emoji, err := findEmoji(app, where)
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +127,9 @@ func info(r *service.Request, b api.Body) error {
 	default:
 		return api.ValidationError("body: Either id or name is required")
 	}
-	emoji, err := findEmoji(r.E.App, where)
+	emoji, err := authorized(r, r.E.App, where, "read")
 	if err != nil {
 		return err
-	}
-	if !policy.CanEmoji(r.Actor, "read", emoji) {
-		return api.AuthorizationError()
 	}
 	attachments, users, err := related(r.E.App, []*core.Record{emoji})
 	if err != nil {
@@ -144,9 +137,6 @@ func info(r *service.Request, b api.Body) error {
 	}
 	return respond(r, emoji, attachments[emoji.GetString("attachmentId")], users[emoji.GetString("createdById")])
 }
-
-// likeEscaper escapes LIKE's wildcards for ESCAPE '\' (QueryHelper.likeContains).
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func list(r *service.Request, b api.Body) error {
 	query, err := b.String("query")
@@ -159,9 +149,7 @@ func list(r *service.Request, b api.Body) error {
 	}
 	where := dbx.And(dbx.HashExp{"teamId": r.Actor.TeamID()})
 	if query != "" {
-		// SQLite's LIKE ignores ASCII case, as Postgres's iLike.
-		where = dbx.And(where, dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`,
-			dbx.Params{"query": "%" + likeEscaper.Replace(query) + "%"}))
+		where = dbx.And(where, api.LikeContains("name", query))
 	}
 	var emojis []*core.Record
 	err = r.E.App.RecordQuery(collection).AndWhere(where).
@@ -232,20 +220,6 @@ func usableAttachment(r *service.Request, app core.App, id string) (*core.Record
 	return attachment, nil
 }
 
-// checkUniqueAttachment is Emoji's checkUniqueAttachment hook: an image is
-// one emoji's only.
-func checkUniqueAttachment(app core.App, emoji *core.Record) error {
-	n, err := app.CountRecords(collection, dbx.HashExp{"attachmentId": emoji.GetString("attachmentId")},
-		dbx.Not(dbx.HashExp{"id": emoji.Id}))
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return api.ValidationError("Attachment is already used by another emoji")
-	}
-	return nil
-}
-
 func create(r *service.Request, b api.Body) error {
 	name, err := readName(b, true)
 	if err != nil {
@@ -259,34 +233,19 @@ func create(r *service.Request, b api.Body) error {
 		return api.AuthorizationError()
 	}
 
-	var emoji, attachment *core.Record
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if attachment, err = usableAttachment(r, tx, attachmentID); err != nil {
-			return err
-		}
-		// The Emoji model's name validation and checkUniqueName hook.
-		if !nameChars.MatchString(name) {
-			return api.ValidationError("emoji name can only contain lowercase letters, numbers, and underscores")
-		}
-		n, err := tx.CountRecords(collection, dbx.HashExp{"name": name, "teamId": r.Actor.TeamID()})
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return api.ValidationError("Emoji with name %q already exists.", name)
-		}
-		if emoji, err = records.NewIn(tx, collection); err != nil {
-			return err
-		}
-		emoji.Load(map[string]any{
-			"name": name, "attachmentId": attachment.Id, "teamId": r.Actor.TeamID(), "createdById": r.Actor.ID(),
-		})
-		if err := checkUniqueAttachment(tx, emoji); err != nil {
-			return err
-		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), emoji)
-	})
+	attachment, err := usableAttachment(r, r.E.App, attachmentID)
 	if err != nil {
+		return err
+	}
+	emoji, err := records.NewIn(r.E.App, collection)
+	if err != nil {
+		return err
+	}
+	emoji.Load(map[string]any{
+		"name": name, "attachmentId": attachment.Id, "teamId": r.Actor.TeamID(), "createdById": r.Actor.ID(),
+	})
+	// The model's hooks validate the name and the image.
+	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), emoji); err != nil {
 		return err
 	}
 	return respond(r, emoji, attachment, r.Actor.User)
@@ -302,30 +261,26 @@ func update(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	var emoji, attachment *core.Record
+	attachment, err := usableAttachment(r, r.E.App, attachmentID)
+	if err != nil {
+		return err
+	}
+	var emoji *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if emoji, err = authorized(r, tx, id, "update"); err != nil {
-			return err
-		}
-		if attachment, err = usableAttachment(r, tx, attachmentID); err != nil {
+		if emoji, err = authorized(r, tx, dbx.HashExp{"id": id}, "update"); err != nil {
 			return err
 		}
 		old := emoji.GetString("attachmentId")
 		emoji.Set("attachmentId", attachment.Id)
 		emoji.Set("createdById", r.Actor.ID())
-		if old != attachment.Id {
-			if err := checkUniqueAttachment(tx, emoji); err != nil {
-				return err
-			}
-		}
 		if err := tx.SaveWithContext(r.Ctx, emoji); err != nil {
 			return err
 		}
 		if old == attachment.Id {
 			return nil
 		}
-		// The replaced image goes with its file.
-		return deleteAttachment(tx, old)
+		// The replaced image goes, with its file.
+		return files.DeleteAttachment(tx, files.DeleteAttachmentProps{TeamID: emoji.GetString("teamId"), AttachmentID: old})
 	})
 	if err != nil {
 		return err
@@ -339,33 +294,17 @@ func remove(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		emoji, err := authorized(r, tx, id, "delete")
+		emoji, err := authorized(r, tx, dbx.HashExp{"id": id}, "delete")
 		if err != nil {
 			return err
 		}
-		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), emoji); err != nil {
-			return err
-		}
-		// Emoji's deleteAttachment hook.
-		return deleteAttachment(tx, emoji.GetString("attachmentId"))
+		// The model's hook deletes the image.
+		return tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), emoji)
 	})
 	if err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})
-}
-
-// deleteAttachment deletes an attachment, whose file the files package
-// removes, if it still exists.
-func deleteAttachment(app core.App, id string) error {
-	attachment, err := app.FindRecordById("attachments", id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return app.Delete(attachment)
 }
 
 // redirect is emojis.redirect: a redirect to a signed URL of the emoji's
@@ -389,13 +328,9 @@ func redirect(cfg auth.Config, fc files.Config) func(e *core.RequestEvent) error
 		if shareID != "" {
 			// A looser check, as in Node: an emoji id and a published share
 			// of the same workspace.
-			team, err := auth.TeamForRequest(e, cfg)
+			teamID, err := auth.TeamIDForRequest(e, cfg)
 			if err != nil {
 				return err
-			}
-			teamID := ""
-			if team != nil {
-				teamID = team.Id
 			}
 			share, err := shares.LoadPublic(e.App, shareID, teamID)
 			if err != nil {

@@ -2,7 +2,6 @@ package emojis_test
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -217,38 +216,21 @@ func TestEmojisInfoAndList(t *testing.T) {
 func TestEmojisRedirect(t *testing.T) {
 	f := setup(t)
 	emoji := f.emoji(t, f.user, "party")
-	get := func(c *testutil.Client, query string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/emojis.redirect?"+query, nil)
-		for k, v := range c.Header {
-			req.Header[k] = v
-		}
-		rec := httptest.NewRecorder()
-		f.handler.ServeHTTP(rec, req)
-		return rec
-	}
-	authed := func(u *core.Record) *testutil.Client {
-		c := testutil.Anonymous(t, f.handler)
-		c.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, u))
-		return c
-	}
 	anon := testutil.Anonymous(t, f.handler)
+	redirect := func(c *testutil.Client, query string, status int) {
+		t.Helper()
+		c.Get("/api/emojis.redirect?"+query).Expect(t, status)
+	}
 
 	// The workspace gets a signed URL, cached as long as it lasts.
-	rec := get(authed(f.other), "id="+emoji.Id)
-	if rec.Code != http.StatusFound || !strings.HasPrefix(rec.Header().Get("Location"), "http://localhost/api/files.get?sig=") ||
-		!strings.HasSuffix(rec.Header().Get("Cache-Control"), ", immutable") {
-		t.Fatalf("unexpected redirect %d %v", rec.Code, rec.Header())
+	res := f.as(t, f.other).Get("/api/emojis.redirect?id="+emoji.Id).Expect(t, http.StatusFound)
+	if !strings.HasPrefix(res.Header().Get("Location"), "http://localhost/api/files.get?sig=") ||
+		!strings.HasSuffix(res.Header().Get("Cache-Control"), ", immutable") {
+		t.Fatalf("unexpected redirect %v", res.Header())
 	}
-	if rec := get(authed(f.outsider), "id="+emoji.Id); rec.Code != http.StatusForbidden {
-		t.Fatalf("expected another workspace refused, got %d", rec.Code)
-	}
-	if rec := get(anon, "id="+emoji.Id); rec.Code != http.StatusForbidden {
-		t.Fatalf("expected anonymous refused, got %d", rec.Code)
-	}
-	if rec := get(anon, "id=nope"); rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected a bad id refused, got %d", rec.Code)
-	}
+	redirect(f.as(t, f.outsider), "id="+emoji.Id, http.StatusForbidden)
+	redirect(anon, "id="+emoji.Id, http.StatusForbidden)
+	redirect(anon, "id=nope", http.StatusBadRequest)
 
 	// A published share of the same workspace lets anyone load it. Self
 	// hosted, a share's urlId is looked up in the newest workspace.
@@ -256,28 +238,14 @@ func TestEmojisRedirect(t *testing.T) {
 	owner := testutil.User(t, f.app, team, "owner@newest.test", "admin")
 	emoji = f.emoji(t, owner, "party")
 	c := testutil.Collection(t, f.app, owner, "Open", "read_write")
-	c.Set("sharing", true)
-	if err := f.app.Save(c); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Set(t, f.app, c, "sharing", true)
 	doc := testutil.Document(t, f.app, c, owner, "Doc", nil)
 	share := testutil.Save(t, f.app, "shares", map[string]any{
 		"teamId": team.Id, "userId": owner.Id, "documentId": doc.Id, "published": true, "urlId": "team-handbook",
 	})
-	for _, id := range []string{share.Id, "team-handbook"} {
-		if rec := get(anon, "id="+emoji.Id+"&shareId="+id); rec.Code != http.StatusFound {
-			t.Fatalf("expected the share %s to load the emoji, got %d: %s", id, rec.Code, rec.Body)
-		}
-	}
-	outsiders := f.emoji(t, f.outsider, "theirs")
-	if rec := get(anon, "id="+outsiders.Id+"&shareId="+share.Id); rec.Code != http.StatusForbidden {
-		t.Fatalf("expected another workspace's emoji refused, got %d", rec.Code)
-	}
-	share.Set("revokedAt", types.NowDateTime())
-	if err := f.app.Save(share); err != nil {
-		t.Fatal(err)
-	}
-	if rec := get(anon, "id="+emoji.Id+"&shareId="+share.Id); rec.Code != http.StatusNotFound {
-		t.Fatalf("expected a revoked share not found, got %d", rec.Code)
-	}
+	redirect(anon, "id="+emoji.Id+"&shareId="+share.Id, http.StatusFound)
+	redirect(anon, "id="+emoji.Id+"&shareId=team-handbook", http.StatusFound)
+	redirect(anon, "id="+f.emoji(t, f.outsider, "theirs").Id+"&shareId="+share.Id, http.StatusForbidden)
+	testutil.Set(t, f.app, share, "revokedAt", types.NowDateTime())
+	redirect(anon, "id="+emoji.Id+"&shareId="+share.Id, http.StatusNotFound)
 }

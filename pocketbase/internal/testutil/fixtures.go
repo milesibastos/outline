@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -66,4 +67,19 @@ func (r Response) ExpectError(t testing.TB, status int, message string) Response
 		t.Fatalf("expected error %q, got %v", message, r.JSON["message"])
 	}
 	return r
+}
+
+// Get sends a GET request to path, which carries its query string.
+func (c *Client) Get(path string) Response {
+	c.t.Helper()
+	return c.do(httptest.NewRequest(http.MethodGet, path, nil))
+}
+
+// Set saves the record with field set to value.
+func Set(t testing.TB, app core.App, r *core.Record, field string, value any) {
+	t.Helper()
+	r.Set(field, value)
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
 }

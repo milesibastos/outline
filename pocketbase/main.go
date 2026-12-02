@@ -52,7 +52,8 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
-	files.Register(app)
+	filesConfig := files.ConfigFromEnv()
+	files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
 	cleanup.Register(queue)
 	collabConfig := collab.ConfigFromEnv(authConfig)
@@ -75,7 +76,7 @@ func main() {
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
-	emojis.Register(app, deps, files.ConfigFromEnv())
+	emojis.Register(app, deps, filesConfig)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
