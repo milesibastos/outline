@@ -119,7 +119,7 @@ ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/int
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
-todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
+ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go
 todo    server/queues/tasks/{*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
 ported  server/queues/tasks/DocumentImportTask.ts   pocketbase/internal/documents/import.go # runs in the documents.import request
 ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go

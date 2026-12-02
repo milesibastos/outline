@@ -94,7 +94,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	if opts.collectionID, err = authorizeDuplicate(r, d.Record, collectionID, root.parentID); err != nil {
 		return err
 	}
-	recs, err := h.duplicateDocuments(r, []duplicateRoot{root}, opts)
+	recs, err := h.duplicateDocuments(r, r.E.App, []duplicateRoot{root}, opts)
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func authorizeDuplicate(r *service.Request, d *core.Record, collectionID, parent
 // it created them. Every duplicate gets its id and urlId before any
 // content is written, so links and mentions between the duplicated
 // documents point at the copies. Comments are not duplicated.
-func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot, opts duplicateOptions) ([]*core.Record, error) {
+func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []duplicateRoot, opts duplicateOptions) ([]*core.Record, error) {
 	refs := map[string]content.DocumentReference{}
 	var items []*duplicateItem
 	var add func(d *core.Record, title string, parent int, publish bool, siblings []Node) error
@@ -177,7 +177,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 		if node := findNode(siblings, d.Id); node != nil {
 			children = node.Children
 		}
-		recs, err := childrenToDuplicate(r, d, children)
+		recs, err := childrenToDuplicate(r, app, d, children)
 		if err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 		d := root.document
 		collectionID := d.GetString("outlineCollectionId")
 		if _, ok := structures[collectionID]; !ok && opts.recursive {
-			c, err := collections.Find(r.E.App, collectionID, false)
+			c, err := collections.Find(app, collectionID, false)
 			if err != nil {
 				return nil, err
 			}
@@ -221,7 +221,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 	}
 
 	var created []*core.Record
-	err := r.E.App.RunInTransaction(func(tx core.App) error {
+	err := app.RunInTransaction(func(tx core.App) error {
 		for _, item := range items {
 			o := item.original
 			icon, color, fullWidth := o.GetString("icon"), o.GetString("color"), o.GetBool("fullWidth")
@@ -263,7 +263,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 // childrenToDuplicate returns the children of d that duplicating it copies:
 // published ones and the actor's drafts, archived when d is, last to first
 // in the order of nodes, d's children in its collection's structure.
-func childrenToDuplicate(r *service.Request, d *core.Record, nodes []Node) ([]*core.Record, error) {
+func childrenToDuplicate(r *service.Request, app core.App, d *core.Record, nodes []Node) ([]*core.Record, error) {
 	archived := dbx.NewExp("[[documents.archivedAt]] = ''")
 	if d.GetString("archivedAt") != "" {
 		archived = dbx.NewExp("[[documents.archivedAt]] != ''")
@@ -277,7 +277,7 @@ func childrenToDuplicate(r *service.Request, d *core.Record, nodes []Node) ([]*c
 		includeDrafts: true,
 	}
 	var children []*core.Record
-	if err := r.E.App.RecordQuery(documentsName).AndWhere(q.conditions(r.Actor)).All(&children); err != nil {
+	if err := app.RecordQuery(documentsName).AndWhere(q.conditions(r.Actor)).All(&children); err != nil {
 		return nil, err
 	}
 	sortByStructure(children, nodes)
@@ -311,4 +311,41 @@ func (h *handlers) duplicateContent(ctx context.Context, items []*duplicateItem,
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// duplicateCollectionDocuments is DuplicateCollectionDocumentsTask: the
+// published top-level documents of the original collection that the actor
+// can read and that are not archived are duplicated with their children into the new collection, as
+// the actor. They are duplicated as one unit, so that links between
+// different trees point at the copies. Nothing happens once the new
+// collection is no longer active, or the original or the actor is gone.
+func (h *handlers) duplicateCollectionDocuments(ctx context.Context, app core.App, p collections.DuplicateDocumentsProps) error {
+	c, err := collections.Find(app, p.CollectionID, false)
+	if err != nil || c == nil || c.GetString("archivedAt") != "" {
+		return err
+	}
+	original, err := collections.Find(app, p.OriginalCollectionID, false)
+	if err != nil || original == nil {
+		return err
+	}
+	r, err := taskRequest(ctx, app, p.ActorID, p.IP, false)
+	if err != nil || r == nil {
+		return err
+	}
+	// findAllWithCtx: the documents the actor can read.
+	roots := query{where: []dbx.Expression{dbx.HashExp{"documents.outlineCollectionId": original.Id, "documents.parentDocumentId": "", "documents.archivedAt": ""}}}
+	var docs []*core.Record
+	if err := app.RecordQuery(documentsName).AndWhere(roots.conditions(r.Actor)).All(&docs); err != nil || len(docs) == 0 {
+		return err
+	}
+	// Reversed, as each root goes first among the collection's top-level
+	// documents.
+	sortByStructure(docs, Structure(original))
+	slices.Reverse(docs)
+	items := make([]duplicateRoot, len(docs))
+	for i, d := range docs {
+		items[i] = duplicateRoot{document: d}
+	}
+	_, err = h.duplicateDocuments(r, app, items, duplicateOptions{collectionID: c.Id, recursive: true})
+	return err
 }

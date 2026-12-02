@@ -1,11 +1,15 @@
 package documents
 
-// These tests port server/queues/tasks/DetachDraftsFromCollectionTask.test.ts
-// and server/queues/processors/DocumentArchivedProcessor.test.ts, with the
-// Go server's own checks after them. CollectionsProcessor has no Node test.
+// These tests port server/queues/tasks/DetachDraftsFromCollectionTask.test.ts,
+// server/queues/processors/DocumentArchivedProcessor.test.ts and
+// server/queues/tasks/DuplicateCollectionDocumentsTask.test.ts, with the Go
+// server's own checks after them. CollectionsProcessor has no Node test.
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +17,11 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 const testIP = "127.0.0.1"
@@ -149,14 +155,31 @@ func TestDocumentArchivedProcessor(t *testing.T) {
 	}
 }
 
-func TestCollectionsProcessor(t *testing.T) {
-	f := newExportFixture(t)
+// startQueue runs a real queue with the processors registered.
+func (f *exportFixture) startQueue(t *testing.T) *jobs.Queue {
+	t.Helper()
 	q := jobs.New(f.app, jobs.Config{PollInterval: 20 * time.Millisecond})
-	RegisterProcessors(q)
+	RegisterProcessors(q, f.deps)
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(q.Stop)
+	return q
+}
+
+// waitFor polls done until it holds, or fails with the message of fail.
+func waitFor(t *testing.T, done func() bool, fail func() string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(fail())
+		}
+	}
+}
+
+func TestCollectionsProcessor(t *testing.T) {
+	f := newExportFixture(t)
+	q := f.startQueue(t)
 
 	c := f.collection(t, "Default")
 	draft := f.draft(t, c, "Draft", "")
@@ -173,15 +196,168 @@ func TestCollectionsProcessor(t *testing.T) {
 	// Deleting the default collection clears it and detaches its drafts.
 	f.set(t, c, "deletedAt", types.NowDateTime())
 	publish("collections.delete", c)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		team, d := f.reload(t, f.team), f.reload(t, draft)
-		if team.GetString("defaultCollectionId") == "" && d.GetString("outlineCollectionId") == "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("expected the default cleared and the draft detached, got %q and %v", team.GetString("defaultCollectionId"), d.PublicExport())
-		}
-		time.Sleep(20 * time.Millisecond)
+	var team, d *core.Record
+	waitFor(t, func() bool {
+		team, d = f.reload(t, f.team), f.reload(t, draft)
+		return team.GetString("defaultCollectionId") == "" && d.GetString("outlineCollectionId") == ""
+	}, func() string {
+		return fmt.Sprintf("expected the default cleared and the draft detached, got %q and %v", team.GetString("defaultCollectionId"), d.PublicExport())
+	})
+}
+
+func (f *exportFixture) duplicateProps(original, c *core.Record) collections.DuplicateDocumentsProps {
+	return collections.DuplicateDocumentsProps{CollectionID: c.Id, OriginalCollectionID: original.Id, ActorID: f.user.Id, IP: testIP}
+}
+
+// duplicateInto runs DuplicateCollectionDocumentsTask from original into c,
+// and returns the documents of c.
+func (f *exportFixture) duplicateInto(t *testing.T, original, c *core.Record) []*core.Record {
+	t.Helper()
+	h := &handlers{deps: f.deps}
+	if err := h.duplicateCollectionDocuments(context.Background(), f.app, f.duplicateProps(original, c)); err != nil {
+		t.Fatal(err)
 	}
+	return f.documentsIn(t, c)
+}
+
+func (f *exportFixture) documentsIn(t *testing.T, c *core.Record) []*core.Record {
+	t.Helper()
+	docs, err := f.app.FindAllRecords(documentsName, dbx.HashExp{"outlineCollectionId": c.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return docs
+}
+
+// duplicateOf finds the duplicate of the original among docs.
+func duplicateOf(t *testing.T, docs []*core.Record, original *core.Record) *core.Record {
+	t.Helper()
+	for _, d := range docs {
+		meta := map[string]any{}
+		_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+		if meta["originalDocumentId"] == original.Id {
+			return d
+		}
+	}
+	t.Fatalf("no duplicate of %s", original.GetString("title"))
+	return nil
+}
+
+func TestDuplicateCollectionDocuments(t *testing.T) {
+	// should duplicate documents into the collection
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	parent := f.doc(t, original, "Parent", "text")
+	child := f.doc(t, original, "Child", "text")
+	f.set(t, child, "parentDocumentId", parent.Id)
+	f.structure(t, original, node(parent, node(child)))
+
+	docs := f.duplicateInto(t, original, c)
+	if len(docs) != 2 {
+		t.Fatalf("expected 2 duplicates, got %d", len(docs))
+	}
+	dupParent, dupChild := duplicateOf(t, docs, parent), duplicateOf(t, docs, child)
+	if dupParent.GetString("parentDocumentId") != "" || dupParent.GetString("title") != parent.GetString("title") || dupParent.GetString("publishedAt") == "" {
+		t.Fatalf("unexpected parent duplicate %v", dupParent.PublicExport())
+	}
+	if dupChild.GetString("parentDocumentId") != dupParent.Id {
+		t.Fatalf("expected the child under the parent's duplicate, got %v", dupChild.PublicExport())
+	}
+}
+
+func TestDuplicateCollectionDocumentsRemapsLinks(t *testing.T) {
+	// should remap links between documents in different trees
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	second := f.doc(t, original, "second", "text")
+	path := urls.DocumentPath("second", second.GetString("urlId"))
+	link := func(href string) map[string]any {
+		return map[string]any{"type": "paragraph", "content": []any{map[string]any{
+			"type": "text", "text": "second",
+			"marks": []any{map[string]any{"type": "link", "attrs": map[string]any{"href": href}}},
+		}}}
+	}
+	first := f.doc(t, original, "first")
+	f.set(t, first, "content", map[string]any{"type": "doc", "content": []any{link(path), link("https://wiki.example.com" + path)}})
+	f.structure(t, original, node(second), node(first))
+
+	docs := f.duplicateInto(t, original, c)
+	dupFirst, dupSecond := duplicateOf(t, docs, first), duplicateOf(t, docs, second)
+	// The duplicates keep the original's order.
+	if nodes := Structure(f.reload(t, c)); len(nodes) != 2 || nodes[0].ID != dupSecond.Id || nodes[1].ID != dupFirst.Id {
+		t.Fatalf("expected the duplicates in the original's order, got %v", nodes)
+	}
+	raw, err := json.Marshal(dupFirst.Get("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPath := urls.DocumentPath(dupSecond.GetString("title"), dupSecond.GetString("urlId"))
+	text := string(raw)
+	if !strings.Contains(text, `"href":"`+newPath+`"`) || !strings.Contains(text, `"href":"https://wiki.example.com`+newPath+`"`) || strings.Contains(text, second.GetString("urlId")) {
+		t.Fatalf("expected the links remapped to %s, got %s", newPath, text)
+	}
+}
+
+func TestDuplicateCollectionDocumentsSkipsDrafts(t *testing.T) {
+	// should not duplicate drafts
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	f.doc(t, original, "Published", "text")
+	f.draft(t, original, "Draft", "")
+	if n := len(f.duplicateInto(t, original, c)); n != 1 {
+		t.Fatalf("expected 1 duplicate, got %d", n)
+	}
+}
+
+func TestDuplicateCollectionDocumentsNoop(t *testing.T) {
+	f := newExportFixture(t)
+	original := f.collection(t, "Original")
+	f.doc(t, original, "Published", "text")
+
+	// should do nothing when the collection has been deleted
+	deleted := f.collection(t, "Deleted")
+	f.set(t, deleted, "deletedAt", types.NowDateTime())
+	if docs := f.duplicateInto(t, original, deleted); len(docs) != 0 {
+		t.Fatalf("expected no duplicates in a deleted collection, got %d", len(docs))
+	}
+
+	// Go-only: nor once it is archived.
+	archived := f.collection(t, "Archived")
+	f.set(t, archived, "archivedAt", types.NowDateTime())
+	if docs := f.duplicateInto(t, original, archived); len(docs) != 0 {
+		t.Fatalf("expected no duplicates in an archived collection, got %d", len(docs))
+	}
+
+	// Go-only: nor without the actor.
+	c := f.collection(t, "Copy")
+	f.set(t, f.user, "deletedAt", types.NowDateTime())
+	if docs := f.duplicateInto(t, original, c); len(docs) != 0 {
+		t.Fatalf("expected no duplicates without the actor, got %d", len(docs))
+	}
+}
+
+// Go-only: archived documents are not duplicated.
+func TestDuplicateCollectionDocumentsSkipsArchived(t *testing.T) {
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	f.doc(t, original, "Active", "text")
+	archived := f.doc(t, original, "Archived", "text")
+	f.set(t, archived, "archivedAt", types.NowDateTime())
+	if docs := f.duplicateInto(t, original, c); len(docs) != 1 || docs[0].GetString("title") != "Active" {
+		t.Fatalf("expected only the active document duplicated, got %d", len(docs))
+	}
+}
+
+// The task runs on a real queue from the props collections.duplicate
+// enqueues.
+func TestDuplicateCollectionDocumentsQueued(t *testing.T) {
+	f := newExportFixture(t)
+	q := f.startQueue(t)
+
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	f.doc(t, original, "Published", "text")
+	if err := q.Enqueue(f.app, collections.DuplicateDocumentsTask, f.duplicateProps(original, c)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(f.documentsIn(t, c)) == 1 }, func() string { return "expected the document duplicated by the queued task" })
 }
