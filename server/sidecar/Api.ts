@@ -10,6 +10,7 @@ import {
 } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { safeEqual } from "@server/utils/crypto";
+import { anchorComment, commentMarks, prepareComment } from "./comments";
 import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
@@ -55,6 +56,8 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  * - documents.convertImport and documents.serializeImport are the two halves
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
+ * - comments.prepare, comments.anchor and documents.commentMarks serve the
+ *   comments.* endpoints, see ./comments.
  */
 export class Api {
   constructor(
@@ -108,6 +111,24 @@ export class Api {
         ),
       "documents.serializeImport": (body) =>
         serializeImport(content(body, "content"), string(body, "title")),
+      "documents.commentMarks": (body) => ({
+        marks: commentMarks(source(body)),
+      }),
+      "comments.prepare": (body) =>
+        prepareComment({
+          data: body.data as ProsemirrorData | null | undefined,
+          text: optionalString(body, "text"),
+        }),
+      "comments.anchor": (body) =>
+        anchorComment({
+          ...source(body),
+          commentId: string(body, "commentId"),
+          userId: string(body, "userId"),
+          anchorText: optionalString(body, "anchorText"),
+          anchorPrefix: optionalString(body, "anchorPrefix"),
+          anchorSuffix: optionalString(body, "anchorSuffix"),
+          anchorNodeId: optionalString(body, "anchorNodeId"),
+        }),
       "collaboration.reload": async (body) => {
         await apiUpdates.reload(string(body, "documentId"));
         return { ok: true };
@@ -268,11 +289,11 @@ function revision(body: Body): DocumentSource {
   if (!isBody(value)) {
     throw ValidationError("revision must be an object");
   }
-  return documentSource(value);
+  return source(value);
 }
 
 /** Reads a document's state, content and text. */
-function documentSource(body: Body): DocumentSource {
+function source(body: Body): DocumentSource {
   return {
     state: optionalString(body, "state"),
     content: body.content ? content(body, "content") : undefined,
@@ -289,7 +310,7 @@ function update(body: Body): MarkdownUpdate {
     );
   }
   return {
-    ...documentSource(body),
+    ...source(body),
     markdown: string(body, "markdown"),
     editMode: editMode as TextEditMode,
     findText: optionalString(body, "findText"),

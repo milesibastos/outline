@@ -346,6 +346,7 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // deletion code, so it must never be logged.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+	"comments":  {"data"},
 	"users": {
 		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
 		"lastSigninEmailSentAt",
