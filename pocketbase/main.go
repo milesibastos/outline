@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
+	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -28,6 +29,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/teams"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/views"
 	"github.com/milesibastos/outline/pocketbase/internal/web"
@@ -84,6 +86,8 @@ func main() {
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	stars.Register(app, deps)
+	teams.Register(app, deps)
+	accessrequests.Register(app, deps)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.
