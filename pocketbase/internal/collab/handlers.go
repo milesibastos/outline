@@ -405,7 +405,7 @@ func compareVersions(a, b string) int {
 	return strings.Compare(preA, preB)
 }
 
-// discard is the Publisher used until the job queue port provides one.
+// discard is the Publisher used when none is configured.
 type discard struct{}
 
-func (discard) Publish(context.Context, events.Event) {}
+func (discard) Publish(core.App, events.Event) error { return nil }

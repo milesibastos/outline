@@ -1,7 +1,6 @@
 package collections_test
 
 import (
-	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,10 +34,11 @@ type published struct {
 	events []string
 }
 
-func (p *published) Publish(_ context.Context, e events.Event) {
+func (p *published) Publish(_ core.App, e events.Event) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.events = append(p.events, e.Name)
+	return nil
 }
 
 func (p *published) has(name string) bool {

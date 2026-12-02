@@ -1,5 +1,5 @@
 // Package events writes Outline's audit events for record changes and
-// publishes them once the change has committed.
+// publishes them in the change's transaction.
 //
 // In Outline, Model.insertEvent (server/models/base/Model.ts) runs in the
 // AfterCreate/AfterUpdate/AfterDestroy hooks, inside the caller's
@@ -9,9 +9,11 @@
 //  1. OnRecordCreate/Update/Delete wrap the write. After the write succeeds
 //     the event row is inserted with e.App, which is the transaction's app,
 //     so the change and its event commit or roll back together.
-//  2. Publishing is registered with the transaction's OnComplete callback
-//     and only runs when the transaction committed, like Sequelize's
-//     afterCommit.
+//  2. The event is published with the same transaction's app. The job
+//     queue (internal/jobs) queues it in the same database, so it commits or
+//     rolls back with the change and a crash right after the commit cannot
+//     lose it, a gap Outline has between Postgres and Bull. A publisher
+//     that delivers elsewhere defers the delivery with AfterCommit.
 //
 // Register also makes sure every write to the audited collections runs in a
 // transaction, as the two steps above depend on it.
@@ -68,13 +70,13 @@ type Event struct {
 	CreatedAt    time.Time      `json:"createdAt"`
 }
 
-// Publisher receives events after their transaction commits. It stands in
-// for Outline's Bull queue (globalEventQueue). Publish must not fail the
-// request: PocketBase joins errors from post-commit callbacks into the
-// transaction's result even though the data is already committed, so
-// implementations should log and retry on their own.
+// Publisher receives events. It stands in for Outline's Bull queue
+// (globalEventQueue). Publish is called inside the change's transaction,
+// with its app, and an error fails the change. Work that must wait for the
+// commit goes through AfterCommit: errors from post-commit callbacks are
+// joined into the transaction's result even though the data is committed.
 type Publisher interface {
-	Publish(ctx context.Context, e Event)
+	Publish(app core.App, e Event) error
 }
 
 // namespaces are the models whose eventNamespace is not their table name.
@@ -217,9 +219,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CreatedAt = row.GetDateTime("createdAt").Time()
 	}
 
-	publishCtx := context.WithoutCancel(ctx)
-	afterCommit(app, func() { pub.Publish(publishCtx, ev) })
-	return nil
+	return pub.Publish(app, ev)
 }
 
 // ensureTx runs the rest of the hook chain, and the write, in a transaction
@@ -235,10 +235,10 @@ func ensureTx(e *core.RecordEvent) error {
 	})
 }
 
-// afterCommit runs fn once the app's transaction commits, or at once when the
+// AfterCommit runs fn once the app's transaction commits, or at once when the
 // app is not in a transaction. Nested RunInTransaction calls reuse the outer
 // transaction, so fn always waits for the outermost commit.
-func afterCommit(app core.App, fn func()) {
+func AfterCommit(app core.App, fn func()) {
 	if !app.IsTransactional() {
 		fn()
 		return

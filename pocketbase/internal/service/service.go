@@ -91,8 +91,9 @@ func (l logJobs) Enqueue(_ core.App, task string, props any) error {
 
 type logEvents struct{ app core.App }
 
-func (l logEvents) Publish(_ context.Context, e events.Event) {
+func (l logEvents) Publish(_ core.App, e events.Event) error {
 	l.app.Logger().Debug("Event", "name", e.Name, "modelId", e.ModelID)
+	return nil
 }
 
 // Request is what a handler knows about the request it serves.

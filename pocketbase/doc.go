@@ -16,7 +16,8 @@ storage, search and collaboration follow.
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
-    lookups by storage key.
+    lookups by storage key, and 1764720500_jobs_kv.go the _jobs and _kv
+    system collections.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -28,6 +29,15 @@ storage, search and collaboration follow.
   - internal/repo/, internal/events/, internal/reqctx/,
     internal/fractional/: data access for stars, pins and reactions, with
     their hooks and audit events; see docs/data-access-spike.md.
+  - internal/jobs/: background jobs, event processors and cron tasks on
+    SQLite, in place of Bull and Redis; see the package doc.
+  - internal/kv/: short-lived keys on SQLite (email verification codes,
+    logout tokens), in place of Redis keys.
+  - internal/cache/: in-memory cache with expiry, in place of CacheHelper.
+    Redis locks (MutexLock) have no port: one process owns the database, so
+    a transaction or a job key does their work.
+  - internal/cleanup/: cron tasks that prune old events, search queries
+    and OAuth authorization codes.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,

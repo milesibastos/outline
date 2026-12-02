@@ -29,10 +29,11 @@ type recorder struct {
 	events []events.Event
 }
 
-func (r *recorder) Publish(_ context.Context, e events.Event) {
+func (r *recorder) Publish(_ core.App, e events.Event) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.events = append(r.events, e)
+	return nil
 }
 
 // disconnects records the access changes reported to the sidecar.

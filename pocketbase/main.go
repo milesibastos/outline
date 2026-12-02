@@ -11,12 +11,16 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -34,14 +38,29 @@ func main() {
 		Automigrate: osutils.IsProbablyGoRun(),
 	})
 
+	// Background jobs and cron tasks run from SQLite (_jobs) and short-lived
+	// keys live in _kv, in place of Bull and Redis.
+	queue := jobs.Register(app, jobs.ConfigFromEnv())
+	kv.Register(app)
+
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
 	files.Register(app)
-	collab.Register(app, collab.ConfigFromEnv(authConfig))
+	files.RegisterTasks(queue)
+	cleanup.Register(queue)
+	collabConfig := collab.ConfigFromEnv(authConfig)
+	collabConfig.Publisher = queue
+	collab.Register(app, collabConfig)
+
+	// Stars, pins and reactions: their hooks and audit events, which are
+	// queued for event processors in the same transaction.
+	repo.RegisterHooks(app, queue)
 
 	// The API endpoint groups share one sidecar client, job queue and event
 	// publisher, and their writes are audited once.
-	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")}.WithDefaults(app)
+	deps := service.Deps{
+		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
