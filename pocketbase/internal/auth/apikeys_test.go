@@ -8,6 +8,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
@@ -53,7 +54,7 @@ func (e *env) createKey(session, body string) string {
 }
 
 func TestAPIKeys(t *testing.T) {
-	e := setup(t, auth.Config{})
+	e := setup(t, auth.Config{SecretKey: "test-secret"})
 	b := e.browser()
 	b.signIn(ada)
 	session := b.sessionToken()
@@ -64,8 +65,27 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatalf("expected only the hash to be stored, got %v", stored.PublicExport())
 	}
 
+	// The web client lists keys with the cookie and no CSRF token, and
+	// changes them with one. A key without a scope has a null scope, and
+	// dates are ISO 8601.
+	status, data := b.postBody("/api/apiKeys.list", "{}")
+	list, _ := data["data"].([]any)
+	if status != http.StatusOK || len(list) != 1 {
+		t.Fatalf("apiKeys.list with the cookie: %d %v", status, data)
+	}
+	if item := list[0].(map[string]any); item["scope"] != nil || item["lastActiveAt"] != nil ||
+		!strings.Contains(item["createdAt"].(string), "T") {
+		t.Fatalf("unexpected key %v", item)
+	}
+	if status, data := b.postBody("/api/apiKeys.create", `{"name":"Cookie"}`); status != http.StatusForbidden || data["error"] != "csrf_error" {
+		t.Fatalf("expected a CSRF error, got %d %v", status, data)
+	}
+	if status, data := b.csrfPost("/api/apiKeys.create", `{"name":"Cookie"}`); status != http.StatusOK {
+		t.Fatalf("apiKeys.create with the cookie: %d %v", status, data)
+	}
+
 	// The key authenticates as Ada.
-	status, data := e.call(key, "/api/auth.info", "{}")
+	status, data = e.call(key, "/api/auth.info", "{}")
 	if inner, _ := data["data"].(map[string]any); status != http.StatusOK || field(inner, "user", "email") != "ada@acme.com" {
 		t.Fatalf("expected Ada, got %d %v", status, data)
 	}
@@ -73,10 +93,18 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatal("expected lastActiveAt to be set")
 	}
 
-	// Never in the cookie.
+	// Only the Bearer scheme carries a token, as in the Node server.
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
-	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: key})
+	req.Header.Set("Authorization", "Basic "+key)
 	res, err := http.DefaultClient.Do(req)
+	if status, data := decode(t, res, err); status != http.StatusUnauthorized || data["message"] != "Authentication required" {
+		t.Fatalf("expected another scheme to be anonymous, got %d %v", status, data)
+	}
+
+	// Never in the cookie.
+	req, _ = http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: key})
+	res, err = http.DefaultClient.Do(req)
 	if status, _ := decode(t, res, err); status != http.StatusUnauthorized {
 		t.Fatalf("expected a key in the cookie to be refused, got %d", status)
 	}
@@ -106,9 +134,20 @@ func TestAPIKeys(t *testing.T) {
 		if allowed && status != http.StatusOK || !allowed && status != http.StatusForbidden {
 			t.Fatalf("scope %s: unexpected status %d", scope, status)
 		}
+
+		// A refused request does not count as using the key.
+		r, _ := e.app.FindFirstRecordByData("apiKeys", "hash", security.SHA256(scoped))
+		if r.GetDateTime("lastActiveAt").IsZero() == allowed {
+			t.Fatalf("scope %s: unexpected lastActiveAt %v", scope, r.GetDateTime("lastActiveAt"))
+		}
 	}
 	if status, _ := e.call(session, "/api/apiKeys.create", `{"name":"Bad","scope":["nope:nope"]}`); status != http.StatusBadRequest {
 		t.Fatalf("expected an invalid scope to be refused, got %d", status)
+	}
+
+	// A date that does not parse is refused, not read as no expiry.
+	if status, _ := e.call(session, "/api/apiKeys.create", `{"name":"Typo","expiresAt":"not a date"}`); status != http.StatusBadRequest {
+		t.Fatalf("expected an invalid expiresAt to be refused, got %d", status)
 	}
 
 	// Expired keys are refused.
@@ -143,6 +182,12 @@ func TestLegacyAPIKey(t *testing.T) {
 	if status, _ := e.call(legacy, "/api/auth.info", "{}"); status != http.StatusOK {
 		t.Fatalf("expected a legacy key to work, got %d", status)
 	}
+
+	// Its last four characters come from the secret, as in ApiKey's afterFind.
+	_, data := e.call(legacy, "/api/apiKeys.list", "{}")
+	if list, _ := data["data"].([]any); len(list) != 1 || list[0].(map[string]any)["last4"] != "aaaa" {
+		t.Fatalf("unexpected keys %v", data)
+	}
 }
 
 func TestAPIKeysList(t *testing.T) {
@@ -174,6 +219,12 @@ func TestAPIKeysList(t *testing.T) {
 		t.Fatalf("unexpected search result: %v", names(data))
 	}
 
+	// nextPath carries the page in the query string, which is read.
+	_, data := e.call(adaSession, "/api/apiKeys.list?limit=1&offset=1", "{}")
+	if next, _ := data["pagination"].(map[string]any)["nextPath"].(string); names(data) != "Ada one" || next != "/api/apiKeys.list?limit=1&offset=2" {
+		t.Fatalf("unexpected page: %v %v", names(data), data["pagination"])
+	}
+
 	// An admin can list a member's keys; a member cannot list an admin's.
 	bob := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"})
 	ada := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "ada@acme.com"})
@@ -188,6 +239,12 @@ func TestAPIKeysList(t *testing.T) {
 	adaKey := onlyRecord(t, e.app, "apiKeys", dbx.HashExp{"name": "Ada one"})
 	if status, _ := e.call(bobSession, "/api/apiKeys.delete", `{"id":"`+adaKey.Id+`"}`); status != http.StatusForbidden {
 		t.Fatalf("expected Bob to be refused, got %d", status)
+	}
+	if status, _ := e.call(adaSession, "/api/apiKeys.delete", `{"id":"00000000-0000-4000-8000-000000000000"}`); status != http.StatusForbidden {
+		t.Fatalf("expected a missing key to be refused, got %d", status)
+	}
+	if status, _ := e.call(adaSession, "/api/apiKeys.delete", `{"id":"nope"}`); status != http.StatusBadRequest {
+		t.Fatalf("expected an invalid id to be refused, got %d", status)
 	}
 	bobRecord := onlyRecord(t, e.app, "apiKeys", dbx.HashExp{"name": "Bob one"})
 	if status, _ := e.call(adaSession, "/api/apiKeys.delete", `{"id":"`+bobRecord.Id+`"}`); status != http.StatusOK {
@@ -207,4 +264,13 @@ func TestAPIKeysList(t *testing.T) {
 		t.Fatalf("expected Bob to be refused, got %d", status)
 	}
 	e.createKey(adaSession, `{"name":"Admins still can"}`)
+
+	// LIKE's wildcards in the query match themselves.
+	e.createKey(adaSession, `{"name":"ci_deploy"}`)
+	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"query":"_"}`); names(data) != "ci_deploy" {
+		t.Fatalf("unexpected search result: %v", names(data))
+	}
+	if _, data := e.call(adaSession, "/api/apiKeys.list", `{"query":"%"}`); names(data) != "" {
+		t.Fatalf("unexpected search result: %v", names(data))
+	}
 }
