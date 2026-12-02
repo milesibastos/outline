@@ -635,7 +635,6 @@ func AttachmentURL(rec *core.Record) string {
 
 // Present mirrors presenters/attachment.ts.
 func Present(rec *core.Record) map[string]any {
-	key := rec.GetString("key")
 	url := AttachmentURL(rec)
 	var documentID any
 	if d := rec.GetString("documentId"); d != "" {
@@ -646,7 +645,7 @@ func Present(rec *core.Record) map[string]any {
 		"userId":      rec.GetString("userId"),
 		"documentId":  documentID,
 		"contentType": rec.GetString("contentType"),
-		"name":        path.Base(key),
+		"name":        AttachmentName(rec),
 		"url":         url,
 		"size":        rec.GetInt("size"),
 	}

@@ -425,8 +425,10 @@ writes the export to a temporary zip, stores it at the operation's key and
 notifies the user, publishing fileOperations.update without storing it at
 each state change. The writers come from the packages that own the data:
 documents.ExportWriters ports ExportDocumentTreeTask for the Markdown,
-HTML and TextBundle zips (internal/documents/exporttasks.go). The JSON and
-OKF tasks are not ported yet, so their jobs wait in the queue.
+HTML, TextBundle and OKF zips (internal/documents/exporttasks.go, okf.go)
+and ExportJSONTask (json.go). OKF frontmatter is written as js-yaml writes
+it (internal/jsyaml). JSON files are compact, as in production, but their
+keys are sorted, where Node keeps the order they were set in.
 MAXIMUM_EXPORT_SIZE (files.Config.ExportMaxSize) limits the attachments of
 a workspace export only when it is set: Outline defaults it to the
 machine's memory.

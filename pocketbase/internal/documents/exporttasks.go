@@ -1,8 +1,9 @@
 package documents
 
 // This file is ExportDocumentTreeTask with ExportMarkdownZipTask,
-// ExportHTMLZipTask and ExportTextBundleZipTask (server/queues/tasks): the
-// writers of those formats for fileoperations.RegisterTasks.
+// ExportHTMLZipTask, ExportTextBundleZipTask and ExportOKFZipTask
+// (server/queues/tasks): the writers of those formats for
+// fileoperations.RegisterTasks.
 
 import (
 	"context"
@@ -14,11 +15,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -28,14 +31,17 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-// ExportWriters returns the writers of the exports that write a document
-// tree, by format.
+// ExportWriters returns the writers of the exports of documents, by
+// format.
 func ExportWriters(deps service.Deps) map[string]fileoperations.ExportWriter {
 	writers := map[string]fileoperations.ExportWriter{}
-	for _, format := range []string{"html", "outline-markdown", "textbundle"} {
+	for _, format := range []string{"html", "outline-markdown", "textbundle", "okf"} {
 		writers[format] = func(ctx context.Context, app core.App, op, user *core.Record, w io.Writer) error {
 			return exportTree(ctx, app, deps, op, user, format, w)
 		}
+	}
+	writers["json"] = func(ctx context.Context, app core.App, op, user *core.Record, w io.Writer) error {
+		return exportJSON(ctx, app, deps, op, user, w)
 	}
 	return writers
 }
@@ -46,6 +52,44 @@ type exportOptions struct {
 	IncludePrivate     bool  `json:"includePrivate"`
 }
 
+// includeAttachments is whether the export includes attachments, which it
+// does unless asked not to.
+func (o exportOptions) includeAttachments() bool {
+	return o.IncludeAttachments == nil || *o.IncludeAttachments
+}
+
+// exportUsers finds users, deleted ones included, once per export.
+type exportUsers struct {
+	app  core.App
+	byID map[string]*core.Record
+}
+
+func newExportUsers(app core.App) *exportUsers {
+	return &exportUsers{app: app, byID: map[string]*core.Record{}}
+}
+
+// find returns the user with the id, or nil when there is none.
+func (u *exportUsers) find(id string) (*core.Record, error) {
+	if rec, ok := u.byID[id]; ok {
+		return rec, nil
+	}
+	rec, err := records.FindByPk(u.app, "users", id, true)
+	if err != nil {
+		return nil, err
+	}
+	u.byID[id] = rec
+	return rec, nil
+}
+
+// collectionFileName is the name of a collection's entry in an export,
+// which no other collection in used has.
+func collectionFileName(used map[string]bool, c *core.Record) string {
+	name := files.SerializeFilename(c.GetString("name"))
+	name = uniqueName(name, name, "", func(s string) bool { return used[s] })
+	used[name] = true
+	return name
+}
+
 // exportTree is ExportTask.loadDataAndExport with ExportDocumentTreeTask:
 // it writes the operation's document with its children, or its
 // collections, to w as a zip.
@@ -54,8 +98,17 @@ func exportTree(ctx context.Context, app core.App, deps service.Deps, op, user *
 	_ = op.UnmarshalJSONField("options", &opts)
 	t := &treeExport{
 		ctx: ctx, app: app, deps: deps, format: format,
-		includeAttachments: opts.IncludeAttachments == nil || *opts.IncludeAttachments,
+		includeAttachments: opts.includeAttachments(),
 		byURL:              map[string]string{}, inUse: map[string]bool{},
+	}
+
+	// Only OKF writes the canonical URLs of documents.
+	if format == "okf" {
+		team, err := app.FindRecordById("teams", user.GetString("teamId"))
+		if err != nil {
+			return err
+		}
+		t.okf = &okfExport{origin: auth.TeamURL(deps.Auth, team), summaries: map[string]string{}, users: newExportUsers(app)}
 	}
 
 	if documentID := op.GetString("documentId"); documentID != "" {
@@ -78,11 +131,35 @@ func exportTree(ctx context.Context, app core.App, deps service.Deps, op, user *
 			return errors.New("Document not found in collection tree")
 		}
 		root := files.SerializeFilename(displayTitle(d))
-		t.add(d.Id, urls.DocumentPath(d.GetString("title"), d.GetString("urlId")), root+"."+t.extension())
+		rootPath := root + "." + t.extension()
+		t.add(d.Id, urls.DocumentPath(d.GetString("title"), d.GetString("urlId")), rootPath)
 		t.addTree(node.Children, root)
-		return t.write(w)
+		return t.write(w, "Documents", []okfIndexEntry{{title: displayTitle(d), path: rootPath, documentID: d.Id}})
 	}
 
+	collections, err := exportedCollections(app, deps, op, user, opts)
+	if err != nil {
+		return err
+	}
+
+	roots := map[string]bool{}
+	var index []okfIndexEntry
+	for _, c := range collections {
+		nodes := structureOf(c)
+		if len(nodes) == 0 {
+			continue
+		}
+		root := collectionFileName(roots, c)
+		index = append(index, okfIndexEntry{title: c.GetString("name"), path: root + "/", description: c.GetString("description")})
+		t.addTree(nodes, root)
+	}
+	return t.write(w, "Collections", index)
+}
+
+// exportedCollections is the half of ExportTask.loadDataAndExport that
+// exports collections: the operation's collection, or the workspace's,
+// once their attachments are known to fit in MAXIMUM_EXPORT_SIZE.
+func exportedCollections(app core.App, deps service.Deps, op, user *core.Record, opts exportOptions) ([]*core.Record, error) {
 	// Only an export that asked for attachments is checked, as Outline
 	// checks the option without its default.
 	maxSize := deps.Files.ExportMaxSize
@@ -93,10 +170,10 @@ func exportTree(ctx context.Context, app core.App, deps service.Deps, op, user *
 		err := app.DB().NewQuery("SELECT COALESCE(SUM(size), 0) AS total FROM attachments WHERE teamId = {:team}").
 			Bind(dbx.Params{"team": user.GetString("teamId")}).One(&total)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if total.Total > maxSize {
-			return api.ValidationError("%s of attachments in workspace is larger than maximum export size of %s.",
+			return nil, api.ValidationError("%s of attachments in workspace is larger than maximum export size of %s.",
 				files.HumanBytes(total.Total), files.HumanBytes(maxSize))
 		}
 	}
@@ -115,22 +192,8 @@ func exportTree(ctx context.Context, app core.App, deps service.Deps, op, user *
 		q.AndWhere(dbx.HashExp{"archivedAt": "", "ownerId": ""})
 	}
 	var collections []*core.Record
-	if err := q.All(&collections); err != nil {
-		return err
-	}
-
-	roots := map[string]bool{}
-	for _, c := range collections {
-		nodes := structureOf(c)
-		if len(nodes) == 0 {
-			continue
-		}
-		name := files.SerializeFilename(c.GetString("name"))
-		root := uniqueName(name, name, "", roots)
-		roots[root] = true
-		t.addTree(nodes, root)
-	}
-	return t.write(w)
+	err := q.All(&collections)
+	return collections, err
 }
 
 // exportEntry is a document of the archive and its path.
@@ -150,6 +213,18 @@ type treeExport struct {
 	docs  []exportEntry
 	byURL map[string]string
 	inUse map[string]bool
+
+	// okf is set for an OKF export only.
+	okf *okfExport
+}
+
+// okfExport is what an OKF export adds: the team's URL, which documents'
+// canonical URLs are on, the summaries of the documents written, which
+// the root index uses, and their authors.
+type okfExport struct {
+	origin    string
+	summaries map[string]string
+	users     *exportUsers
 }
 
 // add adds the document at p, which links reach by url.
@@ -181,7 +256,7 @@ func (t *treeExport) addTree(nodes []Node, root string) {
 		if title == "" {
 			title = "Untitled"
 		}
-		p := uniqueName(path.Join(root, title+ext), path.Join(root, title), ext, t.inUse)
+		p := uniqueName(path.Join(root, title+ext), path.Join(root, title), ext, t.taken)
 		t.add(n.ID, n.URL, p)
 
 		// Imported documents link to others as /doc/<id>.
@@ -192,11 +267,28 @@ func (t *treeExport) addTree(nodes []Node, root string) {
 	}
 }
 
-// write is ZipHelper.toTmpFile with addDocumentsToArchive.
-func (t *treeExport) write(w io.Writer) error {
+// taken reports whether a document cannot have the path: another one has
+// it, or OKF reserves its name.
+func (t *treeExport) taken(p string) bool {
+	return t.inUse[p] || (t.okf != nil && okfReserved(path.Base(p)))
+}
+
+// write is ZipHelper.toTmpFile with addDocumentsToArchive, and for OKF
+// the root index of index under heading.
+func (t *treeExport) write(w io.Writer, heading string, index []okfIndexEntry) error {
 	z := files.NewArchive(t.ctx, w, t.deps.Storage, t.app.Logger())
 	for _, doc := range t.docs {
 		if err := t.addDocument(z, doc.id, doc.path); err != nil {
+			return err
+		}
+	}
+	if t.okf != nil {
+		for i, e := range index {
+			if e.documentID != "" {
+				index[i].description = t.okf.summaries[e.documentID]
+			}
+		}
+		if err := z.File(okfIndexFileName, []byte(okfRootIndex(heading, index)), time.Now()); err != nil {
 			return err
 		}
 	}
@@ -286,6 +378,21 @@ func (t *treeExport) addDocument(z *files.Archive, id, pathInZip string) error {
 		if strings.HasPrefix(rel, ".") {
 			text = strings.Replace(text, link, urls.EncodeURI(rel[1:]), 1)
 		}
+	}
+
+	// The frontmatter carries the document's canonical URL, so it is added
+	// after the links were rewritten.
+	if t.okf != nil {
+		summary, err := summaryOf(t.ctx, t.deps.Content, d, data)
+		if err != nil {
+			return err
+		}
+		actor, err := t.okf.users.find(okfActorID(d))
+		if err != nil {
+			return err
+		}
+		t.okf.summaries[d.Id] = summary
+		text = okfFrontmatter(d, summary, actor, t.okf.origin) + text
 	}
 
 	modified := d.GetDateTime("updatedAt").Time()
