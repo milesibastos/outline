@@ -109,7 +109,7 @@ func (s *server) rootSharePage(e *core.RequestEvent) (bool, error) {
 func (s *server) renderShare(e *core.RequestEvent, sp sharePath, root *core.Record) error {
 	e.Response.Header().Add("Vary", "Accept")
 
-	team, err := shares.RootShareTeam(e, s.cfg.Auth, root)
+	team, err := shares.RequestTeam(e, s.cfg.Auth, root)
 	if err != nil {
 		return internalError(e, "Failed to find the request's workspace", err)
 	}

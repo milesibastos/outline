@@ -131,7 +131,7 @@ func (h *handlers) subscribe(r *service.Request, b api.Body) error {
 	if !mail.Enabled(r.E.App) {
 		return api.InvalidRequestError("Email is not configured")
 	}
-	team, err := RequestTeam(r.E, h.deps.Auth)
+	team, err := requestTeam(r.E, h.deps.Auth)
 	if err != nil {
 		return err
 	}

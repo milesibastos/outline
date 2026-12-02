@@ -82,19 +82,17 @@ type searchRequest struct {
 
 	// share is the public share searched, nil for a member's search.
 	share *shares.Public
+
+	// teamID is the share's team, else the actor's.
+	teamID string
 }
 
 // readSearch reads a search of what the actor can read, or of share when
 // set, which a caller who is not signed in may search.
 func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRequest, error) {
-	// search_titles accepts a shareId too, but does not use it.
-	if _, err := shares.ReadID(b, "shareId", true); err != nil {
-		return nil, err
-	}
-	s := &searchRequest{share: share}
-	teamID := r.Actor.TeamID()
+	s := &searchRequest{share: share, teamID: r.Actor.TeamID()}
 	if share != nil {
-		teamID = share.Share.GetString("teamId")
+		s.teamID = share.Share.GetString("teamId")
 	}
 	var err error
 	if s.query, err = b.String("query"); err != nil {
@@ -120,7 +118,7 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRe
 	}
 
 	subtrees := map[string][]string{}
-	s.schema = searchFilters(teamID, subtrees)
+	s.schema = searchFilters(s.teamID, subtrees)
 	filters, err := readFilters(b, s.schema)
 	switch {
 	case err != nil:
@@ -151,10 +149,7 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRe
 		return s, nil
 	}
 	app := r.E.App
-	recs, err := app.FindRecordsByIds(documentsName, ids, func(q *dbx.SelectQuery) error {
-		q.AndWhere(dbx.HashExp{"deletedAt": ""})
-		return nil
-	})
+	recs, err := findFilterDocuments(app, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -171,13 +166,35 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRe
 		if d.GetBool("template") || !policy.CanDocument(r.Actor, "read", d) {
 			return nil, api.AuthorizationError()
 		}
+	}
+	return s, addSubtrees(app, recs, subtrees)
+}
+
+// findFilterDocuments finds the live documents of the documentId filters.
+func findFilterDocuments(app core.App, ids []string, where ...dbx.Expression) ([]*core.Record, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return app.FindRecordsByIds(documentsName, ids, func(q *dbx.SelectQuery) error {
+		q.AndWhere(dbx.HashExp{"deletedAt": ""})
+		for _, w := range where {
+			q.AndWhere(w)
+		}
+		return nil
+	})
+}
+
+// addSubtrees is the expansion of expandDocumentIdLeaves: each document's
+// id with its descendants'.
+func addSubtrees(app core.App, docs []*core.Record, subtrees map[string][]string) error {
+	for _, d := range docs {
 		children, err := childDocumentIDs(app, d.Id, "")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		subtrees[d.Id] = append([]string{d.Id}, children...)
 	}
-	return s, nil
+	return nil
 }
 
 // legacySearchFilters is legacyParamsToFilter for the deprecated search
@@ -231,9 +248,11 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 // conditions: documents they can read, drafts only their own or ones they
 // are a member of, without templates and trial imports.
 func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) query {
-	q := query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
+	var q query
 	if s.share != nil {
 		q = s.shareScope()
+	} else {
+		q = query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
 	}
 	if n := filter.Combine(slices.Concat(s.filters, extra)); n != nil {
 		q.where = append(q.where, filter.Where(n, s.schema))
@@ -249,6 +268,10 @@ func (s *searchRequest) order() []string {
 // --- documents.search_titles -----------------------------------------------
 
 func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
+	// search_titles accepts a shareId too, but does not use it.
+	if _, err := shares.ReadID(b, "shareId", true); err != nil {
+		return err
+	}
 	s, err := readSearch(r, b, nil)
 	if err != nil {
 		return err
@@ -291,7 +314,7 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 		if shareID, err = shares.ReadID(b, "shareId", false); err != nil {
 			return err
 		}
-		if share, err = h.loadShare(r, shareID, ""); err != nil {
+		if share, err = shares.LoadForRequest(r.E, h.deps.Auth, shareID, ""); err != nil {
 			return err
 		}
 		if share.Share.GetString("documentId") != "" && !share.Share.GetBool("includeChildDocuments") {
@@ -321,7 +344,7 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	}
 	var presented []map[string]any
 	if isPublic {
-		opts := h.publicOptions(share, shareID)
+		opts := share.PresentOptions(shareID, *h.deps.Files)
 		presented = make([]map[string]any, len(docs))
 		for i, d := range docs {
 			if presented[i], err = r.Present.PublicDocument(r.Ctx, d.Record, opts); err != nil {
@@ -347,11 +370,11 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 
 	// Later pages of the same search are not recorded again.
 	if s.query != "" && s.page.Offset == 0 {
-		teamID, recordedShare := r.Actor.TeamID(), ""
+		var recordedShare string
 		if share != nil {
-			teamID, recordedShare = share.Share.GetString("teamId"), share.Share.Id
+			recordedShare = share.Share.Id
 		}
-		if err := recordSearchQuery(r, teamID, recordedShare, s.query, total, time.Since(startedAt)); err != nil {
+		if err := recordSearchQuery(r, s.teamID, recordedShare, s.query, total, time.Since(startedAt)); err != nil {
 			r.E.App.Logger().Warn("Failed to record search query", "error", err)
 		}
 	}

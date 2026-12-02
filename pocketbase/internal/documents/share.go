@@ -1,6 +1,8 @@
 package documents
 
 import (
+	"slices"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
@@ -16,31 +18,17 @@ import (
 // This file is the shareId form of documents.info and documents.search,
 // which serve a public share's pages to people who may not be signed in.
 
-// loadShare is loadPublicShare for a request's shareId: the share in the
-// request's workspace, with the document of documentID ("" for the share's
-// own).
-func (h *handlers) loadShare(r *service.Request, shareID, documentID string) (*shares.Public, error) {
-	team, err := shares.RequestTeam(r.E, h.deps.Auth)
+// readsAsMember is whether the viewer of a share can read doc as a member,
+// with doc loaded for its policies. Anonymous viewers never can.
+func readsAsMember(r *service.Request, doc *core.Record) (*policy.Document, bool, error) {
+	if r.Actor == nil {
+		return nil, false, nil
+	}
+	d, err := policy.LoadDocument(r.E.App, r.Actor, doc)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var teamID string
-	if team != nil {
-		teamID = team.Id
-	}
-	return shares.LoadPublic(r.E.App, shareID, teamID, documentID)
-}
-
-// publicOptions are how a share's documents are presented to who cannot
-// read them: under the share's path, with attachments signed.
-func (h *handlers) publicOptions(p *shares.Public, shareID string) present.PublicOptions {
-	return present.PublicOptions{
-		ShareID:          shareID,
-		IncludeUpdatedAt: p.Share.GetBool("showLastUpdated"),
-		SignURL: func(key string) (string, error) {
-			return h.deps.Files.SignedURL(key, present.SignedURLExpiry)
-		},
-	}
+	return d, policy.CanDocument(r.Actor, "read", d), nil
 }
 
 // shareInfo is documents.info with a shareId: the shared document, or the
@@ -61,7 +49,7 @@ func (h *handlers) shareInfo(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	p, err := h.loadShare(r, shareID, id)
+	p, err := shares.LoadForRequest(r.E, h.deps.Auth, shareID, id)
 	if err != nil {
 		return err
 	}
@@ -72,28 +60,30 @@ func (h *handlers) shareInfo(r *service.Request, b api.Body) error {
 	// Backlinks are only those within the shared tree.
 	var backlinkIDs []string
 	if ids := p.TreeIDs(); ids != nil {
-		backlinkIDs = []string{}
+		var all []string
 		err := r.E.App.DB().Select("reverseDocumentId").From("relationships").
 			Where(dbx.HashExp{"documentId": p.Document.Id, "type": "backlink"}).
-			AndWhere(dbx.In("reverseDocumentId", list.ToInterfaceSlice(ids)...)).
-			Column(&backlinkIDs)
+			Column(&all)
 		if err != nil {
 			return err
 		}
+		backlinkIDs = slices.DeleteFunc(all, func(id string) bool { return !slices.Contains(ids, id) })
+		if backlinkIDs == nil {
+			backlinkIDs = []string{}
+		}
 	}
 
-	docs, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{p.Document}, false)
+	doc, member, err := readsAsMember(r, p.Document)
 	if err != nil {
 		return err
 	}
-	isPublic := !policy.CanDocument(r.Actor, "read", docs[0])
 	var data map[string]any
-	if isPublic {
-		opts := h.publicOptions(p, shareID)
+	if member {
+		data, err = r.Present.Document(r.Ctx, doc, present.DocumentOptions{BacklinkIDs: backlinkIDs})
+	} else {
+		opts := p.PresentOptions(shareID, *h.deps.Files)
 		opts.BacklinkIDs = backlinkIDs
 		data, err = r.Present.PublicDocument(r.Ctx, p.Document, opts)
-	} else {
-		data, err = r.Present.Document(r.Ctx, docs[0], present.DocumentOptions{BacklinkIDs: backlinkIDs})
 	}
 	if err != nil {
 		return err
@@ -103,8 +93,8 @@ func (h *handlers) shareInfo(r *service.Request, b api.Body) error {
 		body = map[string]any{"document": data}
 	}
 	res := map[string]any{"data": body}
-	if !isPublic {
-		res["policies"] = policy.DocumentPolicies(r.Actor, docs)
+	if member {
+		res["policies"] = policy.DocumentPolicies(r.Actor, []*policy.Document{doc})
 	}
 	return api.OK(r.E, res)
 }
@@ -113,6 +103,9 @@ func (h *handlers) shareInfo(r *service.Request, b api.Body) error {
 // the shared collection, or else the shared document, as a member, so its
 // results are presented in their public form.
 func cannotReadShare(r *service.Request, p *shares.Public) (bool, error) {
+	if r.Actor == nil {
+		return true, nil
+	}
 	if p.Share.GetString("outlineCollectionId") != "" && p.Collection != nil {
 		c, err := policy.LoadCollection(r.E.App, r.Actor, p.Collection)
 		if err != nil {
@@ -123,11 +116,8 @@ func cannotReadShare(r *service.Request, p *shares.Public) (bool, error) {
 	if p.Document == nil {
 		return true, nil
 	}
-	docs, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{p.Document}, false)
-	if err != nil {
-		return false, err
-	}
-	return !policy.CanDocument(r.Actor, "read", docs[0]), nil
+	_, member, err := readsAsMember(r, p.Document)
+	return !member, err
 }
 
 // scopeToShare narrows a share's search to the shared collection, or the
@@ -142,25 +132,15 @@ func (s *searchRequest) scopeToShare(r *service.Request, subtrees map[string][]s
 	if scopeID != "" {
 		s.filters = append(s.filters, filter.Condition("collectionId", "eq", scopeID))
 	}
-	teamID := s.share.Share.GetString("teamId")
-	for _, id := range list.ToUniqueStringSlice(filter.Values(filter.Combine(s.filters), "documentId")) {
+	ids := list.ToUniqueStringSlice(filter.Values(filter.Combine(s.filters), "documentId"))
+	for _, id := range ids {
 		subtrees[id] = []string{id}
-		var found []string
-		err := r.E.App.DB().Select("id").From(documentsName).
-			Where(dbx.HashExp{"id": id, "teamId": teamID}).Column(&found)
-		if err != nil {
-			return err
-		}
-		if len(found) == 0 {
-			continue
-		}
-		children, err := childDocumentIDs(r.E.App, id, "")
-		if err != nil {
-			return err
-		}
-		subtrees[id] = append(subtrees[id], children...)
 	}
-	return nil
+	recs, err := findFilterDocuments(r.E.App, ids, dbx.HashExp{"teamId": s.teamID})
+	if err != nil {
+		return err
+	}
+	return addSubtrees(r.E.App, recs, subtrees)
 }
 
 // shareScope is searchForTeam's scope for a share: the published,
@@ -172,11 +152,11 @@ func (s *searchRequest) shareScope() query {
 	}
 	return query{
 		includeDrafts: true,
-		teamID:        s.share.Share.GetString("teamId"),
+		access:        dbx.HashExp{"documents.teamId": s.teamID},
 		where: []dbx.Expression{
 			listable,
 			isPublished,
-			dbx.HashExp{"documents.archivedAt": ""},
+			notArchived,
 			dbx.In("documents.id", list.ToInterfaceSlice(ids)...),
 		},
 	}

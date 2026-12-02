@@ -76,6 +76,7 @@ func load(r *service.Request, app core.App, id, action string, withDeleted bool)
 
 var (
 	isPublished = dbx.NewExp("[[documents.publishedAt]] != ''")
+	notArchived = dbx.HashExp{"documents.archivedAt": ""}
 
 	// notTemplate leaves out templates, which are not Documents in
 	// Outline, even with drafts.
@@ -125,16 +126,16 @@ type query struct {
 	// order is the ORDER BY, see orderBy.
 	order []string
 
-	// teamID, when set, scopes the query to the team in place of the
-	// documents the actor can access, for a search of a public share that
-	// was authorized before (searchForTeam).
-	teamID string
+	// access is which documents the query may see: by default those the
+	// actor can access, else such as a team's for a search of a public
+	// share that was authorized before (searchForTeam).
+	access dbx.Expression
 }
 
 func (q query) conditions(actor *policy.Actor) dbx.Expression {
-	access := policy.AccessibleDocuments(actor, q.withDeleted)
-	if q.teamID != "" {
-		access = dbx.HashExp{"documents.teamId": q.teamID}
+	access := q.access
+	if access == nil {
+		access = policy.AccessibleDocuments(actor, q.withDeleted)
 	}
 	conds := append([]dbx.Expression{access}, q.where...)
 	if q.includeDrafts {

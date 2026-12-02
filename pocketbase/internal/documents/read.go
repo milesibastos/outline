@@ -176,7 +176,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 	var q query
 	if !statusSet && !filter.HasField(filters, "archivedAt") {
-		q.where = append(q.where, dbx.HashExp{"documents.archivedAt": ""})
+		q.where = append(q.where, notArchived)
 	}
 
 	// Sorting by index follows the collection's structure, so it is only

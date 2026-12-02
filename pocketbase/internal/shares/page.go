@@ -31,7 +31,7 @@ type Link struct {
 }
 
 // LoadPage is loadPublicShare for a share page: the share with id (a uuid
-// or a urlId in team, the request's workspace from RootShareTeam) and the
+// or a urlId in team, the request's workspace from RequestTeam) and the
 // document of documentSlug, "" for the share's own. It returns the API
 // errors of shares.info, which the page answers with a 404.
 func LoadPage(app core.App, team *core.Record, id, documentSlug string) (*Page, error) {

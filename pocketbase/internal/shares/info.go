@@ -101,7 +101,7 @@ func canonicalID(app core.App, table, id string) (string, error) {
 
 // publicInfo answers shares.info for a public link.
 func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID string) error {
-	team, err := RequestTeam(r.E, h.deps.Auth)
+	team, err := requestTeam(r.E, h.deps.Auth)
 	if err != nil {
 		return err
 	}
@@ -123,13 +123,7 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 			return err
 		}
 	}
-	pub := present.PublicOptions{
-		ShareID:          ps.share.Id,
-		IncludeUpdatedAt: ps.share.GetBool("showLastUpdated"),
-		SignURL: func(key string) (string, error) {
-			return h.cfg.Files.SignedURL(key, present.SignedURLExpiry)
-		},
-	}
+	pub := presentOptions(ps.share, ps.share.Id, h.cfg.Files)
 	var collectionData, documentData any
 	if ps.collection != nil {
 		if policy.CanCollection(r.Actor, "read", collection) {

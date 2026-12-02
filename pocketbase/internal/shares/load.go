@@ -4,6 +4,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -51,6 +53,33 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 		}
 	}
 	return p, nil
+}
+
+// LoadForRequest is LoadPublic for a request: a urlId is looked up in the
+// request's workspace, which on a share's custom domain is the share's.
+func LoadForRequest(e *core.RequestEvent, cfg auth.Config, id, documentID string) (*Public, error) {
+	team, err := requestTeam(e, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return LoadPublic(e.App, id, teamID(team), documentID)
+}
+
+// PresentOptions are how the share's content is presented to a viewer who
+// cannot read it as a member: under shareID's path (the id or slug the
+// viewer used), with attachments signed by fc.
+func (p *Public) PresentOptions(shareID string, fc files.Config) present.PublicOptions {
+	return presentOptions(p.Share, shareID, fc)
+}
+
+func presentOptions(share *core.Record, shareID string, fc files.Config) present.PublicOptions {
+	return present.PublicOptions{
+		ShareID:          shareID,
+		IncludeUpdatedAt: share.GetBool("showLastUpdated"),
+		SignURL: func(key string) (string, error) {
+			return fc.SignedURL(key, present.SignedURLExpiry)
+		},
+	}
 }
 
 // CanonicalURL is Share.canonicalUrl: the share's custom domain, or its
