@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -22,10 +23,11 @@ func NewCreator(app core.App, cfg Config, storage *Storage) *Creator {
 // rawURL, downloaded with header, as a new attachment of the preset owned
 // by actor. It returns nil when the file could not be fetched, is empty or,
 // for an avatar, is not an image, as storeFromUrl does; that is logged.
-// URLs of this server are not copied.
-func (c *Creator) CreateFromURL(actor *Actor, name, rawURL string, preset Preset, header http.Header) (*core.Record, error) {
+// URLs of this server are not copied, and the download stops once ctx is
+// done.
+func (c *Creator) CreateFromURL(ctx context.Context, actor *Actor, name, rawURL string, preset Preset, header http.Header) (*core.Record, error) {
 	h := c.h
-	content, contentType, err := h.fetchFile(rawURL, h.cfg.MaxUploadSize(preset), header)
+	content, contentType, err := h.fetchFile(ctx, rawURL, h.cfg.MaxUploadSize(preset), header)
 	if err != nil {
 		h.app.Logger().Warn("Error fetching URL to upload", "url", loggedURL(rawURL), "error", err)
 		return nil, nil
@@ -43,7 +45,15 @@ func (c *Creator) CreateFromURL(actor *Actor, name, rawURL string, preset Preset
 		h.app.Logger().Error("Error uploading to file storage from URL", "url", loggedURL(rawURL), "error", err)
 		return nil, nil
 	}
-	return h.saveAttachment(actor, newAttachment{ID: id, Key: key, Preset: preset, ContentType: contentType, Size: int64(len(content))})
+	rec, err := h.saveAttachment(actor, newAttachment{ID: id, Key: key, Preset: preset, ContentType: contentType, Size: int64(len(content))})
+	if err != nil {
+		// No record owns the stored file, so it would never be deleted.
+		if delErr := h.storage.Delete(key); delErr != nil {
+			h.app.Logger().Warn("Failed to delete a stored file after a failed attachment", "key", key, "error", delErr)
+		}
+		return nil, err
+	}
+	return rec, nil
 }
 
 // DetectImageType is ImageHelper.detectType: the content type and file

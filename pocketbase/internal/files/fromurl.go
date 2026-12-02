@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -107,7 +108,9 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 // stores the file at rawURL under the attachment's key and records its size
 // and content type. URLs of this server are not copied.
 func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64) error {
-	content, contentType, err := h.fetchFile(rawURL, maxSize, nil)
+	// The download is not canceled with the request, as the Node server's
+	// task is not.
+	content, contentType, err := h.fetchFile(context.Background(), rawURL, maxSize, nil)
 	if err != nil {
 		return err
 	}
@@ -122,13 +125,14 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 // fetchFile is the part of storeFromUrl both uploads share: the content of
 // rawURL, downloaded in full before it is stored so the download timeout
 // covers only the download, not a slow write to S3, and its content type
-// as stored. URLs of this server and empty files fail.
-func (h *handlers) fetchFile(rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
+// as stored. URLs of this server and empty files fail, and so does the
+// download once ctx is done.
+func (h *handlers) fetchFile(ctx context.Context, rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	// Check the URL as it is fetched, with stray "%" signs encoded.
 	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
 		return nil, "", errors.New("the URL points at this server")
 	}
-	content, contentType, err := h.download(rawURL, maxSize, header)
+	content, contentType, err := h.download(ctx, rawURL, maxSize, header)
 	if err != nil {
 		return nil, "", err
 	}
@@ -140,9 +144,9 @@ func (h *handlers) fetchFile(rawURL string, maxSize int64, header http.Header) (
 
 // download returns the content and content type at rawURL: a data: URL, or a
 // remote URL fetched with header and, unless it sets one, the browser user
-// agent. It fails once the content
-// is over maxSize bytes, without reading the rest.
-func (h *handlers) download(rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
+// agent. It fails once the content is over maxSize bytes, without reading
+// the rest.
+func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
@@ -151,12 +155,15 @@ func (h *handlers) download(rawURL string, maxSize int64, header http.Header) ([
 		return content, contentType, nil
 	}
 
-	req, err := http.NewRequest(http.MethodGet, escapeStrayPercents(rawURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, escapeStrayPercents(rawURL), nil)
 	if err != nil {
 		return nil, "", err
 	}
+
+	// Canonical keys, so the client strips credentials on redirects to
+	// other hosts and the user agent below is found.
 	for k, v := range header {
-		req.Header[k] = v
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", fetch.UserAgent)

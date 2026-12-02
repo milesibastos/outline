@@ -1,8 +1,12 @@
 package integrations
 
 import (
+	"context"
+	"net/http"
 	"reflect"
 	"testing"
+
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -43,7 +47,7 @@ func TestUploadLogo(t *testing.T) {
 	path := []string{"linear", "workspace", "logoUrl"}
 
 	// Not an image: nothing is stored.
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/page.html", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/page.html", SettingsPath: path}); err != nil {
 		t.Fatal(err)
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 0 {
@@ -51,14 +55,14 @@ func TestUploadLogo(t *testing.T) {
 	}
 
 	// Older jobs without a settings path do nothing.
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png"}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 0 {
 		t.Errorf("attachments without a path = %d", n)
 	}
 
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
 		t.Fatal(err)
 	}
 	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "Bearer token" {
@@ -85,4 +89,26 @@ func TestUploadLogo(t *testing.T) {
 		t.Errorf("stored file: %v", err)
 	}
 
+	// An integration removed during the download keeps no copy.
+	remote.Handle("GET cdn.test/gone.png", func(*http.Request, string) testutil.FakeRoute {
+		gone, err := app.FindRecordById(Collection, integration.Id)
+		if err != nil {
+			t.Error(err)
+		} else {
+			gone.Set("deletedAt", types.NowDateTime())
+			if err := app.Save(gone); err != nil {
+				t.Error(err)
+			}
+		}
+		return testutil.FakeRoute{Status: 200, Body: "\x89PNG\r\n\x1a\nfake image"}
+	})
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/gone.png", SettingsPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if n := remote.Sent("GET cdn.test/gone.png"); n != 1 {
+		t.Errorf("downloads of the logo = %d", n)
+	}
+	if n := testutil.Count(t, app, "attachments"); n != 1 {
+		t.Errorf("attachments after the integration went away = %d", n)
+	}
 }

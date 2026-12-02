@@ -33,11 +33,11 @@ type LogoProps struct {
 // settings.
 func RegisterLogoTask(q *jobs.Queue, creator *files.Creator, secretKey string) {
 	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityNormal}, func(ctx context.Context, app core.App, props LogoProps) error {
-		return uploadLogo(app, creator, secretKey, props)
+		return uploadLogo(ctx, app, creator, secretKey, props)
 	})
 }
 
-func uploadLogo(app core.App, creator *files.Creator, secretKey string, props LogoProps) error {
+func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secretKey string, props LogoProps) error {
 	if len(props.SettingsPath) == 0 {
 		return nil
 	}
@@ -53,7 +53,7 @@ func uploadLogo(app core.App, creator *files.Creator, secretKey string, props Lo
 	if err != nil || user == nil {
 		return err
 	}
-	attachment, err := creator.CreateFromURL(&files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
+	attachment, err := creator.CreateFromURL(ctx, &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
 		http.Header{"Authorization": {"Bearer " + authn.Token}})
 	if err != nil || attachment == nil {
 		return err
@@ -61,7 +61,8 @@ func uploadLogo(app core.App, creator *files.Creator, secretKey string, props Lo
 
 	// The download took a while, so the integration is read again to keep
 	// what changed meanwhile.
-	return app.RunInTransaction(func(tx core.App) error {
+	kept := false
+	err = app.RunInTransaction(func(tx core.App) error {
 		fresh, err := auth.LiveRecord(tx, Collection, integration.Id)
 		if err != nil || fresh == nil {
 			return err
@@ -69,8 +70,21 @@ func uploadLogo(app core.App, creator *files.Creator, secretKey string, props Lo
 		var settings map[string]any
 		_ = fresh.UnmarshalJSONField("settings", &settings)
 		fresh.Set("settings", setPath(settings, props.SettingsPath, files.AttachmentURL(attachment)))
-		return tx.Save(fresh)
+		if err := tx.Save(fresh); err != nil {
+			return err
+		}
+		kept = true
+		return nil
 	})
+
+	// A copy no integration points at, because it is gone or was not
+	// saved, is deleted rather than left behind; a retry makes another.
+	if err != nil || !kept {
+		if delErr := app.Delete(attachment); delErr != nil {
+			app.Logger().Warn("Failed to delete an unused integration logo", "attachmentId", attachment.Id, "error", delErr)
+		}
+	}
+	return err
 }
 
 // setPath sets the value at path in m, making the maps on the way, as

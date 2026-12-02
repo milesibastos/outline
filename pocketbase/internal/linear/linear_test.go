@@ -36,6 +36,7 @@ func TestParseURL(t *testing.T) {
 	for raw, want := range map[string]*resource{
 		"https://linear.app/acme/issue/ENG-1/fix-it":   {WorkspaceKey: "acme", Type: present.UnfurlTypeIssue, ID: "ENG-1"},
 		"https://linear.app/acme/project/roadmap-a1b2": {WorkspaceKey: "acme", Type: present.UnfurlTypeProject, ID: "roadmap-a1b2"},
+		"https://Linear.APP/acme/issue/ENG-1":          {WorkspaceKey: "acme", Type: present.UnfurlTypeIssue, ID: "ENG-1"},
 		"https://linear.app/acme/view/abc":             nil,
 		"https://linear.app/acme/issue":                nil,
 		"https://example.com/acme/issue/ENG-1":         nil,
@@ -303,6 +304,17 @@ func TestCallback(t *testing.T) {
 	if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unknown" {
 		t.Errorf("failed exchange %s", loc)
 	}
+
+	// An answer without an organization installs nothing.
+	f.linear.Set("POST "+apiHost+"/oauth/token", 200, `{"access_token":"access","token_type":"Bearer","expires_in":3600,"scope":"read"}`)
+	f.graphql(map[string]string{"organization": `{"data":{"organization":null}}`})
+	res = f.callback(t, f.admin, url.Values{"state": {state}, "code": {"123"}}, "nonce").Expect(t, http.StatusFound)
+	if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unknown" {
+		t.Errorf("no organization %s", loc)
+	}
+	if list, err := integrations.Find(f.app, Service, f.team.Id, nil); err != nil || len(list) != 0 {
+		t.Errorf("integrations without an organization %d %v", len(list), err)
+	}
 }
 
 func TestCallbackInstalls(t *testing.T) {
@@ -351,6 +363,7 @@ func TestUninstall(t *testing.T) {
 	f := setup(t)
 	i := f.integration(t, "acme", "token", time.Now().Add(time.Hour))
 	f.linear.Set("POST "+apiHost+"/oauth/revoke", 500, ``)
+
 	// A failed revocation does not stop the uninstall.
 	if err := f.p.Integrations().Uninstall(context.Background(), f.app, i); err != nil {
 		t.Fatal(err)

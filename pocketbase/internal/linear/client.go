@@ -66,13 +66,20 @@ type organization struct {
 	LogoURL string `json:"logoUrl"`
 }
 
-// installedWorkspace is Linear.getInstalledWorkspace.
+// installedWorkspace is Linear.getInstalledWorkspace. An answer without an
+// organization fails, as the SDK's does, rather than install an empty
+// workspace.
 func (p *Plugin) installedWorkspace(ctx context.Context, token string) (*organization, error) {
 	var data struct {
-		Organization organization `json:"organization"`
+		Organization *organization `json:"organization"`
 	}
-	err := p.graphql(ctx, token, `query { organization { id name urlKey logoUrl } }`, nil, &data)
-	return &data.Organization, err
+	if err := p.graphql(ctx, token, `query { organization { id name urlKey logoUrl } }`, nil, &data); err != nil {
+		return nil, err
+	}
+	if data.Organization == nil || data.Organization.ID == "" {
+		return nil, errors.New("Linear answered without an organization")
+	}
+	return data.Organization, nil
 }
 
 type label struct {

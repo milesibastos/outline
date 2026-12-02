@@ -77,7 +77,8 @@ func (f *FakeHTTP) SetRoute(key string, route FakeRoute) {
 }
 
 // Handle answers the route with what h makes of each request and its
-// body.
+// body. h runs with the fake locked, so that requests are answered one at
+// a time: it must not call the fake's methods, which would deadlock.
 func (f *FakeHTTP) Handle(key string, h func(req *http.Request, body string) FakeRoute) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
