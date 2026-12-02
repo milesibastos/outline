@@ -141,6 +141,19 @@ export function ValidationError(message = "Validation failed") {
   });
 }
 
+/**
+ * A request body over the size limit of the route.
+ *
+ * @param message the message to respond with.
+ * @returns the error.
+ */
+export function PayloadTooLargeError(message = "Request body is too large") {
+  return httpErrors(413, message, {
+    id: "payload_too_large",
+    isReportable: false,
+  });
+}
+
 export function IncorrectEditionError(
   message = "Functionality not available in this edition"
 ) {

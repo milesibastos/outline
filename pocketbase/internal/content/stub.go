@@ -1,0 +1,135 @@
+package content
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+)
+
+// Stub is a Converter and Collaboration for tests. It treats markdown as
+// plain paragraphs and keeps no Y.js: its "state" is base64 of the content
+// JSON. Reloads and disconnects are recorded.
+type Stub struct {
+	Reloaded     []string
+	Disconnected []DisconnectTarget
+}
+
+type node struct {
+	Type    string `json:"type"`
+	Text    string `json:"text,omitempty"`
+	Content []node `json:"content,omitempty"`
+}
+
+func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, error) {
+	doc := node{Type: "doc"}
+	for _, p := range strings.Split(strings.TrimSpace(markdown), "\n\n") {
+		para := node{Type: "paragraph"}
+		if p = strings.TrimSpace(p); p != "" {
+			para.Content = []node{{Type: "text", Text: p}}
+		}
+		doc.Content = append(doc.Content, para)
+	}
+	return json.Marshal(doc)
+}
+
+func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, title string) (string, error) {
+	text, err := plainText(content)
+	if title != "" {
+		text = "# " + title + "\n\n" + text
+	}
+	return text, err
+}
+
+func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {
+	return plainText(content)
+}
+
+func (s *Stub) StateToProsemirror(_ context.Context, state string) (Data, error) {
+	return base64.StdEncoding.DecodeString(state)
+}
+
+func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, error) {
+	return base64.StdEncoding.EncodeToString(content), nil
+}
+
+func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
+	current := u.Text
+	if len(u.Content) > 0 {
+		current, _ = plainText(u.Content)
+	} else if u.State != "" {
+		data, err := s.StateToProsemirror(ctx, u.State)
+		if err != nil {
+			return nil, err
+		}
+		current, _ = plainText(data)
+	}
+	text := u.Markdown
+	switch u.EditMode {
+	case EditAppend:
+		text = joinParagraphs(current, u.Markdown)
+	case EditPrepend:
+		text = joinParagraphs(u.Markdown, current)
+	case EditPatch:
+		if !strings.Contains(current, u.FindText) {
+			return nil, &Error{Status: 400, ID: "validation_error", Message: "findText not found"}
+		}
+		text = strings.Replace(current, u.FindText, u.Markdown, 1)
+	}
+	data, err := s.MarkdownToProsemirror(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	out := &Updated{Content: data, Text: text}
+	if u.State != "" {
+		out.State, _ = s.ProsemirrorToState(ctx, data)
+	}
+	return out, nil
+}
+
+func (s *Stub) Reload(_ context.Context, documentID string) error {
+	s.Reloaded = append(s.Reloaded, documentID)
+	return nil
+}
+
+func (s *Stub) Disconnect(_ context.Context, target DisconnectTarget) error {
+	s.Disconnected = append(s.Disconnected, target)
+	return nil
+}
+
+func joinParagraphs(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + "\n\n" + b
+}
+
+// plainText joins the text of each top-level block with blank lines.
+func plainText(content Data) (string, error) {
+	if len(content) == 0 || string(content) == "null" {
+		return "", nil
+	}
+	var doc node
+	if err := json.Unmarshal(content, &doc); err != nil {
+		return "", err
+	}
+	var blocks []string
+	for _, block := range doc.Content {
+		blocks = append(blocks, nodeText(block))
+	}
+	return strings.Join(blocks, "\n\n"), nil
+}
+
+func nodeText(n node) string {
+	if n.Type == "text" {
+		return n.Text
+	}
+	var b strings.Builder
+	for _, c := range n.Content {
+		b.WriteString(nodeText(c))
+	}
+	return b.String()
+}

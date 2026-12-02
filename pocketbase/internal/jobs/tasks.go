@@ -1,0 +1,135 @@
+package jobs
+
+import (
+	"context"
+	"fmt"
+	"hash/fnv"
+	"slices"
+	"time"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+)
+
+// Task is a typed handle on a task registered with Define.
+type Task[T any] struct {
+	q    *Queue
+	name string
+}
+
+// Define registers a task called name (the Node class name, such as
+// "ExportJSONTask") whose payload is a T, and returns a handle to schedule
+// it with.
+func Define[T any](q *Queue, name string, opts TaskOptions, perform func(ctx context.Context, app core.App, props T) error) Task[T] {
+	q.handle(name, opts, func(ctx context.Context, app core.App, job *Job) error {
+		var props T
+		if err := job.Decode(&props); err != nil {
+			return fmt.Errorf("decode %s payload: %w", name, err)
+		}
+		return perform(ctx, app, props)
+	})
+	return Task[T]{q: q, name: name}
+}
+
+// Schedule queues the task, like BaseTask.schedule. See Queue.Enqueue for
+// which app to pass.
+func (t Task[T]) Schedule(app core.App, props T) error {
+	return t.q.Enqueue(app, t.name, props)
+}
+
+// ScheduleWith is Schedule with options.
+func (t Task[T]) ScheduleWith(app core.App, props T, opts Options) error {
+	return t.q.EnqueueWith(app, t.name, props, opts)
+}
+
+// processor is a registered event processor.
+type processor struct {
+	name   string
+	events []string
+}
+
+// Processor registers an event processor, like a BaseProcessor subclass:
+// each published event whose name is in eventNames (or any event, with
+// "*") is queued as its own job on QueueEvents, retried 5 times from 10
+// seconds as processorEventQueue does.
+func (q *Queue) Processor(name string, eventNames []string, perform func(ctx context.Context, app core.App, ev events.Event) error) {
+	Define(q, name, TaskOptions{Queue: QueueEvents, Backoff: 10 * time.Second}, perform)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.processors = append(q.processors, &processor{name: name, events: eventNames})
+}
+
+// Publish queues ev for every processor that handles it, with app, so
+// inside the transaction of the change the event is about. It implements
+// events.Publisher.
+func (q *Queue) Publish(app core.App, ev events.Event) error {
+	q.mu.RLock()
+	var names []string
+	for _, p := range q.processors {
+		if slices.Contains(p.events, ev.Name) || slices.Contains(p.events, "*") {
+			names = append(names, p.name)
+		}
+	}
+	q.mu.RUnlock()
+	for _, name := range names {
+		if err := q.Enqueue(app, name, ev); err != nil {
+			return fmt.Errorf("queue %s for %s: %w", ev.Name, name, err)
+		}
+	}
+	return nil
+}
+
+var _ events.Publisher = (*Queue)(nil)
+
+// Interval is how often a cron task runs, as TaskInterval in CronTask.ts.
+type Interval int
+
+const (
+	Hourly Interval = iota
+	Daily
+)
+
+// CronProps is the payload of a cron task's job.
+type CronProps struct {
+	// Limit is the most items one run should process.
+	Limit int `json:"limit"`
+	// ScheduledAt is when the run was scheduled. Base time-of-day decisions
+	// on it rather than on when the job runs.
+	ScheduledAt time.Time `json:"scheduledAt"`
+}
+
+// defaultCronLimit is the limit services/cron.ts gives tasks with none.
+const defaultCronLimit = 10000
+
+// Cron registers a cron task, like a CronTask subclass: app.Cron() queues it
+// every hour or day, and it runs as a job with CronTask's options (one
+// attempt, background priority). A run is skipped while the previous one is
+// still queued or running. limit 0 means 10000.
+//
+// Start times are spread over the first 10 minutes of the hour, or the first
+// 30 minutes of the day (UTC), by the task's name, so heavy cleanups do not
+// all start at once, as CronTask.getStaggerDelay does.
+func (q *Queue) Cron(name string, every Interval, limit int, perform func(ctx context.Context, app core.App, props CronProps) error) {
+	if limit <= 0 {
+		limit = defaultCronLimit
+	}
+	task := Define(q, name, TaskOptions{MaxAttempts: 1, Priority: PriorityBackground}, perform)
+	q.app.Cron().MustAdd(name, cronExpr(name, every), func() {
+		props := CronProps{Limit: limit, ScheduledAt: time.Now().UTC()}
+		if err := task.ScheduleWith(q.app, props, Options{Key: "cron"}); err != nil {
+			q.app.Logger().Error("Failed to queue a cron task", "job", name, "error", err)
+		}
+	})
+}
+
+// cronExpr returns the cron expression of a task: a fixed minute derived
+// from its name.
+func cronExpr(name string, every Interval) string {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	if every == Daily {
+		return fmt.Sprintf("%d 0 * * *", h.Sum32()%30)
+	}
+	return fmt.Sprintf("%d * * * *", h.Sum32()%10)
+}

@@ -1,6 +1,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"os"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
 // Register wires Outline's file storage into app, configured from the
@@ -22,9 +24,9 @@ func Register(app core.App) *Storage {
 //
 //   - the attachments.list, attachments.create, attachments.delete,
 //     attachments.redirect, files.create and files.get endpoints;
-//   - removal of an attachment's file when its record is deleted;
-//   - an hourly job that deletes expired attachments (imports expire after
-//     24 hours), like CleanupExpiredAttachmentsTask.
+//   - removal of an attachment's file when its record is deleted.
+//
+// RegisterTasks adds its background tasks.
 //
 // It returns the Storage so other ported features (exports, imports, avatars)
 // can store files by key.
@@ -42,7 +44,7 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 		}
 		// The web client reads the CSRF token from this cookie and sends it
 		// with every change it makes through a session cookie.
-		se.Router.Bind(api.AttachCSRFToken(cfg.SecretKey))
+		api.BindCSRFToken(se.Router, cfg.SecretKey)
 		h.bind(se.Router)
 		return se.Next()
 	})
@@ -55,13 +57,21 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 		return e.Next()
 	})
 
-	app.Cron().MustAdd("outlineCleanupExpiredAttachments", "15 * * * *", func() {
-		if n, err := DeleteExpiredAttachments(app, time.Now(), 1000); err != nil {
-			app.Logger().Error("Failed to delete expired attachments", "error", err, "deleted", n)
-		}
-	})
-
 	return storage
+}
+
+// RegisterTasks registers CleanupExpiredAttachmentsTask, which deletes
+// expired attachments (imports expire after 24 hours) every hour.
+func RegisterTasks(q *jobs.Queue) {
+	// 1000 per run, as the cron job this replaces.
+	q.Cron("CleanupExpiredAttachmentsTask", jobs.Hourly, 1000,
+		func(_ context.Context, app core.App, props jobs.CronProps) error {
+			n, err := DeleteExpiredAttachments(app, time.Now(), props.Limit)
+			if n > 0 {
+				app.Logger().Info("Deleted expired attachments", "deleted", n)
+			}
+			return err
+		})
 }
 
 // DeleteExpiredAttachments deletes up to limit attachments whose expiresAt is

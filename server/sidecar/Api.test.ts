@@ -1,0 +1,114 @@
+import type { AddressInfo } from "node:net";
+import http from "node:http";
+import { Api } from "./Api";
+import type { AuthenticationExtension } from "./extensions/AuthenticationExtension";
+import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
+
+describe("Api", () => {
+  const disconnect = vi.fn(() => 0);
+  const reload = vi.fn(async () => 1);
+  let server: http.Server;
+  let url: string;
+
+  beforeAll(async () => {
+    const api = new Api(
+      "secret",
+      { disconnect } as unknown as AuthenticationExtension,
+      { reload } as unknown as APIUpdateExtension
+    );
+    server = http.createServer((req, res) => void api.handle(req, res));
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => server.close());
+
+  const post = async (route: string, body: unknown, secret = "secret") => {
+    const res = await fetch(`${url}/${route}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secret}` },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  it("requires the secret", async () => {
+    const res = await post("markdown.toProsemirror", { markdown: "x" }, "no");
+    expect(res.status).toEqual(401);
+    expect(res.body.error).toEqual("authentication_required");
+  });
+
+  it("converts Markdown", async () => {
+    const res = await post("markdown.toProsemirror", { markdown: "Hi" });
+    expect(res.status).toEqual(200);
+    expect(res.body.content.type).toEqual("doc");
+
+    const md = await post("prosemirror.toMarkdown", {
+      content: res.body.content,
+    });
+    expect(md.body).toEqual({ markdown: "Hi" });
+  });
+
+  it("validates input", async () => {
+    expect((await post("prosemirror.toMarkdown", { content: 1 })).status).toBe(
+      400
+    );
+    expect((await post("collaboration.disconnect", {})).status).toBe(400);
+    expect(
+      (await post("documents.applyUpdate", { markdown: "x", editMode: "x" }))
+        .status
+    ).toBe(400);
+    expect((await post("nope", {})).status).toBe(404);
+  });
+
+  it("applies an empty editMode as replace", async () => {
+    const res = await post("documents.applyUpdate", {
+      text: "Old",
+      markdown: "New",
+      editMode: "",
+    });
+    expect(res.status).toEqual(200);
+    expect(res.body.text).toEqual("New");
+  });
+
+  it("refuses a group it cannot resolve", async () => {
+    disconnect.mockClear();
+    for (const body of [
+      { groupId: "group" },
+      { groupId: "group", collectionId: "collection" },
+    ]) {
+      const res = await post("collaboration.disconnect", body);
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toEqual("validation_error");
+    }
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it("answers patch errors as validation errors", async () => {
+    const res = await post("documents.applyUpdate", {
+      text: "Hello",
+      markdown: "x",
+      editMode: "patch",
+      findText: "absent",
+    });
+    expect(res).toEqual({
+      status: 400,
+      body: {
+        error: "validation_error",
+        message: "The specified text was not found in the document",
+      },
+    });
+  });
+
+  it("passes notifications to the extensions", async () => {
+    await post("collaboration.reload", { documentId: "doc" });
+    expect(reload).toHaveBeenCalledWith("doc");
+
+    await post("collaboration.disconnect", { userIds: ["user"] });
+    expect(disconnect).toHaveBeenCalledWith({
+      userIds: ["user"],
+      collectionId: undefined,
+      documentIds: undefined,
+    });
+  });
+});
