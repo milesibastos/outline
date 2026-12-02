@@ -17,8 +17,9 @@ storage, search and collaboration follow.
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
     lookups by storage key, 1764720500_jobs_kv.go the _jobs and _kv
-    system collections, and 1764740000_cleanup_indexes.go the indexes the
-    cleanup cron tasks query by.
+    system collections, 1764740000_cleanup_indexes.go the indexes the
+    cleanup cron tasks query by, and 1764740100_insights_indexes.go the
+    indexes the document insights rollups query by.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -60,6 +61,7 @@ storage, search and collaboration follow.
     clients; see the package doc.
   - internal/encrypted/: AES-256-CBC encryption of secret columns with
     SECRET_KEY, compatible with the Node server's.
+  - internal/integrations/: the integrations.* endpoints.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
