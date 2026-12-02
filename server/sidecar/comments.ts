@@ -1,5 +1,6 @@
 import { Node } from "prosemirror-model";
-import type { CommentMark, ProsemirrorData } from "@shared/types";
+import type { ProsemirrorData } from "@shared/types";
+import type { CommentMark } from "@shared/utils/ProsemirrorHelper";
 import { ProsemirrorHelper as SharedProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import { CommentValidation } from "@shared/validations";
 import { ValidationError } from "@server/errors";
