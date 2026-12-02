@@ -3,8 +3,10 @@ package auth
 import (
 	"slices"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -22,6 +24,25 @@ func TeamBaseURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 // sign-in and the deployment can send email.
 func EmailSigninEnabled(app core.App, team *core.Record) bool {
 	return emailSigninEnabled(app, team)
+}
+
+// AllowedDomains returns the names of the workspace's allowed domains, oldest
+// first (Team.allowedDomains).
+func AllowedDomains(app core.App, teamID string) ([]string, error) {
+	names := []string{}
+	err := app.DB().Select("name").From("team_domains").
+		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
+	return names, err
+}
+
+// PresentTeam is presentTeam for a request. domains are the workspace's
+// allowed domains, or nil to leave them out.
+func PresentTeam(e *core.RequestEvent, cfg Config, team *core.Record, domains []string) map[string]any {
+	return present.Team(team, present.TeamInfo{
+		URL:                TeamBaseURL(e, cfg, team),
+		EmailSigninEnabled: emailSigninEnabled(e.App, team),
+		AllowedDomains:     domains,
+	})
 }
 
 // NewTransferToken is User.getTransferToken: a one-minute token that GET
