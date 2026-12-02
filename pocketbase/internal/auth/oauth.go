@@ -28,6 +28,36 @@ const AuthTypeOAuth = "oauth"
 // OAuthAccessTokenPrefix starts every OAuth access token.
 const OAuthAccessTokenPrefix = "ol_at_"
 
+// IsValidScope is AuthenticationHelper.isValidScope: whether scope is a
+// well-formed API scope. Without allowRootWildcard, the scopes that reach
+// everything ("*" and "/api/*.*") are refused, as OAuth clients may not
+// request them.
+func IsValidScope(scope string, allowRootWildcard bool) bool {
+	if !api.ValidScope(scope) {
+		return false
+	}
+	return allowRootWildcard || (scope != "*" && scope != "/api/*.*")
+}
+
+// CurrentScope is the scope of the request's API key or OAuth access token,
+// nil when the credential may reach every route.
+func CurrentScope(e *core.RequestEvent) []string {
+	s, _ := e.Get(scopeKey).([]string)
+	return s
+}
+
+// TeamForHost is getTeamFromContext: the workspace a request to host is
+// for, or nil when there is none.
+func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
+	return teamForHost(app, cfg, host)
+}
+
+// RequestTeamURL is TeamURL, falling back to the request's origin when the
+// URL setting is empty.
+func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
+	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
+}
+
 const scopeKey = "outline.scope"
 
 // oauthSession loads the user of an OAuth access token, checking it has not
@@ -120,34 +150,4 @@ func oauthCanAccess(path string, scope []string) bool {
 func touchOAuth(e *core.RequestEvent, authn, client *core.Record) {
 	touchLastActive(e, authn)
 	touchLastActive(e, client)
-}
-
-// IsValidScope is AuthenticationHelper.isValidScope: whether scope is a
-// well-formed API scope. Without allowRootWildcard, the scopes that reach
-// everything ("*" and "/api/*.*") are refused, as OAuth clients may not
-// request them.
-func IsValidScope(scope string, allowRootWildcard bool) bool {
-	if !api.ValidScope(scope) {
-		return false
-	}
-	return allowRootWildcard || (scope != "*" && scope != "/api/*.*")
-}
-
-// CurrentScope is the scope of the request's API key or OAuth access token,
-// nil when the credential may reach every route.
-func CurrentScope(e *core.RequestEvent) []string {
-	s, _ := e.Get(scopeKey).([]string)
-	return s
-}
-
-// TeamForHost is getTeamFromContext: the workspace a request to host is
-// for, or nil when there is none.
-func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
-	return teamForHost(app, cfg, host)
-}
-
-// RequestTeamURL is TeamURL, falling back to the request's origin when the
-// URL setting is empty.
-func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
-	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
