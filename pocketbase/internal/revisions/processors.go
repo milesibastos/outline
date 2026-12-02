@@ -151,7 +151,7 @@ func (p Processors) sameAs(ctx context.Context, doc, rev *core.Record) (bool, er
 	if rev == nil || rev.GetString("title") != doc.GetString("title") {
 		return false, nil
 	}
-	docContent, revContent := storedJSON(doc, "content"), storedJSON(rev, "content")
+	docContent, revContent := records.JSON(doc, "content"), records.JSON(rev, "content")
 
 	// Like isContentEqual, which compares the stored content first, two
 	// models without content are the same: a revision made from a document
@@ -168,14 +168,6 @@ func (p Processors) sameAs(ctx context.Context, doc, rev *core.Record) (bool, er
 		return false, err
 	}
 	return contentEqual(a, b, "comment")
-}
-
-// storedJSON returns a JSON field as stored, or nil when it is NULL.
-func storedJSON(rec *core.Record, field string) content.Data {
-	if records.IsNull(rec, field) {
-		return nil
-	}
-	return content.Data(rec.GetString(field))
 }
 
 // eventSequence reads data.collaborators, the attribution cutoff of a
