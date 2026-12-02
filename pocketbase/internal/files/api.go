@@ -64,7 +64,7 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	// Session uploads check the CSRF token in the handler: signed uploads are
 	// authorized by their signature, not the cookie.
 	g.POST("/files.create", h.upload).Bind(
-		apis.BodyLimit(h.cfg.maxFileSize()+1<<20),
+		apis.BodyLimit(h.cfg.maxFileSize()+FormOverhead),
 		api.RateLimit(25, time.Minute, h.rateLimitKey),
 	)
 }
@@ -224,7 +224,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	policies := make([]map[string]any, len(found))
 	for i, r := range found {
 		data[i] = Present(r)
-		can := canManageAttachment(actor, r)
+		can := CanManageAttachment(actor, r)
 		policies[i] = map[string]any{
 			"id":        r.Id,
 			"abilities": map[string]bool{"read": can, "update": can, "delete": can},
@@ -290,7 +290,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 
 	maxUploadSize := h.cfg.MaxUploadSize(body.Preset)
 	if *body.Size > maxUploadSize {
-		return api.ValidationError("Sorry, this file is too large – the maximum size is %s", humanBytes(maxUploadSize))
+		return api.ValidationError("Sorry, this file is too large – the maximum size is %s", HumanBytes(maxUploadSize))
 	}
 
 	id := body.ID
@@ -315,7 +315,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	}
 
 	attachment := Present(rec)
-	attachment["url"] = redirectURL(id)
+	attachment["url"] = RedirectURL(id)
 
 	return api.OK(e, map[string]any{
 		"data": map[string]any{
@@ -357,7 +357,7 @@ func (h *handlers) delete(e *core.RequestEvent) error {
 			return err
 		}
 	}
-	if !canManageAttachment(actor, rec) {
+	if !CanManageAttachment(actor, rec) {
 		return api.AuthorizationError()
 	}
 	// The stored file is removed by the record delete hook.
@@ -440,10 +440,9 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
 
-	if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
-		// A body without a Content-Length only hits the limit while reading.
+	if err := api.ParseMultipart(e); err != nil {
 		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
-			return apis.ErrRequestEntityTooLarge
+			return err
 		}
 		return api.ValidationError("Request must be multipart/form-data")
 	}
@@ -496,7 +495,7 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	declared := int64(rec.GetInt("size"))
 	if fh.Size > declared {
 		_ = h.app.Delete(rec)
-		return api.ValidationError("The uploaded file exceeds the declared size of %s", humanBytes(declared))
+		return api.ValidationError("The uploaded file exceeds the declared size of %s", HumanBytes(declared))
 	}
 
 	if err := h.storage.StoreMultipart(key, fh); err != nil {
@@ -549,7 +548,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 		if actor == nil {
 			return api.AuthenticationError("Authentication required")
 		}
-		if !canManageAttachment(actor, rec) {
+		if !CanManageAttachment(actor, rec) {
 			return api.AuthorizationError()
 		}
 	}
@@ -582,7 +581,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 	hdr.Set("Access-Control-Allow-Origin", "*")
 	hdr.Set("Cache-Control", "max-age=604800, immutable")
 	hdr.Set("Content-Type", contentType)
-	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fileName}))
+	hdr.Set("Content-Disposition", ContentDisposition(disposition, fileName))
 
 	// Serve opens the file before writing anything, so a missing file or a
 	// storage error can still be answered without the file's headers, which
@@ -614,9 +613,15 @@ func isPrivate(rec *core.Record) bool {
 	return true
 }
 
-func redirectURL(id string) string {
+// RedirectURL is Attachment.redirectUrl: the URL documents use for the
+// attachment with the id.
+func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
+
+// FormOverhead is the room an upload's body limit leaves for the form's
+// other fields.
+const FormOverhead = 1 << 20
 
 // AttachmentURL is Attachment.url: the redirect for a private attachment,
 // which signs a download for the session, and the file's own URL for a
@@ -626,14 +631,13 @@ func AttachmentURL(rec *core.Record) string {
 	case rec == nil:
 		return ""
 	case isPrivate(rec):
-		return redirectURL(rec.Id)
+		return RedirectURL(rec.Id)
 	}
 	return URLForKey(rec.GetString("key"))
 }
 
 // Present mirrors presenters/attachment.ts.
 func Present(rec *core.Record) map[string]any {
-	key := rec.GetString("key")
 	url := AttachmentURL(rec)
 	var documentID any
 	if d := rec.GetString("documentId"); d != "" {
@@ -644,15 +648,15 @@ func Present(rec *core.Record) map[string]any {
 		"userId":      rec.GetString("userId"),
 		"documentId":  documentID,
 		"contentType": rec.GetString("contentType"),
-		"name":        path.Base(key),
+		"name":        AttachmentName(rec),
 		"url":         url,
 		"size":        rec.GetInt("size"),
 	}
 }
 
-// humanBytes formats a size like bytesToHumanReadable in shared/utils/files
+// HumanBytes formats a size like bytesToHumanReadable in shared/utils/files
 // does on the server (binary units).
-func humanBytes(n int64) string {
+func HumanBytes(n int64) string {
 	units := []string{"Bytes", "KB", "MB", "GB", "TB"}
 	f := float64(n)
 	i := 0

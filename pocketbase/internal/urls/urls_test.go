@@ -80,6 +80,21 @@ func TestCanonicalUUID(t *testing.T) {
 	}
 }
 
+// Expected values come from Node's encodeURI.
+func TestEncodeURIMatchesNode(t *testing.T) {
+	for s, want := range map[string]string{
+		"../Target.textbundle":   "../Target.textbundle",
+		"assets/my file (1).png": "assets/my%20file%20(1).png",
+		"Café/ü 🚀.md":            "Caf%C3%A9/%C3%BC%20%F0%9F%9A%80.md",
+		"a%b[c]{d}|e^`\"<>\\":    "a%25b%5Bc%5D%7Bd%7D%7Ce%5E%60%22%3C%3E%5C",
+		"!~*'();/?:@&=+$,#":      "!~*'();/?:@&=+$,#",
+	} {
+		if got := EncodeURI(s); got != want {
+			t.Errorf("EncodeURI(%q) = %q, want %q", s, got, want)
+		}
+	}
+}
+
 // Ports the isInternalUrl tests of shared/utils/urls.test.ts, plus a few
 // more cases.
 func TestIsInternal(t *testing.T) {

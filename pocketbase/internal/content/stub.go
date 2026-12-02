@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"html"
+	"path"
 	"strings"
 )
 
@@ -13,6 +15,19 @@ import (
 type Stub struct {
 	Reloaded     []string
 	Disconnected []DisconnectTarget
+
+	// ImportError, when set, is what ConvertImport fails with.
+	ImportError error
+
+	// ImportContent, when set, is the content ConvertImport returns.
+	ImportContent Data
+
+	// ReloadError, when set, is what Reload fails with, after recording
+	// the reload.
+	ReloadError error
+
+	// OnRestoreRevision, when set, runs first in each RestoreRevision.
+	OnRestoreRevision func(RevisionRestore)
 }
 
 type node struct {
@@ -33,12 +48,28 @@ func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, 
 	return json.Marshal(doc)
 }
 
-func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, title string) (string, error) {
+func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts MarkdownOptions) (string, error) {
 	text, err := plainText(content)
-	if title != "" {
-		text = "# " + title + "\n\n" + text
+	if opts.Title != nil {
+		text = "# " + *opts.Title + "\n\n" + text
 	}
 	return text, err
+}
+
+// ProsemirrorToHTML renders the text of content as paragraphs, with the
+// title as a heading.
+func (s *Stub) ProsemirrorToHTML(_ context.Context, content Data, opts HTMLOptions) (string, error) {
+	text, err := plainText(content)
+	var b strings.Builder
+	b.WriteString("<html><body>")
+	if opts.Title != "" {
+		b.WriteString("<h1>" + html.EscapeString(opts.Title) + "</h1>")
+	}
+	for _, p := range strings.Split(text, "\n\n") {
+		b.WriteString("<p>" + html.EscapeString(p) + "</p>")
+	}
+	b.WriteString("</body></html>")
+	return b.String(), err
 }
 
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {
@@ -51,6 +82,68 @@ func (s *Stub) StateToProsemirror(_ context.Context, state string) (Data, error)
 
 func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, error) {
 	return base64.StdEncoding.EncodeToString(content), nil
+}
+
+// RestoreRevision gives the revision's content (or its text as
+// paragraphs) with the trailing paragraph the sidecar adds after a last
+// block that is not a paragraph or heading, and stub state when the
+// document has state.
+func (s *Stub) RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error) {
+	if s.OnRestoreRevision != nil {
+		s.OnRestoreRevision(r)
+	}
+	content := r.Revision.Content
+	if len(content) == 0 {
+		var err error
+		if content, err = s.MarkdownToProsemirror(ctx, r.Revision.Text); err != nil {
+			return nil, err
+		}
+	}
+	content, err := withTrailingParagraph(content)
+	if err != nil {
+		return nil, err
+	}
+	text, err := plainText(content)
+	if err != nil {
+		return nil, err
+	}
+	out := &Updated{Content: content, Text: text}
+	if r.State != "" {
+		out.State, _ = s.ProsemirrorToState(ctx, content)
+	}
+	return out, nil
+}
+
+// ConvertImport reads the file as markdown. A first line "# <title>" is the
+// title, otherwise the file name without its extension. It fails with
+// ImportError when set.
+func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
+	if s.ImportError != nil {
+		return nil, s.ImportError
+	}
+	text := string(f.Data)
+	title := strings.TrimSuffix(f.FileName, path.Ext(f.FileName))
+	if heading, rest, _ := strings.Cut(text, "\n"); strings.HasPrefix(heading, "# ") {
+		title, text = strings.TrimPrefix(heading, "# "), rest
+	}
+	content, err := s.MarkdownToProsemirror(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	if s.ImportContent != nil {
+		content = s.ImportContent
+	}
+	return &ConvertedImport{Content: content, Title: title}, nil
+}
+
+// SerializeImport returns the text of content and its stub state.
+func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*SerializedImport, error) {
+	text, err := plainText(content)
+	if err != nil {
+		return nil, err
+	}
+	state, _ := s.ProsemirrorToState(ctx, content)
+	return &SerializedImport{Text: text, State: state}, nil
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
@@ -89,7 +182,7 @@ func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 
 func (s *Stub) Reload(_ context.Context, documentID string) error {
 	s.Reloaded = append(s.Reloaded, documentID)
-	return nil
+	return s.ReloadError
 }
 
 func (s *Stub) Disconnect(_ context.Context, target DisconnectTarget) error {
@@ -108,6 +201,38 @@ func joinParagraphs(a, b string) string {
 }
 
 // plainText joins the text of each top-level block with blank lines.
+// withTrailingParagraph appends an empty paragraph to content whose last
+// block is not a paragraph or heading, as withTrailingNode does, and keeps
+// the rest of content as it is.
+func withTrailingParagraph(content Data) (Data, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(content, &doc); err != nil {
+		return nil, err
+	}
+	var blocks []json.RawMessage
+	if raw, ok := doc["content"]; ok {
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, err
+		}
+	}
+	if len(blocks) == 0 {
+		return content, nil
+	}
+	var last node
+	if err := json.Unmarshal(blocks[len(blocks)-1], &last); err != nil {
+		return nil, err
+	}
+	if last.Type == "paragraph" || last.Type == "heading" {
+		return content, nil
+	}
+	raw, err := json.Marshal(append(blocks, json.RawMessage(`{"type":"paragraph"}`)))
+	if err != nil {
+		return nil, err
+	}
+	doc["content"] = raw
+	return json.Marshal(doc)
+}
+
 func plainText(content Data) (string, error) {
 	if len(content) == 0 || string(content) == "null" {
 		return "", nil

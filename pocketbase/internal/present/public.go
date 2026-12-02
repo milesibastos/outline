@@ -71,7 +71,7 @@ func (p *Presenter) PublicDocument(ctx context.Context, d *core.Record, opts Pub
 		res["data"] = data
 	}
 	if !p.asData() {
-		if res["text"], err = p.Content.ProsemirrorToMarkdown(ctx, data, ""); err != nil {
+		if res["text"], err = p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{}); err != nil {
 			return nil, err
 		}
 	}
