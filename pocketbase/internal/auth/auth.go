@@ -17,6 +17,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -215,6 +216,18 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		return err
 	}
 
+	// A provider that answers 500 or more is down, which is not the
+	// person's fault: they are told it is unavailable, as passport.ts does
+	// for an InternalOAuthError with a 5xx status.
+	outage := &outageTransport{}
+	provider.SetContext(context.WithValue(provider.Context(), oauth2.HTTPClient, &http.Client{Transport: outage}))
+	failProvider := func(err error) error {
+		if outage.status >= http.StatusInternalServerError {
+			err = errProviderUnavailable(name)
+		}
+		return h.fail(e, err)
+	}
+
 	var opts []oauth2.AuthCodeOption
 	if provider.PKCE() {
 		opts = append(opts, oauth2.VerifierOption(st.Verifier))
@@ -222,12 +235,12 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	token, err := provider.FetchToken(q.Get("code"), opts...)
 	if err != nil {
 		e.App.Logger().Warn("Failed to fetch the OAuth2 token", "provider", name, "error", err)
-		return h.fail(e, errAuth("Failed to fetch the OAuth2 token"))
+		return failProvider(errAuth("Failed to fetch the OAuth2 token"))
 	}
 	authUser, err := provider.FetchAuthUser(token)
 	if err != nil {
 		e.App.Logger().Warn("Failed to fetch the OAuth2 user", "provider", name, "error", err)
-		return h.fail(e, errAuth("Failed to fetch the OAuth2 user"))
+		return failProvider(errAuth("Failed to fetch the OAuth2 user"))
 	}
 	if fetchExtra := providers[name].fetchExtra; fetchExtra != nil {
 		if err := fetchExtra(provider, token, authUser); err != nil {
@@ -237,7 +250,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 			if errors.As(err, &authErr) {
 				e.App.Logger().Info("Sign-in refused by the provider's details", "provider", name, "error", err)
 			}
-			return h.fail(e, err)
+			return failProvider(err)
 		}
 	}
 	profile, err := profileFrom(name, provider, authUser, h.cfg.AppName)
@@ -304,10 +317,25 @@ func (h *handlers) fail(e *core.RequestEvent, err error) error {
 		authErr = errAuth("")
 	}
 	location := "/?notice=" + url.QueryEscape(authErr.Notice())
-	if authErr.ID == "auth_error" && authErr.Message != "" {
+	switch {
+	case authErr.ID == "auth_error" && authErr.Message != "":
 		location += "&description=" + url.QueryEscape(authErr.Message)
+	case authErr.ID == "provider_unavailable":
+		location += "&provider=" + url.QueryEscape(authErr.Message)
 	}
 	return e.Redirect(http.StatusFound, location)
+}
+
+// outageTransport keeps the status of the provider's last answer, so a
+// failed step can tell an outage from a refusal. It serves one sign-in.
+type outageTransport struct{ status int }
+
+func (t *outageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		t.status = res.StatusCode
+	}
+	return res, err
 }
 
 func readState(e *core.RequestEvent) (*oauthState, error) {

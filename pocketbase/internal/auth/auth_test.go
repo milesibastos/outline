@@ -44,7 +44,9 @@ type fakeIdP struct {
 	// in the id_token.
 	sparse bool
 	// refresh is the refresh token /token returns, if any.
-	refresh    string
+	refresh string
+	// fail makes a path answer with a status, as a provider that is down.
+	fail       map[string]int
 	codes      map[string]identity
 	challenges map[string]string
 	tokens     map[string]identity
@@ -115,7 +117,16 @@ func newIdP(t *testing.T) *fakeIdP {
 		}
 		_ = json.NewEncoder(w).Encode(who)
 	})
-	idp.Server = httptest.NewServer(mux)
+	idp.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idp.mu.Lock()
+		status := idp.fail[r.URL.Path]
+		idp.mu.Unlock()
+		if status != 0 {
+			http.Error(w, `{"error":"unavailable"}`, status)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(idp.Close)
 	return idp
 }
@@ -868,5 +879,29 @@ func TestOIDCClaimsAndTokens(t *testing.T) {
 	}
 	if stored.GetString("refreshToken") != "refresh-1" {
 		t.Fatalf("expected the refresh token to be kept, got %q", stored.GetString("refreshToken"))
+	}
+}
+
+// An OAuth provider that answers 500 or more is down: the person is told so
+// instead of getting a generic error, as in server/middlewares/passport.ts.
+// A refusal (4xx) stays a sign-in error.
+func TestProviderOutage(t *testing.T) {
+	unavailable := "/?notice=provider-unavailable&provider=oidc"
+	for _, tc := range []struct {
+		name, path string
+		status     int
+		want       string
+	}{
+		{"token endpoint down", "/token", http.StatusServiceUnavailable, unavailable},
+		{"userinfo endpoint down", "/userinfo", http.StatusBadGateway, unavailable},
+		{"token refused", "/token", http.StatusBadRequest, "/?notice=auth-error&description=Failed+to+fetch+the+OAuth2+token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, auth.Config{})
+			e.idp.fail = map[string]int{tc.path: tc.status}
+			if loc := e.browser().signIn(ada); loc != tc.want {
+				t.Fatalf("redirected to %q, want %q", loc, tc.want)
+			}
+		})
 	}
 }
