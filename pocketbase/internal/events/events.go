@@ -347,6 +347,7 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // signing secret is an encrypted BLOB column too.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+	"comments":  {"data"},
 	"users": {
 		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
 		"lastSigninEmailSentAt",
