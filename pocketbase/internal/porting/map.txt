@@ -51,6 +51,7 @@ partial server/models/Team.ts                       pocketbase/internal/auth poc
 partial server/models/Integration.ts                pocketbase/internal/web/workspace.go pocketbase/internal/integrations/processor.go # findAnalyticsIntegrationsForTeam, destoryIntegrationAuthentications; the rest is F3.11
 ported  server/models/helpers/IntegrationHelper.ts  pocketbase/internal/web/workspace.go
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents pocketbase/internal/users # memberships that grant access; users lists them and lowers them on demotion
+ported  server/models/IntegrationAuthentication.ts  pocketbase/internal/integrations/authentications.go # @Encrypted columns and refreshTokenIfNeeded
 partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events pocketbase/internal/present # validation, filterByMember (groups.list userId), memberCount (present.Groups), touching updatedAt, namespace and modelId of member events
 
 dropped server/storage/{database,redis,LockHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
@@ -71,7 +72,7 @@ dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa p
 todo    server/middlewares/{apexRedirect,shareDomains,feature}.ts # F8.1, F8.2, F7.2
 ported  server/middlewares/validateWebhook.ts      pocketbase/internal/integrations/webhook.go # HMAC of the body as sent
 ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
-partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # verifyOAuthStateNonce; OAuthClient is the sign-in providers
+partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # generateOAuthStateNonce, verifyOAuthStateNonce; OAuthClient is the sign-in providers
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
@@ -86,7 +87,7 @@ ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/
 ported  server/utils/BaseIssueProvider.ts            pocketbase/internal/integrations/processor.go # integrations.Plugin
 ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
 ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
-ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go # isInvalidAppPath is scannerPath in internal/web
+ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go pocketbase/internal/fetch # isInvalidAppPath is scannerPath in internal/web; validateUrlNotPrivate is fetch.CheckURL
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go
@@ -312,8 +313,9 @@ ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
-todo    plugins/{gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab pocketbase/internal/web/env.go # the mention provider is the editor's, in the sidecar
+todo    plugins/{gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
-partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
+partial plugins/{github,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

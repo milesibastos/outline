@@ -311,3 +311,36 @@ func splitList(s string) []string {
 	}
 	return out
 }
+
+// CheckURL is validateUrlNotPrivate: it fails when the URL's host is, or
+// resolves to any, address that is not allowed, with the Node server's
+// message. ALLOWED_PRIVATE_IP_ADDRESSES allows private ones. cloudHosted
+// leaves out the hint to set it.
+func CheckURL(ctx context.Context, raw string, cloudHosted bool) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	host := u.Hostname()
+	f := &filter{allow: parsePrefixes(splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))), resolver: net.DefaultResolver}
+	hint := ""
+	if !cloudHosted {
+		hint = " To allow this request, add the IP address or CIDR range to the ALLOWED_PRIVATE_IP_ADDRESSES environment variable."
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if f.check(host, ip) != nil {
+			return fmt.Errorf("DNS lookup %s is not allowed.%s", host, hint)
+		}
+		return nil
+	}
+	ips, err := f.resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return fmt.Errorf("DNS lookup for %s failed.", host)
+	}
+	for _, ip := range ips {
+		if f.check(host, ip) != nil {
+			return fmt.Errorf("DNS lookup %s (%s) is not allowed.%s", ip.Unmap(), host, hint)
+		}
+	}
+	return nil
+}

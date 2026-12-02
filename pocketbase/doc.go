@@ -84,6 +84,9 @@ storage, search and collaboration follow.
     requests and projects); plugins give the integration
     processors their uninstall hook and issue sources as an
     integrations.Plugin.
+  - internal/gitlab/: the GitLab plugin (connecting gitlab.com or a
+    self-hosted instance, its system hooks, the projects it reaches and
+    unfurling issues, epics, merge requests and projects).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.
