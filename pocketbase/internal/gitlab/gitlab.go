@@ -167,6 +167,16 @@ func onInstance(instance string) dbx.Expression {
 	return dbx.NewExp("json_extract([[settings]], '$.gitlab.url') = {:instance}", dbx.Params{"instance": instance})
 }
 
+// ofInstance matches integrations with the instance, or with gitlab.com
+// when it is empty or gitlab.com, whose integrations have no URL or
+// gitlab.com's.
+func ofInstance(instance string) dbx.Expression {
+	if instance != "" && instance != defaultURL {
+		return onInstance(instance)
+	}
+	return dbx.NewExp("COALESCE(json_extract([[settings]], '$.gitlab.url'), '') IN ('', {:gitlabCom})", dbx.Params{"gitlabCom": defaultURL})
+}
+
 // unfurl is GitLab.unfurl: a resource of the instance of the first of the
 // team's integrations whose URL it is on, read with that integration's
 // token, refreshed when it is about to expire.

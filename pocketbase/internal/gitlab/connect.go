@@ -70,50 +70,55 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	}
 
 	user, teamID := r.Actor.User, r.Actor.TeamID()
-	if all {
-		err := r.E.App.RunInTransaction(func(tx core.App) error {
-			// Stale pending authentications of the user go.
-			if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, integrations.Pending(Service, user.Id, teamID)).Execute(); err != nil {
+	err := r.E.App.RunInTransaction(func(tx core.App) error {
+		// Stale pending authentications of the user go, in a gitlab.com
+		// flow too, where the callback would otherwise take one left by an
+		// abandoned self-hosted flow and exchange the code with its
+		// instance.
+		if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, integrations.Pending(Service, user.Id, teamID)).Execute(); err != nil {
+			return err
+		}
+		if !all {
+			return nil
+		}
+		existing, err := findOne(tx, teamID, onInstance(instance))
+		if err != nil {
+			return err
+		}
+		var authn *core.Record
+		if existing != nil {
+			authn, err = tx.FindRecordById(integrations.AuthenticationsCollection, existing.GetString("authenticationId"))
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			existing, err := findOne(tx, teamID, onInstance(instance))
-			if err != nil {
-				return err
-			}
-			var authn *core.Record
-			if existing != nil {
-				authn, err = tx.FindRecordById(integrations.AuthenticationsCollection, existing.GetString("authenticationId"))
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-			}
-			if authn != nil {
-				// The callback takes it as pending again.
-				return integrations.UpdateAuthentication(tx, p.deps.SecretKey, authn, map[string]any{
-					"clientId": in.clientID, "clientSecret": in.clientSecret, "token": "", "refreshToken": "",
-				})
-			}
-			authn, err = integrations.SaveAuthentication(tx, p.deps.SecretKey, map[string]any{
-				"service": Service, "userId": user.Id, "teamId": teamID, "clientId": in.clientID, "clientSecret": in.clientSecret,
+		}
+		if authn != nil {
+			// The callback takes it as pending again, as the user's, who may
+			// not be the admin who connected the instance first.
+			return integrations.UpdateAuthentication(tx, p.deps.SecretKey, authn, map[string]any{
+				"userId": user.Id, "clientId": in.clientID, "clientSecret": in.clientSecret, "token": "", "refreshToken": "",
 			})
-			if err != nil {
-				return err
-			}
-			if existing == nil {
-				if existing, err = records.NewIn(tx, integrations.Collection); err != nil {
-					return err
-				}
-				existing.Load(map[string]any{
-					"service": Service, "type": policy.IntegrationTypeEmbed, "userId": user.Id, "teamId": teamID,
-					"settings": map[string]any{"gitlab": settings{URL: instance}},
-				})
-			}
-			existing.Set("authenticationId", authn.Id)
-			return tx.Save(existing)
+		}
+		authn, err = integrations.SaveAuthentication(tx, p.deps.SecretKey, map[string]any{
+			"service": Service, "userId": user.Id, "teamId": teamID, "clientId": in.clientID, "clientSecret": in.clientSecret,
 		})
 		if err != nil {
 			return err
 		}
+		if existing == nil {
+			if existing, err = records.NewIn(tx, integrations.Collection); err != nil {
+				return err
+			}
+			existing.Load(map[string]any{
+				"service": Service, "type": policy.IntegrationTypeEmbed, "userId": user.Id, "teamId": teamID,
+				"settings": map[string]any{"gitlab": settings{URL: instance}},
+			})
+		}
+		existing.Set("authenticationId", authn.Id)
+		return tx.Save(existing)
+	})
+	if err != nil {
+		return err
 	}
 
 	nonce := auth.GenerateOAuthStateNonce(r.E, p.deps.Auth, nonceCookie)
@@ -168,8 +173,12 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		return "", err
 	}
 
-	// The same GitLab account cannot be connected twice.
-	var where dbx.Expression = dbx.NewExp("json_extract([[settings]], '$.gitlab.installation.id') = {:id}", dbx.Params{"id": glu.ID})
+	// The same GitLab account cannot be connected twice. Its id is only
+	// unique within its instance.
+	var where dbx.Expression = dbx.And(
+		dbx.NewExp("json_extract([[settings]], '$.gitlab.installation.id') = {:id}", dbx.Params{"id": glu.ID}),
+		ofInstance(instance),
+	)
 	if existing != nil {
 		where = dbx.And(where, dbx.Not(dbx.HashExp{"id": existing.Id}))
 	}
@@ -199,8 +208,10 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 			return err
 		}
 		if existing != nil {
+			// gitlab.connect made the integration without an event, so its
+			// completion is the integrations.create that caches its projects.
 			existing.Set("settings", installed)
-			return tx.Save(existing)
+			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), existing)
 		}
 		rec, err := records.NewIn(tx, integrations.Collection)
 		if err != nil {

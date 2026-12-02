@@ -89,10 +89,11 @@ type TokenResponse struct {
 }
 
 // Columns are the IntegrationAuthentication columns the response sets:
-// the token, the refresh token when there is one, and the expiry when the
-// token has one.
+// the token, the refresh token when there is one, and the expiry, which is
+// cleared when the token has none so that an earlier one does not ask for
+// a refresh on every use.
 func (t *TokenResponse) Columns() map[string]any {
-	out := map[string]any{"token": t.AccessToken}
+	out := map[string]any{"token": t.AccessToken, "expiresAt": ""}
 	if t.RefreshToken != "" {
 		out["refreshToken"] = t.RefreshToken
 	}
@@ -101,11 +102,6 @@ func (t *TokenResponse) Columns() map[string]any {
 	}
 	return out
 }
-
-// refreshes lets one refresh of a token run at a time, as the row lock of
-// refreshTokenIfNeeded does in Node: SQLite would hold its only writer for
-// the whole call to the service otherwise.
-var refreshes singleflight.Group
 
 // RefreshTokenIfNeeded is IntegrationAuthentication.refreshTokenIfNeeded:
 // the access token, refreshed with refresh when it expires in the next five
@@ -150,13 +146,6 @@ func RefreshTokenIfNeeded(ctx context.Context, app core.App, secretKey string, a
 	return token.(string)
 }
 
-// expiringSoon is isExpiringSoon: the token expires in the next five
-// minutes. One without an expiry never does.
-func expiringSoon(rec *core.Record) bool {
-	expires := rec.GetDateTime("expiresAt")
-	return !expires.IsZero() && !expires.Time().After(time.Now().Add(5*time.Minute))
-}
-
 // AuthenticationToken decrypts the token of the IntegrationAuthentication
 // with the id. One that keeps no token, which SaveAuthentication leaves
 // empty, has the empty token, as the @Encrypted getter's default.
@@ -170,4 +159,16 @@ func AuthenticationToken(app core.App, secretKey, id string) (string, error) {
 		return "", err
 	}
 	return a.Token, nil
+}
+
+// refreshes lets one refresh of a token run at a time, as the row lock of
+// refreshTokenIfNeeded does in Node: SQLite would hold its only writer for
+// the whole call to the service otherwise.
+var refreshes singleflight.Group
+
+// expiringSoon is isExpiringSoon: the token expires in the next five
+// minutes. One without an expiry never does.
+func expiringSoon(rec *core.Record) bool {
+	expires := rec.GetDateTime("expiresAt")
+	return !expires.IsZero() && !expires.Time().After(time.Now().Add(5*time.Minute))
 }

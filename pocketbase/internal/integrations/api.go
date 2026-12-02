@@ -61,5 +61,11 @@ func (c APIClient) RequestToken(ctx context.Context, url string, body map[string
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&token); err != nil {
 		return nil, err
 	}
+
+	// AccessTokenResponseSchema requires a token: an answer without one
+	// would otherwise clear the stored token.
+	if token.AccessToken == "" {
+		return nil, fmt.Errorf("Error while requesting access token from %s; no access token in the response", c.Service)
+	}
 	return &token, nil
 }

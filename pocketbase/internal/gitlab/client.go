@@ -175,6 +175,7 @@ func (c *client) projects(ctx context.Context, instance, token string) ([]simple
 	page := "1"
 	for i := 0; i < maxPages && page != ""; i++ {
 		var list []simpleProject
+
 		// At least Maintainer access, which keeps the list short.
 		h, err := c.get(ctx, instance, token, "/projects?simple=true&min_access_level=40&per_page=100&page="+url.QueryEscape(page), &list)
 		if err != nil {
