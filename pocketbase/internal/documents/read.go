@@ -660,18 +660,28 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var tree any
+	var tree *Node
 	if d.Collection != nil {
-		var sort struct {
-			Field     string `json:"field"`
-			Direction string `json:"direction"`
-		}
-		_ = d.Collection.UnmarshalJSONField("sort", &sort)
-		if node := findNode(Structure(d.Collection.Record), d.Id); node != nil {
-			tree = sortTree(node, sort.Field, sort.Direction)
-		}
+		tree = documentTree(d.Collection.Record, d.Id)
 	}
 	return api.OK(r.E, map[string]any{"data": tree})
+}
+
+// documentTree is Collection.getDocumentTree: the document's node in the
+// collection's documentStructure, with its children sorted as the
+// collection sorts, or nil when the document is not in it, as a draft is
+// not.
+func documentTree(c *core.Record, id string) *Node {
+	node := findNode(Structure(c), id)
+	if node == nil {
+		return nil
+	}
+	var sort struct {
+		Field     string `json:"field"`
+		Direction string `json:"direction"`
+	}
+	_ = c.UnmarshalJSONField("sort", &sort)
+	return sortTree(node, sort.Field, sort.Direction)
 }
 
 // sortTree is sortNavigationNodes for a node's children: kept in index

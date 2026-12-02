@@ -19,10 +19,15 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
+
+// Version is the Outline release this server ports (package.json's
+// version). Builds can set it with -ldflags "-X .../internal/service.Version=…".
+var Version = "1.13.0"
 
 // Enqueuer schedules a background task, like Outline's BaseTask.schedule.
 // task is the Node task class name (for example "ExportJSONTask") and props
@@ -53,6 +58,11 @@ type Deps struct {
 
 	// Events receives audit events after commit.
 	Events events.Publisher
+
+	// Files configures file storage and signed URLs (the environment by
+	// default), and Storage holds the files.
+	Files   *files.Config
+	Storage *files.Storage
 }
 
 // WithDefaults fills in missing dependencies: the sidecar from the
@@ -72,6 +82,18 @@ func (d Deps) WithDefaults(app core.App) Deps {
 	}
 	if d.Events == nil {
 		d.Events = logEvents{app}
+	}
+	if d.Files == nil {
+		cfg := files.ConfigFromEnv()
+		d.Files = &cfg
+	} else {
+		// A copy, so the caller's configuration is left as it is.
+		cfg := *d.Files
+		cfg.WithDefaults()
+		d.Files = &cfg
+	}
+	if d.Storage == nil {
+		d.Storage = files.NewStorage(app, d.Files.KeyPrefix)
 	}
 	return d
 }
@@ -159,8 +181,22 @@ type Route struct {
 	// admins and members in).
 	Role string
 
+	// GET serves the route on GET too, with the body read from the query
+	// string (router.register with ["get", "post"]).
+	GET bool
+
+	// BodyLimit, when set, replaces PocketBase's request body limit, for
+	// routes that take uploads.
+	BodyLimit int64
+
+	// Timeout, when set, extends the connection's read and write deadlines
+	// before the body is read, for routes that receive uploads or run longer
+	// than PocketBase's five-minute server timeouts.
+	Timeout time.Duration
+
 	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
-	// does on routes that change how people sign in.
+	// does on routes that only the web app may call, such as those that
+	// change how people sign in or record a view.
 	AppOnly bool
 }
 
@@ -181,12 +217,20 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	}
 	g := r.Group("/api").Bind(envelope).Bind(session...)
 	for _, rt := range routes {
+		// One limiter per route, so that its methods share the count, as the
+		// Node server's limiters are per path.
 		var middleware []*hook.Handler[*core.RequestEvent]
 		if rt.Limit != nil {
 			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
 		}
 		if rt.AppOnly {
 			middleware = append(middleware, auth.RequireAppSession())
+		}
+		if rt.BodyLimit > 0 {
+			middleware = append(middleware, apis.BodyLimit(rt.BodyLimit))
+		}
+		if rt.Timeout > 0 {
+			middleware = append(middleware, extendDeadlines(rt.Timeout))
 		}
 		action := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
@@ -200,13 +244,17 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			}
 			return rt.Fn(NewRequest(e, d), b)
 		}
+		if rt.GET {
+			g.GET("/"+rt.Name, action).Bind(middleware...)
+		}
 		path := "/api/" + rt.Name
 		if !slices.Contains(pocketBaseRoutes, path) || !r.HasRoute(http.MethodPost, path) {
 			g.POST("/"+rt.Name, action).Bind(middleware...)
 			continue
 		}
 
-		// PocketBase's route drops the body limit, so add it back.
+		// PocketBase's route drops the body limit, so add it back (a route's
+		// own BodyLimit in middleware replaces it, as they share an id).
 		chain := &hook.Hook[*core.RequestEvent]{}
 		for _, h := range slices.Concat(session, []*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
 			chain.Bind(h)
@@ -246,6 +294,25 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 // pocketBaseRoutes are the POST routes PocketBase serves itself that a
 // ported route takes over (see Bind).
 var pocketBaseRoutes = []string{"/api/batch"}
+
+// extendDeadlines sets the connection's read and write deadlines to timeout
+// from now. It runs before the session middleware, as the CSRF check may
+// read a form body, and the read deadline also ends the request's context
+// once the body is read. Not every ResponseWriter supports deadlines
+// (httptest), so errors are ignored.
+func extendDeadlines(timeout time.Duration) *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id:       "outlineExtendDeadlines",
+		Priority: apis.DefaultBodyLimitMiddlewarePriority + 1,
+		Func: func(e *core.RequestEvent) error {
+			rc := http.NewResponseController(e.Response)
+			deadline := time.Now().Add(timeout)
+			_ = rc.SetReadDeadline(deadline)
+			_ = rc.SetWriteDeadline(deadline)
+			return e.Next()
+		},
+	}
+}
 
 func perUser(e *core.RequestEvent) string {
 	user, _ := auth.CurrentUser(e)

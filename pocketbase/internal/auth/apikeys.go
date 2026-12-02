@@ -17,7 +17,6 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
 
 // API keys, a port of server/models/ApiKey.ts, the API key branch of
@@ -259,10 +258,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		q = q.AndWhere(dbx.HashExp{"users.id": actor.Id})
 	}
 	if body.Query != "" {
-		// dbx.Like escapes with backslashes but names no escape character,
-		// which SQLite's LIKE needs, so "_" and "%" would never match.
-		q = q.AndWhere(dbx.NewExp(`[[apiKeys.name]] LIKE {:query} ESCAPE '\'`,
-			dbx.Params{"query": repo.LikeContains(body.Query)}))
+		q = q.AndWhere(api.LikeContains("apiKeys.name", body.Query))
 	}
 
 	var keys []*core.Record
