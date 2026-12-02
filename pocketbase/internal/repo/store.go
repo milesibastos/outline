@@ -124,10 +124,10 @@ func load(app core.App, rec *core.Record, collection, id string) (*core.Record, 
 // puts Outline's NULL indexes; SQLite would sort the empty string first.
 const indexLast = "[[index]] = '' ASC"
 
-// edgeIndex returns the index of the first record of the collection in the
+// EdgeIndex returns the index of the first record of the collection in the
 // given sort, or "" when there is none. Records without an index are left
 // out, as Postgres sorts Outline's NULL indexes after every other.
-func edgeIndex(app core.App, collection string, where dbx.HashExp, orderBy ...string) (string, error) {
+func EdgeIndex(app core.App, collection string, where dbx.HashExp, orderBy ...string) (string, error) {
 	var index string
 	err := app.RecordQuery(collection).Select("index").AndWhere(where).
 		AndWhere(dbx.Not(dbx.HashExp{"index": ""})).

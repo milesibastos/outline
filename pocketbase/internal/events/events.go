@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,9 +79,21 @@ type Publisher interface {
 	Publish(app core.App, e Event) error
 }
 
+// namespaces are the models whose eventNamespace is not their table name.
+var namespaces = map[string]string{
+	"apiKeys":                   "api_keys",
+	"file_operations":           "fileOperations",
+	"group_users":               "groups",
+	"oauth_authentications":     "oauthAuthentications",
+	"oauth_authorization_codes": "oauthAuthorizationCodes",
+	"oauth_clients":             "oauthClients",
+	"user_passkeys":             "passkeys",
+	"webhook_subscriptions":     "webhookSubscriptions",
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options.
+// event options. Register each collection once.
 func Register(app core.App, pub Publisher, collections ...string) {
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
@@ -129,6 +142,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 	actor, _ := reqctx.ActorFrom(ctx)
 	namespace := rec.Collection().Name
+	if ns, ok := namespaces[namespace]; ok {
+		namespace = ns
+	}
+	if opts.Namespace != "" {
+		namespace = opts.Namespace
+	}
 
 	ev := Event{
 		Name:         namespace + "." + name,
@@ -146,7 +165,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 
 	// Like insertEvent, a document, collection or team is its own parent.
-	switch namespace {
+	// This depends on the model, not on the event's namespace: a membership
+	// event is named collections.add_user but its parent is its collection.
+	switch rec.Collection().Name {
 	case "documents":
 		ev.DocumentID = rec.Id
 	case "collections":
@@ -251,7 +272,7 @@ func parentTeam(app core.App, documentID, collectionID string) string {
 func createChanges(rec, _ *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) || f.GetName() == core.FieldNameId {
+		if skipField(rec, f) || f.GetName() == core.FieldNameId {
 			continue
 		}
 		if v := rec.Get(f.GetName()); !isZero(v) {
@@ -265,7 +286,7 @@ func createChanges(rec, _ *core.Record) *Changes {
 func updateChanges(rec, orig *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) {
+		if skipField(rec, f) {
 			continue
 		}
 		name := f.GetName()
@@ -278,10 +299,18 @@ func updateChanges(rec, orig *core.Record) *Changes {
 	return orNil(c)
 }
 
-func skipField(f core.Field) bool {
+// skippedChanges are the fields Outline marks @SkipChangeset, by
+// collection: a document's content, its derived text and Y.js state are
+// large and change with every edit, so events leave them out.
+var skippedChanges = map[string][]string{
+	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+}
+
+func skipField(rec *core.Record, f core.Field) bool {
 	// autodate fields change on every write and Outline leaves them out of
 	// changesets in practice; password-like hidden fields must never be logged.
-	return f.Type() == core.FieldTypeAutodate || f.GetHidden()
+	return f.Type() == core.FieldTypeAutodate || f.GetHidden() ||
+		slices.Contains(skippedChanges[rec.Collection().Name], f.GetName())
 }
 
 func orNil(c *Changes) *Changes {
