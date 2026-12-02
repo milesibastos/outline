@@ -69,6 +69,7 @@ func (f *fixture) workspace(t *testing.T, name string) *workspace {
 	save("apiKeys", map[string]any{"name": "Key", "userId": user.Id, "hash": "h" + f.uid()})
 	save("events", map[string]any{"name": "documents.create", "teamId": team.Id, "actorId": user.Id, "documentId": doc.Id})
 	save("search_queries", map[string]any{"query": "q", "teamId": team.Id, "userId": user.Id, "source": "app"})
+	save("views", map[string]any{"documentId": doc.Id, "userId": user.Id, "count": 1})
 	provider := save("authentication_providers", map[string]any{"name": "oidc", "providerId": "p" + f.uid(), "teamId": team.Id, "enabled": true})
 	save("user_authentications", map[string]any{"userId": user.Id, "authenticationProviderId": provider.Id, "providerId": "u" + f.uid()})
 	auth := save("authentications", map[string]any{"service": "slack", "teamId": team.Id, "userId": user.Id})
@@ -92,10 +93,26 @@ func TestDestroyTeam(t *testing.T) {
 	if err := storage.Store(doomed.attachment.GetString("key"), []byte("png")); err != nil {
 		t.Fatal(err)
 	}
+
 	// More attachments than a batch, so that none is skipped while deleting.
 	for range 150 {
 		f.save(t, "attachments", map[string]any{"teamId": doomed.team.Id, "userId": doomed.user.Id, "key": "uploads/x/" + f.uid(), "size": 1})
 	}
+
+	// A chain of documents deeper than a batch, which must not cascade down
+	// the chain in one transaction.
+	parentID := doomed.ids["documents"][0]
+	for range 150 {
+		parentID = f.save(t, "documents", map[string]any{
+			"title": "Nested", "urlId": "d" + f.uid(), "teamId": doomed.team.Id, "parentDocumentId": parentID,
+			"createdById": doomed.user.Id, "lastModifiedById": doomed.user.Id,
+		}).Id
+	}
+	deletedIn := map[core.App]int{}
+	f.app.OnRecordDelete("documents").BindFunc(func(e *core.RecordEvent) error {
+		deletedIn[e.App]++
+		return e.Next()
+	})
 
 	// should error when trying to destroy undeleted team
 	var pub published
@@ -121,6 +138,14 @@ func TestDestroyTeam(t *testing.T) {
 	}
 	if ok, _ := storage.Exists(doomed.attachment.GetString("key")); ok {
 		t.Error("the attachment's file was kept")
+	}
+	if n, _ := f.app.CountRecords("documents", dbx.HashExp{"teamId": doomed.team.Id}); n != 0 {
+		t.Errorf("%d documents of the destroyed team were kept", n)
+	}
+	for _, n := range deletedIn {
+		if n > cleanup.TeamBatch {
+			t.Errorf("one transaction deleted %d documents, more than a batch", n)
+		}
 	}
 
 	// should not destroy unrelated data
