@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -28,6 +29,16 @@ import (
 func NewFetchClient() *http.Client {
 	return fetch.NewClient(fetch.Options{Timeout: 10 * time.Second, MaxRedirects: 3})
 }
+
+const (
+	// defaultContentType is the content type of files whose type is unknown.
+	defaultContentType = "application/octet-stream"
+	// maxContentTypeLength is the longest content type an attachment record
+	// keeps.
+	maxContentTypeLength = 255
+	// maxLoggedURLLength caps the URLs written to the logs.
+	maxLoggedURLLength = 2048
+)
 
 // --- attachments.createFromUrl ---------------------------------------------
 
@@ -75,13 +86,13 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	// without fetching anything.
 	rec, err := h.saveAttachment(actor, newAttachment{
 		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: body.Preset,
-		ContentType: "application/octet-stream", DocumentID: body.DocumentID,
+		ContentType: defaultContentType, DocumentID: body.DocumentID,
 	})
 	if err != nil {
 		return err
 	}
 	if err := h.uploadFromURL(rec, *body.URL, h.cfg.MaxUploadSize(body.Preset)); err != nil {
-		e.App.Logger().Warn("Failed to upload attachment from URL", "url", *body.URL, "id", rec.Id, "error", err)
+		e.App.Logger().Warn("Failed to upload attachment from URL", "url", loggedURL(*body.URL), "id", rec.Id, "error", err)
 		// The stored file, if any, goes with the record.
 		if delErr := h.app.Delete(rec); delErr != nil {
 			e.App.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
@@ -95,7 +106,8 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 // stores the file at rawURL under the attachment's key and records its size
 // and content type. URLs of this server are not copied.
 func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64) error {
-	if urls.IsInternal(h.cfg.URL, rawURL) {
+	// Check the URL as it is fetched, with stray "%" signs encoded.
+	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
 		return errors.New("the URL points at this server")
 	}
 	body, contentType, err := h.open(rawURL, maxSize)
@@ -103,6 +115,7 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 		return err
 	}
 	defer body.Close()
+	contentType = storedContentType(contentType)
 	content := &limitedReader{r: body, remaining: maxSize}
 	if err := h.storage.StoreReader(rec.GetString("key"), content, contentType); err != nil {
 		return err
@@ -119,17 +132,14 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 // remote URL fetched with the browser user agent.
 func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
-		if int64(base64.StdEncoding.DecodedLen(len(data))) > maxSize+2 {
-			return nil, "", errTooLarge(maxSize)
-		}
-		content, err := base64.StdEncoding.DecodeString(data)
+		content, err := decodeBase64(data, maxSize)
 		if err != nil {
 			return nil, "", err
 		}
 		return io.NopCloser(bytes.NewReader(content)), contentType, nil
 	}
 
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	req, err := http.NewRequest(http.MethodGet, escapeStrayPercents(rawURL), nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -142,24 +152,109 @@ func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, er
 		res.Body.Close()
 		return nil, "", fmt.Errorf("error fetching URL to upload: %d", res.StatusCode)
 	}
-	return res.Body, cmp.Or(res.Header.Get("Content-Type"), "application/octet-stream"), nil
+	return res.Body, cmp.Or(res.Header.Get("Content-Type"), defaultContentType), nil
+}
+
+// storedContentType returns the content type a downloaded file is stored
+// with: the declared one, normalized so the storage accepts it, without its
+// parameters when they are malformed or too long for the record, and
+// defaultContentType when the media type itself cannot be parsed.
+func storedContentType(declared string) string {
+	typ, params, err := mime.ParseMediaType(declared)
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return defaultContentType
+	}
+	contentType := mime.FormatMediaType(typ, params)
+	if contentType == "" || len(contentType) > maxContentTypeLength {
+		contentType = mime.FormatMediaType(typ, nil)
+	}
+	if contentType == "" || len(contentType) > maxContentTypeLength {
+		return defaultContentType
+	}
+	return contentType
+}
+
+// hasDataScheme reports whether rawURL is a data: URL.
+func hasDataScheme(rawURL string) bool {
+	return len(rawURL) >= 5 && strings.EqualFold(rawURL[:5], "data:")
 }
 
 // parseBase64URL splits a data: URL with base64 content into its media
-// type and data, like isBase64Url in shared/utils/urls.ts.
+// type and data, like isBase64Url in shared/utils/urls.ts: the media type
+// runs to the first ";", which has to start ";base64," in any case.
 func parseBase64URL(rawURL string) (contentType, data string, ok bool) {
-	if len(rawURL) < 5 || !strings.EqualFold(rawURL[:5], "data:") {
+	const marker = "base64,"
+	if !hasDataScheme(rawURL) {
 		return "", "", false
 	}
-	contentType, data, ok = strings.Cut(rawURL[5:], ";base64,")
-	if !ok || !mediaType.MatchString(contentType) {
+	contentType, data, ok = strings.Cut(rawURL[5:], ";")
+	if !ok || len(data) < len(marker) || !strings.EqualFold(data[:len(marker)], marker) ||
+		!mediaType.MatchString(contentType) {
 		return "", "", false
 	}
-	return contentType, data, true
+	return contentType, data[len(marker):], true
 }
 
 // mediaType is the media type part of isBase64Url's pattern.
 var mediaType = regexp.MustCompile(`(?i)^[a-z]+/[^;]+$`)
+
+// decodeBase64 decodes data like Buffer.from(data, "base64") in the Node
+// server: whitespace is ignored, padding is optional and the URL-safe
+// alphabet is accepted. It fails without decoding when the result would be
+// over maxSize bytes.
+func decodeBase64(data string, maxSize int64) ([]byte, error) {
+	data = strings.TrimRight(strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\n', '\v', '\f', '\r':
+			return -1
+		case '-':
+			return '+'
+		case '_':
+			return '/'
+		}
+		return r
+	}, data), "=")
+	if int64(base64.RawStdEncoding.DecodedLen(len(data))) > maxSize {
+		return nil, errTooLarge(maxSize)
+	}
+	return base64.RawStdEncoding.DecodeString(data)
+}
+
+// escapeStrayPercents encodes the "%" signs of rawURL that do not start a
+// percent-encoded byte. WHATWG URL parsing, and so the Node server, keeps
+// them, but url.Parse rejects the URL.
+func escapeStrayPercents(rawURL string) string {
+	if !strings.Contains(rawURL, "%") {
+		return rawURL
+	}
+	var b strings.Builder
+	for i := 0; i < len(rawURL); i++ {
+		if rawURL[i] == '%' && (i+2 >= len(rawURL) || !isHex(rawURL[i+1]) || !isHex(rawURL[i+2])) {
+			b.WriteString("%25")
+			continue
+		}
+		b.WriteByte(rawURL[i])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// loggedURL shortens rawURL for the logs: a data: URL carries the whole
+// file, so only its media type and length are kept, and other URLs are cut
+// at maxLoggedURLLength bytes.
+func loggedURL(rawURL string) string {
+	if hasDataScheme(rawURL) {
+		header, _, _ := strings.Cut(rawURL, ",")
+		return fmt.Sprintf("%s,… (%d bytes)", truncateUTF8(header, 100), len(rawURL))
+	}
+	if len(rawURL) > maxLoggedURLLength {
+		return truncateUTF8(rawURL, maxLoggedURLLength) + "…"
+	}
+	return rawURL
+}
 
 func errTooLarge(maxSize int64) error {
 	return fmt.Errorf("the file is over the size limit of %d bytes", maxSize)
