@@ -197,6 +197,33 @@ func TestImportHidesInternalErrors(t *testing.T) {
 	if f.stored(t, key) {
 		t.Fatal("expected the upload's file to be removed")
 	}
+
+	// The sidecar refusing the call itself, such as a wrong secret or a
+	// route it lacks, is not the import's own failure either.
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		id := fmt.Sprintf("5e3f0b8c-2d4a-4f6b-9c7d-%012d", status)
+		f.importUpload(t, id, true, []byte("x"))
+		f.stub.ImportError = &content.Error{Status: status, ID: "authentication_required", Message: "Invalid sidecar secret"}
+		res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)
+		if res.JSON["message"] != "The file could not be imported" {
+			t.Fatalf("status %d: unexpected error %v", status, res.JSON)
+		}
+	}
+}
+
+func TestImportRefusesFilesTheSidecarCannotTake(t *testing.T) {
+	f := setup(t)
+	id := "6a4b1c9d-3e5f-4a7b-8c9d-0e1f2a3b4c60"
+	key := f.importUpload(t, id, true, make([]byte, content.MaxImportSize+1))
+
+	// Refused before the file is sent, and the upload's file is removed.
+	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)
+	if res.JSON["message"] != "The selected file was larger than the 37 MB maximum size" {
+		t.Fatalf("unexpected error %v", res.JSON)
+	}
+	if f.stored(t, key) {
+		t.Fatal("expected the upload's file to be removed")
+	}
 }
 
 func TestImportPublishValues(t *testing.T) {

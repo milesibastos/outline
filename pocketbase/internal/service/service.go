@@ -184,6 +184,11 @@ type Route struct {
 	// routes that take uploads.
 	BodyLimit int64
 
+	// Timeout, when set, extends the connection's read and write deadlines
+	// before the body is read, for routes that receive uploads or run longer
+	// than PocketBase's five-minute server timeouts.
+	Timeout time.Duration
+
 	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
 	// does on routes that only the web app may call, such as those that
 	// change how people sign in or record a view.
@@ -218,6 +223,9 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		}
 		if rt.BodyLimit > 0 {
 			middleware = append(middleware, apis.BodyLimit(rt.BodyLimit))
+		}
+		if rt.Timeout > 0 {
+			middleware = append(middleware, extendDeadlines(rt.Timeout))
 		}
 		action := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
@@ -281,6 +289,25 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 // pocketBaseRoutes are the POST routes PocketBase serves itself that a
 // ported route takes over (see Bind).
 var pocketBaseRoutes = []string{"/api/batch"}
+
+// extendDeadlines sets the connection's read and write deadlines to timeout
+// from now. It runs before the session middleware, as the CSRF check may
+// read a form body, and the read deadline also ends the request's context
+// once the body is read. Not every ResponseWriter supports deadlines
+// (httptest), so errors are ignored.
+func extendDeadlines(timeout time.Duration) *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id:       "outlineExtendDeadlines",
+		Priority: apis.DefaultBodyLimitMiddlewarePriority + 1,
+		Func: func(e *core.RequestEvent) error {
+			rc := http.NewResponseController(e.Response)
+			deadline := time.Now().Add(timeout)
+			_ = rc.SetReadDeadline(deadline)
+			_ = rc.SetWriteDeadline(deadline)
+			return e.Next()
+		},
+	}
+}
 
 func perUser(e *core.RequestEvent) string {
 	user, _ := auth.CurrentUser(e)

@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/router"
@@ -139,18 +141,27 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 	input := e.Request.Header.Get(CSRFHeaderName)
 	if input == "" {
 		// Forms are parsed here, as koa-body parses the body before this
-		// check; net/http keeps the parsed form for ReadBody. JSON bodies are
-		// left unread for the route.
+		// check; net/http keeps the parsed form for ReadBody, so a form it
+		// cannot parse is refused here. JSON bodies are left unread for the
+		// route.
 		switch t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t {
 		case "application/x-www-form-urlencoded":
-			_ = e.Request.ParseForm()
+			if err := e.Request.ParseForm(); err != nil {
+				if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+					return apis.ErrRequestEntityTooLarge
+				}
+				return InvalidRequestError("invalid form body")
+			}
 		case "multipart/form-data":
 			if err := parseMultipartBody(e); err != nil {
 				return err
 			}
 		}
+
+		// The body's field only, as Node reads it from the parsed body, not
+		// the query string.
 		if e.Request.MultipartForm != nil || e.Request.PostForm != nil {
-			input = e.Request.FormValue(CSRFFieldName)
+			input = e.Request.PostFormValue(CSRFFieldName)
 		}
 	}
 	if input == "" {
