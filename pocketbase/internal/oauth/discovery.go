@@ -16,16 +16,33 @@ import (
 // This file ports server/routes/discovery/mcp.ts: the authorization server
 // (RFC 8414) and protected resource (RFC 9728) metadata documents.
 
-// issuer is OAuthHelper.getIssuer: the request's origin when cloud hosted,
+func (h *handlers) issuer(e *core.RequestEvent) string { return Issuer(e, h.deps.Auth) }
+
+// Issuer is OAuthHelper.getIssuer: the request's origin when cloud hosted,
 // so each workspace subdomain is its own issuer, and otherwise the origin
 // of the URL setting, so a proxy that strips the port does not change it.
-func (h *handlers) issuer(e *core.RequestEvent) string {
-	if !h.deps.Auth.CloudHosted && h.deps.Auth.URL != "" {
-		if u, err := url.Parse(h.deps.Auth.URL); err == nil && u.Host != "" {
-			return origin(u)
-		}
+func Issuer(e *core.RequestEvent, cfg auth.Config) string {
+	if o := Origin(cfg.URL); !cfg.CloudHosted && o != "" {
+		return o
 	}
 	return origin(&url.URL{Scheme: api.RequestScheme(e), Host: e.Request.Host})
+}
+
+// Origin is URL.origin for a URL string, or "" when it does not parse.
+func Origin(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return origin(u)
+}
+
+// MCPBearerChallenge is OAuthHelper.mcpBearerChallenge: the
+// WWW-Authenticate value of a 401 from the MCP endpoint, which points
+// clients at the protected resource metadata and the scopes to request
+// (RFC 6750 §3, RFC 9728 §5.1).
+func MCPBearerChallenge(issuer string) string {
+	return `Bearer resource_metadata="` + issuer + `/.well-known/oauth-protected-resource/mcp", scope="` + strings.Join(MCPScopes, " ") + `"`
 }
 
 // origin is URL.origin: the scheme and host, lowercased, without the

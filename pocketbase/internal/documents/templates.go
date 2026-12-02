@@ -494,7 +494,7 @@ func (h *handlers) templatize(r *service.Request, b api.Body) error {
 		return err
 	}
 	app := r.E.App
-	original, err := load(r, app, id, "update", false)
+	original, err := Load(r, app, id, "update", false)
 	if err != nil {
 		return err
 	}

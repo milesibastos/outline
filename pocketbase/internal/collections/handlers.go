@@ -41,8 +41,8 @@ var (
 )
 
 const (
-	// maxReasonLength is DeprecationValidation.maxReasonLength.
-	maxReasonLength = 2000
+	// MaxReasonLength is DeprecationValidation.maxReasonLength.
+	MaxReasonLength = 2000
 
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
@@ -106,8 +106,8 @@ type handlers struct {
 func ReadReason(b api.Body, key string) (string, error) {
 	reason, err := b.String(key)
 	reason = strings.TrimSpace(reason)
-	if err == nil && len([]rune(reason)) > maxReasonLength {
-		err = api.ValidationError("%s: Too big: expected string to have <=%d characters", key, maxReasonLength)
+	if err == nil && len([]rune(reason)) > MaxReasonLength {
+		err = api.ValidationError("%s: Too big: expected string to have <=%d characters", key, MaxReasonLength)
 	}
 	return reason, err
 }
@@ -272,14 +272,14 @@ func readSort(b api.Body) (map[string]any, bool, error) {
 	return map[string]any{"field": sort.Field, "direction": sort.Direction}, true, nil
 }
 
-// ReadOwnerIDs reads the optional ownerIds: at most maxOwners uuids.
+// ReadOwnerIDs reads the optional ownerIds: at most MaxOwners uuids.
 func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	ids, ok, err := api.Get[[]string](b, "ownerIds")
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	if len(ids) > maxOwners {
-		return nil, false, api.ValidationError("ownerIds: Too big: expected array to have <=%d items", maxOwners)
+	if len(ids) > MaxOwners {
+		return nil, false, api.ValidationError("ownerIds: Too big: expected array to have <=%d items", MaxOwners)
 	}
 	for i, id := range ids {
 		canonical, valid := urls.CanonicalUUID(id)

@@ -192,7 +192,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return err
 		}
 		indexed = c.Id
-		nodes := structureOf(c.Record)
+		nodes := Structure(c.Record)
 		indexLen = len(nodes)
 		if direction == "DESC" {
 			slices.Reverse(nodes)
@@ -528,7 +528,7 @@ func (h *handlers) insights(r *service.Request, b api.Body) error {
 	if b.Set("startDate") && b.Set("endDate") && start.After(end) {
 		return api.ValidationError("startDate must be on or before endDate")
 	}
-	d, err := load(r, r.E.App, id, "listViews", false)
+	d, err := Load(r, r.E.App, id, "listViews", false)
 	if err != nil {
 		return err
 	}
@@ -593,7 +593,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, id, "read", false)
+	d, err := Load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
@@ -656,7 +656,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, id, "read", false)
+	d, err := Load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
@@ -672,7 +672,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 // collection sorts, or nil when the document is not in it, as a draft is
 // not.
 func documentTree(c *core.Record, id string) *Node {
-	node := findNode(structureOf(c), id)
+	node := findNode(Structure(c), id)
 	if node == nil {
 		return nil
 	}
