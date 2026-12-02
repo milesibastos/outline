@@ -7,6 +7,7 @@ import {
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
+  restoreRevision,
   serializeProsemirror,
   stateToProsemirror,
 } from "./content";
@@ -87,5 +88,37 @@ describe("content", () => {
         findText: "absent",
       })
     ).toThrow("The specified text was not found in the document");
+  });
+
+  // The revision cases of #documents.restore in
+  // server/routes/api/documents/documents.test.ts.
+  it("restores the collaborative state to a previous version", () => {
+    const previous = markdownToProsemirror("original");
+    const state = prosemirrorToState(markdownToProsemirror("updated"));
+
+    const restored = restoreRevision({
+      state,
+      revision: { content: previous },
+    });
+    expect(restored.content).toEqual(previous);
+    expect(restored.text).toEqual("original");
+    expect(stateToProsemirror(restored.state ?? "")).toEqual(previous);
+  });
+
+  it("adds the trailing paragraph when restoring a revision", () => {
+    const state = prosemirrorToState(markdownToProsemirror("updated"));
+    const restored = restoreRevision({
+      state,
+      revision: { content: markdownToProsemirror("- item") },
+    });
+    expect(restored.content.content?.at(-1)?.type).toEqual("paragraph");
+    const restoredState = stateToProsemirror(restored.state ?? "");
+    expect(restoredState.content?.at(-1)?.type).toEqual("paragraph");
+  });
+
+  it("restores a revision of a document without state from its text", () => {
+    const restored = restoreRevision({ revision: { text: "Old **text**" } });
+    expect(restored.text).toEqual("Old **text**");
+    expect(restored.state).toBeUndefined();
   });
 });

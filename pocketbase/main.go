@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
+	"github.com/milesibastos/outline/pocketbase/internal/activity"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
@@ -19,25 +20,32 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/comments"
 	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
+	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
+	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
+	"github.com/milesibastos/outline/pocketbase/internal/views"
 	"github.com/milesibastos/outline/pocketbase/internal/web"
 	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
@@ -64,6 +72,7 @@ func main() {
 	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
+	webConfig := web.ConfigFromEnv(authConfig)
 	auth.Register(app, authConfig)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
@@ -81,18 +90,27 @@ func main() {
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
+	fileoperations.Register(app, deps)
 	documents.RegisterTasks(queue)
+	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
+	views.Register(app, deps)
+	searches.Register(app, deps)
+	relationships.Register(app, deps)
+	emojis.Register(app, deps, filesConfig)
+	activity.Register(app, deps)
+	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
-	notifications.RegisterTasks(queue)
+	notifications.RegisterTasks(queue, deps)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
@@ -109,7 +127,7 @@ func main() {
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
 	mcp.Register(app, deps, filesConfig)
-	web.Register(app, web.ConfigFromEnv(authConfig))
+	web.Register(app, webConfig)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

@@ -2,8 +2,13 @@ import { Node } from "prosemirror-model";
 import * as Y from "yjs";
 import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
+import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
+import {
+  convertForImport,
+  serializeForImport,
+} from "@server/commands/documentImporter";
 import { parser, schema, serializer } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
@@ -201,13 +206,99 @@ export function applyMarkdownUpdate(update: MarkdownUpdate): {
     update.findText,
     update.actorId
   );
-  const state = update.state
+  return {
+    content: doc.toJSON() as ProsemirrorData,
+    text,
+    state: applyToState(update.state, doc),
+  };
+}
+
+/** A document restored to a revision, for documents.restore. */
+export interface RevisionRestore {
+  /** The document's collaborative state, base64 encoded, if it has any. */
+  state?: string | null;
+  /** The revision. */
+  revision: DocumentSource;
+}
+
+/**
+ * Restores a document to a revision, like Document.restoreFromRevision: the
+ * revision's content in the editor's normalized form, its Markdown, and the
+ * document's state changed to it with a single change, so open editors
+ * receive it.
+ *
+ * @param restore the document's state and the revision.
+ * @returns the new content and Markdown text, and state if the document had state.
+ */
+export function restoreRevision(restore: RevisionRestore): {
+  content: ProsemirrorData;
+  text: string;
+  state?: string;
+} {
+  const revision = toNode(restore.revision);
+
+  // match the editor's normalized form so open editors do not repair it
+  const doc = withTrailingNode(revision);
+  return {
+    content: doc.toJSON() as ProsemirrorData,
+    text: ProsemirrorHelper.toMarkdown(revision),
+    state: applyToState(restore.state, doc),
+  };
+}
+
+/**
+ * Converts a file to a document, the half of documentImporter before images
+ * are copied to attachments, which the Go server does before calling
+ * serializeImport.
+ *
+ * @param data the file.
+ * @param fileName the file's name, with its extension.
+ * @param mimeType the file's mime type.
+ * @returns the content, and the title and icon.
+ */
+export async function convertImport(
+  data: Buffer,
+  fileName: string,
+  mimeType: string
+): Promise<{ content: ProsemirrorData; title: string; icon?: string }> {
+  const { doc, title, icon } = await convertForImport({
+    content: data,
+    fileName,
+    mimeType,
+  });
+  return { content: doc.toJSON(), title, icon };
+}
+
+/**
+ * Serializes imported content, the half of documentImporter after images
+ * are copied: its Markdown text, and its collaborative state.
+ *
+ * @param content the imported content.
+ * @param title the document's title, for the error when it is too large.
+ * @returns the text, and the state base64 encoded.
+ */
+export function serializeImport(
+  content: ProsemirrorData,
+  title: string
+): { text: string; state: string } {
+  const { text, state } = serializeForImport(toNode({ content }), title);
+  return { text, state: state.toString("base64") };
+}
+
+/**
+ * Changes a collaborative state to doc with a single change.
+ *
+ * @param state the state, base64 encoded, if there is one.
+ * @param doc the new document.
+ * @returns the new state, base64 encoded, or undefined without a state.
+ */
+function applyToState(
+  state: string | null | undefined,
+  doc: Node
+): string | undefined {
+  return state
     ? Buffer.from(
-        MarkdownEditHelper.applyToState(
-          Buffer.from(update.state, "base64"),
-          doc
-        )
+        MarkdownEditHelper.applyToState(Buffer.from(state, "base64"), doc)
       ).toString("base64")
     : undefined;
-  return { content: doc.toJSON() as ProsemirrorData, text, state };
 }

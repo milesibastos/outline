@@ -7,7 +7,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
 
 // This file ports server/mcp/tools/users.ts.
@@ -77,10 +76,9 @@ func (c *call) listUsers(args Args) (*Result, error) {
 	}
 	if query := args.String("query"); query != "" {
 		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		params := dbx.Params{"query": repo.LikeContains(query)}
-		search := []dbx.Expression{dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`, params)}
+		search := []dbx.Expression{api.LikeContains("name", query)}
 		if policy.CanReadTeamEmails(actor) {
-			search = append(search, dbx.NewExp(`[[email]] LIKE {:query} ESCAPE '\'`, params))
+			search = append(search, api.LikeContains("email", query))
 		}
 		conds = append(conds, dbx.Or(search...))
 	}

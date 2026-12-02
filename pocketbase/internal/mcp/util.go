@@ -244,5 +244,5 @@ func (c *call) markdown(data any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return c.deps.Content.ProsemirrorToMarkdown(c.Ctx, content.Data(raw), "")
+	return c.deps.Content.ProsemirrorToMarkdown(c.Ctx, content.Data(raw), content.MarkdownOptions{})
 }
