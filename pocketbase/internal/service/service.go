@@ -38,7 +38,8 @@ type Deps struct {
 	// Auth configures how the session is read.
 	Auth auth.Config
 
-	// SecretKey checks CSRF tokens (SECRET_KEY).
+	// SecretKey checks CSRF tokens and the tokens of links in emails
+	// (SECRET_KEY).
 	SecretKey string
 
 	// Content converts document content (the Node sidecar).
