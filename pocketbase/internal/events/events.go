@@ -343,9 +343,12 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // large and change with every edit, so events leave them out. A user's
 // jwtSecret is a BLOB column, which Outline's changesets also leave out:
 // it signs email sign-in and email change tokens and derives the account
-// deletion code, so it must never be logged.
+// deletion code, so it must never be logged. A view's count changes with
+// every visit.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+	"comments":  {"data"},
+	"views":     {"count"},
 	"users": {
 		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
 		"lastSigninEmailSentAt",

@@ -82,9 +82,24 @@ func related(app core.App, emojis []*core.Record) (attachments, users map[string
 // respond answers with one emoji and its policy.
 func respond(r *service.Request, emoji, attachment, createdBy *core.Record) error {
 	return api.OK(r.E, map[string]any{
-		"data":     present.Emoji(emoji, attachment, createdBy),
+		"data":     present.Emoji(emoji, attachmentURL(attachment), createdBy),
 		"policies": policy.EmojiPolicies(r.Actor, []*core.Record{emoji}),
 	})
+}
+
+// attachmentURL is Attachment.url: the redirect for a private attachment,
+// which signs a download for the session, and the file's own URL for a
+// public one. A missing attachment has no URL. It lives here because
+// internal/present cannot import internal/files, which depends on it.
+func attachmentURL(a *core.Record) string {
+	if a == nil {
+		return ""
+	}
+	switch a.GetString("acl") {
+	case "public-read", "public-read-write":
+		return files.URLForKey(a.GetString("key"))
+	}
+	return "/api/attachments.redirect?id=" + a.Id
 }
 
 // findEmoji is Emoji.findOne({ rejectOnEmpty: true }).
@@ -169,7 +184,7 @@ func list(r *service.Request, b api.Body) error {
 	}
 	data := make([]map[string]any, len(emojis))
 	for i, e := range emojis {
-		data[i] = present.Emoji(e, attachments[e.GetString("attachmentId")], users[e.GetString("createdById")])
+		data[i] = present.Emoji(e, attachmentURL(attachments[e.GetString("attachmentId")]), users[e.GetString("createdById")])
 	}
 	return api.OK(r.E, map[string]any{
 		"pagination": p.Page(int(total)),
