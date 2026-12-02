@@ -127,16 +127,33 @@ func (s *server) workspaceRedirect(e *core.RequestEvent, team *core.Record) stri
 	}
 	host := auth.RequestHost(e)
 	if team != nil && team.GetString("suspendedAt") == "" {
-		u, err := url.Parse(auth.TeamURL(s.cfg.Auth, team))
-		if err != nil || strings.EqualFold(u.Hostname(), host) {
+		u, err := url.Parse(s.cfg.Auth.URL)
+		teamHost := s.teamHost(team)
+		if err != nil || teamHost == "" || teamHost == host {
 			return ""
 		}
+		if port := u.Port(); port != "" {
+			teamHost += ":" + port
+		}
+		u.Host = teamHost
 		u.Path = e.Request.URL.Path
 		u.RawQuery = e.Request.URL.RawQuery
 		return u.String()
 	}
 	if team == nil && s.cfg.isProduction() && s.canonicalHost != "" && host != s.canonicalHost {
 		return s.cfg.Auth.URL
+	}
+	return ""
+}
+
+// teamHost is the host of Team.url: the custom domain, else the subdomain
+// of the base domain. It is "" for a workspace with neither.
+func (s *server) teamHost(team *core.Record) string {
+	if domain := team.GetString("domain"); domain != "" {
+		return strings.ToLower(domain)
+	}
+	if sub := team.GetString("subdomain"); sub != "" {
+		return sub + "." + auth.BaseDomain(s.cfg.Auth)
 	}
 	return ""
 }

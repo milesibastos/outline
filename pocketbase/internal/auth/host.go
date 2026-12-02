@@ -1,10 +1,6 @@
 package auth
 
-import (
-	"net/url"
-
-	"github.com/pocketbase/pocketbase/core"
-)
+import "github.com/pocketbase/pocketbase/core"
 
 // TeamForRequest is getTeamFromContext in server/utils/passport.ts, for
 // routes outside this package: the newest workspace when self-hosted,
@@ -19,29 +15,9 @@ func RequestHost(e *core.RequestEvent) string {
 	return requestHost(e)
 }
 
-// TeamURL is Team.url: the workspace's custom domain, else its subdomain
-// when cloud hosted, else the URL setting.
-func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		if u := hostURL(cfg, domain); u != "" {
-			return u
-		}
-	}
-	if u := teamURL(cfg, team); u != "" {
-		return u
-	}
-	return cfg.URL
-}
-
-// hostURL is the origin of host with the URL setting's scheme and port, or
-// "" when the URL setting does not parse.
-func hostURL(cfg Config, host string) string {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+// BaseDomain is getBaseDomain in shared/utils/domains.ts: the URL setting's
+// host without a reserved first label, under which workspaces have their
+// subdomains when cloud hosted.
+func BaseDomain(cfg Config) string {
+	return baseDomain(cfg)
 }
