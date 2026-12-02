@@ -351,7 +351,7 @@ documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as
 JSON; the sidecar writes the markdown (CommonMark) and the HTML. HTML
 inlines images of up to 100KB referenced once, and a document with other
-attachments is streamed as a zip with them (archive/zip), or as a
+attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
 file operation (collections.CreateExport) like collections.export.

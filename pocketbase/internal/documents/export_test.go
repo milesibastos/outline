@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -81,15 +82,6 @@ func unzip(t *testing.T, res testutil.Response) map[string]string {
 	return out
 }
 
-func keys(m map[string]string) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
 func TestExportSingleDocument(t *testing.T) {
 	f := setup(t)
 	plain := f.doc(t, f.open, f.member, "Plan", map[string]any{"icon": "🗺️", "content": paragraphs("Hello")})
@@ -123,7 +115,7 @@ func TestExportAttachments(t *testing.T) {
 
 	// HTML inlines the small image and zips the other attachment.
 	entries := unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
-	if got := keys(entries); !slices.Equal(got, []string{"attachments/" + fileID + ".pdf", "plan.html"}) {
+	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, []string{"attachments/" + fileID + ".pdf", "plan.html"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	html := entries["plan.html"]
@@ -133,7 +125,7 @@ func TestExportAttachments(t *testing.T) {
 
 	// Markdown zips every attachment.
 	entries = unzip(t, f.export(t, "text/markdown", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
-	if got := keys(entries); !slices.Equal(got, []string{"attachments/" + imageID + ".png", "attachments/" + fileID + ".pdf", "plan.md"}) {
+	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, []string{"attachments/" + imageID + ".png", "attachments/" + fileID + ".pdf", "plan.md"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 
@@ -143,7 +135,7 @@ func TestExportAttachments(t *testing.T) {
 		t.Fatalf("unexpected disposition %q", res.Header().Get("Content-Disposition"))
 	}
 	entries = unzip(t, res)
-	if got := keys(entries); !slices.Equal(got, []string{"plan.textbundle/assets/map.png", "plan.textbundle/assets/notes.pdf", "plan.textbundle/info.json", "plan.textbundle/text.markdown"}) {
+	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, []string{"plan.textbundle/assets/map.png", "plan.textbundle/assets/notes.pdf", "plan.textbundle/info.json", "plan.textbundle/text.markdown"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	if text := entries["plan.textbundle/text.markdown"]; !strings.Contains(text, "assets/map.png") || strings.Contains(text, "attachments.redirect") {

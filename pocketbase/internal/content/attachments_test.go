@@ -51,10 +51,10 @@ func TestSignAttachmentURLs(t *testing.T) {
 	}
 }
 
-func TestIsEmojiIcon(t *testing.T) {
-	for icon, want := range map[string]bool{"🗺️": true, "": false, "bookmark": false, "face-laugh": false, "0b4f1c1e-0000-4000-8000-0000000000a1": false} {
-		if got := content.IsEmojiIcon(icon); got != want {
-			t.Errorf("IsEmojiIcon(%q) = %v, want %v", icon, got, want)
+func TestMarkdownTitle(t *testing.T) {
+	for icon, want := range map[string]string{"🗺️": "🗺️ Plan", "": "Plan", "bookmark": "Plan", "face-laugh": "Plan", "0b4f1c1e-0000-4000-8000-0000000000a1": "Plan"} {
+		if got := content.MarkdownTitle("Plan", icon); got != want {
+			t.Errorf("MarkdownTitle(%q) = %q, want %q", icon, got, want)
 		}
 	}
 }

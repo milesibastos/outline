@@ -1,17 +1,27 @@
 package content
 
-import "github.com/google/uuid"
+import "github.com/milesibastos/outline/pocketbase/internal/urls"
 
-// IsEmojiIcon is determineIconType(icon) === IconType.Emoji: an icon that
+// MarkdownTitle is the title DocumentHelper.toMarkdown writes as a heading:
+// the title, after the icon when the icon is an emoji.
+func MarkdownTitle(title, icon string) string {
+	if isEmojiIcon(icon) {
+		return icon + " " + title
+	}
+	return title
+}
+
+// isEmojiIcon is determineIconType(icon) === IconType.Emoji: an icon that
 // is neither one of Outline's icon names nor a custom emoji's id.
-func IsEmojiIcon(icon string) bool {
+func isEmojiIcon(icon string) bool {
 	if icon == "" {
 		return false
 	}
 	if _, ok := iconNames[icon]; ok {
 		return false
 	}
-	return uuid.Validate(icon) != nil
+	_, isUUID := urls.CanonicalUUID(icon)
+	return !isUUID
 }
 
 // iconNames are Outline's icon names (shared/utils/IconNames.ts).

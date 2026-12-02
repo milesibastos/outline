@@ -48,7 +48,8 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
-	files.Register(app)
+	filesConfig := files.ConfigFromEnv()
+	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
 	cleanup.Register(queue)
 	collabConfig := collab.ConfigFromEnv(authConfig)
@@ -63,6 +64,7 @@ func main() {
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)

@@ -17,7 +17,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file is documents.duplicate and documentDuplicator.
@@ -300,11 +299,7 @@ func (h *handlers) duplicateContent(ctx context.Context, items []*duplicateItem,
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			o := item.original
-			var stored content.Data
-			if !records.IsNull(o, "content") {
-				stored = content.Data(o.GetString("content"))
-			}
-			data, err := content.DocumentData(ctx, h.deps.Content, stored, o.GetString("state"), o.GetString("text"))
+			data, err := content.DocumentData(ctx, h.deps.Content, storedContent(o), o.GetString("state"), o.GetString("text"))
 			if err == nil {
 				item.content, err = content.Apply(data, rewrites...)
 			}

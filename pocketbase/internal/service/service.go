@@ -50,8 +50,9 @@ type Deps struct {
 	Events events.Publisher
 
 	// Files configures file storage and signed URLs (the environment by
-	// default).
-	Files *files.Config
+	// default), and Storage holds the files.
+	Files   *files.Config
+	Storage *files.Storage
 }
 
 // WithDefaults fills in missing dependencies: the sidecar from the
@@ -75,6 +76,9 @@ func (d Deps) WithDefaults(app core.App) Deps {
 	if d.Files == nil {
 		cfg := files.ConfigFromEnv()
 		d.Files = &cfg
+	}
+	if d.Storage == nil {
+		d.Storage = files.NewStorage(app, d.Files.KeyPrefix)
 	}
 	return d
 }
