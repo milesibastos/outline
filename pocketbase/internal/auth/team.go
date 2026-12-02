@@ -18,14 +18,6 @@ import (
 // TeamURL is Team.url: the workspace's custom domain on the URL setting's
 // scheme and port, its subdomain when cloud hosted, or the URL setting.
 func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		if u, err := url.Parse(cfg.URL); err == nil {
-			if port := u.Port(); port != "" {
-				domain += ":" + port
-			}
-			return u.Scheme + "://" + domain
-		}
-	}
 	if u := teamURL(cfg, team); u != "" {
 		return u
 	}

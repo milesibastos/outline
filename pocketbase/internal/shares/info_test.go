@@ -49,6 +49,7 @@ func TestInfoByID(t *testing.T) {
 	if _, ok := shares[0]["lastAccessedAt"]; ok {
 		t.Fatal("lastAccessedAt is only for admins")
 	}
+
 	// A member who can read the document gets it as a member does.
 	doc := res.Data()["document"].(map[string]any)
 	if doc["id"] != d.Id || doc["collectionId"] != f.open.Id {
@@ -187,6 +188,17 @@ func TestInfoOfACollectionShare(t *testing.T) {
 	}
 	if res.Data()["document"].(map[string]any)["id"] != b.Id {
 		t.Fatalf("document = %v", res.Data()["document"])
+	}
+}
+
+func TestInfoOfAnEmptyCollectionShare(t *testing.T) {
+	f := setup(t)
+	empty := f.collection(t, f.admin, "Empty", "read_write")
+	s := f.share(t, f.admin, map[string]any{"outlineCollectionId": empty.Id})
+	res := f.as(t, nil).Post("/api/shares.info", map[string]any{"id": s.Id}).Expect(t, http.StatusOK)
+	tree, _ := res.Data()["sharedTree"].(map[string]any)
+	if children, ok := tree["children"].([]any); !ok || len(children) != 0 {
+		t.Fatalf("sharedTree = %v", res.Data()["sharedTree"])
 	}
 }
 

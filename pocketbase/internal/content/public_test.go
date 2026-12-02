@@ -45,6 +45,7 @@ func TestPublicReplacesInternalURLs(t *testing.T) {
 	opts := content.PublicOptions{InternalURLBase: "/s/share-123"}
 	same(t, public(t, link("/doc/internal-123"), opts), link("/s/share-123/doc/internal-123"))
 	same(t, public(t, link("/collection/c-123"), opts), link("/s/share-123/collection/c-123"))
+
 	// Links already in a share, and other links, are kept.
 	same(t, public(t, link("/s/share-123/doc/x"), opts), link("/s/share-123/doc/x"))
 	same(t, public(t, link("https://example.com/doc/x"), opts), link("https://example.com/doc/x"))

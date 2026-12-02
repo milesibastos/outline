@@ -21,10 +21,14 @@ type node struct {
 	Children []*node `json:"children"`
 }
 
-// structure is the collection's documentStructure.
+// structure is the collection's documentStructure, empty rather than null
+// for a collection without one (structureFor's documentStructure ?? []).
 func structure(c *core.Record) []*node {
 	var nodes []*node
 	_ = c.UnmarshalJSONField("documentStructure", &nodes)
+	if nodes == nil {
+		nodes = []*node{}
+	}
 	return nodes
 }
 
