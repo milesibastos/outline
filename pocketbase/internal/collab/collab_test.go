@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -280,6 +282,12 @@ func TestStore(t *testing.T) {
 		t.Fatalf("events %+v", e.pub.events)
 	}
 
+	// The save's editors are pending for the next revision, up to its sequence.
+	sequence, _ := e.pub.events[0].Data["collaborators"].(int64)
+	if ids, err := collab.Collaborators(e.app, e.doc.Id, sequence); err != nil || !slices.Equal(ids, []string{e.viewer.Id, e.editor.Id}) {
+		t.Fatalf("pending collaborators %v %v", ids, err)
+	}
+
 	// Unchanged content saves nothing.
 	store(0, false)
 	if got := e.reload(e.doc); got.GetInt("revisionCount") != doc.GetInt("revisionCount") || len(e.pub.events) != 1 {
@@ -364,6 +372,31 @@ func TestStoreDoesNotAttributeToPermanentUsers(t *testing.T) {
 	}
 	if len(collaborators) != 2 || collaborators[1] != e.viewer.Id {
 		t.Fatalf("collaborators %v", collaborators)
+	}
+}
+
+// TestStoreSavesWhenAttributionFails covers PersistenceExtension's rule that
+// attribution failures must not prevent the document from being persisted.
+func TestStoreSavesWhenAttributionFails(t *testing.T) {
+	e := newEnv(t)
+	if err := kv.New(e.app).Set("collaborators:v2:"+e.doc.Id, "not json", 0); err != nil {
+		t.Fatal(err)
+	}
+	state := base64.StdEncoding.EncodeToString([]byte("state"))
+	content := map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph"}}}
+	if status, data := e.post("collaboration.store", map[string]any{
+		"documentId": e.doc.Id, "stateGeneration": 0, "state": state, "content": content,
+		"collaboratorIds": []string{e.editor.Id}, "done": true,
+	}, secret); status != http.StatusOK {
+		t.Fatalf("store: %d %v", status, data)
+	}
+	if got := e.reload(e.doc); got.GetString("state") != state {
+		t.Fatalf("not saved %v", got.PublicExport())
+	}
+
+	// Without a sequence, the revision consumes no pending attribution.
+	if len(e.pub.events) != 1 || e.pub.events[0].Data["collaborators"] != nil {
+		t.Fatalf("events %+v", e.pub.events)
 	}
 }
 

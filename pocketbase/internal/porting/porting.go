@@ -39,6 +39,14 @@
 //
 // Whoever ports a Node file moves its rule to ported or partial in the same
 // pull request.
+//
+// # synced.txt
+//
+// synced.txt holds the upstream commit that the Node code in this
+// repository was last synced to. Pull requests are squash merged, so the
+// upstream history is not an ancestor of main and git merge-base cannot
+// find this point. A sync merges upstream into its branch, reapplies the
+// ported changes in Go and writes the new upstream commit here.
 package porting
 
 import (
@@ -91,6 +99,12 @@ type Map struct {
 
 //go:embed map.txt
 var mapFile string
+
+//go:embed synced.txt
+var syncedFile string
+
+// Synced returns the upstream commit the Node code was last synced to.
+func Synced() string { return strings.TrimSpace(syncedFile) }
 
 // Default returns the map in map.txt.
 func Default() (*Map, error) { return Parse(mapFile) }

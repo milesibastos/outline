@@ -40,7 +40,9 @@ storage, search and collaboration follow.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
   - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
-    stuck imports and exports, emptying the trash after 30 days.
+    stuck imports and exports, emptying the trash after 30 days, destroying
+    deleted workspaces, document insights and popularity scores, and invite
+    reminders.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
@@ -57,6 +59,9 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/revisions/: document revisions: the Revision model queries,
+    the revisions.* endpoints, and the processors that make revisions
+    (DebounceProcessor, RevisionsProcessor).
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
@@ -64,6 +69,8 @@ storage, search and collaboration follow.
   - internal/slack/: the Slack plugin (slack.post, the hooks and
     SlackProcessor); sign-in with Slack is in internal/auth.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
+  - internal/developer/: the development-only developer.* endpoints, which
+    create sample users and notifications when NODE_ENV is development.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
@@ -74,7 +81,8 @@ storage, search and collaboration follow.
     the package doc.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
-    processors that create notifications and subscriptions from events.
+    processors that create notifications and subscriptions from events
+    and revoke notifications when their recipient loses access.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
@@ -475,6 +483,10 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
+  - The proxy counts open collaboration connections per document
+    (collaborationSessionExists). DocumentStateProcessor and
+    FlattenDocumentStateTask replace large state that is mostly edit
+    history once the document is idle and nobody has it open.
   - internal/content calls the sidecar's conversion routes.
 */
 package main
