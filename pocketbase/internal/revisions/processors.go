@@ -74,6 +74,7 @@ func (p Processors) Debounce(_ context.Context, app core.App, ev events.Event) e
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
+
 		// A later edit queued its own delayed event.
 		if err != nil || updatedAt.Time().After(ev.CreatedAt) {
 			return err
@@ -99,15 +100,34 @@ func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event
 	if err != nil || doc == nil {
 		return err
 	}
+
 	// Only a collaborative save carries the sequence of its last edit. Other
 	// updates must not consume edits that are still pending.
 	sequence, attributed := eventSequence(ev)
 
-	same, err := p.sameAsLatest(ctx, app, doc)
+	latest, err := FindLatest(app, doc.Id)
+	if err != nil {
+		return err
+	}
+	same, err := p.sameAs(ctx, doc, latest)
 	if err != nil || same && !attributed {
 		return err
 	}
 	return app.RunInTransaction(func(tx core.App) error {
+		// Another job for the document may have made a revision since the
+		// comparison above. Compare with that one, so that two jobs for the
+		// same edit do not both make a revision of it. Content that is
+		// already in a revision stays so.
+		current, err := FindLatest(tx, doc.Id)
+		if err != nil {
+			return err
+		}
+		if !same && current != nil && (latest == nil || current.Id != latest.Id) {
+			if same, err = p.sameAs(ctx, doc, current); err != nil {
+				return err
+			}
+		}
+
 		collaboratorIDs := []string{}
 		if attributed {
 			// Taken even when the content is unchanged: the edits are
@@ -120,23 +140,30 @@ func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event
 			return nil
 		}
 		ctx := reqctx.WithActor(ctx, reqctx.Actor{UserID: ev.ActorID, TeamID: ev.TeamID, AuthType: ev.AuthType, IP: ev.IP})
-		_, err := CreateFromDocument(ctx, tx, p.Deps.Events, doc, collaboratorIDs)
+		_, err = CreateFromDocument(ctx, tx, p.Deps.Events, doc, collaboratorIDs)
 		return err
 	})
 }
 
-// sameAsLatest reports whether the document has the title and content of
-// its latest revision, comments aside.
-func (p Processors) sameAsLatest(ctx context.Context, app core.App, doc *core.Record) (bool, error) {
-	latest, err := FindLatest(app, doc.Id)
-	if err != nil || latest == nil || latest.GetString("title") != doc.GetString("title") {
-		return false, err
+// sameAs reports whether the document has the title and content of the
+// revision, comments aside. It is never the same as no revision.
+func (p Processors) sameAs(ctx context.Context, doc, rev *core.Record) (bool, error) {
+	if rev == nil || rev.GetString("title") != doc.GetString("title") {
+		return false, nil
 	}
-	a, err := content.DocumentData(ctx, p.Deps.Content, storedJSON(doc, "content"), doc.GetString("state"), doc.GetString("text"))
+	docContent, revContent := storedJSON(doc, "content"), storedJSON(rev, "content")
+
+	// Like isContentEqual, which compares the stored content first, two
+	// models without content are the same: a revision made from a document
+	// without content keeps no text to parse, so parsing would always differ.
+	if docContent == nil && revContent == nil {
+		return true, nil
+	}
+	a, err := content.DocumentData(ctx, p.Deps.Content, docContent, doc.GetString("state"), doc.GetString("text"))
 	if err != nil {
 		return false, err
 	}
-	b, err := content.DocumentData(ctx, p.Deps.Content, storedJSON(latest, "content"), "", latest.GetString("text"))
+	b, err := content.DocumentData(ctx, p.Deps.Content, revContent, "", rev.GetString("text"))
 	if err != nil {
 		return false, err
 	}

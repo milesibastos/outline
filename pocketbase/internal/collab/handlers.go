@@ -288,9 +288,13 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		}
 
 		// The next revision is attributed to the editors up to this save.
+		// Attribution only credits editors, so failing to record it must not
+		// prevent the document itself from being saved, as in Node. Without a
+		// sequence the revision consumes no pending attribution.
 		sequence, err := TrackCollaborators(tx, doc.Id, req.CollaboratorIDs)
 		if err != nil {
-			return err
+			tx.Logger().Warn("Unable to track the collaborators of a document", "documentId", doc.Id, "error", err)
+			sequence = 0
 		}
 		data := map[string]any{
 			"multiplayer": true,

@@ -66,7 +66,9 @@ func writeCollaborators(store *kv.Store, documentID string, set []collaborator) 
 // time in microseconds, or one more than the latest when that is not
 // higher. It returns the latest sequence, which is that of an earlier edit
 // when userIDs is empty (zlatestWithSequence), and 0 when there is none.
+// Empty ids are not users and are skipped.
 func TrackCollaborators(app core.App, documentID string, userIDs []string) (int64, error) {
+	userIDs = slices.DeleteFunc(slices.Clone(userIDs), func(id string) bool { return id == "" })
 	store := kv.New(app)
 	set, err := readCollaborators(store, documentID)
 	if err != nil {

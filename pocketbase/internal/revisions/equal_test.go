@@ -4,6 +4,7 @@ import "testing"
 
 func TestContentEqual(t *testing.T) {
 	plain := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello world"}]}]}`
+
 	// A comment on "world" splits the text node in two.
 	split := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello "},{"type":"text","text":"world","marks":[{"type":"comment","attrs":{"id":"c1"}}]}]}]}`
 	bold := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello "},{"type":"text","text":"world","marks":[{"type":"strong"},{"type":"comment","attrs":{"id":"c1"}}]}]}]}`
