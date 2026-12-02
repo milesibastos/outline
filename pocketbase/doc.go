@@ -40,7 +40,9 @@ storage, search and collaboration follow.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
   - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
-    stuck imports and exports, emptying the trash after 30 days.
+    stuck imports and exports, emptying the trash after 30 days, destroying
+    deleted workspaces, document insights and popularity scores, and invite
+    reminders.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
@@ -61,6 +63,8 @@ storage, search and collaboration follow.
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
+  - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
+    clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
@@ -72,6 +76,9 @@ storage, search and collaboration follow.
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/notifications/: the notifications.* and subscriptions.*
+    endpoints, the unsubscribe and tracking links in emails, and the
+    processors that create notifications and subscriptions from events.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
@@ -292,7 +299,10 @@ file routes and the collaboration server.
 Each ported endpoint group binds its routes under /api with the same
 middleware as the Node server: the response envelope, a signed-in user,
 CSRF for cookie sessions and Outline's rate limits. Request bodies are
-read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+read like Koa's: JSON, a form, or the query string of a GET. Links in
+emails (notifications.unsubscribe, notifications.pixel, the GET form of
+subscriptions.delete) are the exception: a token signed with SECRET_KEY
+(internal/urls) replaces the session and CSRF check. Responses keep
 the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
