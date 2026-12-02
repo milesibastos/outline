@@ -22,7 +22,10 @@ func FindPersonal(app core.App, actor *policy.Actor) (*core.Record, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // LoadPersonal is personalCollectionLoader: the actor's personal
@@ -51,5 +54,9 @@ func LoadPersonal(r *service.Request, app core.App) (*core.Record, error) {
 		personal = c
 		return err
 	})
-	return personal, err
+	if err != nil {
+		// The collection was rolled back with the transaction.
+		return nil, err
+	}
+	return personal, nil
 }

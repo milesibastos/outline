@@ -542,7 +542,8 @@ func TestMoveDocument(t *testing.T) {
 		t.Fatalf("move by urlId: %v", res.texts())
 	}
 
-	strangerToken := f.token(t, f.stranger(t))
+	stranger := f.stranger(t)
+	strangerToken := f.token(t, stranger)
 	for _, ref := range []func(*core.Record) string{func(r *core.Record) string { return r.Id }, func(r *core.Record) string { return r.GetString("urlId") }} {
 		parent := f.document(t, f.user, c1, "Parent")
 		child := f.document(t, f.user, c1, "Child")
@@ -562,6 +563,16 @@ func TestMoveDocument(t *testing.T) {
 
 	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id}); !res.isError() || !strings.Contains(res.texts()[0], "Either collectionId or parentDocumentId is required") {
 		t.Fatalf("no destination: %v", res.texts())
+	}
+
+	// Someone who may not move the document is refused before their
+	// personal collection is created, as the Node tool authorizes the move
+	// first.
+	if res := f.callTool(t, strangerToken, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); !res.isError() {
+		t.Fatal("a stranger moved the document")
+	}
+	if n, err := f.app.CountRecords("collections", dbx.HashExp{"ownerId": stranger.Id}); err != nil || n != 0 {
+		t.Fatalf("%d personal collections for the stranger: %v", n, err)
 	}
 
 	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); res.isError() || f.reload(t, doc).GetString("outlineCollectionId") != f.findPersonal(t, f.user).Id {
@@ -716,6 +727,17 @@ func TestDocumentOwners(t *testing.T) {
 	}
 	if got := f.reload(t, other).GetStringSlice("ownerIds"); len(got) != 0 {
 		t.Fatalf("owners %v", got)
+	}
+
+	// Owners are authorized before the personal collection is created, as
+	// the Node tool does.
+	shared := f.draft(t, admin)
+	f.apiOK(t, admin, "documents.add_user", map[string]any{"id": shared.Id, "userId": f.user.Id, "permission": "read_write"})
+	if res := f.callTool(t, f.token(t, f.user), "update_document", map[string]any{"id": shared.Id, "publish": true, "collectionId": "personal", "ownerIds": []string{owner.Id}}); !res.isError() {
+		t.Fatal("changed owners without permission")
+	}
+	if n, err := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.user.Id}); err != nil || n != 0 {
+		t.Fatalf("%d personal collections: %v", n, err)
 	}
 }
 

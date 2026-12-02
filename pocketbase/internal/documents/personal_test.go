@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
 // Ports "should create the personal collection for the personal
@@ -24,7 +26,7 @@ func TestCreateInPersonalCollection(t *testing.T) {
 	if res.Code == http.StatusOK {
 		t.Fatal("created a document with a taken id")
 	}
-	if n, _ := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
 		t.Fatalf("%d personal collections after a failed create", n)
 	}
 
@@ -55,7 +57,7 @@ func TestCreateInPersonalCollection(t *testing.T) {
 	if data["collectionId"] != personal.Id {
 		t.Fatalf("second document in %v", data["collectionId"])
 	}
-	if n, _ := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.member.Id}); n != 1 {
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.member.Id}); n != 1 {
 		t.Fatalf("%d personal collections", n)
 	}
 
@@ -74,7 +76,7 @@ func TestCreateInPersonalCollectionTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.as(t, f.member).Post("/api/documents.create", map[string]any{"collectionId": "personal", "title": "First", "publish": true}).Expect(t, http.StatusForbidden)
-	if n, _ := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
 		t.Fatalf("%d personal collections", n)
 	}
 
@@ -84,7 +86,39 @@ func TestCreateInPersonalCollectionTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.as(t, f.viewer).Post("/api/documents.create", map[string]any{"collectionId": "personal", "title": "First"}).Expect(t, http.StatusForbidden)
-	if n, _ := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.viewer.Id}); n != 0 {
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.viewer.Id}); n != 0 {
+		t.Fatalf("%d personal collections for the viewer", n)
+	}
+}
+
+// documents.import creates the personal collection in the import's
+// transaction, so a failed import leaves none behind.
+func TestImportIntoPersonalCollection(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+
+	f.stub.ImportError = &content.Error{Status: http.StatusBadRequest, ID: "import_error", Message: "File type text/markdown not supported"}
+	member.PostMultipart("/api/documents.import", map[string]string{"collectionId": "personal"}, markdownFile("markdown.md")).Expect(t, http.StatusBadRequest)
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
+		t.Fatalf("%d personal collections after a failed import", n)
+	}
+
+	f.stub.ImportError = nil
+	data := member.PostMultipart("/api/documents.import", map[string]string{"collectionId": "personal", "publish": "true"}, markdownFile("markdown.md")).Expect(t, http.StatusOK).Data()
+	personal, err := f.app.FindFirstRecordByFilter("collections", "teamId = {:team} && ownerId = {:user}", dbx.Params{"team": f.team.Id, "user": f.member.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data["collectionId"] != personal.Id || data["publishedAt"] == nil {
+		t.Fatalf("unexpected document %v", data)
+	}
+	if tree := f.tree(t, personal); len(tree) != 1 || tree[0].ID != data["id"] {
+		t.Fatalf("unexpected structure %+v", tree)
+	}
+
+	// Viewers may not create one, so their import is refused.
+	f.as(t, f.viewer).PostMultipart("/api/documents.import", map[string]string{"collectionId": "personal"}, markdownFile("markdown.md")).Expect(t, http.StatusForbidden)
+	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.viewer.Id}); n != 0 {
 		t.Fatalf("%d personal collections for the viewer", n)
 	}
 }

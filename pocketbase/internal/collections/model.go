@@ -270,5 +270,8 @@ func insert(r *service.Request, tx core.App, values map[string]any) (*core.Recor
 	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
 		return nil, err
 	}
-	return c, ensureManager(r.Ctx, tx, c.Id, r.Actor.ID())
+	if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+		return nil, err
+	}
+	return c, nil
 }

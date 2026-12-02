@@ -401,7 +401,17 @@ func (c *call) moveDocument(args Args) (*Result, error) {
 		}
 		body["parentDocumentId"] = parentID
 	case args.Has("collectionId"):
-		if body["collectionId"], err = c.collectionUUID(args.String("collectionId")); err != nil {
+		target := args.String("collectionId")
+		if target == documents.PersonalCollectionID {
+			// The personal collection is created in a transaction of its
+			// own, so the move is authorized first, as the Node tool does,
+			// and the collection is only created for those who may move the
+			// document.
+			if _, err := documents.Load(c.Request, c.E.App, id, "move", false); err != nil {
+				return nil, err
+			}
+		}
+		if body["collectionId"], err = c.collectionUUID(target); err != nil {
 			return nil, err
 		}
 	default:
@@ -466,6 +476,12 @@ func (c *call) updateDocument(args Args) (*Result, error) {
 	// is left out, as the Node tool ignores it.
 	if target := args.String("collectionId"); target != "" &&
 		args.Bool("publish") && stored.GetString("outlineCollectionId") == "" {
+		// The personal collection is created in a transaction of its own,
+		// so owners are authorized first, as the Node tool does.
+		if target == documents.PersonalCollectionID && args.Has("ownerIds") &&
+			!policy.CanDocument(c.Actor, "manageOwners", stored) {
+			return nil, api.AuthorizationError()
+		}
 		if body["collectionId"], err = c.collectionUUID(target); err != nil {
 			return nil, err
 		}
