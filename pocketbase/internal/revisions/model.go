@@ -27,8 +27,13 @@ const Collection = "revisions"
 func LatestID(documentID string) string { return "latest-" + documentID }
 
 // FindByID is Revision.findByPk: a revision that is not deleted, or nil.
+// Revisions have no urlId, so an id that is not a uuid finds nothing.
 func FindByID(app core.App, id string) (*core.Record, error) {
-	return records.FindByPk(app, Collection, id, false)
+	uuid, ok := urls.CanonicalUUID(id)
+	if !ok {
+		return nil, nil
+	}
+	return findLatest(app, dbx.HashExp{"id": uuid})
 }
 
 // FindLatest is Revision.findLatest: the newest revision of a document, or
@@ -41,10 +46,11 @@ func FindLatest(app core.App, documentID string) (*core.Record, error) {
 // that id if it belongs to the document, or nil. An id that is not a uuid
 // finds nothing.
 func FindByIDForDocument(app core.App, id, documentID string) (*core.Record, error) {
-	if _, ok := urls.CanonicalUUID(id); !ok {
+	uuid, ok := urls.CanonicalUUID(id)
+	if !ok {
 		return nil, nil
 	}
-	return findLatest(app, dbx.HashExp{"id": id, "documentId": documentID})
+	return findLatest(app, dbx.HashExp{"id": uuid, "documentId": documentID})
 }
 
 // FindLatestByUser is Revision.findLatestByUser: the newest revision of the
@@ -69,24 +75,6 @@ func FindAt(app core.App, documentID string, at time.Time) (*core.Record, error)
 func Before(app core.App, rev *core.Record) (*core.Record, error) {
 	return findLatest(app, dbx.HashExp{"documentId": rev.GetString("documentId")},
 		dbx.NewExp("[[createdAt]] < {:at}", dbx.Params{"at": rev.GetDateTime("createdAt").String()}))
-}
-
-// findLatest returns the newest revision that is not deleted and matches
-// every condition, or nil.
-func findLatest(app core.App, where ...dbx.Expression) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(Collection).
-		Where(dbx.And(append(where, dbx.HashExp{"deletedAt": ""})...)).
-		OrderBy("createdAt DESC").
-		Limit(1).
-		One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return rec, nil
 }
 
 // BuildFromDocument is Revision.buildFromDocument: an unsaved revision with
@@ -126,6 +114,7 @@ func CreateFromDocument(ctx context.Context, app core.App, pub events.Publisher,
 	if err := app.SaveWithContext(reqctx.WithoutEvent(ctx), rev); err != nil {
 		return nil, err
 	}
+
 	// Every column of a revision but its document and author is left out of
 	// Outline's changesets.
 	changes := &events.Changes{
@@ -149,4 +138,22 @@ func Delete(ctx context.Context, app core.App, pub events.Publisher, rev *core.R
 		return err
 	}
 	return events.Record(ctx, app, pub, rev, "delete", nil)
+}
+
+// findLatest returns the newest revision that is not deleted and matches
+// every condition, or nil.
+func findLatest(app core.App, where ...dbx.Expression) (*core.Record, error) {
+	rec := &core.Record{}
+	err := app.RecordQuery(Collection).
+		Where(dbx.And(append(where, dbx.HashExp{"deletedAt": ""})...)).
+		OrderBy("createdAt DESC").
+		Limit(1).
+		One(rec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
 }

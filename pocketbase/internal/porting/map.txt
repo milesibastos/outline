@@ -33,6 +33,7 @@ partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts po
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
+partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
@@ -139,6 +140,7 @@ todo    server/commands/subscriptionCreator.ts      # F3.6
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
+ported  server/policies/revision.ts                 pocketbase/internal/policy/revision.go
 partial server/policies/user.ts                     pocketbase/internal/policy/user.go # users.list visibility; the rest is F3.1
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
@@ -149,6 +151,7 @@ partial server/policies/fileOperation.ts            pocketbase/internal/collecti
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
 ported  server/presenters/policy.ts                 pocketbase/internal/policy
+ported  server/presenters/revision.ts               pocketbase/internal/present/revision.go
 ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
@@ -173,7 +176,7 @@ todo    server/routes/api/{teams,installation,accessRequests}/** # F3.7
 todo    server/routes/api/authenticationProviders/** # F1.7
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
-todo    server/routes/api/revisions/**              # F2.13
+partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 todo    server/routes/api/{oauthClients,oauthAuthentications}/** # F3.10
 todo    server/routes/api/integrations/**           # F3.11
 todo    server/routes/api/{developer,batch}/**      # F3.12

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -153,6 +154,7 @@ func TestInfoReturnsRevision(t *testing.T) {
 	if data["id"] == doc.Id || data["id"] != rev.Id || data["title"] != "Plans" || data["documentId"] != doc.Id {
 		t.Fatalf("unexpected revision %v", data)
 	}
+
 	// The single revision endpoint includes the full document content.
 	if data["data"] == nil || data["text"] != "# Plans\n\nHello world" {
 		t.Fatalf("expected content, got %v", data)
@@ -176,9 +178,17 @@ func TestInfoReturnsLatestByDocumentID(t *testing.T) {
 	if data["createdAt"] != f.find(t, doc.Id).GetDateTime("updatedAt").Time().UTC().Format("2006-01-02T15:04:05.000Z") {
 		t.Fatalf("expected the document's updatedAt, got %v", data["createdAt"])
 	}
+
 	// No revision was stored.
 	if n := f.count(t, dbx.HashExp{"documentId": doc.Id}); n != 0 {
 		t.Fatalf("expected no stored revision, got %d", n)
+	}
+
+	// Like DocumentHelper.toMarkdown, an untitled revision keeps its heading.
+	f.save(t, doc, map[string]any{"title": ""})
+	data = f.as(t, f.member).Post("/api/revisions.info", map[string]any{"documentId": doc.Id}).Expect(t, http.StatusOK).Data()
+	if data["text"] != "# \n\nHello world" {
+		t.Fatalf("expected an empty heading, got %q", data["text"])
 	}
 }
 
@@ -297,6 +307,7 @@ func TestListReturnsRevisionsWithoutContent(t *testing.T) {
 	if len(list) != 2 || list[0]["id"] != second.Id || list[1]["id"] != first.Id || list[0]["title"] != "Plans" {
 		t.Fatalf("unexpected revisions %v", list)
 	}
+
 	// The (potentially large) content is only loaded by revisions.info.
 	if _, ok := list[0]["data"]; ok {
 		t.Fatalf("expected no data, got %v", list[0])
@@ -304,6 +315,7 @@ func TestListReturnsRevisionsWithoutContent(t *testing.T) {
 	if _, ok := list[0]["text"]; ok {
 		t.Fatalf("expected no text, got %v", list[0])
 	}
+
 	// The author comes first, then the other collaborators in their order.
 	var ids []any
 	for _, c := range list[0]["collaborators"].([]any) {
@@ -321,6 +333,8 @@ func TestListReturnsRevisionsWithoutContent(t *testing.T) {
 		t.Fatalf("expected the oldest first, got %v", asc)
 	}
 	f.as(t, f.member).Post("/api/revisions.list", map[string]any{"documentId": doc.Id, "sort": "nope"}).Expect(t, http.StatusBadRequest)
+	f.as(t, f.member).Post("/api/revisions.list", map[string]any{"documentId": doc.Id, "sort": ""}).Expect(t, http.StatusBadRequest)
+	f.as(t, f.member).Post("/api/revisions.list", map[string]any{"documentId": doc.Id, "sort": nil}).Expect(t, http.StatusBadRequest)
 
 	// Unnamed revisions sort as Postgres NULLs: last ascending, first descending.
 	f.save(t, first, map[string]any{"name": "v1"})
@@ -402,6 +416,19 @@ func TestFindByIDForDocument(t *testing.T) {
 	}
 	if got, err := revisions.FindByIDForDocument(f.app, "not-a-uuid", doc.Id); err != nil || got != nil {
 		t.Fatalf("expected nothing for a bad id, got %v %v", got, err)
+	}
+
+	// Like Postgres uuids, ids match in any letter case.
+	if got, err := revisions.FindByIDForDocument(f.app, strings.ToUpper(rev.Id), doc.Id); err != nil || got == nil || got.Id != rev.Id {
+		t.Fatalf("expected the revision for an uppercase id, got %v %v", got, err)
+	}
+	if got, err := revisions.FindByID(f.app, strings.ToUpper(rev.Id)); err != nil || got == nil || got.Id != rev.Id {
+		t.Fatalf("expected the revision by id, got %v %v", got, err)
+	}
+
+	// Revisions have no urlId: a slug finds nothing rather than failing.
+	if got, err := revisions.FindByID(f.app, revisions.LatestID(doc.Id)); err != nil || got != nil {
+		t.Fatalf("expected nothing for a latest id, got %v %v", got, err)
 	}
 }
 
