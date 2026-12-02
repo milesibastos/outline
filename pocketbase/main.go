@@ -15,6 +15,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -67,13 +68,14 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
+	emojis.Register(app, deps, files.ConfigFromEnv())
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
