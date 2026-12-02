@@ -61,6 +61,33 @@ describe("Api", () => {
     expect((await post("nope", {})).status).toBe(404);
   });
 
+  it("serves the comment routes", async () => {
+    const prepared = await post("comments.prepare", { text: "Hi **there**" });
+    expect(prepared.status).toEqual(200);
+    expect(prepared.body.data.type).toEqual("doc");
+
+    const invalid = await post("comments.prepare", { data: null });
+    expect(invalid.status).toEqual(400);
+    expect(invalid.body).toEqual({
+      error: "validation_error",
+      message: "data: Invalid data",
+    });
+
+    const anchored = await post("comments.anchor", {
+      text: "Hello world",
+      commentId: "c1",
+      userId: "u1",
+      anchorText: "world",
+    });
+    expect(anchored.status).toEqual(200);
+    expect(anchored.body.state).toBeTruthy();
+
+    const marks = await post("documents.commentMarks", {
+      state: anchored.body.state,
+    });
+    expect(marks.body.marks).toMatchObject([{ id: "c1", text: "world" }]);
+  });
+
   it("applies an empty editMode as replace", async () => {
     const res = await post("documents.applyUpdate", {
       text: "Old",

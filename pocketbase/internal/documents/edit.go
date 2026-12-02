@@ -495,9 +495,11 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if u.lastRevision != nil && d.GetInt("revisionCount") != *u.lastRevision {
 			return api.DocumentConflictError("")
 		}
-		// Every write of a document stamps updatedAt.
+		// Every write of a document stamps updatedAt, except silent ones such
+		// as anchoring an inline comment, which changes the content.
 		if base != nil && (d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
-			d.GetString("updatedAt") != base.GetString("updatedAt")) {
+			d.GetString("updatedAt") != base.GetString("updatedAt") ||
+			d.GetString("content") != base.GetString("content")) {
 			return api.DocumentConflictError("Document was modified during the update")
 		}
 		if u.reasonSet {
