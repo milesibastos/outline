@@ -142,7 +142,7 @@ func validateCustomDomain(cfg auth.Config) service.Handler {
 			return api.ValidationError("No CNAME record found")
 
 		// The record must point at the base domain, or a subdomain of it.
-		case auth.IsCustomDomain(cfg, cname):
+		case auth.IsCustomDomain(cfg, strings.TrimSuffix(strings.ToLower(cname), ".")):
 			return api.ValidationError("CNAME is not configured correctly")
 		}
 		return api.OK(r.E, map[string]any{"success": true})
