@@ -9,55 +9,29 @@
 // DATA is start.sh's directory (its who.json is the fake OIDC user), OUT the
 // directory for screenshots. It exits with 1 when a step fails.
 const { chromium } = require('playwright');
-const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
-const B = 'http://localhost:18090';
-const DATA = path.resolve(process.env.DATA || 'verify-web-data');
-const OUT = path.resolve(process.env.OUT || path.join(DATA, 'screenshots'));
-const WHO = path.join(DATA, 'who.json');
-fs.mkdirSync(OUT, { recursive: true });
+const { B, ANA, BRUNO, watch, step, signIn, shot, api, finish } = require('./lib');
 
-// A small blue PNG to upload.
-const IMAGE = path.join(DATA, 'upload.png');
-(() => {
-  const crc = buf => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
-  const chunk = (type, data) => {
-    const out = Buffer.alloc(12 + data.length);
-    out.writeUInt32BE(data.length, 0); out.write(type, 4); data.copy(out, 8);
-    out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
-    return out;
-  };
-  const [w, h] = [64, 40];
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
-  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, Buffer.from([30, 120, 220]))]);
-  fs.writeFileSync(IMAGE, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr),
-    chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(row)))), chunk('IEND', Buffer.alloc(0))]));
-})();
-const fails = [];
-let failed = 0;
-function watch(page, tag) {
-  page.on('response', r => { if (r.status() >= 400) fails.push(`[${tag}] ${r.status()} ${r.request().method()} ${r.url()}`); });
-  page.on('console', m => { if (m.type() === 'error') fails.push(`[${tag}] console.error: ` + m.text().slice(0, 200)); });
-  page.on('pageerror', e => fails.push(`[${tag}] pageerror: ` + e.message));
+// A small PNG from the repository to upload.
+const IMAGE = path.join(__dirname, '../../../../public/images/abstract.png');
+
+/** The document the scenarios create. */
+let docUrl;
+
+/** Opens the document of the scenarios and waits for its text. */
+async function openDoc(page) {
+  await page.goto(docUrl);
+  await page.getByText('Ship the Go server').first().waitFor();
 }
-async function step(name, fn) {
-  const n = fails.length;
-  try { await fn(); console.log('OK  ', name); } catch (e) { failed++; console.log('FAIL', name, '-', e.message.split('\n')[0]); }
-  const extra = fails.slice(n); if (extra.length) console.log('     ' + [...new Set(extra)].join('\n     '));
-}
-async function signIn(browser, tag, who) {
-  fs.writeFileSync(WHO, JSON.stringify(who));
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  ctx.setDefaultTimeout(10000);
-  const page = await ctx.newPage(); watch(page, tag);
-  await page.goto(B + '/auth/oidc'); await page.waitForURL('**/home');
-  return { ctx, page };
-}
-const shot = (p, name) => p.screenshot({ path: `${OUT}/${name}.png` });
+
+/** Runs the command bar's command named text. */
 async function command(p, text) {
-  await p.keyboard.press('Control+k'); await p.waitForTimeout(600);
-  await p.keyboard.type(text); await p.waitForTimeout(600);
+  // Fixed pauses: the bar opens and filters asynchronously, and pressing
+  // Enter early runs the wrong command.
+  await p.keyboard.press('Control+k');
+  await p.waitForTimeout(600);
+  await p.keyboard.type(text);
+  await p.waitForTimeout(600);
   await p.keyboard.press('Enter');
 }
 
@@ -65,7 +39,7 @@ async function command(p, text) {
   const browser = await chromium.launch();
   let A, a, b, bruno;
   await step('Ana signs in (first user creates the workspace)', async () => {
-    A = await signIn(browser, 'Ana', { sub: 'u1', email: 'ana@acme.test', email_verified: true, name: 'Ana' });
+    A = await signIn(browser, 'Ana', ANA);
     a = A.page;
   });
   await shot(a, '01-home');
@@ -85,14 +59,18 @@ async function command(p, text) {
   });
   await shot(a, '02-collection');
 
-  let docUrl;
   await b.goto(a.url()); await b.getByRole('heading', { name: 'Engineering' }).waitFor();
   await step('create a document, type title and body', async () => {
     await a.getByRole('link', { name: 'New doc' }).click();
     await a.waitForURL(/\/doc\//);
     const title = a.getByLabel('Document title');
     await title.waitFor(); await title.click();
-    await a.keyboard.type('Release plan', { delay: 50 });
+    // The first character saves the document and its URL changes from the
+    // untitled slug, which remounts the editor: type the rest after that.
+    await a.keyboard.type('R');
+    await a.waitForURL(/\/doc\/r-/);
+    await title.click(); await a.keyboard.press('End');
+    await a.keyboard.type('elease plan', { delay: 50 });
     await a.keyboard.press('Enter');
     await a.keyboard.type('Ship the Go server with PocketBase realtime.', { delay: 20 });
     await a.waitForTimeout(2500);
@@ -104,7 +82,7 @@ async function command(p, text) {
   });
   await shot(b, '03b-new-doc-live-tab2');
   await step('collaborative editing through the Go /collaboration proxy', async () => {
-    await b.goto(docUrl); await b.getByText('Ship the Go server').waitFor();
+    await openDoc(b);
     await a.keyboard.type(' Typed live from tab A.', { delay: 20 });
     await b.getByText('Typed live from tab A.').waitFor();
   });
@@ -126,12 +104,10 @@ async function command(p, text) {
   });
   await shot(a, '05-search');
   await step('comment on the document, the other tab sees it live', async () => {
-    await a.goto(docUrl); await a.getByText('Ship the Go server').waitFor();
-    await b.goto(docUrl); await b.getByText('Ship the Go server').waitFor();
+    await Promise.all([openDoc(a), openDoc(b)]);
     await b.getByText('Comment', { exact: true }).first().click();
     await a.getByText('Comment', { exact: true }).first().click();
-    await a.waitForTimeout(1200);
-    await a.mouse.click(1140, 765);
+    await a.locator('form [contenteditable=true]').last().click();
     await a.keyboard.type('Looks good to me', { delay: 30 });
     await a.getByRole('button', { name: 'Post' }).click();
     await b.getByText('Looks good to me').waitFor();
@@ -139,11 +115,12 @@ async function command(p, text) {
   await shot(b, '06-comment-live');
 
   await step('upload an image into the document', async () => {
-    await a.goto(docUrl); await a.getByText('Ship the Go server').waitFor();
-    await a.getByText('Ship the Go server').click();
+    await openDoc(a);
+    await a.getByText('Ship the Go server').first().click();
     await a.keyboard.press('End'); await a.keyboard.press('Enter');
     const chooser = a.waitForEvent('filechooser');
-    await a.keyboard.type('/image', { delay: 40 }); await a.waitForTimeout(600);
+    await a.keyboard.type('/image', { delay: 40 });
+    await a.waitForTimeout(600); // the block menu filters as it is typed
     await a.keyboard.press('Enter');
     await (await chooser).setFiles(IMAGE);
     await a.waitForResponse(r => r.url().includes('/api/files.create') && r.status() === 200, { timeout: 15000 });
@@ -156,22 +133,15 @@ async function command(p, text) {
   await shot(a, '07-image');
 
   await step('document history lists revisions', async () => {
+    const listed = a.waitForResponse(r => r.url().endsWith('/api/revisions.list') && r.ok());
     await a.goto(docUrl + '/history');
     await a.getByText(/History/).first().waitFor();
-    await a.waitForTimeout(2000);
+    await listed;
   });
   await shot(a, '08-history');
 
-  const csrf = async ctx => (await ctx.cookies()).find(c => c.name === 'csrfToken')?.value || '';
-  const api = async (ctx, method, data) => {
-    const r = await ctx.request.post(B + '/api/' + method, { data, headers: { 'x-csrf-token': await csrf(ctx) } });
-    const j = await r.json();
-    if (!r.ok()) throw new Error(method + ' ' + r.status() + ' ' + JSON.stringify(j));
-    return j;
-  };
-
   await step('publish to the web and open the public link signed out', async () => {
-    await a.goto(docUrl); await a.getByText('Ship the Go server').waitFor();
+    await openDoc(a);
     await a.mouse.move(600, 20);
     await a.getByRole('button', { name: 'Share' }).click();
     await a.getByText('Publish to web').waitFor();
@@ -185,28 +155,26 @@ async function command(p, text) {
     await anon.close();
   });
 
-  let collectionId;
+  let engineering;
   await step('invite Bruno, who signs in to the workspace', async () => {
     await api(A.ctx, 'users.invite', { invites: [{ email: 'bruno@acme.test', name: 'Bruno', role: 'member' }] });
-    bruno = await signIn(browser, 'Bruno', { sub: 'u2', email: 'bruno@acme.test', email_verified: true, name: 'Bruno' });
+    bruno = await signIn(browser, 'Bruno', BRUNO);
     await bruno.page.getByText('Bruno').first().waitFor();
   });
   await shot(bruno.page, '11-bruno-home');
   await step('Ana adds Bruno to the collection, it appears live for Bruno', async () => {
-    const cols = await api(A.ctx, 'collections.list', {});
-    collectionId = cols.data.find(c => c.name === 'Engineering').id;
-    const users = await api(A.ctx, 'users.list', {});
+    const [cols, users] = await Promise.all([api(A.ctx, 'collections.list', {}), api(A.ctx, 'users.list', {})]);
+    engineering = cols.data.find(c => c.name === 'Engineering');
     const brunoId = users.data.find(u => u.name === 'Bruno').id;
     // A new private collection: Bruno does not see it until he is added.
     if (await bruno.page.getByRole('link', { name: 'Engineering' }).count()) throw new Error('Bruno sees the collection before being added');
-    await api(A.ctx, 'collections.add_user', { id: collectionId, userId: brunoId, permission: 'read_write' });
+    await api(A.ctx, 'collections.add_user', { id: engineering.id, userId: brunoId, permission: 'read_write' });
     await bruno.page.getByRole('link', { name: 'Engineering' }).first().waitFor({ timeout: 15000 });
   });
   await shot(bruno.page, '12-bruno-live-collection');
   await step('Bruno opens the document and edits it with Ana at the same time', async () => {
-    await bruno.page.goto(docUrl); await bruno.page.getByText('Ship the Go server').waitFor();
-    await a.goto(docUrl); await a.getByText('Ship the Go server').waitFor();
-    await bruno.page.getByText('Ship the Go server').click();
+    await Promise.all([openDoc(bruno.page), openDoc(a)]);
+    await bruno.page.getByText('Ship the Go server').first().click();
     await bruno.page.keyboard.press('End');
     await bruno.page.keyboard.type(' Bruno was here.', { delay: 30 });
     await a.getByText('Bruno was here.').waitFor();
@@ -222,8 +190,7 @@ async function command(p, text) {
   await shot(bruno.page, '14-bruno-renamed');
   await step('delete the document, it leaves Bruno\'s sidebar live; restore brings it back', async () => {
     const id = docUrl.split('-').pop();
-    const cols = await api(A.ctx, 'collections.list', {});
-    await bruno.page.goto(B + cols.data.find(c => c.name === 'Engineering').url);
+    await bruno.page.goto(B + engineering.url);
     await bruno.page.getByRole('link', { name: 'Release plan' }).first().waitFor();
     await api(A.ctx, 'documents.delete', { id });
     await bruno.page.getByRole('link', { name: 'Release plan' }).first().waitFor({ state: 'detached', timeout: 15000 });
@@ -238,7 +205,6 @@ async function command(p, text) {
       await a.goto(B + p); await a.waitForLoadState('networkidle');
     }
   });
-  console.log(failed ? `${failed} step(s) failed` : 'all steps passed');
   await browser.close();
-  process.exit(failed ? 1 : 0);
+  finish();
 })();

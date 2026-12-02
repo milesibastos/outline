@@ -14,11 +14,13 @@ DATA=$(realpath -m "${DATA:-./verify-web-data}")
 BIN=${BIN:-$HOME/.vbin/opb}
 GO_PORT=18090 OIDC_PORT=18096 SIDECAR_PORT=18092
 mkdir -p "$DATA"
-[ -f "$DATA/who.json" ] || echo '{"sub":"u1","email":"ana@acme.test","email_verified":true,"name":"Ana"}' > "$DATA/who.json"
+# The scripts write the user each sign-in gets.
+[ -f "$DATA/who.json" ] || echo '{}' > "$DATA/who.json"
 [ -f "$DATA/secret" ] || openssl rand -hex 32 > "$DATA/secret"
 
+# Stop what a previous run left on these ports.
 pkill -f "fakeoidc.py $OIDC_PORT" || true
-pkill -f "$BIN serve" || true
+pkill -f "serve --http 127.0.0.1:$GO_PORT" || true
 pkill -f "build/server/sidecar/index.js" || true
 sleep 0.5
 

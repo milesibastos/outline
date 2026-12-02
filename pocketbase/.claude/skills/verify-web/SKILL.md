@@ -38,7 +38,8 @@ NODE_PATH=$(npm root -g) node pocketbase/.claude/skills/verify-web/analytics.js
 provider (the verify skill's `fakeoidc.py`, on 18096) and the sidecar on
 18092. Use `localhost`, not `127.0.0.1`, in the browser: the OIDC state
 cookie is set on the host the sign-in starts from. The scripts sign in as
-Ana (who creates the workspace) and Bruno by rewriting `$DATA/who.json`.
+Ana (who creates the workspace) and Bruno by rewriting `$DATA/who.json`
+(`lib.js` holds the shared harness).
 Each step prints OK or FAIL with the failed requests and console errors of
 the step; screenshots go to `$DATA/screenshots`.
 
@@ -69,9 +70,11 @@ NODE_ENV=development PORT=18090 pocketbase/.claude/skills/verify-web/start.sh
 ## Driving tips
 
 - New collections: the command bar (Ctrl+K, "New collection") opens the
-  dialog reliably in headless Chromium; the sidebar button does not.
-- Type into the editor with a small delay (`keyboard.type(text, { delay })`):
-  instant typing can race the first save of a new document's title.
+  dialog reliably in headless Chromium; the sidebar button does not. Pause
+  between the bar's keystrokes: it filters asynchronously.
+- The first character typed into a new document's title saves it, and the
+  new URL remounts the editor: wait for the URL before typing the rest, or
+  the rest lands in the body. Type into the editor with a small delay.
 - Comments post with the Post button, not Enter. Settings forms read typed
   input, not `fill()`, and the workspace name saves on blur.
 - A document nested in a collection shows in the sidebar only while the

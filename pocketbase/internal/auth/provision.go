@@ -201,26 +201,21 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	if err != nil {
 		return nil, nil, false, err
 	}
-	teams, err := tx.FindCachedCollectionByNameOrId("teams")
+	team, err = records.NewIn(tx, "teams")
 	if err != nil {
 		return nil, nil, false, err
 	}
-	team = records.New(teams)
 	name := p.TeamName
 	if name == "" {
 		name = "Wiki"
 	}
+	// The other settings start at the column defaults.
 	team.Load(map[string]any{
-		"name":                   name,
-		"subdomain":              subdomain,
-		"avatarUrl":              p.TeamAvatarURL,
-		"defaultUserRole":        "member",
-		"sharing":                true,
-		"documentEmbeds":         true,
-		"guestSignin":            true,
-		"memberCollectionCreate": true,
-		"memberTeamCreate":       true,
-		"passkeysEnabled":        true,
+		"name":            name,
+		"subdomain":       subdomain,
+		"avatarUrl":       p.TeamAvatarURL,
+		"guestSignin":     true,
+		"passkeysEnabled": true,
 	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err
@@ -244,15 +239,13 @@ func teamProvider(tx core.App, teamID, name string) (team, provider *core.Record
 }
 
 func createProvider(tx core.App, teamID string, p Profile) (*core.Record, error) {
-	c, err := tx.FindCachedCollectionByNameOrId("authentication_providers")
+	r, err := records.NewIn(tx, "authentication_providers")
 	if err != nil {
 		return nil, err
 	}
-	r := records.New(c)
 	r.Load(map[string]any{
 		"name":       p.Provider,
 		"providerId": p.ProviderID,
-		"enabled":    true,
 		"teamId":     teamID,
 	})
 	return r, tx.Save(r)
@@ -373,15 +366,13 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		} else if role == "" {
 			role = "member"
 		}
-		users, err := tx.FindCachedCollectionByNameOrId("users")
-		if err != nil {
-			return nil, err
-		}
 		language := p.Language
 		if language == "" {
 			language = cfg.DefaultLanguage
 		}
-		user = records.New(users)
+		if user, err = records.NewIn(tx, "users"); err != nil {
+			return nil, err
+		}
 		user.Load(map[string]any{
 			"email":     p.Email,
 			"language":  language,
@@ -403,11 +394,9 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		return user, nil
 	}
 
-	c, err := tx.FindCachedCollectionByNameOrId("user_authentications")
-	if err != nil {
+	if auth, err = records.NewIn(tx, "user_authentications"); err != nil {
 		return nil, err
 	}
-	auth = core.NewRecord(c)
 	auth.Set("userId", user.Id)
 	auth.Set("authenticationProviderId", provider.Id)
 	auth.Set("providerId", p.Subject)

@@ -273,11 +273,9 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 				return api.ValidationError("You already have a passkey on this device")
 			}
 		}
-		collection, err := tx.FindCachedCollectionByNameOrId(passkeysCollection)
-		if err != nil {
+		if passkey, err = records.NewIn(tx, passkeysCollection); err != nil {
 			return err
 		}
-		passkey = records.New(collection)
 		passkey.Load(newFields)
 		return tx.Save(passkey)
 	})
