@@ -77,7 +77,7 @@ func revisionCollaborators(r *core.Record, users map[string]*core.Record) []any 
 			out = append(out, User(u))
 		}
 	}
-	return slices.Clip(out)
+	return out
 }
 
 // markdownTitle is the title DocumentHelper.toMarkdown puts above a

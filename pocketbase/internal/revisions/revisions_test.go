@@ -321,6 +321,15 @@ func TestListReturnsRevisionsWithoutContent(t *testing.T) {
 		t.Fatalf("expected the oldest first, got %v", asc)
 	}
 	f.as(t, f.member).Post("/api/revisions.list", map[string]any{"documentId": doc.Id, "sort": "nope"}).Expect(t, http.StatusBadRequest)
+
+	// Unnamed revisions sort as Postgres NULLs: last ascending, first descending.
+	f.save(t, first, map[string]any{"name": "v1"})
+	byName := func(direction string) any {
+		return f.as(t, f.member).Post("/api/revisions.list", map[string]any{"documentId": doc.Id, "sort": "name", "direction": direction}).Expect(t, http.StatusOK).List()[0]["id"]
+	}
+	if byName("ASC") != first.Id || byName("DESC") != second.Id {
+		t.Fatal("expected unnamed revisions last ascending and first descending")
+	}
 }
 
 func TestListRequiresCollectionAccess(t *testing.T) {

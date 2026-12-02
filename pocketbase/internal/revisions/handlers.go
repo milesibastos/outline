@@ -1,11 +1,11 @@
 package revisions
 
 import (
+	"slices"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -38,8 +38,9 @@ type handlers struct {
 }
 
 // loadDocument is Document.findByPk with the actor's memberships followed by
-// authorize(): a missing document fails authorization.
-func loadDocument(r *service.Request, app core.App, id string, withDeleted bool, actions ...string) (*policy.Document, error) {
+// authorize(): a missing document fails authorization. It is documents.load,
+// which internal/documents does not export.
+func loadDocument(r *service.Request, app core.App, id, action string, withDeleted bool) (*policy.Document, error) {
 	rec, err := documents.Find(app, id, withDeleted)
 	if err != nil {
 		return nil, err
@@ -51,10 +52,8 @@ func loadDocument(r *service.Request, app core.App, id string, withDeleted bool,
 	if err != nil {
 		return nil, err
 	}
-	for _, action := range actions {
-		if !policy.CanDocument(r.Actor, action, docs[0]) {
-			return nil, api.AuthorizationError()
-		}
+	if !policy.CanDocument(r.Actor, action, docs[0]) {
+		return nil, api.AuthorizationError()
 	}
 	return docs[0], nil
 }
@@ -68,7 +67,7 @@ func findRevision(app core.App, id string) (*core.Record, error) {
 	return rev, err
 }
 
-func (h *handlers) respond(r *service.Request, rev *core.Record) error {
+func respond(r *service.Request, rev *core.Record) error {
 	data, err := r.Present.Revisions(r.Ctx, []*core.Record{rev}, true)
 	if err != nil {
 		return err
@@ -99,11 +98,11 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 		if rev, err = findRevision(app, id); err != nil {
 			return err
 		}
-		if _, err := loadDocument(r, app, rev.GetString("documentId"), false, "listRevisions"); err != nil {
+		if _, err := loadDocument(r, app, rev.GetString("documentId"), "listRevisions", false); err != nil {
 			return err
 		}
 	case documentID != "":
-		d, err := loadDocument(r, app, documentID, false, "listRevisions")
+		d, err := loadDocument(r, app, documentID, "listRevisions", false)
 		if err != nil {
 			return err
 		}
@@ -114,7 +113,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	default:
 		return api.ValidationError("id or documentId is required")
 	}
-	return h.respond(r, rev)
+	return respond(r, rev)
 }
 
 // --- revisions.update ------------------------------------------------------
@@ -142,11 +141,12 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if _, err := loadDocument(r, app, rev.GetString("documentId"), false, "update"); err != nil {
-		return err
-	}
+	// The revision check needs no query, so it runs before the document's.
 	if !policy.CanRevision(r.Actor, "update", rev) {
 		return api.AuthorizationError()
+	}
+	if _, err := loadDocument(r, app, rev.GetString("documentId"), "update", false); err != nil {
+		return err
 	}
 
 	// Like revision.save() in Node, renaming writes no event.
@@ -154,14 +154,12 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err := app.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rev); err != nil {
 		return err
 	}
-	return h.respond(r, rev)
+	return respond(r, rev)
 }
 
 // --- revisions.delete ------------------------------------------------------
 
-// delete soft deletes a revision. Its title and content are cleared, as the
-// Revision model's BeforeDestroy hook does, so only its place in the
-// history remains.
+// delete soft deletes a revision, see Delete.
 func (h *handlers) delete(r *service.Request, b api.Body) error {
 	id, err := b.UUID("id")
 	if err != nil {
@@ -172,20 +170,13 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, err := loadDocument(r, tx, rev.GetString("documentId"), false, "read"); err != nil {
+		if _, err := loadDocument(r, tx, rev.GetString("documentId"), "read", false); err != nil {
 			return err
 		}
 		if !policy.CanRevision(r.Actor, "delete", rev) {
 			return api.AuthorizationError()
 		}
-		rev.Set("deletedAt", types.NowDateTime())
-		rev.Set("content", nil)
-		rev.Set("text", "")
-		rev.Set("title", "")
-		if err := tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rev); err != nil {
-			return err
-		}
-		return record(r.Ctx, tx, h.deps.Events, rev, "delete", nil)
+		return Delete(r.Audited(reqctx.EventOptions{Name: "delete"}), tx, h.deps.Events, rev)
 	})
 	if err != nil {
 		return err
@@ -195,19 +186,30 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 
 // --- revisions.list --------------------------------------------------------
 
-// sortColumns are the Revision attributes the list can be sorted by.
-var sortColumns = map[string]bool{
-	"id": true, "version": true, "editorVersion": true, "title": true, "name": true,
-	"text": true, "content": true, "icon": true, "color": true, "sourceMetadata": true,
-	"documentId": true, "userId": true, "collaboratorIds": true,
-	"createdAt": true, "updatedAt": true, "deletedAt": true,
-}
-
 // listColumns are the columns a listed revision is read with: all but its
 // content and markdown, which can be large.
 var listColumns = []string{
 	"id", "title", "createdAt", "updatedAt", "userId", "documentId", "editorVersion",
 	"version", "icon", "color", "name", "deletedAt", "collaboratorIds", "sourceMetadata",
+}
+
+// notNull are the columns a revision always has a value in.
+var notNull = []string{"id", "title", "createdAt", "updatedAt", "userId", "documentId", "version", "collaboratorIds"}
+
+// orderBy sorts by column with Postgres's NULL order, NULLs last ascending
+// and first descending, as PocketBase stores NULL as "".
+func orderBy(column, direction string) []string {
+	col := "[[" + column + "]]"
+	if slices.Contains(notNull, column) {
+		return []string{col + " " + direction}
+	}
+	return []string{"(" + col + " = '' OR " + col + " IS NULL) " + direction, col + " " + direction}
+}
+
+// sortable reports whether the list can be sorted by the column: any
+// Revision attribute.
+func sortable(column string) bool {
+	return column == "content" || column == "text" || slices.Contains(listColumns, column)
 }
 
 // list returns a document's revisions, deleted ones included, without their
@@ -225,7 +227,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if sort == "" {
 		sort = "createdAt"
 	}
-	if !sortColumns[sort] {
+	if !sortable(sort) {
 		return api.ValidationError("sort: Invalid sort parameter")
 	}
 	direction, err := b.String("direction")
@@ -241,7 +243,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 
 	app := r.E.App
-	d, err := loadDocument(r, app, documentID, true, "listRevisions")
+	d, err := loadDocument(r, app, documentID, "listRevisions", true)
 	if err != nil {
 		return err
 	}
@@ -253,7 +255,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	err = app.RecordQuery(Collection).
 		Select(listColumns...).
 		Where(dbx.HashExp{"documentId": d.Id}).
-		OrderBy(sort + " " + direction).
+		OrderBy(orderBy(sort, direction)...).
 		Offset(int64(page.Offset)).
 		Limit(int64(page.Limit)).
 		All(&revs)

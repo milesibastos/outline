@@ -28,7 +28,7 @@ func LatestID(documentID string) string { return "latest-" + documentID }
 
 // FindByID is Revision.findByPk: a revision that is not deleted, or nil.
 func FindByID(app core.App, id string) (*core.Record, error) {
-	return findLatest(app, dbx.HashExp{"id": id})
+	return records.FindByPk(app, Collection, id, false)
 }
 
 // FindLatest is Revision.findLatest: the newest revision of a document, or
@@ -59,8 +59,9 @@ func FindLatestByUser(app core.App, documentID, userID string) (*core.Record, er
 // FindAt is Revision.findAt: the revision that shows the document as it was
 // at the time, the newest created at or before it, or nil.
 func FindAt(app core.App, documentID string, at time.Time) (*core.Record, error) {
+	dt, _ := types.ParseDateTime(at)
 	return findLatest(app, dbx.HashExp{"documentId": documentID},
-		dbx.NewExp("[[createdAt]] <= {:at}", dbx.Params{"at": dateString(at)}))
+		dbx.NewExp("[[createdAt]] <= {:at}", dbx.Params{"at": dt.String()}))
 }
 
 // Before is revision.before(): the revision of the same document before
@@ -86,12 +87,6 @@ func findLatest(app core.App, where ...dbx.Expression) (*core.Record, error) {
 		return nil, err
 	}
 	return rec, nil
-}
-
-// dateString formats t as PocketBase stores dates, so it compares as text.
-func dateString(t time.Time) string {
-	dt, _ := types.ParseDateTime(t)
-	return dt.String()
 }
 
 // BuildFromDocument is Revision.buildFromDocument: an unsaved revision with
@@ -137,10 +132,21 @@ func CreateFromDocument(ctx context.Context, app core.App, pub events.Publisher,
 		Attributes: map[string]any{"documentId": doc.Id, "userId": rev.GetString("userId")},
 		Previous:   map[string]any{},
 	}
-	return rev, record(ctx, app, pub, rev, "create", changes)
+	ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{Name: "create"})
+	return rev, events.Record(ctx, app, pub, rev, "create", changes)
 }
 
-// record writes and publishes an event for a change to the revision.
-func record(ctx context.Context, app core.App, pub events.Publisher, rev *core.Record, name string, changes *events.Changes) error {
-	return events.Record(reqctx.WithEvent(ctx, reqctx.EventOptions{Name: name}), app, pub, rev, name, changes)
+// Delete soft deletes a revision with app, which should be a transaction,
+// and writes the revision event of ctx's options. Its title and content are
+// cleared, as the Revision model's BeforeDestroy hook does, so only its place
+// in the history remains.
+func Delete(ctx context.Context, app core.App, pub events.Publisher, rev *core.Record) error {
+	rev.Set("deletedAt", types.NowDateTime())
+	rev.Set("content", nil)
+	rev.Set("text", "")
+	rev.Set("title", "")
+	if err := app.SaveWithContext(reqctx.WithoutEvent(ctx), rev); err != nil {
+		return err
+	}
+	return events.Record(ctx, app, pub, rev, "delete", nil)
 }
