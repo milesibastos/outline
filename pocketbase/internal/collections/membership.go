@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // MembershipQuery is a collections.memberships or documents.memberships
@@ -205,7 +206,7 @@ func saveMembership(ctx context.Context, app core.App, k memberKind, collectionI
 	if permission == "" {
 		permission = fallback
 	}
-	if m, err = newRecord(app, k.table); err != nil {
+	if m, err = records.NewIn(app, k.table); err != nil {
 		return nil, err
 	}
 	m.Load(map[string]any{
@@ -235,7 +236,7 @@ func ensureManager(ctx context.Context, app core.App, collectionID, userID strin
 	if err != nil || existing != nil {
 		return err
 	}
-	m, err := newRecord(app, usersMembers)
+	m, err := records.NewIn(app, usersMembers)
 	if err != nil {
 		return err
 	}

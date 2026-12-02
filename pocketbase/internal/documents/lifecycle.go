@@ -38,23 +38,16 @@ func writeDocument(r *service.Request, id, action string, withDeleted bool, writ
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, docID, "read", false)
-	if err != nil {
-		return err
-	}
-	data, err := r.Present.Document(r.Ctx, d, present.DocumentOptions{})
-	if err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{"data": data, "policies": policy.DocumentPolicies(r.Actor, []*policy.Document{d})})
+	return respondDocument(r, docID, false)
 }
 
-// readReason reads the optional deprecation reason.
-func readReason(b api.Body) (reason string, set bool, err error) {
-	if !b.Has("reason") {
+// readReason reads an optional deprecation reason, set when sent (null
+// as "").
+func readReason(b api.Body, key string) (reason string, set bool, err error) {
+	if !b.Has(key) {
 		return "", false, nil
 	}
-	reason, err = collections.ReadReason(b, "reason")
+	reason, err = collections.ReadReason(b, key)
 	return reason, err == nil, err
 }
 
@@ -88,6 +81,23 @@ func authorizeCollection(r *service.Request, tx core.App, rec *core.Record, acti
 	return nil
 }
 
+// readNonNegativeInt reads an optional integer that must be at least 0,
+// with zod's messages for int().nonnegative().
+func readNonNegativeInt(b api.Body, key string) (*int, error) {
+	v, ok, err := api.Get[float64](b, key)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if v < 0 {
+		return nil, api.ValidationError("%s: Too small: expected number to be >=0", key)
+	}
+	if v != float64(int(v)) {
+		return nil, api.ValidationError("%s: Invalid input: expected int, received number", key)
+	}
+	i := int(v)
+	return &i, nil
+}
+
 // --- documents.archive -----------------------------------------------------
 
 func (h *handlers) archive(r *service.Request, b api.Body) error {
@@ -95,7 +105,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b)
+	reason, reasonSet, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}
@@ -142,7 +152,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, reasonSet, err := readReason(b)
+	reason, reasonSet, err := readReason(b, "reason")
 	if err != nil {
 		return err
 	}
@@ -617,44 +627,10 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 		}
 	}
 	if parentID != "" {
-		if err := copyMemberships(tx, parentID, d.Id); err != nil {
+		if err := copyMemberships(r.Ctx, tx, parentID, d.Id); err != nil {
 			return err
 		}
 	}
 	d.Set("publishedAt", now())
-	return nil
-}
-
-// copyMemberships is UserMembership.copy and GroupMembership.copy: the
-// document gets the parent's memberships, sourced from the parent's (or
-// their source), without events.
-func copyMemberships(tx core.App, fromID, toID string) error {
-	for _, kind := range []struct{ table, key string }{{"user_permissions", "userId"}, {"group_permissions", "groupId"}} {
-		var ms []*core.Record
-		if err := tx.RecordQuery(kind.table).AndWhere(dbx.HashExp{"documentId": fromID}).All(&ms); err != nil {
-			return err
-		}
-		c, err := tx.FindCachedCollectionByNameOrId(kind.table)
-		if err != nil {
-			return err
-		}
-		for _, m := range ms {
-			source := m.GetString("sourceId")
-			if source == "" {
-				source = m.Id
-			}
-			copied := records.New(c)
-			copied.Load(map[string]any{
-				"documentId":  toID,
-				kind.key:      m.GetString(kind.key),
-				"sourceId":    source,
-				"permission":  m.GetString("permission"),
-				"createdById": m.GetString("createdById"),
-			})
-			if err := tx.SaveNoValidate(copied); err != nil {
-				return err
-			}
-		}
-	}
 	return nil
 }

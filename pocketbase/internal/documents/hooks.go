@@ -2,11 +2,13 @@ package documents
 
 import (
 	"slices"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -16,10 +18,12 @@ import (
 )
 
 // bindHooks binds the Document model's hooks, so every writer of a
-// document gets them: the urlId, title history, collaborators and revision
-// count of each save, and the collection's documentStructure. Templates
-// share the documents table but are Outline's Template model, which has
-// none of these hooks besides the urlId.
+// document gets them: the urlId and version of a new document, the title
+// history, collaborators and revision count of each save, the collection's
+// documentStructure, the owner events, and the reload of editors when the
+// state changes. It also binds the memberships' hooks (see
+// bindMembershipHooks). Templates share the documents table but are
+// Outline's Template model, which has none of these hooks besides the urlId.
 func bindHooks(app core.App, deps service.Deps) {
 	app.OnRecordCreate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d := e.Record
@@ -28,6 +32,9 @@ func bindHooks(app core.App, deps service.Deps) {
 		}
 		if d.GetBool("template") {
 			return e.Next()
+		}
+		if d.GetInt("version") == 0 {
+			d.Set("version", documentVersion)
 		}
 		if err := processUpdate(e, deps.Content); err != nil {
 			return err
@@ -58,21 +65,48 @@ func bindHooks(app core.App, deps service.Deps) {
 			return err
 		}
 
+		if _, ok := reqctx.ActorFrom(e.Context); !ok {
+			return nil
+		}
 		// publishTitleChangeEvent: published to processors, not stored.
-		if _, ok := reqctx.ActorFrom(e.Context); ok && d.GetString("title") != orig.GetString("title") {
+		if d.GetString("title") != orig.GetString("title") {
 			ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{Name: "title_change", SkipPersist: true})
-			return events.Record(ctx, e.App, deps.Events, d, "title_change", nil)
+			if err := events.Record(ctx, e.App, deps.Events, d, "title_change", nil); err != nil {
+				return err
+			}
+		}
+		// publishOwnerEvents
+		for _, opts := range collections.OwnerEvents(orig.GetStringSlice("ownerIds"), d.GetStringSlice("ownerIds")) {
+			if err := events.Record(reqctx.WithEvent(e.Context, opts), e.App, deps.Events, d, opts.Name, nil); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+	// notifyCollaborationServer: after the commit, editors load state the
+	// actor changed.
+	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
+		_, ok := reqctx.ActorFrom(e.Context)
+		if ok && e.Record.GetString("state") != e.Record.Original().GetString("state") {
+			if err := deps.Collab.Reload(e.Context, e.Record.Id); err != nil {
+				e.App.Logger().Error("Failed to notify collaboration server", "documentId", e.Record.Id, "error", err)
+			}
+		}
+		return e.Next()
+	})
+	bindMembershipHooks(app)
 }
 
 // processUpdate is Document.processUpdate, which runs before every create
-// and update: the title is never null, a changed title joins
-// previousTitles, the last modifying user becomes a collaborator, the
-// revision count goes up, and missing content is built from the text.
+// and update: the title is at most maxTitleLength characters, a changed
+// title joins previousTitles, the last modifying user becomes a
+// collaborator, the revision count goes up, and missing content is built
+// from the text.
 func processUpdate(e *core.RecordEvent, conv content.Converter) error {
 	d, orig := e.Record, e.Record.Original()
+	if utf8.RuneCountInString(d.GetString("title")) > maxTitleLength {
+		return api.ValidationError("Document title must be %d characters or less", maxTitleLength)
+	}
 	if previous := orig.GetString("title"); previous != "" && previous != d.GetString("title") {
 		titles := d.GetStringSlice("previousTitles")
 		if !slices.Contains(titles, previous) {

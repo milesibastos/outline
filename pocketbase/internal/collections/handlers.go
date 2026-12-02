@@ -27,6 +27,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 var (
@@ -234,7 +235,8 @@ func validateName(name string) error {
 	return nil
 }
 
-func readColor(b api.Body) (string, error) {
+// ReadColor reads an optional hex color (ValidateColor).
+func ReadColor(b api.Body) (string, error) {
 	color, err := b.String("color")
 	if err == nil && color != "" && !colorRe.MatchString(color) {
 		err = api.ValidationError("color: Must be a hex value (please use format #FFFFFF)")
@@ -270,7 +272,8 @@ func readSort(b api.Body) (map[string]any, bool, error) {
 	return map[string]any{"field": sort.Field, "direction": sort.Direction}, true, nil
 }
 
-func readOwnerIDs(b api.Body) ([]string, bool, error) {
+// ReadOwnerIDs reads the optional ownerIds: at most maxOwners uuids.
+func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	ids, ok, err := api.Get[[]string](b, "ownerIds")
 	if err != nil || !ok {
 		return nil, false, err
@@ -306,7 +309,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
-	color, err := readColor(b)
+	color, err := ReadColor(b)
 	if err != nil {
 		return err
 	}
@@ -348,7 +351,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if !ok {
 		templateManagement = policy.PermissionAdmin
 	}
-	ownerIDs, _, err := readOwnerIDs(b)
+	ownerIDs, _, err := ReadOwnerIDs(b)
 	if err != nil {
 		return err
 	}
@@ -362,7 +365,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 
 	var created *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := newRecord(tx, collectionsName)
+		c, err := records.NewIn(tx, collectionsName)
 		if err != nil {
 			return err
 		}
@@ -427,11 +430,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 // events and gives the new owners the manage permission.
 func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ownerIDs []string) error {
 	before := c.GetStringSlice("ownerIds")
-	ids, err := validateOwners(tx, r.Actor, ownerIDs, before)
+	ids, err := ValidateOwners(tx, r.Actor, ownerIDs, before)
 	if err != nil {
 		return err
 	}
-	if sameSet(ids, before) {
+	if SameSet(ids, before) {
 		return nil
 	}
 	c.Set("ownerIds", ids)
@@ -444,7 +447,7 @@ func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ow
 // ownersChanged records owner events and grants new owners access.
 func (h *handlers) ownersChanged(r *service.Request, tx core.App, c *core.Record, before, after []string) error {
 	var added []string
-	for _, opts := range ownerEvents(before, after) {
+	for _, opts := range OwnerEvents(before, after) {
 		if err := h.recordEvent(r, tx, c, opts); err != nil {
 			return err
 		}
@@ -483,7 +486,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		if err := validateName(name); err != nil {
 			return err
 		}
-		d, err := newRecord(tx, collectionsName)
+		d, err := records.NewIn(tx, collectionsName)
 		if err != nil {
 			return err
 		}
@@ -606,7 +609,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 	if permission != "" {
 		input["permission"] = permission
 	}
-	imp, err := newRecord(app, "imports")
+	imp, err := records.NewIn(app, "imports")
 	if err != nil {
 		return err
 	}
@@ -693,7 +696,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		return err
 	}
 	collections := []any{}
-	if owner || !sameSet(before, c.GetStringSlice("ownerIds")) {
+	if owner || !SameSet(before, c.GetStringSlice("ownerIds")) {
 		presented, err := r.Present.Collection(r.Ctx, c.Record, present.CollectionOptions{})
 		if err != nil {
 			return err
@@ -933,7 +936,7 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 // fileOperations.create event, as in FileOperationCreatedProcessor.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
 	app := r.E.App
-	op, err := newRecord(app, "file_operations")
+	op, err := records.NewIn(app, "file_operations")
 	if err != nil {
 		return err
 	}
@@ -1018,7 +1021,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	color, err := readColor(b)
+	color, err := ReadColor(b)
 	if err != nil {
 		return err
 	}
@@ -1046,7 +1049,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	ownerIDs, ownersSet, err := readOwnerIDs(b)
+	ownerIDs, ownersSet, err := ReadOwnerIDs(b)
 	if err != nil {
 		return err
 	}
@@ -1101,11 +1104,11 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 
 		before := c.GetStringSlice("ownerIds")
 		if ownersSet {
-			ids, err := validateOwners(tx, r.Actor, ownerIDs, before)
+			ids, err := ValidateOwners(tx, r.Actor, ownerIDs, before)
 			if err != nil {
 				return err
 			}
-			if !sameSet(ids, before) {
+			if !SameSet(ids, before) {
 				c.Set("ownerIds", ids)
 			}
 		}

@@ -42,6 +42,27 @@ func New(collection *core.Collection) *core.Record {
 	return record
 }
 
+// NewIn is New for the collection with that name.
+func NewIn(app core.App, name string) (*core.Record, error) {
+	c, err := app.FindCachedCollectionByNameOrId(name)
+	if err != nil {
+		return nil, err
+	}
+	return New(c), nil
+}
+
+// Changed reports whether any field of the record differs from its
+// original, as Sequelize's changed().
+func Changed(r *core.Record) bool {
+	orig := r.Original()
+	for _, f := range r.Collection().Fields {
+		if r.GetString(f.GetName()) != orig.GetString(f.GetName()) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsNull reports whether a field holds Outline's NULL: PocketBase stores
 // it as "" in text and date fields, and as "" or null in JSON fields.
 func IsNull(r *core.Record, field string) bool {

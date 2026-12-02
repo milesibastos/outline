@@ -195,10 +195,11 @@ func lastCollectionCheck(app core.App, teamID string) error {
 	return nil
 }
 
-// validateOwners is validateOwnerIds: added owners must be active admins or
-// members of the actor's workspace, and not deleted (User.count is
-// paranoid). It returns the de-duplicated ids.
-func validateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
+// ValidateOwners is validateOwnerIds: at most maxOwners unique owners, and
+// added owners must be active admins or members of the actor's workspace,
+// and not deleted (User.count is paranoid). It returns the de-duplicated
+// ids.
+func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
 	ids := list.ToUniqueStringSlice(ownerIDs)
 	if len(ids) > maxOwners {
 		return nil, api.ValidationError("There can be at most %d owners", maxOwners)
@@ -220,9 +221,9 @@ func validateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []stri
 	return ids, nil
 }
 
-// ownerEvents records add_owner and remove_owner events for a change of
+// OwnerEvents records add_owner and remove_owner events for a change of
 // ownerIds, like Collection.publishOwnerEvents.
-func ownerEvents(before, after []string) []reqctx.EventOptions {
+func OwnerEvents(before, after []string) []reqctx.EventOptions {
 	var out []reqctx.EventOptions
 	for _, id := range list.SubtractSlice(after, before) {
 		out = append(out, reqctx.EventOptions{Name: "add_owner", UserID: id})
@@ -233,17 +234,7 @@ func ownerEvents(before, after []string) []reqctx.EventOptions {
 	return out
 }
 
-// sameSet reports whether a and b hold the same ids.
-func sameSet(a, b []string) bool {
+// SameSet reports whether a and b hold the same ids.
+func SameSet(a, b []string) bool {
 	return len(list.SubtractSlice(a, b)) == 0 && len(list.SubtractSlice(b, a)) == 0
-}
-
-// newRecord returns a new record of an Outline collection with its column
-// defaults.
-func newRecord(app core.App, collection string) (*core.Record, error) {
-	c, err := app.FindCachedCollectionByNameOrId(collection)
-	if err != nil {
-		return nil, err
-	}
-	return records.New(c), nil
 }
