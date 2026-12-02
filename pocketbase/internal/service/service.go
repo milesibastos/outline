@@ -160,7 +160,8 @@ type Route struct {
 	Role string
 
 	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
-	// does on routes that change how people sign in.
+	// does on routes that only the web app may call, such as those that
+	// change how people sign in or record a view.
 	AppOnly bool
 }
 
