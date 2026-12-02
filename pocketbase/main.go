@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/batch"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -83,6 +84,7 @@ func main() {
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)
 	suggestions.Register(app, deps)
+	batch.Register(app, deps)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.
