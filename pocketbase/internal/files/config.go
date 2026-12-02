@@ -1,10 +1,12 @@
 package files
 
 import (
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
 // Config holds the settings of Outline's file storage. ConfigFromEnv reads
@@ -49,6 +51,10 @@ type Config struct {
 	// CanReadDocument reports whether actor may list the document's
 	// attachments. Defaults to DefaultCanReadDocument.
 	CanReadDocument DocumentAuthorizer
+
+	// FetchClient downloads the files of attachments.createFromUrl.
+	// Defaults to NewFetchClient.
+	FetchClient *http.Client
 }
 
 // ConfigFromEnv builds a Config from Outline's environment variables, with
@@ -98,6 +104,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.CanReadDocument == nil {
 		c.CanReadDocument = DefaultCanReadDocument
+	}
+	if c.FetchClient == nil {
+		c.FetchClient = NewFetchClient()
 	}
 }
 
