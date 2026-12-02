@@ -68,6 +68,7 @@ storage, search and collaboration follow.
     authenticationProviders.* endpoints; see the package doc.
   - internal/accessrequests/: the accessRequests.* endpoints.
   - internal/comments/: the comments.* and reactions.* endpoints.
+  - internal/suggestions/: suggestions.mention.
   - internal/batch/: the batch endpoint, which runs several allowlisted API
     calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated

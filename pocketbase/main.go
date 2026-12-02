@@ -28,6 +28,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/web"
@@ -82,6 +83,7 @@ func main() {
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)
+	suggestions.Register(app, deps)
 	batch.Register(app, deps)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
