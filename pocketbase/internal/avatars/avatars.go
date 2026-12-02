@@ -47,7 +47,7 @@ type TeamProps struct {
 // Register registers AvatarProcessor and the two upload tasks on q. They
 // store files with storage, under cfg's limits and download client.
 func Register(q *jobs.Queue, cfg files.Config, storage *files.Storage) {
-	u := &uploader{cfg: &cfg, storage: storage}
+	u := &uploader{cfg: cfg, storage: storage}
 	opts := jobs.TaskOptions{MaxAttempts: 3}
 	jobs.Define(q, UploadUserAvatarTask, opts, u.uploadUserAvatar)
 	jobs.Define(q, UploadTeamAvatarTask, opts, u.uploadTeamAvatar)
@@ -71,7 +71,7 @@ func Register(q *jobs.Queue, cfg files.Config, storage *files.Storage) {
 }
 
 type uploader struct {
-	cfg     *files.Config
+	cfg     files.Config
 	storage *files.Storage
 }
 
@@ -115,7 +115,7 @@ func (u *uploader) uploadUserAvatar(ctx context.Context, app core.App, p UserPro
 		header = http.Header{"Authorization": {"Bearer " + authn.GetString("accessToken")}}
 	}
 
-	return u.copy(ctx, app, user, user, files.FromURL{Name: hash, URL: p.AvatarURL, Preset: files.PresetAvatar, Header: header})
+	return u.copy(ctx, app, user, user, hash, p.AvatarURL, header)
 }
 
 // uploadTeamAvatar is UploadTeamAvatarTask: it copies the workspace's
@@ -136,15 +136,15 @@ func (u *uploader) uploadTeamAvatar(ctx context.Context, app core.App, p TeamPro
 	if err != nil {
 		return err
 	}
-	return u.copy(ctx, app, &owner, team, files.FromURL{Name: "avatar", URL: p.AvatarURL, Preset: files.PresetAvatar})
+	return u.copy(ctx, app, &owner, team, "avatar", p.AvatarURL, nil)
 }
 
-// copy stores the file at in.URL as an attachment of owner and sets
-// target's avatarUrl to it. A file that could not be copied changes
-// nothing.
-func (u *uploader) copy(ctx context.Context, app core.App, owner, target *core.Record, in files.FromURL) error {
+// copy stores the image at url, downloaded with header, as an avatar
+// attachment of owner named name, and sets target's avatarUrl to it. A file
+// that could not be copied changes nothing.
+func (u *uploader) copy(ctx context.Context, app core.App, owner, target *core.Record, name, url string, header http.Header) error {
 	actor := &files.Actor{ID: owner.Id, TeamID: owner.GetString("teamId")}
-	attachment, err := files.CreateFromURL(ctx, app, u.cfg, u.storage, actor, in)
+	attachment, err := files.NewCreator(app, u.cfg, u.storage).CreateFromURL(ctx, actor, name, url, files.PresetAvatar, header)
 	if attachment == nil || err != nil {
 		return err
 	}
