@@ -145,6 +145,7 @@ ported  server/policies/userPasskey.ts              pocketbase/internal/auth/pas
 partial server/policies/{star,pins,reaction}.ts     pocketbase/internal/repo # the store checks ownership; endpoint policies are F3.4, F3.5
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go
+ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -155,6 +156,7 @@ partial server/presenters/fileOperation.ts          pocketbase/internal/collecti
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 todo    server/presenters/env.ts                    # F8.1
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
+ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -171,7 +173,7 @@ todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
 todo    server/routes/api/{stars,pins}/**           # F3.5; the store is in internal/repo
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
-todo    server/routes/api/accessRequests/**         # F3.7
+ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
