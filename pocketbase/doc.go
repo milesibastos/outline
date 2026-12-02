@@ -69,6 +69,9 @@ storage, search and collaboration follow.
     authenticationProviders.* endpoints; see the package doc.
   - internal/accessrequests/: the accessRequests.* endpoints.
   - internal/comments/: the comments.* and reactions.* endpoints.
+  - internal/suggestions/: suggestions.mention.
+  - internal/batch/: the batch endpoint, which runs several allowlisted API
+    calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
@@ -396,10 +399,11 @@ the details.
     kept in memory for five minutes and consumed before verification.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
-  - auth.info also returns a collaborationToken: the same token with a
-    "collaboration" scope and a 24 hour lifetime, which the web app hands to
-    the collaboration server. The API refuses scoped tokens, as the Node
-    server refuses collaboration JWTs.
+  - auth.info returns the user, workspace, groups, available workspaces and
+    their policies. For a session (not an API key) it also returns a
+    collaborationToken: the same token with a "collaboration" scope and a 24
+    hour lifetime, which the web app hands to the collaboration server. The
+    API refuses scoped tokens, as the Node server refuses collaboration JWTs.
 
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
@@ -409,7 +413,7 @@ POST /auth/passkeys.{generateRegistrationOptions,verifyRegistration,
 generateAuthenticationOptions,verifyAuthentication} with GET /auth/passkey,
 POST /api/passkeys.{list,update,delete}, POST /api/apiKeys.{create,list,delete},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
-(minimal for now) and POST /api/auth.delete.
+and POST /api/auth.delete.
 
 # Email
 
