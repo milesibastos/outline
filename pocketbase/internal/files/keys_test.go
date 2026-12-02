@@ -116,3 +116,75 @@ func TestSerializeFilename(t *testing.T) {
 		}
 	}
 }
+
+// Ports the getFileNameFromUrl tests of shared/utils/files.test.ts.
+func TestFileNameFromURL(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://example.com/file":                       "file",
+		"https://example.com/file.txt":                   "file.txt",
+		"https://example.com/file.txt?query=string":      "file.txt",
+		"https://example.com/file.txt#hash":              "file.txt",
+		"https://example.com/file.txt?query=string#hash": "file.txt",
+		"https://example.com/":                           "",
+		"https://example.com/My%20Report.pdf":            "My Report.pdf",
+		"https://example.com/caf%C3%A9%20menu.png":       "café menu.png",
+		"https://example.com/report%20final.pdf?v=2#top": "report final.pdf",
+		"https://example.com/100%25.png":                 "100%.png",
+		"https://example.com/bad%name.txt":               "bad%name.txt",
+	} {
+		if got, ok := fileNameFromURL(url); !ok || got != want {
+			t.Errorf("fileNameFromURL(%q) = %q, %v; want %q", url, got, ok, want)
+		}
+	}
+	for _, url := range []string{"not a url", "/relative/file.txt", "1http://example.com/a"} {
+		if _, ok := fileNameFromURL(url); ok {
+			t.Errorf("fileNameFromURL accepted %q", url)
+		}
+	}
+}
+
+func TestStoredContentType(t *testing.T) {
+	for declared, want := range map[string]string{
+		"image/png":                 "image/png",
+		"IMAGE/PNG":                 "image/png",
+		"image/png; charset=binary": "image/png; charset=binary",
+		"image/png; charset=":       "image/png",
+		"text/html;;charset=utf-8":  "text/html",
+		"image/png; name=" + strings.Repeat("a", 300): "image/png",
+		"":            defaultContentType,
+		"not a type!": defaultContentType,
+	} {
+		if got := storedContentType(declared); got != want {
+			t.Errorf("storedContentType(%q) = %q, want %q", declared, got, want)
+		}
+	}
+}
+
+func TestLoggedURL(t *testing.T) {
+	data := "data:image/png;base64," + strings.Repeat("A", 10000)
+	if got := loggedURL(data); got != "data:image/png;base64,… (10022 bytes)" {
+		t.Errorf("loggedURL(data URL) = %q", got)
+	}
+	long := "https://example.com/" + strings.Repeat("a", 5000)
+	if got := loggedURL(long); len(got) > maxLoggedURLLength+len("…") || !strings.HasPrefix(long, strings.TrimSuffix(got, "…")) {
+		t.Errorf("loggedURL(long URL) = %q", got)
+	}
+	if got := loggedURL("https://example.com/a.png"); got != "https://example.com/a.png" {
+		t.Errorf("loggedURL(short URL) = %q", got)
+	}
+}
+
+func TestEscapeStrayPercents(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://example.com/a.png":        "https://example.com/a.png",
+		"https://example.com/a%20b.png":    "https://example.com/a%20b.png",
+		"https://example.com/bad%name":     "https://example.com/bad%25name",
+		"https://example.com/100%":         "https://example.com/100%25",
+		"https://example.com/1%2":          "https://example.com/1%252",
+		"https://example.com/?q=50%&r=%41": "https://example.com/?q=50%25&r=%41",
+	} {
+		if got := escapeStrayPercents(in); got != want {
+			t.Errorf("escapeStrayPercents(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

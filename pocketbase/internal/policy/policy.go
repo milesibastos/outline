@@ -159,9 +159,6 @@ func CanCreateCollection(a *Actor) bool {
 		or(a.IsAdmin(), a.Team != nil && a.Team.GetBool("memberCollectionCreate"))))
 }
 
-// CanUpdateTeam is "update" on the actor's team.
-func CanUpdateTeam(a *Actor) bool { return a.isWorkspaceAdmin() }
-
 // CanImportCollection is "importCollection" on the actor's team.
 func CanImportCollection(a *Actor) bool { return a.isWorkspaceAdmin() }
 
