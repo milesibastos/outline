@@ -132,7 +132,7 @@ func listEvents(r *service.Request, b api.Body) error {
 		if q.actorID != actor.Id {
 			actor, _ = r.E.App.FindRecordById("users", q.actorID)
 		}
-		if !policy.CanReadUserDetails(r.Actor, actor) {
+		if !policy.CanUser(r.Actor, "readDetails", actor) {
 			return api.AuthorizationError()
 		}
 		where = append(where, dbx.HashExp{"actorId": q.actorID})
