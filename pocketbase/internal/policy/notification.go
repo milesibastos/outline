@@ -10,7 +10,7 @@ var NotificationActions = []string{"read", "update"}
 // CanNotification is "read" or "update" on a notification: the actor's own
 // notification in their workspace.
 func CanNotification(a *Actor, n *core.Record) bool {
-	return n != nil && n.GetString("teamId") == a.TeamID() && n.GetString("userId") == a.ID()
+	return a.inTeam(n) && n.GetString("userId") == a.ID()
 }
 
 // CanSubscription is "read", "update" or "delete" on a subscription: the

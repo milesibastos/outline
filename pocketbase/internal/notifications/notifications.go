@@ -1,28 +1,24 @@
 // Package notifications ports Outline's notifications.* and subscriptions.*
-// API endpoints (server/routes/api/notifications, subscriptions), the
-// subscriptionCreator command and the unsubscribe and tracking tokens of
-// NotificationSettingsHelper, SubscriptionHelper and Notification.
+// API endpoints (server/routes/api/notifications, subscriptions) and the
+// subscriptionCreator command.
 //
 // notifications.unsubscribe, notifications.pixel and the GET form of
 // subscriptions.delete are opened from emails without a session: a token
-// signed with SECRET_KEY stands in for it.
+// signed with SECRET_KEY (internal/urls) stands in for it.
 package notifications
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
-	"html"
-	"net/http"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 const (
@@ -66,12 +62,11 @@ func Register(app core.App, deps service.Deps) {
 		service.Bind(se.Router, deps, routes)
 
 		// Links in emails, served without a session.
-		byIP := func(e *core.RequestEvent) string { return e.RealIP() }
 		g := se.Router.Group("/api").Bind(api.Envelope())
 		g.GET("/notifications.unsubscribe", h.unsubscribeLink)
 		g.POST("/notifications.unsubscribe", h.unsubscribeOneClick)
 		g.GET("/notifications.pixel", h.pixel)
-		g.GET("/subscriptions.delete", h.unsubscribeDocumentLink).Bind(api.RateLimit(5, time.Minute, byIP))
+		g.GET("/subscriptions.delete", h.unsubscribeDocumentLink).Bind(api.RateLimit(5, time.Minute, api.ByIP))
 		return se.Next()
 	})
 }
@@ -80,45 +75,15 @@ type handlers struct {
 	deps service.Deps
 }
 
-// --- tokens ----------------------------------------------------------------
+// --- links from emails -----------------------------------------------------
 
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
+// The links are signed with urls.UnsubscribeToken, DocumentUnsubscribeToken
+// and PixelToken, and are not behind a session, CSRF included: POST
+// notifications.unsubscribe is RFC 8058's one-click unsubscribe, which mail
+// clients send without cookies.
 
-// UnsubscribeToken is NotificationSettingsHelper.unsubscribeToken: it lets
-// a link turn off the user's notifications of an event type.
-func UnsubscribeToken(secret, userID, eventType string) string {
-	return sha256Hex(userID + "-" + secret + "-" + eventType)
-}
-
-// PixelToken is Notification.pixelToken: it lets an image in an email mark
-// the notification as viewed.
-func PixelToken(secret, notificationID string) string {
-	return sha256Hex(notificationID + "-" + secret)
-}
-
-// DocumentUnsubscribeToken is SubscriptionHelper.unsubscribeToken: it lets
-// a link unsubscribe the user from a document.
-func DocumentUnsubscribeToken(secret, userID, documentID string) string {
-	return sha256Hex(userID + "-" + secret + "-" + documentID)
-}
-
-// safeEqual compares tokens in constant time.
-func safeEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-// --- links -----------------------------------------------------------------
-
-// baseURL is env.URL, or the request's origin when URL is not set.
-func (h *handlers) baseURL(e *core.RequestEvent) string {
-	if h.deps.Auth.URL != "" {
-		return h.deps.Auth.URL
-	}
-	return api.RequestScheme(e) + "://" + e.Request.Host
-}
+// validToken compares a link's token with the expected one in constant time.
+func validToken(got, want string) bool { return security.Equal(got, want) }
 
 // teamURL is Team.url for the user's workspace.
 func (h *handlers) teamURL(e *core.RequestEvent, user *core.Record) (string, error) {
@@ -126,22 +91,19 @@ func (h *handlers) teamURL(e *core.RequestEvent, user *core.Record) (string, err
 	if err != nil {
 		return "", err
 	}
-	if u := auth.TeamURL(h.deps.Auth, team); u != "" {
-		return u, nil
-	}
-	return h.baseURL(e), nil
+	return auth.TeamBaseURL(h.deps.Auth, e, team), nil
 }
 
-// followOnClient is ctx.redirectOnClient(href + "&follow=true"): links in
-// emails leave out follow, so that link scanners that fetch them do not
-// act on them, and a page in the browser follows them instead.
-func followOnClient(e *core.RequestEvent) bool {
+// followOnClient answers a link without follow with a page that follows it
+// in the browser (ctx.redirectOnClient(href + "&follow=true")). Emails leave
+// follow out so that link scanners that fetch them do not act on them. It
+// reports whether it answered.
+func followOnClient(e *core.RequestEvent) (bool, error) {
 	if e.Request.URL.Query().Get("follow") != "" {
-		return false
+		return false, nil
 	}
 	href := api.RequestScheme(e) + "://" + e.Request.Host + e.Request.URL.RequestURI() + "&follow=true"
-	_ = e.HTML(http.StatusOK, `<html lang="en"><head><meta http-equiv="refresh" content="0;URL='`+html.EscapeString(href)+`'" /></head></html>`)
-	return true
+	return true, api.RedirectOnClient(e, href)
 }
 
 // linkContext is createContext({ user, ip }) for a request made from an
@@ -151,4 +113,22 @@ func linkContext(e *core.RequestEvent, user *core.Record, event string) context.
 		UserID: user.Id, TeamID: user.GetString("teamId"), IP: e.RealIP(),
 	})
 	return reqctx.WithEvent(ctx, reqctx.EventOptions{Name: event})
+}
+
+// queryUUID reads a required uuid from the query string (z.uuid()).
+func queryUUID(e *core.RequestEvent, key string) (string, error) {
+	id, ok := urls.CanonicalUUID(e.Request.URL.Query().Get(key))
+	if !ok {
+		return "", api.ValidationError("%s: Invalid UUID", key)
+	}
+	return id, nil
+}
+
+// queryString reads a required string from the query string (z.string()).
+func queryString(e *core.RequestEvent, key string) (string, error) {
+	v := e.Request.URL.Query().Get(key)
+	if v == "" {
+		return "", api.ValidationError("%s: Invalid input: expected string, received undefined", key)
+	}
+	return v, nil
 }

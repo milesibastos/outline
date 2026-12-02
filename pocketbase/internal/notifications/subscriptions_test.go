@@ -3,6 +3,7 @@ package notifications_test
 // Go versions of server/routes/api/subscriptions/subscriptions.test.ts.
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,15 +17,14 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // subscription is buildSubscription for f.user.
 func (f *fixture) subscription(t *testing.T, extra map[string]any) *core.Record {
 	t.Helper()
 	data := map[string]any{"userId": f.user.Id, "event": notifications.SubscriptionType}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return testutil.Save(t, f.app, "subscriptions", data)
 }
 
@@ -201,7 +201,7 @@ func TestDeleteSubscriptionLink(t *testing.T) {
 	link := func(documentID string) string {
 		return "/api/subscriptions.delete?" + url.Values{
 			"userId": {f.user.Id}, "documentId": {documentID}, "follow": {"true"},
-			"token": {notifications.DocumentUnsubscribeToken(secret, f.user.Id, documentID)},
+			"token": {urls.DocumentUnsubscribeToken(secret, f.user.Id, documentID)},
 		}.Encode()
 	}
 	expectRedirect := func(t *testing.T, documentID string) {
@@ -266,7 +266,7 @@ func TestDeleteSubscriptionLinkChecks(t *testing.T) {
 	f := setup(t)
 	link := "/api/subscriptions.delete?" + url.Values{
 		"userId": {f.user.Id}, "documentId": {f.document.Id},
-		"token": {notifications.DocumentUnsubscribeToken(secret, f.user.Id, f.document.Id)},
+		"token": {urls.DocumentUnsubscribeToken(secret, f.user.Id, f.document.Id)},
 	}.Encode()
 
 	t.Run("follows on the client first", func(t *testing.T) {

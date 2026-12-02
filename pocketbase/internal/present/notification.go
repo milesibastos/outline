@@ -88,7 +88,8 @@ func (p *Presenter) Notifications(ctx context.Context, actor *policy.Actor, ns [
 }
 
 // notificationDocuments presents the published, live documents among ids
-// (the Document default scope), by id.
+// (the Document default scope: not drafts, templates or trial imports), by
+// id.
 func (p *Presenter) notificationDocuments(ctx context.Context, actor *policy.Actor, ids []string) (map[string]any, error) {
 	recs, err := liveByID(p.App, "documents", ids)
 	if err != nil {
@@ -96,7 +97,7 @@ func (p *Presenter) notificationDocuments(ctx context.Context, actor *policy.Act
 	}
 	var live []*core.Record
 	for _, d := range recs {
-		if !d.GetDateTime("publishedAt").IsZero() && !d.GetBool("template") {
+		if !d.GetDateTime("publishedAt").IsZero() && !d.GetBool("template") && !isTrialImport(d) {
 			live = append(live, d)
 		}
 	}
@@ -116,6 +117,14 @@ func (p *Presenter) notificationDocuments(ctx context.Context, actor *policy.Act
 		out[d.Id] = presented[i]
 	}
 	return out, nil
+}
+
+// isTrialImport is a document imported during a trial, which the
+// Document default scope leaves out.
+func isTrialImport(d *core.Record) bool {
+	var meta map[string]any
+	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+	return meta["trial"] != nil
 }
 
 // liveByID is ByID without soft-deleted records (Sequelize's paranoid

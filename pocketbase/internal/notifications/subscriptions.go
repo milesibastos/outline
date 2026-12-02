@@ -11,7 +11,9 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -39,43 +41,49 @@ func (t Target) where(userID string) dbx.HashExp {
 }
 
 // readTarget validates the SubscriptionBody schema shared by
-// subscriptions.list, info and create.
-func readTarget(b api.Body) (event string, documentID, collectionID string, err error) {
-	if event, _, _ = api.Get[string](b, "event"); event != SubscriptionType {
-		return "", "", "", api.ValidationError(`event: Invalid input: expected "%s"`, SubscriptionType)
+// subscriptions.list, info and create. The document id may be a url slug.
+func readTarget(b api.Body) (Target, error) {
+	if event, _, _ := api.Get[string](b, "event"); event != SubscriptionType {
+		return Target{}, api.ValidationError(`event: Invalid input: expected "%s"`, SubscriptionType)
 	}
-	if collectionID, err = b.OptionalUUID("collectionId"); err != nil {
-		return
+	var t Target
+	var err error
+	if t.CollectionID, err = b.OptionalUUID("collectionId"); err != nil {
+		return t, err
 	}
 	if b.Set("documentId") {
-		if documentID, err = b.ID("documentId"); err != nil {
-			return
+		if t.DocumentID, err = b.ID("documentId"); err != nil {
+			return t, err
 		}
 	}
 	switch {
-	case collectionID == "" && documentID == "":
-		err = api.ValidationError("body: one of collectionId or documentId is required")
-	case collectionID != "" && documentID != "":
-		err = api.ValidationError("body: only one of collectionId or documentId may be provided")
+	case t.CollectionID == "" && t.DocumentID == "":
+		return t, api.ValidationError("body: one of collectionId or documentId is required")
+	case t.CollectionID != "" && t.DocumentID != "":
+		return t, api.ValidationError("body: only one of collectionId or documentId may be provided")
 	}
-	return
+	return t, nil
 }
 
 // loadTarget finds the document or collection the body names and authorizes
-// the action on it. A missing one is the authorization error.
+// the action on it. A missing one is the authorization error. The target
+// returned holds canonical ids.
 func loadTarget(r *service.Request, b api.Body, action string) (Target, error) {
-	_, documentID, collectionID, err := readTarget(b)
+	t, err := readTarget(b)
 	if err != nil {
-		return Target{}, err
+		return t, err
 	}
-	if collectionID != "" {
-		c, err := collections.Load(r, r.E.App, collectionID, action, false)
+	if t.CollectionID != "" {
+		c, err := collections.Load(r, r.E.App, t.CollectionID, action, false)
 		if err != nil {
 			return Target{}, err
 		}
 		return Target{CollectionID: c.Id}, nil
 	}
-	d, err := records.FindByPk(r.E.App, "documents", documentID, false)
+
+	// The same lookup as the documents package's load: templates are not
+	// Documents in Outline.
+	d, err := documents.Find(r.E.App, t.DocumentID, false)
 	if err != nil {
 		return Target{}, err
 	}
@@ -150,8 +158,11 @@ func (h *handlers) deleteSubscription(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		sub, err := tx.FindFirstRecordByFilter(subscriptionsName, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
+		sub, err := records.FindByPk(tx, subscriptionsName, id, false)
 		if err != nil {
+			return err
+		}
+		if sub == nil {
 			return api.NotFoundError()
 		}
 		if !policy.CanSubscription(r.Actor, sub) {
@@ -176,53 +187,49 @@ func softDelete(ctx context.Context, app core.App, sub *core.Record) error {
 // user is subscribed through its collection or not subscribed at all, so
 // the user stops receiving its updates.
 func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	userID, ok := urls.CanonicalUUID(q.Get("userId"))
-	if !ok {
-		return api.ValidationError("userId: Invalid UUID")
+	userID, err := queryUUID(e, "userId")
+	if err != nil {
+		return err
 	}
-	documentID, ok := urls.CanonicalUUID(q.Get("documentId"))
-	if !ok {
-		return api.ValidationError("documentId: Invalid UUID")
+	documentID, err := queryUUID(e, "documentId")
+	if err != nil {
+		return err
 	}
-	token := q.Get("token")
-	if token == "" {
-		return api.ValidationError("token: Invalid input: expected string, received undefined")
+	token, err := queryString(e, "token")
+	if err != nil {
+		return err
 	}
-	if followOnClient(e) {
-		return nil
+	if answered, err := followOnClient(e); answered {
+		return err
 	}
-	if !safeEqual(DocumentUnsubscribeToken(h.deps.SecretKey, userID, documentID), token) {
-		return e.Redirect(http.StatusFound, h.baseURL(e)+"?notice=invalid-auth")
+	if !validToken(token, urls.DocumentUnsubscribeToken(h.deps.SecretKey, userID, documentID)) {
+		return e.Redirect(http.StatusFound, auth.BaseURL(h.deps.Auth, e)+"?notice=invalid-auth")
 	}
 
 	var user *core.Record
-	err := e.App.RunInTransaction(func(tx core.App) error {
+	err = e.App.RunInTransaction(func(tx core.App) error {
 		var err error
 		if user, err = tx.FindRecordById("users", userID); err != nil {
 			return api.NotFoundError()
 		}
 		t := Target{DocumentID: documentID}
 		sub, err := find(tx, t, userID, true)
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
+		}
+
+		// A new or refreshed opt-out is not audited. Deleting a live
+		// subscription is, as the user, whose own it is.
+		ctx := context.Background()
+		switch {
 		case sub == nil:
-			// Saved without the context, so it is not audited.
-			c, err := tx.FindCachedCollectionByNameOrId(subscriptionsName)
-			if err != nil {
+			if sub, err = newSubscription(tx, userID, t); err != nil {
 				return err
 			}
-			sub = records.New(c)
-			sub.Load(map[string]any{"userId": userID, "documentId": documentID, "event": SubscriptionType})
-			return softDelete(context.Background(), tx, sub)
-		case !sub.GetDateTime("deletedAt").IsZero():
-			return softDelete(context.Background(), tx, sub)
-		default:
-			// The subscription is the user's own, which the delete policy
-			// allows.
-			return softDelete(linkContext(e, user, "delete"), tx, sub)
+		case sub.GetDateTime("deletedAt").IsZero():
+			ctx = linkContext(e, user, "delete")
 		}
+		return softDelete(ctx, tx, sub)
 	})
 	if err != nil {
 		return err
@@ -251,6 +258,19 @@ func find(app core.App, t Target, userID string, withDeleted bool) (*core.Record
 	return sub, nil
 }
 
+// newSubscription returns an unsaved subscription of the user to the target.
+func newSubscription(app core.App, userID string, t Target) (*core.Record, error) {
+	sub, err := records.NewIn(app, subscriptionsName)
+	if err != nil {
+		return nil, err
+	}
+	sub.Load(map[string]any{
+		"userId": userID, "documentId": t.DocumentID,
+		"outlineCollectionId": t.CollectionID, "event": SubscriptionType,
+	})
+	return sub, nil
+}
+
 // Subscribe is subscriptionCreator: it subscribes the actor on ctx (see
 // reqctx.WithActor) to the target's document updates, and returns the
 // subscription. A new subscription is audited as subscriptions.create. An
@@ -266,25 +286,21 @@ func Subscribe(ctx context.Context, app core.App, t Target, resubscribe bool) (*
 		if sub, err = find(tx, t, actor.UserID, true); err != nil {
 			return err
 		}
-		if sub == nil {
-			c, err := tx.FindCachedCollectionByNameOrId(subscriptionsName)
-			if err != nil {
+		switch {
+		case sub == nil:
+			if sub, err = newSubscription(tx, actor.UserID, t); err != nil {
 				return err
 			}
-			sub = records.New(c)
-			sub.Load(map[string]any{
-				"userId": actor.UserID, "documentId": t.DocumentID,
-				"outlineCollectionId": t.CollectionID, "event": SubscriptionType,
-			})
 			return tx.SaveWithContext(audited, sub)
-		}
-		if resubscribe && !sub.GetDateTime("deletedAt").IsZero() {
+		case resubscribe && !sub.GetDateTime("deletedAt").IsZero():
 			// restoreWithCtx, audited as a create.
 			sub.Set("deletedAt", "")
-			return tx.SaveWithContext(audited, sub)
+			return tx.SaveNoValidateWithContext(audited, sub)
+		default:
+			// ON CONFLICT DO UPDATE SET updatedAt: saving touches the
+			// autodate, unaudited.
+			return tx.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), sub)
 		}
-		// ON CONFLICT DO UPDATE SET updatedAt: saving touches the autodate.
-		return tx.SaveWithContext(reqctx.WithoutEvent(ctx), sub)
 	})
 	return sub, err
 }

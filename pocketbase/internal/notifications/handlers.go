@@ -1,19 +1,16 @@
 package notifications
 
 import (
-	"context"
 	"encoding/base64"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -31,7 +28,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	eventType, err := readEventType(b)
+	eventType, _, err := b.OneOf("eventType", EventTypes...)
 	if err != nil {
 		return err
 	}
@@ -57,11 +54,13 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	total, err := count(r.E.App, cond)
-	if err != nil {
-		return err
+	// Both counts in one scan.
+	var counts struct {
+		Total  int `db:"total"`
+		Unseen int `db:"unseen"`
 	}
-	unseen, err := count(r.E.App, dbx.And(cond, isSet("viewedAt", false)))
+	err = r.E.App.DB().Select("count(*) AS total", "coalesce(sum([[viewedAt]] = ''), 0) AS unseen").
+		From(notificationsName).Where(cond).One(&counts)
 	if err != nil {
 		return err
 	}
@@ -70,15 +69,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		return err
 	}
 	return api.OK(r.E, map[string]any{
-		"pagination": page.Page(total),
-		"data":       map[string]any{"notifications": presented, "unseen": unseen},
+		"pagination": page.Page(counts.Total),
+		"data":       map[string]any{"notifications": presented, "unseen": counts.Unseen},
 	})
-}
-
-func count(app core.App, cond dbx.Expression) (int, error) {
-	var n int
-	err := app.DB().Select("count(*)").From(notificationsName).Where(cond).Row(&n)
-	return n, err
 }
 
 // isSet is "field IS NOT NULL" when set, otherwise "field IS NULL". Dates
@@ -90,15 +83,6 @@ func isSet(field string, set bool) dbx.Expression {
 	return dbx.HashExp{field: ""}
 }
 
-// readEventType reads the optional eventType, a NotificationEventType.
-func readEventType(b api.Body) (string, error) {
-	if !b.Set("eventType") {
-		return "", nil
-	}
-	v, _, err := b.OneOf("eventType", EventTypes...)
-	return v, err
-}
-
 // --- notifications.update and update_all -------------------------------------
 
 // dateChange is a nullish date in a request body: not sent, null, or a date.
@@ -107,31 +91,17 @@ type dateChange struct {
 	value types.DateTime // zero when null
 }
 
-// readDate reads a z.coerce.date().nullish() key: an ISO date string or a
-// timestamp in milliseconds.
+// readDate reads a z.coerce.date().nullish() key.
 func readDate(b api.Body, key string) (dateChange, error) {
-	if !b.Has(key) {
-		return dateChange{}, nil
+	t, ok, err := b.Date(key)
+	if err != nil {
+		return dateChange{}, err
 	}
-	if b.IsNull(key) {
-		return dateChange{sent: true}, nil
+	if !ok {
+		return dateChange{sent: b.Has(key)}, nil
 	}
-	var raw any
-	_ = json.Unmarshal(b[key], &raw)
-	var dt types.DateTime
-	var err error
-	switch v := raw.(type) {
-	case string:
-		dt, err = types.ParseDateTime(v)
-	case float64:
-		dt, err = types.ParseDateTime(time.UnixMilli(int64(v)))
-	default:
-		err = fmt.Errorf("not a date")
-	}
-	if err != nil || dt.IsZero() {
-		return dateChange{}, api.ValidationError("%s: Invalid input: expected date, received Date", key)
-	}
-	return dateChange{sent: true, value: dt}, nil
+	dt, err := types.ParseDateTime(t)
+	return dateChange{sent: true, value: dt}, err
 }
 
 // apply sets the field to the change (fill skips keys that were not sent).
@@ -168,7 +138,13 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 		viewedAt.apply(n, "viewedAt")
 		archivedAt.apply(n, "archivedAt")
-		return saveIfChanged(r.Audited(reqctx.EventOptions{}), tx, n)
+		// Like Sequelize's save, an unchanged notification is neither
+		// written nor audited.
+		if !records.Changed(n) {
+			return nil
+		}
+		// Only dates change, so the relations need no validation.
+		return tx.SaveNoValidateWithContext(r.Audited(reqctx.EventOptions{}), n)
 	})
 	if err != nil {
 		return err
@@ -183,23 +159,23 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	})
 }
 
-// saveIfChanged saves rec unless nothing changed: Sequelize's save neither
-// writes nor audits an unchanged model.
-func saveIfChanged(ctx context.Context, app core.App, rec *core.Record) error {
-	if !records.Changed(rec) {
-		return nil
-	}
-	return app.SaveWithContext(ctx, rec)
-}
+// updateAllBatch is findAllInBatches' default batch size.
+const updateAllBatch = 10
 
 func (h *handlers) updateAll(r *service.Request, b api.Body) error {
 	viewedAt, archivedAt, err := readDates(b)
 	if err != nil {
 		return err
 	}
+	total := 0
+	if !viewedAt.sent && !archivedAt.sent {
+		return api.OK(r.E, map[string]any{"success": true, "data": map[string]any{"total": total}})
+	}
 
 	// Only notifications the change applies to: marking as viewed updates
-	// the unviewed ones, and marking as unviewed (null) the viewed ones.
+	// the unviewed ones, and marking as unviewed (null) the viewed ones. So
+	// each saved notification leaves the selection, and the same query
+	// reads the next batch.
 	conds := []dbx.Expression{dbx.HashExp{"teamId": r.Actor.TeamID(), "userId": r.Actor.ID()}}
 	if viewedAt.sent {
 		conds = append(conds, isSet("viewedAt", viewedAt.value.IsZero()))
@@ -207,28 +183,27 @@ func (h *handlers) updateAll(r *service.Request, b api.Body) error {
 	if archivedAt.sent {
 		conds = append(conds, isSet("archivedAt", archivedAt.value.IsZero()))
 	}
-
-	total := 0
-	if viewedAt.sent || archivedAt.sent {
-		ctx := r.Audited(reqctx.EventOptions{})
-		err = r.E.App.RunInTransaction(func(tx core.App) error {
+	ctx := r.Audited(reqctx.EventOptions{})
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		for {
 			var ns []*core.Record
-			if err := tx.RecordQuery(notificationsName).AndWhere(dbx.And(conds...)).All(&ns); err != nil {
+			err := tx.RecordQuery(notificationsName).AndWhere(dbx.And(conds...)).
+				OrderBy("[[id]] ASC").Limit(updateAllBatch).All(&ns)
+			if err != nil || len(ns) == 0 {
 				return err
 			}
 			for _, n := range ns {
 				viewedAt.apply(n, "viewedAt")
 				archivedAt.apply(n, "archivedAt")
-				if err := saveIfChanged(ctx, tx, n); err != nil {
+				if err := tx.SaveNoValidateWithContext(ctx, n); err != nil {
 					return err
 				}
 			}
-			total = len(ns)
-			return nil
-		})
-		if err != nil {
-			return err
+			total += len(ns)
 		}
+	})
+	if err != nil {
+		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true, "data": map[string]any{"total": total}})
 }
@@ -273,7 +248,7 @@ func (h *handlers) unsubscribe(e *core.RequestEvent) (*core.Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.eventType == "" || !safeEqual(UnsubscribeToken(h.deps.SecretKey, p.userID, p.eventType), p.token) {
+	if p.eventType == "" || !validToken(p.token, urls.UnsubscribeToken(h.deps.SecretKey, p.userID, p.eventType)) {
 		return nil, nil
 	}
 	var user *core.Record
@@ -281,7 +256,7 @@ func (h *handlers) unsubscribe(e *core.RequestEvent) (*core.Record, error) {
 		if user, err = tx.FindRecordById("users", p.userID); err != nil {
 			return api.NotFoundError()
 		}
-		settings := map[string]any{}
+		var settings map[string]any
 		_ = user.UnmarshalJSONField("notificationSettings", &settings)
 		if settings == nil {
 			settings = map[string]any{}
@@ -296,15 +271,15 @@ func (h *handlers) unsubscribe(e *core.RequestEvent) (*core.Record, error) {
 // unsubscribeLink is GET notifications.unsubscribe, the link in an email's
 // footer.
 func (h *handlers) unsubscribeLink(e *core.RequestEvent) error {
-	if followOnClient(e) {
-		return nil
+	if answered, err := followOnClient(e); answered {
+		return err
 	}
 	user, err := h.unsubscribe(e)
 	if err != nil {
 		return err
 	}
 	if user == nil {
-		return e.Redirect(http.StatusFound, h.baseURL(e)+"?notice=invalid-auth")
+		return e.Redirect(http.StatusFound, auth.BaseURL(h.deps.Auth, e)+"?notice=invalid-auth")
 	}
 	teamURL, err := h.teamURL(e, user)
 	if err != nil {
@@ -329,35 +304,30 @@ func (h *handlers) unsubscribeOneClick(e *core.RequestEvent) error {
 // pixel is notifications.pixel, an image in notification emails that marks
 // the notification as viewed.
 func (h *handlers) pixel(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	id, ok := urls.CanonicalUUID(q.Get("id"))
-	if !ok {
-		return api.ValidationError("id: Invalid UUID")
-	}
-	token := q.Get("token")
-	if token == "" {
-		return api.ValidationError("token: Invalid input: expected string, received undefined")
-	}
-	err := e.App.RunInTransaction(func(tx core.App) error {
-		n, err := tx.FindRecordById(notificationsName, id)
-		if err != nil {
-			return api.NotFoundError()
-		}
-		if !safeEqual(token, PixelToken(h.deps.SecretKey, n.Id)) {
-			return api.AuthenticationError("Authentication required")
-		}
-		if !n.GetDateTime("viewedAt").IsZero() {
-			return nil
-		}
-		user, err := tx.FindRecordById("users", n.GetString("userId"))
-		if err != nil || !user.GetDateTime("deletedAt").IsZero() {
-			return nil
-		}
-		n.Set("viewedAt", types.NowDateTime())
-		return tx.SaveWithContext(linkContext(e, user, ""), n)
-	})
+	id, err := queryUUID(e, "id")
 	if err != nil {
 		return err
+	}
+	token, err := queryString(e, "token")
+	if err != nil {
+		return err
+	}
+	// Reads stay off the writer: most loads of the image change nothing.
+	n, err := e.App.FindRecordById(notificationsName, id)
+	if err != nil {
+		return api.NotFoundError()
+	}
+	if !validToken(token, urls.PixelToken(h.deps.SecretKey, n.Id)) {
+		return api.AuthenticationError("Authentication required")
+	}
+	if n.GetDateTime("viewedAt").IsZero() {
+		user, err := e.App.FindRecordById("users", n.GetString("userId"))
+		if err == nil && user.GetDateTime("deletedAt").IsZero() {
+			n.Set("viewedAt", types.NowDateTime())
+			if err := e.App.SaveNoValidateWithContext(linkContext(e, user, ""), n); err != nil {
+				return err
+			}
+		}
 	}
 	return e.Blob(http.StatusOK, "image/gif", pixel)
 }

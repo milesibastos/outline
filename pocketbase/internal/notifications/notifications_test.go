@@ -5,6 +5,7 @@ package notifications_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 const secret = "test-secret"
@@ -86,9 +88,7 @@ func (f *fixture) doc(t *testing.T, c, user *core.Record, title string, extra ma
 		"createdById": user.Id, "lastModifiedById": user.Id, "publishedAt": types.NowDateTime(),
 		"content": content.EmptyDoc, "outlineCollectionId": c.Id,
 	}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return testutil.Save(t, f.app, "documents", data)
 }
 
@@ -100,9 +100,7 @@ func (f *fixture) notification(t *testing.T, event string, extra map[string]any)
 		"event": event, "teamId": f.team.Id, "userId": f.user.Id, "actorId": f.actor.Id,
 		"documentId": f.document.Id, "outlineCollectionId": f.collection.Id,
 	}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return testutil.Save(t, f.app, "notifications", data)
 }
 
@@ -224,7 +222,7 @@ func TestPixel(t *testing.T) {
 
 	t.Run("marks the notification as viewed", func(t *testing.T) {
 		n := f.notification(t, "documents.update", nil)
-		res := f.request(http.MethodGet, pixelURL(n.Id, notifications.PixelToken(secret, n.Id)), "", "")
+		res := f.request(http.MethodGet, pixelURL(n.Id, urls.PixelToken(secret, n.Id)), "", "")
 		if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/gif" {
 			t.Fatalf("unexpected response %d %v", res.Code, res.Header())
 		}
@@ -335,7 +333,7 @@ func TestUnsubscribe(t *testing.T) {
 	query := func(token string) string {
 		return "userId=" + f.user.Id + "&token=" + token + "&eventType=documents.update"
 	}
-	token := notifications.UnsubscribeToken(secret, f.user.Id, "documents.update")
+	token := urls.UnsubscribeToken(secret, f.user.Id, "documents.update")
 
 	t.Run("follows on the client first", func(t *testing.T) {
 		res := f.request(http.MethodGet, "/api/notifications.unsubscribe?"+query(token), "", "")
@@ -375,7 +373,7 @@ func TestUnsubscribe(t *testing.T) {
 	})
 
 	t.Run("one-click with a form POST", func(t *testing.T) {
-		token := notifications.UnsubscribeToken(secret, f.user.Id, "comments.create")
+		token := urls.UnsubscribeToken(secret, f.user.Id, "comments.create")
 		res := f.request(http.MethodPost, "/api/notifications.unsubscribe?userId="+f.user.Id+"&token="+token+"&eventType=comments.create",
 			"application/x-www-form-urlencoded", "List-Unsubscribe=One-Click")
 		if res.Code != http.StatusOK {
@@ -387,7 +385,7 @@ func TestUnsubscribe(t *testing.T) {
 	})
 
 	t.Run("one-click with the parameters in a JSON body", func(t *testing.T) {
-		token := notifications.UnsubscribeToken(secret, f.user.Id, "comments.resolve")
+		token := urls.UnsubscribeToken(secret, f.user.Id, "comments.resolve")
 		body, _ := json.Marshal(map[string]any{"userId": f.user.Id, "token": token, "eventType": "comments.resolve"})
 		res := f.request(http.MethodPost, "/api/notifications.unsubscribe", "application/json", string(body))
 		if res.Code != http.StatusOK || settings(t)["comments.resolve"] != false {

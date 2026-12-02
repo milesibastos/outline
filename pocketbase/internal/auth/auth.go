@@ -433,12 +433,7 @@ func (h *handlers) signOut(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{"success": true})
 }
 
-func (h *handlers) baseURL(e *core.RequestEvent) string {
-	if h.cfg.URL != "" {
-		return h.cfg.URL
-	}
-	return api.RequestScheme(e) + "://" + e.Request.Host
-}
+func (h *handlers) baseURL(e *core.RequestEvent) string { return BaseURL(h.cfg, e) }
 
 func (h *handlers) secure(e *core.RequestEvent) bool {
 	return strings.HasPrefix(h.baseURL(e), "https://")
