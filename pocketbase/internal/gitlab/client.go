@@ -41,7 +41,7 @@ func (c *client) get(ctx context.Context, instance, token, path string, out any)
 
 // requestToken asks the instance for an access token (GitLab.requestToken).
 func (c *client) requestToken(ctx context.Context, instance string, body map[string]string) (*integrations.TokenResponse, error) {
-	return c.api.RequestToken(ctx, oauthURL(c.base(instance))+"/token", body)
+	return c.api.RequestToken(ctx, oauthURL(c.base(instance))+"/token", body, nil)
 }
 
 // glUser is a GitLab user (UserSchema).

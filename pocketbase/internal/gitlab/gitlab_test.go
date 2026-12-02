@@ -62,15 +62,6 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
-}
-
 // integration saves a GitLab integration of the admin on the instance
 // (gitlab.com when empty), with a token that expires at expires.
 func (f *fixture) integration(t *testing.T, instance string, expires time.Time, extra map[string]any) (*core.Record, *core.Record) {
@@ -262,7 +253,7 @@ func TestUnfurl(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/urls.unfurl", strings.NewReader(`{"url":"`+selfHost+`/group/repo/-/merge_requests/6"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, f.admin))
-	res := f.serve(t, req).Expect(t, http.StatusOK)
+	res := testutil.Serve(f.handler, req).Expect(t, http.StatusOK)
 	if res.JSON["title"] != "Six" || res.JSON["type"] != "pull" {
 		t.Errorf("urls.unfurl %v", res.JSON)
 	}
@@ -284,7 +275,7 @@ func (f *fixture) callback(t *testing.T, user *core.Record, query url.Values, no
 	if nonce != "" {
 		req.AddCookie(&http.Cookie{Name: nonceCookie, Value: nonce})
 	}
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 func callbackQuery(state map[string]any) url.Values {
@@ -425,7 +416,7 @@ func (f *fixture) connect(t *testing.T, user *core.Record, body string) testutil
 	req := httptest.NewRequest(http.MethodPost, "/api/gitlab.connect", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, user))
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 func TestConnect(t *testing.T) {
@@ -547,7 +538,7 @@ func TestWebhooks(t *testing.T) {
 		if instance != "" {
 			req.Header.Set("X-Gitlab-Instance", instance)
 		}
-		return f.serve(t, req)
+		return testutil.Serve(f.handler, req)
 	}
 	jobsFor := func(teamID string) int {
 		return count(t, f.app, "_jobs", dbx.And(dbx.HashExp{"name": "GitLabWebhookTask"}, dbx.NewExp("json_extract(payload, '$.teamId') = {:team}", dbx.Params{"team": teamID})))

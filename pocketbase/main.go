@@ -32,6 +32,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/linear"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
@@ -114,9 +115,11 @@ func main() {
 	}
 	gitlabPlugin := gitlab.Register(app, deps, queue, gitlab.ConfigFromEnv())
 	giteaPlugin := gitea.Register(app, deps, gitea.Config{})
+	linearPlugin := linear.Register(app, deps, linear.ConfigFromEnv())
+	integrations.RegisterLogoTask(queue, files.NewCreator(app, filesConfig, storage), deps.SecretKey)
 
 	// Unfurl providers, in the plugins' order; Iframely goes last.
-	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), giteaPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), giteaPlugin.UnfurlProvider(), linearPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
@@ -126,7 +129,7 @@ func main() {
 	notifications.RegisterTasks(queue, deps)
 	integrations.Register(app, deps)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
-	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations())
+	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations(), linearPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))

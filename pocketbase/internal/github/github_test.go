@@ -137,15 +137,6 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
-}
-
 // callback calls github.callback as user with the nonce cookie, when set.
 func (f *fixture) callback(t *testing.T, user *core.Record, query url.Values, nonce string) testutil.Response {
 	t.Helper()
@@ -156,7 +147,7 @@ func (f *fixture) callback(t *testing.T, user *core.Record, query url.Values, no
 	if nonce != "" {
 		req.AddCookie(&http.Cookie{Name: nonceCookie, Value: nonce})
 	}
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 func installQuery(teamID string, state map[string]any) url.Values {
@@ -381,7 +372,7 @@ func TestWebhooks(t *testing.T) {
 		if signature != "" {
 			req.Header.Set("X-Hub-Signature-256", signature)
 		}
-		return f.serve(t, req)
+		return testutil.Serve(f.handler, req)
 	}
 	body := `{"action":"renamed","installation":{"id":1},"repository":{"id":10,"name":"renamed"}}`
 
@@ -405,7 +396,7 @@ func TestWebhooks(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/github.webhooks", strings.NewReader(push))
 	req.Header.Set("X-GitHub-Event", "push")
 	req.Header.Set("X-Hub-Signature-256", sign(push))
-	f.serve(t, req).Expect(t, http.StatusAccepted)
+	testutil.Serve(f.handler, req).Expect(t, http.StatusAccepted)
 	if n := count(t, f.app, "_jobs", dbx.HashExp{"name": "GitHubWebhookTask"}); n != 1 {
 		t.Errorf("queued %d jobs after a push, want 1", n)
 	}
@@ -571,7 +562,7 @@ func TestWebhookTaskEdgeCases(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/github.webhooks", strings.NewReader(body))
 		req.Header.Set("X-GitHub-Event", "repository")
 		req.Header.Set("X-Hub-Signature-256", sign(body))
-		f.serve(t, req).Expect(t, http.StatusBadRequest)
+		testutil.Serve(f.handler, req).Expect(t, http.StatusBadRequest)
 	}
 }
 

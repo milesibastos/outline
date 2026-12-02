@@ -35,19 +35,7 @@ const settingsPath = "/settings/integrations/slack"
 // may send the user back to another host than their workspace's: the user
 // is then sent on to their workspace (apexAuthRedirect).
 func (p *plugin) bindConnect(se *core.ServeEvent) {
-	se.Router.GET("/auth/slack.post", p.connect).Bind(auth.PluginCallback(p.deps.Auth, "/auth/slack.post", settingsPath, validateConnect)...)
-}
-
-// validateConnect is SlackPostSchema.
-func validateConnect(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	if !q.Has("state") {
-		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
-	}
-	if err := auth.CheckCodeOrError(q); err != nil {
-		return err
-	}
-	return e.Next()
+	se.Router.GET("/auth/slack.post", p.connect).Bind(auth.PluginCallback(p.deps.Auth, "/auth/slack.post", settingsPath, integrations.ValidateExclusiveCallback)...)
 }
 
 // connect is where Slack sends the user back after they allowed the Slack

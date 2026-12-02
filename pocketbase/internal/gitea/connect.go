@@ -20,7 +20,10 @@ import (
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	service.Bind(se.Router, p.deps, []service.Route{{Name: "gitea.connect", Fn: p.connect}})
-	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, "Gitea", settingsPath, nonceCookie, p.install)).
+	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
+		Name: "Gitea", SettingsPath: settingsPath, NonceCookie: nonceCookie,
+		Authorize: policy.CanCreateIntegration, FailureReason: "unauthenticated", Install: p.install,
+	})).
 		Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
 }
 
@@ -140,7 +143,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		"client_secret": creds.ClientSecret,
 		"grant_type":    "authorization_code",
 		"redirect_uri":  p.deps.Auth.URL + callbackPath,
-	})
+	}, nil)
 	if err != nil {
 		return "", err
 	}

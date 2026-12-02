@@ -196,6 +196,15 @@ func (c *Client) send(path, contentType string, body []byte) Response {
 	return c.do(req)
 }
 
+// Serve sends the request to the handler, as it is.
+func Serve(handler http.Handler, req *http.Request) Response {
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	res := Response{ResponseRecorder: rec}
+	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
+	return res
+}
+
 // do sends the request as the client's user, with its headers.
 func (c *Client) do(req *http.Request) Response {
 	if c.token != "" {
@@ -204,11 +213,7 @@ func (c *Client) do(req *http.Request) Response {
 	for k, v := range c.Header {
 		req.Header[k] = v
 	}
-	rec := httptest.NewRecorder()
-	c.handler.ServeHTTP(rec, req)
-	res := Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
+	return Serve(c.handler, req)
 }
 
 // Expect fails the test unless the response has the status.

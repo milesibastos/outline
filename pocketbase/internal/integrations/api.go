@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 )
 
 // APIClient calls the JSON API of a service a plugin connects, such as a
@@ -39,15 +41,69 @@ func (c APIClient) Get(ctx context.Context, base, path, token string, out any) (
 	return res.Header, json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(out)
 }
 
-// RequestToken posts body as JSON to an OAuth token endpoint and reads the
-// token it answers with.
-func (c APIClient) RequestToken(ctx context.Context, url string, body map[string]string) (*TokenResponse, error) {
-	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+// GraphQL posts the query to a GraphQL endpoint as the token and decodes
+// its data into out. The first error the endpoint reports fails the call
+// with its message. Nil variables are left out of the request.
+func (c APIClient) GraphQL(ctx context.Context, endpoint, token, query string, variables map[string]any, out any) error {
+	payload := map[string]any{"query": query}
+	if variables != nil {
+		payload["variables"] = variables
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	body := struct {
+		Data   any `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}{Data: out}
+
+	// A GraphQL error may come with a status that is not a success.
+	if err := json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(&body); err != nil || (len(body.Errors) == 0 && res.StatusCode != http.StatusOK) {
+		return fmt.Errorf("Error while requesting %s; status: %d", c.Service, res.StatusCode)
+	}
+	if len(body.Errors) > 0 {
+		return errors.New(body.Errors[0].Message)
+	}
+	return nil
+}
+
+// RequestToken posts body to an OAuth token endpoint, with header added,
+// and reads the token it answers with. Form values go form-encoded, as
+// Linear and Figma take them; anything else goes as JSON.
+func (c APIClient) RequestToken(ctx context.Context, tokenURL string, body any, header http.Header) (*TokenResponse, error) {
+	var (
+		raw         []byte
+		contentType string
+	)
+	if form, ok := body.(url.Values); ok {
+		raw, contentType = []byte(form.Encode()), "application/x-www-form-urlencoded"
+	} else {
+		raw, _ = json.Marshal(body)
+		contentType = "application/json"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+
+	// Canonical keys, so the client strips credentials on redirects to
+	// other hosts and the headers set below replace the caller's.
+	for k, v := range header {
+		req.Header[http.CanonicalHeaderKey(k)] = v
+	}
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	res, err := c.HTTP.Do(req)
 	if err != nil {

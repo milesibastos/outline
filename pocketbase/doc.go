@@ -93,6 +93,9 @@ storage, search and collaboration follow.
     repositories it reaches and unfurling issues, pull requests and
     repositories). integrations.OAuthCallback, APIClient and
     PendingAuthentication are what the self-hosted plugins share.
+  - internal/linear/: the Linear plugin (connecting a workspace, unfurling
+    issues and projects, revoking the token on uninstall). The workspace
+    logo is copied by integrations.RegisterLogoTask (UploadIntegrationLogoTask).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.

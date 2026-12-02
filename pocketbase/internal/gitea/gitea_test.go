@@ -304,15 +304,6 @@ func TestFetchSources(t *testing.T) {
 	}
 }
 
-func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
-}
-
 // connect calls gitea.connect as the user, and returns the response and
 // the state of the redirect URL.
 func (f *fixture) connect(t *testing.T, user *core.Record, body string) (testutil.Response, string) {
@@ -320,7 +311,7 @@ func (f *fixture) connect(t *testing.T, user *core.Record, body string) (testuti
 	req := httptest.NewRequest(http.MethodPost, "/api/gitea.connect", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, user))
-	res := f.serve(t, req)
+	res := testutil.Serve(f.handler, req)
 	data, _ := res.JSON["data"].(map[string]any)
 	redirect, _ := data["redirectUrl"].(string)
 	u, _ := url.Parse(redirect)
@@ -338,7 +329,7 @@ func (f *fixture) callback(t *testing.T, user *core.Record, state string) testut
 	if s.Nonce != "" {
 		req.AddCookie(&http.Cookie{Name: nonceCookie, Value: s.Nonce})
 	}
-	return f.serve(t, req)
+	return testutil.Serve(f.handler, req)
 }
 
 func (f *fixture) giteaIntegrations(t *testing.T) []*core.Record {
@@ -422,7 +413,7 @@ func TestCallback(t *testing.T) {
 	// should reject callback when state nonce does not match cookie
 	req := httptest.NewRequest(http.MethodGet, "/api/gitea.callback?"+url.Values{"state": {`{"teamId":"` + f.team.Id + `","nonce":"attacker-nonce"}`}, "code": {"123"}}.Encode(), nil)
 	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, f.admin))
-	if res := f.serve(t, req).Expect(t, http.StatusBadRequest); res.JSON["error"] != "state_mismatch" {
+	if res := testutil.Serve(f.handler, req).Expect(t, http.StatusBadRequest); res.JSON["error"] != "state_mismatch" {
 		t.Errorf("nonce mismatch %v", res.JSON)
 	}
 
