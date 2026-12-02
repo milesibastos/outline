@@ -33,9 +33,14 @@ func (v *VerificationCodeStore) Generate() string {
 }
 
 // Store saves code for the email address in the workspace, replacing any
-// earlier one, for 10 minutes.
+// earlier one, for 10 minutes. The guess count starts over, so guesses at an
+// earlier code cannot lock out the new one; codes can be requested 10 times
+// an hour from an address, so that allows 100 guesses an hour of a million.
 func (v *VerificationCodeStore) Store(teamID, email, code string) error {
-	return v.kv.Set(verificationKey(teamID, email), code, verificationTTL)
+	if err := v.kv.Set(verificationKey(teamID, email), code, verificationTTL); err != nil {
+		return err
+	}
+	return v.kv.Delete(attemptsKey(teamID, email))
 }
 
 // Verify reports whether code is the stored code. Each call counts as a

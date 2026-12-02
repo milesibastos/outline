@@ -171,9 +171,8 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 			return h.fail(e, err)
 		}
 	}
-	var account, team *core.Record
+	var account, team, user *core.Record
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		var user *core.Record
 		var err error
 		if codeUser != nil {
 			// Read again in the transaction, so a change made since the code
@@ -201,6 +200,9 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	})
 	if err != nil {
 		return h.fail(e, err)
+	}
+	if params.Get("client") == clientDesktop {
+		return h.desktopRedirect(e, user, team, "email")
 	}
 	return h.startSession(e, account, team, "email")
 }

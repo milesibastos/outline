@@ -306,6 +306,55 @@ func TestEmailSignInCodeChecks(t *testing.T) {
 	}
 }
 
+// A sign-in from the desktop app goes back to it with a transfer token,
+// which the app exchanges once for its own session.
+func TestEmailSignInDesktop(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	e.addInvitedBob(team.Id)
+
+	b := e.browser()
+	if status, _ := b.postBody("/auth/email", `{"email":"bob@acme.com","client":"desktop"}`); status != 200 {
+		t.Fatalf("unexpected status %d", status)
+	}
+	link := linkPattern.FindString(box.last(t).Message.Text)
+	loc := b.openLink(link)
+	token := strings.TrimPrefix(loc, "/desktop-redirect?token=")
+	if token == loc || token == "" {
+		t.Fatalf("expected the desktop redirect, got %q", loc)
+	}
+	if status, _ := b.info(); status == http.StatusOK {
+		t.Fatal("the browser was signed in instead of the desktop app")
+	}
+
+	app := e.browser()
+	token, _ = url.QueryUnescape(token)
+	redirect := app.url("/auth/redirect?" + url.Values{"token": {token}}.Encode())
+	res, err := app.Get(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := res.Header.Get("Location"); got != "/home" {
+		t.Fatalf("expected /home, got %q", got)
+	}
+	if _, data := app.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+
+	// The token is spent.
+	res, err = e.browser().Get(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := res.Header.Get("Location"); !strings.Contains(got, "notice=auth-error") {
+		t.Fatalf("expected a spent token to be refused, got %q", got)
+	}
+}
+
 func TestEmailSignInDisabled(t *testing.T) {
 	e := setup(t, auth.Config{})
 	e.browser().signIn(ada)
