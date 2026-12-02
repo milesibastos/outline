@@ -344,7 +344,10 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	}
 	var presented []map[string]any
 	if isPublic {
+		// documents.search presents public results without includeUpdatedAt,
+		// whatever the share's showLastUpdated.
 		opts := share.PresentOptions(shareID, *h.deps.Files)
+		opts.IncludeUpdatedAt = false
 		presented = make([]map[string]any, len(docs))
 		for i, d := range docs {
 			if presented[i], err = r.Present.PublicDocument(r.Ctx, d.Record, opts); err != nil {
@@ -442,7 +445,8 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 		// only match quoted phrases rank 0. Its columns are named apart from
 		// the documents' ones, which filters use unqualified. bm25 is
 		// negative and lower is better, so its negation ranks like ts_rank,
-		// with the popularity boost.
+		// with the popularity boost. A share's search has none, as
+		// searchForTeam passes usePopularityBoost: false.
 		typ := "LEFT JOIN"
 		if text.fullText {
 			typ = "JOIN"
@@ -452,7 +456,11 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 			FROM _documents_fts JOIN _documents_search_ids m ON m.rid = _documents_fts.rowid
 			WHERE _documents_fts MATCH {:match}
 		) search`, dbx.NewExp("search.searchId = [[documents.id]]", dbx.Params{"match": text.match}))
-		cols = append(cols, "coalesce(search.searchRank * (1 + 0.25 * ln(1 + max(documents.popularityScore, 0))), 0) AS ranking")
+		rank := "search.searchRank * (1 + 0.25 * ln(1 + max(documents.popularityScore, 0)))"
+		if s.share != nil {
+			rank = "search.searchRank"
+		}
+		cols = append(cols, "coalesce("+rank+", 0) AS ranking")
 		if s.sort == "" {
 			order = []string{"ranking DESC", "[[documents.updatedAt]] DESC"}
 		} else {

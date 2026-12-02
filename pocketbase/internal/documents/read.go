@@ -450,9 +450,6 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if b.Set("shareId") {
 		return h.shareInfo(r, b)
 	}
-	if r.Actor == nil {
-		return api.AuthenticationError("Authentication required")
-	}
 
 	// A null id fails zodIdType().optional() before the refine runs.
 	if !b.Has("id") {
@@ -465,6 +462,12 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	apiVersion, err := infoAPIVersion(r, b)
 	if err != nil {
 		return err
+	}
+
+	// The body is validated before a caller who is not signed in is
+	// refused, as the validate middleware runs before the handler.
+	if r.Actor == nil {
+		return api.AuthenticationError("Authentication required")
 	}
 
 	// documentLoader: a deleted document is only sent to who can restore it.

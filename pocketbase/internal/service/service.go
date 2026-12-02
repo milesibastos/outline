@@ -253,7 +253,12 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		}
 		action := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
-				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
+				// An Optional route lets callers through who are not signed in.
+				user, _ := auth.CurrentUser(e)
+				if user == nil {
+					return api.AuthenticationError("Authentication required")
+				}
+				if !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
 					return api.RoleRequiredError(rt.Role)
 				}
 			}
