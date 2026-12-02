@@ -1,6 +1,7 @@
 package files
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,18 @@ func TestStoredContentType(t *testing.T) {
 	} {
 		if got := storedContentType(declared); got != want {
 			t.Errorf("storedContentType(%q) = %q, want %q", declared, got, want)
+		}
+	}
+}
+
+func TestReadAtMost(t *testing.T) {
+	for _, c := range []struct {
+		maxSize int64
+		ok      bool
+	}{{4, false}, {5, true}, {math.MaxInt64, true}} {
+		got, err := readAtMost(strings.NewReader("hello"), c.maxSize)
+		if (c.ok && (err != nil || string(got) != "hello")) || (!c.ok && err == nil) {
+			t.Errorf("readAtMost(%d) = %q, %v", c.maxSize, got, err)
 		}
 	}
 }
