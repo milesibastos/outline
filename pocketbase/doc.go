@@ -65,7 +65,6 @@ storage, search and collaboration follow.
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
     validation, link unfurls).
-    validation).
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
