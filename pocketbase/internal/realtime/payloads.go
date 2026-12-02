@@ -7,16 +7,15 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
-	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
-// The presenters below are the Node presenters the live updates need that
-// the present package has no Go port of yet (stars and pins adapt the ported ones). Each matches the file named in
-// its comment; move it to the present package when that model's API is
-// ported, and call it from there.
+// The presenters below are the Node presenters the live updates need. Some
+// adapt records to the present package's ports; the others have no Go port
+// yet. Each matches the file named in its comment; move it to the present
+// package when that model's API is ported, and call it from there.
 
 // presentStar is present.Star for a stars record.
 func presentStar(s *core.Record) map[string]any {
@@ -58,26 +57,16 @@ func findUser(app core.App, id string) *core.Record {
 	return u
 }
 
-// presentComment is server/presenters/comment.ts, without anchor text.
+// presentComment is present.Comment for a comments record, without anchor
+// text, as WebsocketsProcessor sends it.
 func presentComment(app core.App, c *core.Record) map[string]any {
-	reactions := present.JSON(c, "reactions")
-	if reactions == nil {
-		reactions = []any{}
+	users := map[string]*core.Record{}
+	for _, id := range []string{c.GetString("createdById"), c.GetString("resolvedById")} {
+		if u := findUser(app, id); u != nil {
+			users[id] = u
+		}
 	}
-	return map[string]any{
-		"id":              c.Id,
-		"data":            present.JSON(c, "data"),
-		"documentId":      c.GetString("documentId"),
-		"parentCommentId": present.Nullable(c.GetString("parentCommentId")),
-		"createdBy":       present.User(findUser(app, c.GetString("createdById"))),
-		"createdById":     c.GetString("createdById"),
-		"resolvedAt":      present.Time(c.GetDateTime("resolvedAt")),
-		"resolvedBy":      present.User(findUser(app, c.GetString("resolvedById"))),
-		"resolvedById":    present.Nullable(c.GetString("resolvedById")),
-		"createdAt":       present.Time(c.GetDateTime("createdAt")),
-		"updatedAt":       present.Time(c.GetDateTime("updatedAt")),
-		"reactions":       reactions,
-	}
+	return present.Comment(c, users, nil)
 }
 
 // presentFileOperation is server/presenters/fileOperation.ts.
@@ -127,33 +116,17 @@ func presentImport(app core.App, imp *core.Record) map[string]any {
 	}
 }
 
-// presentTeam is server/presenters/team.ts, without the billing plan.
+// presentTeam is present.Team with the team's allowed domains.
 func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any, error) {
 	domains, err := auth.AllowedDomains(app, team.Id)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"id":                     team.Id,
-		"name":                   team.GetString("name"),
-		"description":            present.Nullable(team.GetString("description")),
-		"avatarUrl":              present.Nullable(team.GetString("avatarUrl")),
-		"sharing":                team.GetBool("sharing"),
-		"memberCollectionCreate": team.GetBool("memberCollectionCreate"),
-		"memberTeamCreate":       team.GetBool("memberTeamCreate"),
-		"defaultCollectionId":    present.Nullable(team.GetString("defaultCollectionId")),
-		"documentEmbeds":         team.GetBool("documentEmbeds"),
-		"guestSignin":            team.GetBool("guestSignin") && mail.Enabled(app),
-		"passkeysEnabled":        team.GetBool("passkeysEnabled"),
-		"subdomain":              present.Nullable(team.GetString("subdomain")),
-		"domain":                 present.Nullable(team.GetString("domain")),
-		"url":                    auth.TeamURL(p.Auth, team),
-		"defaultUserRole":        team.GetString("defaultUserRole"),
-		"inviteRequired":         team.GetBool("inviteRequired"),
-		"allowedDomains":         domains,
-		"preferences":            present.JSON(team, "preferences"),
-		"guidanceMCP":            present.Nullable(team.GetString("guidanceMCP")),
-	}, nil
+	return present.Team(team, present.TeamInfo{
+		URL:                auth.TeamURL(p.Auth, team),
+		EmailSigninEnabled: auth.EmailSigninEnabled(app, team),
+		AllowedDomains:     domains,
+	}), nil
 }
 
 // presentShare is server/presenters/share.ts for a team member who is not

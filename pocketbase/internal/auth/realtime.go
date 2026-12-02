@@ -26,8 +26,3 @@ func WriteError(e *core.RequestEvent, err *Error) error { return apiError(e, err
 // DomainURL is the URL of a custom domain, with the URL setting's scheme
 // and port, as Team.url and Share.canonicalUrl build it.
 func DomainURL(cfg Config, domain string) string { return hostURL(cfg, domain) }
-
-// AllowedDomains returns the workspace's allowed sign-in domains.
-func AllowedDomains(app core.App, teamID string) ([]string, error) {
-	return allowedDomains(app, teamID)
-}
