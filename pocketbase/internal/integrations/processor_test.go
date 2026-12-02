@@ -101,3 +101,29 @@ func TestCreatedIntegrationCachesIssueSources(t *testing.T) {
 		t.Errorf("a command integration got sources %s", rec.GetString("issueSources"))
 	}
 }
+
+// An authentication saved without a token, as an app installation's, has
+// the empty token, and its secrets are never kept in plain text.
+func TestSaveAuthentication(t *testing.T) {
+	const secretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	type secret string
+	app := testutil.App(t)
+	team := testutil.Team(t, app, "Acme")
+	empty, err := integrations.SaveAuthentication(app, secretKey, map[string]any{"service": "github", "teamId": team.Id, "token": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, err := integrations.AuthenticationToken(app, secretKey, empty.Id); err != nil || token != "" {
+		t.Errorf("empty token %q, %v", token, err)
+	}
+	typed, err := integrations.SaveAuthentication(app, secretKey, map[string]any{"service": "slack", "teamId": team.Id, "token": secret("xoxb")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := typed.GetString("token"); stored == "" || stored == "xoxb" {
+		t.Errorf("stored token %q", stored)
+	}
+	if token, err := integrations.AuthenticationToken(app, secretKey, typed.Id); err != nil || token != "xoxb" {
+		t.Errorf("token %q, %v", token, err)
+	}
+}

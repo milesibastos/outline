@@ -3,6 +3,7 @@ package links
 import (
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -203,7 +204,10 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 	if unfurl == nil {
 		return e.NoContent(http.StatusNoContent)
 	}
-	return api.OK(e, unfurl)
+
+	// The unfurl is cached and shared by concurrent requests, and api.OK
+	// adds the status fields to the map it is given, so it gets a copy.
+	return api.OK(e, maps.Clone(unfurl))
 }
 
 func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw, anchor string) error {
