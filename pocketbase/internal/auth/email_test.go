@@ -16,6 +16,8 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
 
 // outbox collects the emails the app sends instead of sending them.
@@ -63,6 +65,14 @@ func (e *env) enableEmail() *outbox {
 	if err := e.app.Save(settings); err != nil {
 		e.t.Fatal(err)
 	}
+
+	// Emails are queued, as the server does.
+	q := jobs.New(e.app, jobs.Config{PollInterval: 10 * time.Millisecond})
+	mail.Register(e.app, q)
+	if err := q.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(q.Stop)
 	o := &outbox{}
 	e.app.OnMailerSend().BindFunc(func(me *core.MailerEvent) error {
 		o.mu.Lock()

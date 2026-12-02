@@ -50,7 +50,7 @@ func main() {
 	queue := jobs.Register(app, jobs.ConfigFromEnv())
 	kv.Register(app)
 
-	mail.Register(app)
+	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
