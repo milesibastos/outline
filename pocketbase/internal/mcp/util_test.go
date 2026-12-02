@@ -73,20 +73,65 @@ func TestSchemaParse(t *testing.T) {
 	}
 
 	for args, want := range map[*map[string]any]string{
-		{}:                                      "id: Invalid input: expected string, received undefined",
-		{"id": 1}:                               "id: Invalid input: expected string, received number",
-		{"id": "x", "limit": 0}:                 "limit: Too small: expected number to be >=1",
-		{"id": "x", "limit": 1.5}:               "limit: Invalid input: expected int, received number",
-		{"id": "x", "limit": "abc"}:             "limit: Invalid input: expected number, received NaN",
-		{"id": "x", "archive": "yes"}:           "archive: Invalid input: expected boolean, received string",
-		{"id": "x", "ownerIds": []any{"a"}}:     "ownerIds.0: Invalid UUID",
-		{"id": "x", "ownerIds": []any{1, 2, 3}}: "ownerIds: Too big: expected array to have <=2 items",
-		{"id": "x", "reason": "abcd"}:           "reason: Too big: expected string to have <=3 characters",
-		{"limit": 200}:                          "id: Invalid input: expected string, received undefined, limit: Too big: expected number to be <=100",
+		{}:                                  "id: Invalid input: expected string, received undefined",
+		{"id": 1}:                           "id: Invalid input: expected string, received number",
+		{"id": "x", "limit": 0}:             "limit: Too small: expected number to be >=1",
+		{"id": "x", "limit": 1.5}:           "limit: Invalid input: expected int, received number",
+		{"id": "x", "limit": "abc"}:         "limit: Invalid input: expected number, received NaN",
+		{"id": "x", "archive": "yes"}:       "archive: Invalid input: expected boolean, received string",
+		{"id": "x", "ownerIds": []any{"a"}}: "ownerIds.0: Invalid UUID",
+		{"id": "x", "limit": "inf"}:         "limit: Invalid input: expected number, received NaN",
+		{"id": "x", "limit": "infinity"}:    "limit: Invalid input: expected number, received NaN",
+
+		// z.uuid() wants a version from 1 to 8 and the RFC variant.
+		{"id": "x", "ownerIds": []any{"00000000-0000-0000-0000-000000000001"}}: "ownerIds.0: Invalid UUID",
+		{"id": "x", "ownerIds": []any{"9b2f1c7e-3a4d-4e5f-c123-456789abcdef"}}: "ownerIds.0: Invalid UUID",
+		{"id": "x", "ownerIds": []any{1, 2, 3}}:                                "ownerIds: Too big: expected array to have <=2 items",
+		{"id": "x", "reason": "abcd"}:                                          "reason: Too big: expected string to have <=3 characters",
+		{"limit": 200}:                                                         "id: Invalid input: expected string, received undefined, limit: Too big: expected number to be <=100",
 	} {
 		if _, err := s.Parse(*args); err == nil || err.Error() != want {
 			t.Fatalf("%v: got %v, want %q", *args, err, want)
 		}
+	}
+
+	got, err = s.Parse(map[string]any{"id": "x", "ownerIds": []any{"9b2f1c7e-3a4d-4e5f-8123-456789abcdef", "00000000-0000-0000-0000-000000000000"}})
+	if err != nil || len(got.Strings("ownerIds")) != 2 {
+		t.Fatalf("valid UUIDs: %v, %v", got, err)
+	}
+}
+
+func TestParseMessage(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"jsonrpc":"2.0","id":1,"method":"ping"}`:             true,
+		`{"jsonrpc":"2.0","id":"a","method":"ping"}`:           true,
+		`{"jsonrpc":"2.0","method":"notifications/x"}`:         true,
+		`{"jsonrpc":"2.0","id":1,"result":{}}`:                 true,
+		`{"jsonrpc":"2.0","id":1.5,"method":"ping"}`:           false,
+		`{"jsonrpc":"2.0","id":null,"method":"ping"}`:          false,
+		`{"jsonrpc":"2.0","id":1,"method":null}`:               false,
+		`{"JSONRPC":"2.0","id":1,"method":"ping"}`:             false,
+		`{"jsonrpc":"2.0","ID":1,"Method":"ping"}`:             false,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","params":[]}`: false,
+	} {
+		if _, ok := parseMessage([]byte(raw)); ok != want {
+			t.Fatalf("%s: got %v, want %v", raw, ok, want)
+		}
+	}
+
+	// Members only match their exact names, so "ID" is not an id and the
+	// message is a notification.
+	m, ok := parseMessage([]byte(`{"jsonrpc":"2.0","method":"ping","ID":1}`))
+	if !ok || m.isRequest() {
+		t.Fatalf("ID was read as id: %+v", m)
+	}
+}
+
+func TestStampNilResult(t *testing.T) {
+	s := &Server{Info: Implementation{Name: "outline", Version: "1"}}
+	out, _ := s.stamp("tools/call", (*Result)(nil)).(map[string]any)
+	if out["resultType"] != "complete" {
+		t.Fatalf("stamp: %v", out)
 	}
 }
 
