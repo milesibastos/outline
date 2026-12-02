@@ -81,7 +81,7 @@ func ConfigFromEnv() Config {
 		ClientID:          cmp.Or(os.Getenv("SLACK_CLIENT_ID"), os.Getenv("SLACK_KEY")),
 		ClientSecret:      cmp.Or(os.Getenv("SLACK_CLIENT_SECRET"), os.Getenv("SLACK_SECRET")),
 		VerificationToken: os.Getenv("SLACK_VERIFICATION_TOKEN"),
-		MessageActions:    os.Getenv("SLACK_MESSAGE_ACTIONS") == "true",
+		MessageActions:    envBool("SLACK_MESSAGE_ACTIONS"),
 		AppName:           os.Getenv("APP_NAME"),
 		SummaryDelay:      5 * time.Second,
 		Translator:        mail.TranslatorFromEnv(),
@@ -91,8 +91,41 @@ func ConfigFromEnv() Config {
 // Enabled reports whether the plugin is configured.
 func (c Config) Enabled() bool { return c.ClientID != "" && c.ClientSecret != "" }
 
+// Register binds the routes and the processor when the plugin is
+// configured. deps must already have its defaults applied.
+func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) {
+	if cfg.Enabled() {
+		newPlugin(app, deps, q, cfg)
+	}
+}
+
+// envBool is toBoolean in server/env.ts: the variable read as a JSON value,
+// by truthiness, so "1" works as well as "true". It is false when the
+// variable is not set or not JSON.
+func envBool(name string) bool {
+	var v any
+	if s := os.Getenv(name); s == "" || json.Unmarshal([]byte(s), &v) != nil {
+		return false
+	}
+	switch v := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	}
+	return true
+}
+
 // fetchTimeout is SlackProcessor.fetchTimeout, also used for API calls.
 const fetchTimeout = 10 * time.Second
+
+// maxAPIResponse is the most of a Slack API response read; the reader
+// stops there rather than buffering an unbounded body.
+const maxAPIResponse = 1 << 20
 
 func (c Config) withDefaults() Config {
 	c.AppName = cmp.Or(c.AppName, "Outline")
@@ -114,14 +147,6 @@ type plugin struct {
 	// postDocument posts a document once its summary had time to be
 	// generated (SlackProcessor's sleep, as a delayed job).
 	postDocument jobs.Task[postProps]
-}
-
-// Register binds the routes and the processor when the plugin is
-// configured. deps must already have its defaults applied.
-func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) {
-	if cfg.Enabled() {
-		newPlugin(app, deps, q, cfg)
-	}
 }
 
 func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) *plugin {
@@ -196,9 +221,12 @@ func decodeAPIResponse(res *http.Response, err error, out any) error {
 		return api.InvalidRequestError(err.Error())
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(res.Body)
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAPIResponse+1))
 	if err != nil {
 		return api.InvalidRequestError(err.Error())
+	}
+	if len(raw) > maxAPIResponse {
+		return api.InvalidRequestError("Slack response too large")
 	}
 	var status struct {
 		OK    bool   `json:"ok"`

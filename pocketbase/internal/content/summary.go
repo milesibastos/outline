@@ -10,12 +10,22 @@ import (
 
 // DocumentSummary is Document.getSummary: the document's stored summary, or
 // else a line of its plain text (the first for a document with a version,
-// the second otherwise, as the first is the title in older documents).
+// the second otherwise, as the first is the title in older documents). A
+// document without stored content is read from its state or text, as
+// DocumentHelper.toPlainText does.
 func DocumentSummary(ctx context.Context, conv Converter, doc *core.Record) (string, error) {
 	if s := doc.GetString("summary"); s != "" {
 		return s, nil
 	}
-	text, err := conv.ProsemirrorToPlainText(ctx, Data(doc.GetString("content")))
+	var stored Data
+	if raw := doc.GetString("content"); raw != "" && raw != "null" {
+		stored = Data(raw)
+	}
+	data, err := DocumentData(ctx, conv, stored, doc.GetString("state"), doc.GetString("text"))
+	if err != nil {
+		return "", err
+	}
+	text, err := conv.ProsemirrorToPlainText(ctx, data)
 	if err != nil {
 		return "", err
 	}

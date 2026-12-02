@@ -84,6 +84,32 @@ func TestProcessorSkips(t *testing.T) {
 	}
 }
 
+func TestProcessorSkipsDocumentWithoutCollection(t *testing.T) {
+	f := setup(t)
+	f.postIntegration(t, f.open, "documents.publish", "documents.update")
+	doc := f.doc(t, f.user, "Private", map[string]any{"outlineCollectionId": ""})
+	f.process(t, events.Event{Name: "documents.publish", DocumentID: doc.Id})
+
+	// The post integration of another collection must not receive it.
+	if msgs := f.posted(t); len(msgs) != 0 {
+		t.Fatalf("expected nothing posted, got %v", msgs)
+	}
+}
+
+func TestProcessorPostsSummaryOfDocumentWithoutStoredContent(t *testing.T) {
+	f := setup(t)
+	f.postIntegration(t, f.open, "documents.publish")
+	doc := f.doc(t, f.user, "Imported", map[string]any{"content": nil, "text": "Imported\n\nSecond line"})
+	f.process(t, events.Event{Name: "documents.publish", DocumentID: doc.Id})
+	msgs := f.posted(t)
+	if len(msgs) != 1 {
+		t.Fatalf("expected one post, got %v", msgs)
+	}
+	if a := msgs[0]["attachments"].([]any)[0].(map[string]any); a["text"] != "Second line" {
+		t.Fatalf("expected the summary read from the text, got %v", a)
+	}
+}
+
 func TestProcessorPostsUpdates(t *testing.T) {
 	f := setup(t)
 	f.postIntegration(t, f.open, "documents.update")

@@ -141,6 +141,19 @@ func TestConnectPost(t *testing.T) {
 	}
 }
 
+func TestConnectPostWithCollectionSlug(t *testing.T) {
+	f := setup(t)
+	f.oauthAccessResponse()
+	admin := f.member(t, map[string]any{"role": "admin"})
+	query := url.Values{"code": {"c"}, "state": {state(t, map[string]any{
+		"type": "post", "teamId": f.team.Id, "nonce": "n1", "collectionId": "engineering-" + f.open.GetString("urlId"),
+	})}}
+	f.connect(t, admin, query, "n1").Expect(t, http.StatusFound)
+	if i := f.onlyIntegration(t); i.GetString("outlineCollectionId") != f.open.Id {
+		t.Fatalf("expected the collection's id saved, got %q", i.GetString("outlineCollectionId"))
+	}
+}
+
 func TestConnectPostNeedsReadableCollection(t *testing.T) {
 	f := setup(t)
 	f.oauthAccessResponse()
@@ -215,10 +228,25 @@ func TestConnectErrorAndApexRedirect(t *testing.T) {
 		t.Fatalf("unexpected redirect %q", res.Header().Get("Location"))
 	}
 
+	// Slack's error is escaped in the settings page's query.
+	res = f.connect(t, f.user, url.Values{"error": {"a&b=c"}, "state": {s}}, "").Expect(t, http.StatusFound)
+	if res.Header().Get("Location") != "/settings/integrations/slack?error=a%26b%3Dc" {
+		t.Fatalf("unexpected redirect %q", res.Header().Get("Location"))
+	}
+
 	// Without a session the user is sent to their workspace to finish.
 	res = f.connect(t, nil, url.Values{"code": {"c"}, "state": {s}}, "").Expect(t, http.StatusOK)
 	if !strings.Contains(res.Body.String(), baseURL+"/auth/slack.post?code=c") {
 		t.Fatalf("expected a redirect on the client to the workspace, got %s", res.Body.String())
+	}
+
+	// On the workspace's own host there is no session to send them to, so
+	// they sign in rather than loop.
+	req := httptest.NewRequest(http.MethodGet, "/auth/slack.post?"+url.Values{"code": {"c"}, "state": {s}}.Encode(), nil)
+	req.Host = "app.outline.dev"
+	res = f.serve(t, req).Expect(t, http.StatusFound)
+	if res.Header().Get("Location") != "/" {
+		t.Fatalf("unexpected redirect %q", res.Header().Get("Location"))
 	}
 
 	// Without a workspace in the state, the settings page shows an error.
