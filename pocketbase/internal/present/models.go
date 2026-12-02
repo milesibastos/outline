@@ -8,10 +8,10 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Presenter renders collections and documents for one request.
@@ -110,7 +110,7 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 // collectionData is DocumentHelper.toJSON for a collection: its content, or
 // its description parsed when it has no content yet.
 func (p *Presenter) collectionData(ctx context.Context, c *core.Record) (any, error) {
-	if data := rawJSON(c, "content"); data != nil {
+	if data := records.JSON(c, "content"); data != nil {
 		return data, nil
 	}
 	description := c.GetString("description")
@@ -269,7 +269,7 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 	sem := make(chan struct{}, content.SidecarConcurrency)
 	var wg sync.WaitGroup
 	for i, d := range docs {
-		if data[i] = rawJSON(d.Record, "content"); data[i] != nil && !withText {
+		if data[i] = records.JSON(d.Record, "content"); data[i] != nil && !withText {
 			continue
 		}
 		wg.Add(1)
@@ -280,21 +280,12 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 				return
 			}
 			if withText {
-				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], "")
+				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], content.MarkdownOptions{})
 			}
 		}()
 	}
 	wg.Wait()
 	return data, texts, errors.Join(errs...)
-}
-
-// rawJSON returns a JSON field's stored bytes, or nil when it is empty.
-func rawJSON(rec *core.Record, field string) content.Data {
-	raw, _ := rec.GetRaw(field).(types.JSONRaw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	return content.Data(raw)
 }
 
 func isCollectionDeleted(d *policy.Document, loaded map[string]*core.Record) bool {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -28,7 +29,7 @@ const publishedFilter = "documents.publishedAt != '' AND documents.template = 0"
 func writeDocument(r *service.Request, id, action string, withDeleted bool, write func(tx core.App, d *policy.Document) error) error {
 	var docID string
 	err := r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, action, withDeleted)
+		d, err := Load(r, tx, id, action, withDeleted)
 		if err != nil {
 			return err
 		}
@@ -163,7 +164,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		return api.OK(r.E, map[string]any{"success": true})
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "delete", false)
+		d, err := Load(r, tx, id, "delete", false)
 		if err != nil {
 			return err
 		}
@@ -290,21 +291,109 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
-		if d.GetString("deletedAt") == "" && d.GetString("archivedAt") == "" {
-			if !policy.CanDocument(r.Actor, "update", d) {
-				return api.AuthorizationError()
+	// The sidecar restores a revision before the transaction, so SQLite's
+	// write lock is not held while it runs. When the document changed
+	// meanwhile, such as the collaboration server creating its first
+	// state, the restore starts again from the new state, as Node waits
+	// for the row lock and reads the state under it.
+	for range maxRestoreAttempts {
+		var restored *restoredRevision
+		if revisionID != "" {
+			if restored, err = h.restoreRevision(r, id, revisionID); err != nil {
+				return err
 			}
-			if revisionID == "" {
-				return api.ValidationError("revisionId is required")
+			if restored != nil {
+				// Later reads use the document's id rather than a slug.
+				id = restored.base.Id
 			}
-
-			// Restoring a revision rewrites the collaborative state, which
-			// comes with documents.update.
-			return api.InvalidRequestError("restoring a revision is not supported yet")
 		}
-		return restore(r, tx, d, collectionID)
-	})
+		err = writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
+			if d.IsActive() {
+				if !policy.CanDocument(r.Actor, "update", d) {
+					return api.AuthorizationError()
+				}
+				if revisionID == "" {
+					return api.ParamRequiredError("revisionId is required")
+				}
+				if restored == nil || changedSince(restored.base, d.Record) {
+					return errDocumentChanged
+				}
+				restored.apply(d.Record)
+				return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d.Record)
+			}
+			return restore(r, tx, d, collectionID)
+		})
+		if !errors.Is(err, errDocumentChanged) {
+			return err
+		}
+	}
+	return api.DocumentConflictError("Document was modified during the restore")
+}
+
+// maxRestoreAttempts bounds how often documents.restore starts again when
+// the document changes while the sidecar restores a revision.
+const maxRestoreAttempts = 3
+
+var errDocumentChanged = errors.New("document changed during the restore")
+
+// restoredRevision is a document restored to a revision, as
+// Document.restoreFromRevision builds it, and the document it was built
+// from.
+type restoredRevision struct {
+	base     *core.Record
+	revision *core.Record
+	out      *content.Updated
+}
+
+// restoreRevision is documentRestorer for an active document: it checks
+// that the actor may update it and that the revision is one of its own,
+// then restores its content and state in the sidecar. It returns nil when
+// the document is archived or deleted, which restores the document itself.
+func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*restoredRevision, error) {
+	d, err := Load(r, r.E.App, id, "read", true)
+	if err != nil {
+		return nil, err
+	}
+	if !d.IsActive() {
+		return nil, nil
+	}
+	if !policy.CanDocument(r.Actor, "update", d) {
+		return nil, api.AuthorizationError()
+	}
+	rev, err := records.FindByPk(r.E.App, "revisions", revisionID, false)
+	if err != nil {
+		return nil, err
+	}
+	if rev == nil {
+		return nil, api.NotFoundError()
+	}
+
+	// The document's "restore" policy on the revision.
+	if rev.GetString("documentId") != d.Id {
+		return nil, api.AuthorizationError()
+	}
+	source := content.RevisionSource{Content: storedContent(rev)}
+	if source.Content == nil {
+		source.Text = rev.GetString("text")
+	}
+	out, err := h.deps.Content.RestoreRevision(r.Ctx, content.RevisionRestore{State: d.GetString("state"), Revision: source})
+	if err != nil {
+		return nil, err
+	}
+	return &restoredRevision{base: d.Record, revision: rev, out: out}, nil
+}
+
+// apply sets the restored content, text and state, and the revision's
+// title, icon and color.
+func (rr *restoredRevision) apply(d *core.Record) {
+	d.Set("content", types.JSONRaw(rr.out.Content))
+	d.Set("text", rr.out.Text)
+
+	// Without state before, the sidecar returns none.
+	d.Set("state", rr.out.State)
+	for _, key := range []string{"title", "icon", "color"} {
+		d.Set(key, rr.revision.GetString(key))
+	}
 }
 
 // restore is documentRestorer for an archived or deleted document: it goes
@@ -343,7 +432,7 @@ func restore(r *service.Request, tx core.App, d *policy.Document, collectionID s
 		if err := authorizeCollection(r, tx, src, "updateDocument"); err != nil {
 			return err
 		}
-		if nodes, removed, _ := removeNode(structureOf(src), d.Id); removed != nil {
+		if nodes, removed, _ := removeNode(Structure(src), d.Id); removed != nil {
 			if err := saveStructure(r.Ctx, tx, src, nodes); err != nil {
 				return err
 			}
@@ -366,7 +455,7 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 		}
 	}
 	if d.GetString("publishedAt") != "" {
-		nodes := structureOf(c)
+		nodes := Structure(c)
 		if findNode(nodes, d.Id) == nil {
 			node, err := navigationNode(tx, d, true)
 			if err != nil {
@@ -437,14 +526,14 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 		changed bool
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "move", false)
+		d, err := Load(r, tx, id, "move", false)
 		if err != nil {
 			return err
 		}
 		var target *core.Record
 		switch {
 		case parentID != "":
-			parent, err := load(r, tx, parentID, "update", false)
+			parent, err := Load(r, tx, parentID, "update", false)
 			if err != nil {
 				return err
 			}
@@ -520,13 +609,13 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 
 	if d.GetString("publishedAt") != "" {
 		var (
-			nodes   = structureOf(c)
+			nodes   = Structure(c)
 			removed *Node
 			from    int
 		)
 		if current != nil {
 			var currentNodes []Node
-			currentNodes, removed, from = removeNode(structureOf(current), d.Id)
+			currentNodes, removed, from = removeNode(Structure(current), d.Id)
 			if !changed {
 				nodes = currentNodes
 			} else if err := saveStructure(r.Ctx, tx, current, currentNodes); err != nil {
@@ -617,7 +706,7 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 			d.Set("parentDocumentId", "")
 		}
 	}
-	nodes := structureOf(c)
+	nodes := Structure(c)
 	if findNode(nodes, d.Id) == nil {
 		node, err := navigationNode(tx, d, false)
 		if err != nil {

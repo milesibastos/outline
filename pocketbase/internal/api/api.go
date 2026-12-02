@@ -34,6 +34,12 @@ func InvalidRequestError(msg string) error {
 	return &Error{http.StatusBadRequest, "invalid_request", msg}
 }
 
+// ParamRequiredError is a required parameter that is missing, which a
+// handler checks itself rather than its schema.
+func ParamRequiredError(msg string) error {
+	return &Error{http.StatusBadRequest, "param_required", msg}
+}
+
 func AuthenticationError(msg string) error {
 	return &Error{http.StatusUnauthorized, "authentication_required", msg}
 }
@@ -61,6 +67,12 @@ func DocumentConflictError(msg string) error {
 // such as a document imported during a trial.
 func PaymentRequiredError() error {
 	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
+}
+
+// IncorrectEditionError is functionality that Outline's community edition
+// does not have.
+func IncorrectEditionError(msg string) error {
+	return &Error{http.StatusPaymentRequired, "incorrect_edition", msg}
 }
 
 // NotFoundError is a missing resource, with an optional message.
@@ -128,6 +140,16 @@ var statusIDs = map[int]string{
 
 // ToError converts any error returned by a route into an Outline API error.
 func ToError(e *core.RequestEvent, err error) *Error {
+	if ae := KnownError(err); ae != nil {
+		return ae
+	}
+	e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
+	return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
+}
+
+// KnownError is the Outline API error of an error the API knows how to
+// report, or nil for an unexpected one.
+func KnownError(err error) *Error {
 	var ae *Error
 	var errorer Errorer
 	var re *router.ApiError
@@ -150,8 +172,6 @@ func ToError(e *core.RequestEvent, err error) *Error {
 			id = "internal_server_error"
 		}
 		return &Error{re.Status, id, re.Message}
-	default:
-		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
-		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
 	}
+	return nil
 }

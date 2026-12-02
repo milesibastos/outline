@@ -1,0 +1,246 @@
+[
+ [
+  "Plain title",
+  "key: Plain title\nnested:\n  value: Plain title\n"
+ ],
+ [
+  "0.2",
+  "key: '0.2'\nnested:\n  value: '0.2'\n"
+ ],
+ [
+  "2026-12-02T10:00:00.000Z",
+  "key: '2026-12-02T10:00:00.000Z'\nnested:\n  value: '2026-12-02T10:00:00.000Z'\n"
+ ],
+ [
+  "2026-12-02",
+  "key: '2026-12-02'\nnested:\n  value: '2026-12-02'\n"
+ ],
+ [
+  "yes",
+  "key: 'yes'\nnested:\n  value: 'yes'\n"
+ ],
+ [
+  "No",
+  "key: 'No'\nnested:\n  value: 'No'\n"
+ ],
+ [
+  "true",
+  "key: 'true'\nnested:\n  value: 'true'\n"
+ ],
+ [
+  "null",
+  "key: 'null'\nnested:\n  value: 'null'\n"
+ ],
+ [
+  "~",
+  "key: '~'\nnested:\n  value: '~'\n"
+ ],
+ [
+  "123",
+  "key: '123'\nnested:\n  value: '123'\n"
+ ],
+ [
+  "0x1F",
+  "key: '0x1F'\nnested:\n  value: '0x1F'\n"
+ ],
+ [
+  "1e5",
+  "key: '1e5'\nnested:\n  value: '1e5'\n"
+ ],
+ [
+  ".5",
+  "key: '.5'\nnested:\n  value: '.5'\n"
+ ],
+ [
+  "12:30",
+  "key: '12:30'\nnested:\n  value: '12:30'\n"
+ ],
+ [
+  "Title: with colon",
+  "key: 'Title: with colon'\nnested:\n  value: 'Title: with colon'\n"
+ ],
+ [
+  "a:b",
+  "key: a:b\nnested:\n  value: a:b\n"
+ ],
+ [
+  "#hash",
+  "key: '#hash'\nnested:\n  value: '#hash'\n"
+ ],
+ [
+  "a #b",
+  "key: 'a #b'\nnested:\n  value: 'a #b'\n"
+ ],
+ [
+  "a#b",
+  "key: a#b\nnested:\n  value: a#b\n"
+ ],
+ [
+  "- dash",
+  "key: '- dash'\nnested:\n  value: '- dash'\n"
+ ],
+ [
+  "-dash",
+  "key: '-dash'\nnested:\n  value: '-dash'\n"
+ ],
+ [
+  "it's",
+  "key: it's\nnested:\n  value: it's\n"
+ ],
+ [
+  "\"quoted\"",
+  "key: '\"quoted\"'\nnested:\n  value: '\"quoted\"'\n"
+ ],
+ [
+  "trailing ",
+  "key: 'trailing '\nnested:\n  value: 'trailing '\n"
+ ],
+ [
+  "trailing:",
+  "key: 'trailing:'\nnested:\n  value: 'trailing:'\n"
+ ],
+ [
+  "café ü 🚀",
+  "key: café ü 🚀\nnested:\n  value: café ü 🚀\n"
+ ],
+ [
+  "tab\there",
+  "key: \"tab\\there\"\nnested:\n  value: \"tab\\there\"\n"
+ ],
+ [
+  "bell\u0007",
+  "key: \"bell\\a\"\nnested:\n  value: \"bell\\a\"\n"
+ ],
+ [
+  "nbsp x",
+  "key: \"nbsp\\_x\"\nnested:\n  value: \"nbsp\\_x\"\n"
+ ],
+ [
+  "line1\nline2",
+  "key: |-\n  line1\n  line2\nnested:\n  value: |-\n    line1\n    line2\n"
+ ],
+ [
+  "line1\nline2\n",
+  "key: |\n  line1\n  line2\nnested:\n  value: |\n    line1\n    line2\n"
+ ],
+ [
+  "x\n\n",
+  "key: |+\n  x\n\nnested:\n  value: |+\n    x\n\n"
+ ],
+ [
+  " lead\nx",
+  "key: |2-\n   lead\n  x\nnested:\n  value: |2-\n     lead\n    x\n"
+ ],
+ [
+  "[brackets]",
+  "key: '[brackets]'\nnested:\n  value: '[brackets]'\n"
+ ],
+ [
+  "a, b",
+  "key: a, b\nnested:\n  value: a, b\n"
+ ],
+ [
+  "{x}",
+  "key: '{x}'\nnested:\n  value: '{x}'\n"
+ ],
+ [
+  "@at",
+  "key: '@at'\nnested:\n  value: '@at'\n"
+ ],
+ [
+  "%p",
+  "key: '%p'\nnested:\n  value: '%p'\n"
+ ],
+ [
+  "`b`",
+  "key: '`b`'\nnested:\n  value: '`b`'\n"
+ ],
+ [
+  "https://example.com/doc/a-b?x=1#frag",
+  "key: https://example.com/doc/a-b?x=1#frag\nnested:\n  value: https://example.com/doc/a-b?x=1#frag\n"
+ ],
+ [
+  "human:ana@acme.test",
+  "key: human:ana@acme.test\nnested:\n  value: human:ana@acme.test\n"
+ ],
+ [
+  "<<",
+  "key: '<<'\nnested:\n  value: '<<'\n"
+ ],
+ [
+  "",
+  "key: ''\nnested:\n  value: ''\n"
+ ],
+ [
+  ".inf",
+  "key: '.inf'\nnested:\n  value: '.inf'\n"
+ ],
+ [
+  "-.Inf",
+  "key: '-.Inf'\nnested:\n  value: '-.Inf'\n"
+ ],
+ [
+  ".NaN",
+  "key: '.NaN'\nnested:\n  value: '.NaN'\n"
+ ],
+ [
+  "1_000",
+  "key: 1_000\nnested:\n  value: 1_000\n"
+ ],
+ [
+  "+12",
+  "key: '+12'\nnested:\n  value: '+12'\n"
+ ],
+ [
+  "0o17",
+  "key: '0o17'\nnested:\n  value: '0o17'\n"
+ ],
+ [
+  "0b101",
+  "key: '0b101'\nnested:\n  value: '0b101'\n"
+ ],
+ [
+  "*star",
+  "key: '*star'\nnested:\n  value: '*star'\n"
+ ],
+ [
+  "&amp",
+  "key: '&amp'\nnested:\n  value: '&amp'\n"
+ ],
+ [
+  "!bang",
+  "key: '!bang'\nnested:\n  value: '!bang'\n"
+ ],
+ [
+  "|pipe",
+  "key: '|pipe'\nnested:\n  value: '|pipe'\n"
+ ],
+ [
+  ">gt",
+  "key: '>gt'\nnested:\n  value: '>gt'\n"
+ ],
+ [
+  "=eq",
+  "key: '=eq'\nnested:\n  value: '=eq'\n"
+ ],
+ [
+  "?q",
+  "key: '?q'\nnested:\n  value: '?q'\n"
+ ],
+ [
+  "a ?b",
+  "key: a ?b\nnested:\n  value: a ?b\n"
+ ],
+ [
+  "Ünïcödé",
+  "key: Ünïcödé\nnested:\n  value: Ünïcödé\n"
+ ],
+ [
+  " sep",
+  "key: \"\\Lsep\"\nnested:\n  value: \"\\Lsep\"\n"
+ ],
+ [
+  "﻿bom",
+  "key: \"\\uFEFFbom\"\nnested:\n  value: \"\\uFEFFbom\"\n"
+ ]
+]

@@ -9,6 +9,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Revisions is presentRevision for each revision. includeContent adds the
@@ -58,11 +59,11 @@ func (p *Presenter) Revisions(ctx context.Context, revs []*core.Record, includeC
 			res["sourceMetadata"] = source
 		}
 		if includeContent {
-			data, err := content.DocumentData(ctx, p.Content, rawJSON(r, "content"), "", r.GetString("text"))
+			data, err := content.DocumentData(ctx, p.Content, records.JSON(r, "content"), "", r.GetString("text"))
 			if err != nil {
 				return nil, err
 			}
-			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, "")
+			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{})
 			if err != nil {
 				return nil, err
 			}

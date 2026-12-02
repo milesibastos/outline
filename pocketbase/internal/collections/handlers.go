@@ -5,7 +5,6 @@ package collections
 
 import (
 	"encoding/json"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -42,8 +41,8 @@ var (
 )
 
 const (
-	// maxReasonLength is DeprecationValidation.maxReasonLength.
-	maxReasonLength = 2000
+	// MaxReasonLength is DeprecationValidation.maxReasonLength.
+	MaxReasonLength = 2000
 
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
@@ -56,8 +55,11 @@ const (
 
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
-// Pins are left out: repo.RegisterHooks audits them.
-var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports", "file_operations"}
+// Pins are left out: repo.RegisterHooks audits them. So are the file
+// operations collections.export and collections.export_all save: pass
+// fileoperations.Audited too, or their fileOperations.create event, which
+// runs the export task, is never published.
+var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports"}
 
 // Register binds the collections.* endpoints and the Collection model's
 // save hook. deps must have its defaults filled (service.Deps.WithDefaults).
@@ -104,8 +106,8 @@ type handlers struct {
 func ReadReason(b api.Body, key string) (string, error) {
 	reason, err := b.String(key)
 	reason = strings.TrimSpace(reason)
-	if err == nil && len([]rune(reason)) > maxReasonLength {
-		err = api.ValidationError("%s: Too big: expected string to have <=%d characters", key, maxReasonLength)
+	if err == nil && len([]rune(reason)) > MaxReasonLength {
+		err = api.ValidationError("%s: Too big: expected string to have <=%d characters", key, MaxReasonLength)
 	}
 	return reason, err
 }
@@ -270,14 +272,14 @@ func readSort(b api.Body) (map[string]any, bool, error) {
 	return map[string]any{"field": sort.Field, "direction": sort.Direction}, true, nil
 }
 
-// ReadOwnerIDs reads the optional ownerIds: at most maxOwners uuids.
+// ReadOwnerIDs reads the optional ownerIds: at most MaxOwners uuids.
 func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	ids, ok, err := api.Get[[]string](b, "ownerIds")
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	if len(ids) > maxOwners {
-		return nil, false, api.ValidationError("ownerIds: Too big: expected array to have <=%d items", maxOwners)
+	if len(ids) > MaxOwners {
+		return nil, false, api.ValidationError("ownerIds: Too big: expected array to have <=%d items", MaxOwners)
 	}
 	for i, id := range ids {
 		canonical, valid := urls.CanonicalUUID(id)
@@ -920,50 +922,14 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 	return h.createExport(r, nil, r.Actor.Team.GetString("name"), format, includeAttachments, map[string]any{"includePrivate": includePrivate})
 }
 
-// createExport is FileOperation.createExport. The export task runs from the
-// fileOperations.create event, as in FileOperationCreatedProcessor.
+// createExport exports a collection, or the workspace when c is nil.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
-	app := r.E.App
-	op, err := records.NewIn(app, "file_operations")
-	if err != nil {
-		return err
-	}
 	options["includeAttachments"] = includeAttachments
-	op.Load(map[string]any{
-		"type":               "export",
-		"state":              "creating",
-		"format":             format,
-		"key":                exportKey(name, r.Actor.TeamID(), format),
-		"size":               0,
-		"userId":             r.Actor.ID(),
-		"teamId":             r.Actor.TeamID(),
-		"includeAttachments": includeAttachments,
-		"options":            options,
-	})
+	source := fileoperations.ExportSource{Name: name, IncludeAttachments: &includeAttachments, Options: options}
 	if c != nil {
-		op.Set("outlineCollectionId", c.Id)
+		source.CollectionID = c.Id
 	}
-	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
-		return err
-	}
-
-	// presentFileOperation names a workspace export after its file.
-	presented := name
-	if c == nil {
-		presented = path.Base(op.GetString("key"))
-	}
-	return api.OK(r.E, map[string]any{
-		"success": true,
-		"data":    map[string]any{"fileOperation": present.FileOperation(op, presented, r.Actor.User)},
-	})
-}
-
-// exportKey is FileOperation.getExportKey.
-func exportKey(name, teamID, format string) string {
-	// The name is one segment of the key, so a "/" in it must not add a
-	// directory. SanitizeKey sanitizes the rest of it as the file name.
-	fileName := strings.ReplaceAll(truncate(name, 100), "/", "") + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
-	return files.SanitizeKey("uploads/" + teamID + "/" + uuid.NewString() + "/" + fileName)
+	return fileoperations.CreateExport(r, format, source)
 }
 
 // --- collections.update ----------------------------------------------------

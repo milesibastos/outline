@@ -192,7 +192,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return err
 		}
 		indexed = c.Id
-		nodes := structureOf(c.Record)
+		nodes := Structure(c.Record)
 		indexLen = len(nodes)
 		if direction == "DESC" {
 			slices.Reverse(nodes)
@@ -528,7 +528,7 @@ func (h *handlers) insights(r *service.Request, b api.Body) error {
 	if b.Set("startDate") && b.Set("endDate") && start.After(end) {
 		return api.ValidationError("startDate must be on or before endDate")
 	}
-	d, err := load(r, r.E.App, id, "listViews", false)
+	d, err := Load(r, r.E.App, id, "listViews", false)
 	if err != nil {
 		return err
 	}
@@ -593,7 +593,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, id, "read", false)
+	d, err := Load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
@@ -656,22 +656,32 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, id, "read", false)
+	d, err := Load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err
 	}
-	var tree any
+	var tree *Node
 	if d.Collection != nil {
-		var sort struct {
-			Field     string `json:"field"`
-			Direction string `json:"direction"`
-		}
-		_ = d.Collection.UnmarshalJSONField("sort", &sort)
-		if node := findNode(structureOf(d.Collection.Record), d.Id); node != nil {
-			tree = sortTree(node, sort.Field, sort.Direction)
-		}
+		tree = documentTree(d.Collection.Record, d.Id)
 	}
 	return api.OK(r.E, map[string]any{"data": tree})
+}
+
+// documentTree is Collection.getDocumentTree: the document's node in the
+// collection's documentStructure, with its children sorted as the
+// collection sorts, or nil when the document is not in it, as a draft is
+// not.
+func documentTree(c *core.Record, id string) *Node {
+	node := findNode(Structure(c), id)
+	if node == nil {
+		return nil
+	}
+	var sort struct {
+		Field     string `json:"field"`
+		Direction string `json:"direction"`
+	}
+	_ = c.UnmarshalJSONField("sort", &sort)
+	return sortTree(node, sort.Field, sort.Direction)
 }
 
 // sortTree is sortNavigationNodes for a node's children: kept in index

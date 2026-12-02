@@ -26,8 +26,8 @@ const (
 	usersMembers    = "user_permissions"
 	groupsMembers   = "group_permissions"
 
-	// maxOwners is CollectionValidation.maxOwners.
-	maxOwners = 5
+	// MaxOwners is CollectionValidation.maxOwners.
+	MaxOwners = 5
 )
 
 // defaultSort is the sort of a new collection, the model's default.
@@ -54,7 +54,7 @@ func convertContent(ctx context.Context, conv content.Converter, b api.Body, des
 		if data == nil {
 			return map[string]any{"description": "", "content": nil}, nil
 		}
-		md, err := conv.ProsemirrorToMarkdown(ctx, content.Data(data), "")
+		md, err := conv.ProsemirrorToMarkdown(ctx, content.Data(data), content.MarkdownOptions{})
 		return map[string]any{"description": md, "content": data}, err
 	}
 	return nil, nil
@@ -89,7 +89,7 @@ func syncContent(conv content.Converter) func(*core.RecordEvent) error {
 			md := ""
 			if !records.IsNull(c, "content") {
 				var err error
-				if md, err = conv.ProsemirrorToMarkdown(e.Context, content.Data(c.GetString("content")), ""); err != nil {
+				if md, err = conv.ProsemirrorToMarkdown(e.Context, content.Data(c.GetString("content")), content.MarkdownOptions{}); err != nil {
 					return err
 				}
 			}
@@ -195,14 +195,14 @@ func lastCollectionCheck(app core.App, teamID string) error {
 	return nil
 }
 
-// ValidateOwners is validateOwnerIds: at most maxOwners unique owners, and
+// ValidateOwners is validateOwnerIds: at most MaxOwners unique owners, and
 // added owners must be active admins or members of the actor's workspace,
 // and not deleted (User.count is paranoid). It returns the de-duplicated
 // ids.
 func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
 	ids := list.ToUniqueStringSlice(ownerIDs)
-	if len(ids) > maxOwners {
-		return nil, api.ValidationError("There can be at most %d owners", maxOwners)
+	if len(ids) > MaxOwners {
+		return nil, api.ValidationError("There can be at most %d owners", MaxOwners)
 	}
 	added := list.SubtractSlice(ids, previous)
 	if len(added) == 0 {

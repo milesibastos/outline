@@ -3,8 +3,6 @@ package auth
 import (
 	"database/sql"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -135,16 +133,9 @@ func LiveRecord(app core.App, collection, id string) (*core.Record, error) {
 }
 
 // oauthCanAccess is OAuthAuthentication.canAccess: revoking is always
-// allowed, the MCP endpoint needs any well-formed scope (tools check their
-// own), and API routes need a scope that covers them.
+// allowed, and anything else needs a scope that reaches it.
 func oauthCanAccess(path string, scope []string) bool {
-	if path == "/oauth/revoke" {
-		return true
-	}
-	if strings.HasPrefix(path, "/mcp") {
-		return slices.ContainsFunc(scope, func(s string) bool { return IsValidScope(s, true) })
-	}
-	return api.CanAccess(path, scope)
+	return path == "/oauth/revoke" || scopeCanAccess(path, scope)
 }
 
 // touchOAuth records that an access token and its client were used.

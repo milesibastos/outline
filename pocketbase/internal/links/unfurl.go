@@ -205,8 +205,8 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 		return e.NoContent(http.StatusNoContent)
 	}
 
-	// The unfurl is cached and shared by concurrent requests, and api.OK
-	// adds the status fields to the map it is given, so it gets a copy.
+	// api.OK adds the status to the body, so it gets a copy of the cached
+	// unfurl, which concurrent requests read.
 	return api.OK(e, maps.Clone(unfurl))
 }
 

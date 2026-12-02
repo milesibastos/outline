@@ -17,7 +17,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file is documents.duplicate and documentDuplicator.
@@ -87,7 +86,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	d, err := load(r, r.E.App, id, "duplicate", false)
+	d, err := Load(r, r.E.App, id, "duplicate", false)
 	if err != nil {
 		return err
 	}
@@ -129,7 +128,7 @@ func authorizeDuplicate(r *service.Request, d *core.Record, collectionID, parent
 	action := "createDocument"
 	source := d.GetString("outlineCollectionId")
 	if parentID != "" {
-		parent, err := load(r, app, parentID, "update", false)
+		parent, err := Load(r, app, parentID, "update", false)
 		if err != nil {
 			return "", err
 		}
@@ -200,7 +199,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 				return nil, err
 			}
 			if c != nil {
-				structures[collectionID] = structureOf(c)
+				structures[collectionID] = Structure(c)
 			}
 		}
 		title := d.GetString("title")
@@ -300,16 +299,12 @@ func (h *handlers) duplicateContent(ctx context.Context, items []*duplicateItem,
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			o := item.original
-			var stored content.Data
-			if !records.IsNull(o, "content") {
-				stored = content.Data(o.GetString("content"))
-			}
-			data, err := content.DocumentData(ctx, h.deps.Content, stored, o.GetString("state"), o.GetString("text"))
+			data, err := content.DocumentData(ctx, h.deps.Content, storedContent(o), o.GetString("state"), o.GetString("text"))
 			if err == nil {
 				item.content, err = content.Apply(data, rewrites...)
 			}
 			if err == nil {
-				item.text, err = h.deps.Content.ProsemirrorToMarkdown(ctx, item.content, "")
+				item.text, err = h.deps.Content.ProsemirrorToMarkdown(ctx, item.content, content.MarkdownOptions{})
 			}
 			errs[i] = err
 		}()

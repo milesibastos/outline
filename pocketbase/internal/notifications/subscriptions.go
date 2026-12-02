@@ -187,19 +187,19 @@ func softDelete(ctx context.Context, app core.App, sub *core.Record) error {
 // user is subscribed through its collection or not subscribed at all, so
 // the user stops receiving its updates.
 func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
-	userID, err := queryUUID(e, "userId")
+	userID, err := api.QueryUUID(e, "userId")
 	if err != nil {
 		return err
 	}
-	documentID, err := queryUUID(e, "documentId")
+	documentID, err := api.QueryUUID(e, "documentId")
 	if err != nil {
 		return err
 	}
-	token, err := queryString(e, "token")
+	token, err := api.QueryString(e, "token")
 	if err != nil {
 		return err
 	}
-	if answered, err := h.followOnClient(e); answered {
+	if answered, err := auth.FollowOnClient(h.deps.Auth, e); answered {
 		return err
 	}
 	if !h.validToken(token, urls.DocumentUnsubscribeToken(h.deps.SecretKey, userID, documentID)) {

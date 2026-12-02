@@ -15,7 +15,7 @@ type Creator struct{ h *handlers }
 
 // NewCreator returns a Creator that stores files in storage.
 func NewCreator(app core.App, cfg Config, storage *Storage) *Creator {
-	cfg.withDefaults()
+	cfg.WithDefaults()
 	return &Creator{h: &handlers{app: app, cfg: cfg, storage: storage}}
 }
 
