@@ -1,0 +1,664 @@
+package documents
+
+import (
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
+)
+
+const (
+	// documentVersion is DOCUMENT_VERSION, the version of new documents.
+	documentVersion = 2
+	// maxTitleLength and maxTextLength are DocumentValidation's.
+	maxTitleLength = 100
+	maxTextLength  = 1500 * 1024
+	// personalCollectionID is PersonalCollectionId, the collectionId that
+	// names the actor's personal collection.
+	personalCollectionID = "personal"
+)
+
+// headingPrefixes are the HeadingPrefixStyle values.
+var headingPrefixes = []string{"none", "numeric", "alphanumeric", "outline"}
+
+// fields are the attributes documents.create and documents.update share.
+// Pointers are nil when the key was not sent (or, for text, title and
+// fullWidth, sent as null); icon and color sent as null are "".
+type fields struct {
+	title, text, icon, color *string
+	fullWidth                *bool
+	preferences              map[string]any
+	ownerIDs                 []string
+	ownersSet                bool
+	editorVersion            string
+}
+
+func readFields(r *service.Request, b api.Body) (f fields, err error) {
+	if v, ok, err := api.Get[string](b, "title"); err != nil {
+		return f, err
+	} else if ok {
+		f.title = &v
+	}
+	if v, ok, err := api.Get[string](b, "text"); err != nil {
+		return f, err
+	} else if ok {
+		if utf8.RuneCountInString(v) > maxTextLength {
+			return f, api.ValidationError("text: Too big: expected string to have <=%d characters", maxTextLength)
+		}
+		f.text = &v
+	}
+	icon, err := b.String("icon")
+	if err != nil {
+		return f, err
+	}
+	color, err := collections.ReadColor(b)
+	if err != nil {
+		return f, err
+	}
+	if b.Has("icon") {
+		f.icon = &icon
+	}
+	if b.Has("color") {
+		f.color = &color
+	}
+	if v, ok, err := api.Get[bool](b, "fullWidth"); err != nil {
+		return f, err
+	} else if ok {
+		f.fullWidth = &v
+	}
+	prefs, ok, err := api.Get[struct {
+		HeadingPrefix *string `json:"headingPrefix"`
+	}](b, "preferences")
+	if err != nil {
+		return f, err
+	}
+	if ok {
+		f.preferences = map[string]any{}
+		if p := prefs.HeadingPrefix; p != nil {
+			if !slices.Contains(headingPrefixes, *p) {
+				return f, api.ValidationError("preferences.headingPrefix: Invalid option")
+			}
+			f.preferences["headingPrefix"] = *p
+		}
+	}
+	f.editorVersion = r.E.Request.Header.Get("x-editor-version")
+	f.ownerIDs, f.ownersSet, err = collections.ReadOwnerIDs(b)
+	return f, err
+}
+
+// apply sets the sent fields on the document. preferences are merged
+// into the document's.
+func (f fields) apply(d *core.Record) {
+	for key, v := range map[string]*string{"title": f.title, "icon": f.icon, "color": f.color} {
+		if v != nil {
+			d.Set(key, *v)
+		}
+	}
+	if f.fullWidth != nil {
+		d.Set("fullWidth", *f.fullWidth)
+	}
+	if f.preferences != nil {
+		prefs := map[string]any{}
+		_ = d.UnmarshalJSONField("preferences", &prefs)
+		maps.Copy(prefs, f.preferences)
+		d.Set("preferences", prefs)
+	}
+}
+
+// applyText runs a text update in the sidecar for the actor. The sidecar
+// rejecting the update, such as a patch whose findText is not in the
+// document, is a validation error.
+func (h *handlers) applyText(r *service.Request, u content.Update) (*content.Updated, error) {
+	u.ActorID = r.Actor.ID()
+	out, err := h.deps.Content.ApplyUpdate(r.Ctx, u)
+	var se *content.Error
+	if errors.As(err, &se) && se.Status == http.StatusBadRequest {
+		return nil, api.ValidationError("%s", se.Message)
+	}
+	return out, err
+}
+
+// respondDocument responds with the document as committed.
+func respondDocument(r *service.Request, id string, withDeleted bool) error {
+	d, err := load(r, r.E.App, id, "read", withDeleted)
+	if err != nil {
+		return err
+	}
+	data, err := r.Present.Document(r.Ctx, d, present.DocumentOptions{})
+	if err != nil {
+		return err
+	}
+	return api.OK(r.E, map[string]any{"data": data, "policies": policy.DocumentPolicies(r.Actor, []*policy.Document{d})})
+}
+
+// --- documents.create ------------------------------------------------------
+
+func (h *handlers) create(r *service.Request, b api.Body) error {
+	f, err := readFields(r, b)
+	if err != nil {
+		return err
+	}
+	id, err := b.OptionalUUID("id")
+	if err != nil {
+		return err
+	}
+	publishNow, err := b.Bool("publish", false)
+	if err != nil {
+		return err
+	}
+	collectionID, err := b.String("collectionId")
+	if err != nil {
+		return err
+	}
+	if collectionID != personalCollectionID {
+		if collectionID, err = b.OptionalUUID("collectionId"); err != nil {
+			return err
+		}
+	}
+	parentID, err := b.OptionalUUID("parentDocumentId")
+	if err != nil {
+		return err
+	}
+	templateID, err := b.OptionalUUID("templateId")
+	if err != nil {
+		return err
+	}
+	index := 0
+	if v, ok, err := api.Get[float64](b, "index"); err != nil {
+		return err
+	} else if ok {
+		index = int(v)
+	}
+	createdAt, err := readCreatedAt(b)
+	if err != nil {
+		return err
+	}
+	if publishNow && parentID == "" && collectionID == "" {
+		return api.ValidationError("collectionId or parentDocumentId is required to publish")
+	}
+	if templateID != "" {
+		// Templates are applied with ProseMirror in the sidecar, which comes
+		// with the templates.* endpoints.
+		return api.InvalidRequestError("creating a document from a template is not supported yet")
+	}
+
+	collectionID, err = authorizeCreate(r, collectionID, parentID)
+	if err != nil {
+		return err
+	}
+	var applied *content.Updated
+	if f.text != nil && *f.text != "" {
+		u := content.Update{Content: content.EmptyDoc, Markdown: *f.text, EditMode: content.EditReplace}
+		if applied, err = h.applyText(r, u); err != nil {
+			return err
+		}
+	}
+
+	var ownerIDs []string
+	if len(f.ownerIDs) > 0 {
+		if ownerIDs, err = collections.ValidateOwners(r.E.App, r.Actor, f.ownerIDs, nil); err != nil {
+			return err
+		}
+	}
+
+	var docID string
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		d, err := newDocument(tx, r, f, applied)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			d.Id = id
+		}
+		d.Load(map[string]any{"outlineCollectionId": collectionID, "parentDocumentId": parentID})
+		docID = d.Id
+		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
+			return err
+		}
+
+		// Publishing and owners are one more save. A document without a
+		// title is published without an event.
+		ctx := r.Ctx
+		if publishNow {
+			if collectionID == "" {
+				return api.InvalidRequestError("collectionId is required to publish")
+			}
+			c, err := records.FindByPk(tx, "collections", collectionID, false)
+			if err != nil {
+				return err
+			}
+			if err := publish(r, tx, d, c, &index); err != nil {
+				return err
+			}
+			if d.GetString("title") != "" {
+				ctx = r.Audited(reqctx.EventOptions{Name: "publish"})
+			}
+		}
+		// Owners are assigned after authorizing, as ownership grants
+		// permissions.
+		if len(ownerIDs) > 0 {
+			p, err := policy.LoadDocument(tx, r.Actor, d)
+			if err != nil {
+				return err
+			}
+			if !policy.CanDocument(r.Actor, "manageOwners", p) {
+				return api.AuthorizationError()
+			}
+			d.Set("ownerIds", ownerIDs)
+		}
+		if publishNow || len(ownerIDs) > 0 {
+			if err := tx.SaveWithContext(ctx, d); err != nil {
+				return err
+			}
+		}
+		if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
+			return err
+		}
+		// The saves are silent with createdAt: it is the time of both.
+		if createdAt.IsZero() {
+			return nil
+		}
+		at, err := types.ParseDateTime(createdAt)
+		if err != nil {
+			return err
+		}
+		_, err = tx.DB().Update(documentsName, dbx.Params{"createdAt": at.String(), "updatedAt": at.String()}, dbx.HashExp{"id": d.Id}).Execute()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return respondDocument(r, docID, false)
+}
+
+// readCreatedAt reads createdAt, which must be in the past.
+func readCreatedAt(b api.Body) (time.Time, error) {
+	t, err := readDate(b, "createdAt", time.Time{})
+	if err == nil && !t.IsZero() && !t.Before(time.Now()) {
+		err = api.ValidationError("createdAt: createdAt must be in the past")
+	}
+	return t, err
+}
+
+// newDocument builds a draft of the actor with the request's fields and
+// the text the sidecar converted (documentCreator).
+func newDocument(tx core.App, r *service.Request, f fields, applied *content.Updated) (*core.Record, error) {
+	d, err := records.NewIn(tx, documentsName)
+	if err != nil {
+		return nil, err
+	}
+	d.Load(map[string]any{
+		"teamId":           r.Actor.TeamID(),
+		"createdById":      r.Actor.ID(),
+		"lastModifiedById": r.Actor.ID(),
+		"editorVersion":    f.editorVersion,
+	})
+	f.apply(d)
+	if applied != nil {
+		d.Set("content", applied.Content)
+		d.Set("text", applied.Text)
+	}
+	return d, nil
+}
+
+// authorizeCreate is authorizeDocumentCreate: a child document needs
+// createChildDocument on its parent, a document in a collection
+// createDocument on it, and a draft without a collection createDocument
+// on the workspace. It returns the id of the document's collection.
+func authorizeCreate(r *service.Request, collectionID, parentID string) (string, error) {
+	app := r.E.App
+	switch {
+	case parentID != "":
+		parent, err := load(r, app, parentID, "createChildDocument", false)
+		if err != nil {
+			return "", err
+		}
+		return parent.GetString("outlineCollectionId"), nil
+	case collectionID == personalCollectionID:
+		c := &core.Record{}
+		err := app.RecordQuery("collections").
+			AndWhere(dbx.HashExp{"ownerId": r.Actor.ID(), "teamId": r.Actor.TeamID(), "deletedAt": ""}).
+			Limit(1).One(c)
+		if err != nil {
+			// personalCollectionLoader creates the collection, which comes
+			// with personal collections.
+			return "", api.InvalidRequestError("creating a personal collection is not supported yet")
+		}
+		return c.Id, authorizeCollection(r, app, c, "createDocument")
+	case collectionID != "":
+		c, err := collections.Load(r, app, collectionID, "createDocument", false)
+		if err != nil {
+			return "", err
+		}
+		return c.Id, nil
+	}
+	if !policy.CanCreateDocument(r.Actor) {
+		return "", api.AuthorizationError()
+	}
+	return "", nil
+}
+
+// --- documents.update ------------------------------------------------------
+
+// update is a documents.update request.
+type update struct {
+	fields
+	id string
+	// reason is deprecatedReason, set when sent (null as ""), and
+	// reasonOnly when it is all the request changes.
+	reason                string
+	reasonSet, reasonOnly bool
+	insights              *bool
+	publish               bool
+	collectionID          string
+	templateID            string
+	lastRevision          *int
+	mode                  content.EditMode
+	findText              string
+}
+
+func readUpdate(r *service.Request, b api.Body) (u update, err error) {
+	if u.fields, err = readFields(r, b); err != nil {
+		return u, err
+	}
+	if u.id, err = b.ID("id"); err != nil {
+		return u, err
+	}
+	if u.reason, u.reasonSet, err = readReason(b, "deprecatedReason"); err != nil {
+		return u, err
+	}
+	u.reasonOnly = u.reasonSet && len(b) == 2
+	if v, ok, err := api.Get[bool](b, "insightsEnabled"); err != nil {
+		return u, err
+	} else if ok {
+		u.insights = &v
+	}
+	if u.publish, err = b.Bool("publish", false); err != nil {
+		return u, err
+	}
+	if u.collectionID, err = b.OptionalUUID("collectionId"); err != nil {
+		return u, err
+	}
+	if u.templateID, err = b.OptionalUUID("templateId"); err != nil {
+		return u, err
+	}
+	if u.lastRevision, err = readNonNegativeInt(b, "lastRevision"); err != nil {
+		return u, err
+	}
+	modes := []string{string(content.EditReplace), string(content.EditAppend), string(content.EditPrepend), string(content.EditPatch)}
+	mode, _, err := b.OneOf("editMode", modes...)
+	if err != nil {
+		return u, err
+	}
+	u.mode = content.EditMode(mode)
+	appendText, err := b.Bool("append", false)
+	if err != nil {
+		return u, err
+	}
+	if u.findText, err = b.String("findText"); err != nil {
+		return u, err
+	}
+	noText := u.text == nil || *u.text == ""
+	switch {
+	case noText && (appendText || u.mode == content.EditAppend || u.mode == content.EditPrepend):
+		return u, api.ValidationError("text is required when using append, prepend, or editMode")
+	case u.mode == content.EditPatch && u.text == nil:
+		return u, api.ValidationError("text is required when using patch editMode")
+	case u.mode == content.EditPatch && u.findText == "":
+		return u, api.ValidationError("findText is required when using patch editMode")
+	}
+	if u.mode == "" {
+		u.mode = content.EditReplace
+		if appendText {
+			u.mode = content.EditAppend
+		}
+	}
+	return u, nil
+}
+
+func (h *handlers) update(r *service.Request, b api.Body) error {
+	u, err := readUpdate(r, b)
+	if err != nil {
+		return err
+	}
+
+	// The sidecar applies the text before the transaction, so SQLite's
+	// write lock is not held while it runs, and the transaction refuses
+	// to save it over a document that changed meanwhile.
+	var (
+		base    *core.Record
+		applied *content.Updated
+	)
+	if u.text != nil {
+		// The transaction authorizes the whole request; reading the base
+		// needs update.
+		d, err := load(r, r.E.App, u.id, "update", false)
+		if err != nil {
+			return err
+		}
+		base = d.Record
+		req := content.Update{Markdown: *u.text, EditMode: u.mode, FindText: u.findText}
+		switch {
+		case d.GetString("state") != "":
+			req.State = d.GetString("state")
+		case !records.IsNull(d.Record, "content"):
+			req.Content = content.Data(d.GetString("content"))
+		default:
+			req.Text = d.GetString("text")
+		}
+		if applied, err = h.applyText(r, req); err != nil {
+			return err
+		}
+	}
+
+	var docID string
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		d, target, err := authorizeUpdate(r, tx, u)
+		if err != nil {
+			return err
+		}
+		docID = d.Id
+		if u.lastRevision != nil && d.GetInt("revisionCount") != *u.lastRevision {
+			return api.DocumentConflictError("")
+		}
+		// Every write of a document stamps updatedAt.
+		if base != nil && (d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
+			d.GetString("updatedAt") != base.GetString("updatedAt")) {
+			return api.DocumentConflictError("Document was modified during the update")
+		}
+		if u.reasonSet {
+			return updateReason(r, tx, d, u.reason)
+		}
+		return updateDocument(r, tx, d.Record, target, u, applied)
+	})
+	if err != nil {
+		return err
+	}
+	return respondDocument(r, docID, u.reasonOnly)
+}
+
+// authorizeUpdate loads the document and authorizes each change of the
+// request. It returns the collection to publish to when publishing.
+func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Document, *core.Record, error) {
+	action := "update"
+	if u.reasonOnly {
+		action = "updateDeprecatedReason"
+	}
+	d, err := load(r, app, u.id, action, u.reasonOnly)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, check := range []struct {
+		when   bool
+		action string
+	}{
+		{u.reasonSet && !u.reasonOnly, "updateDeprecatedReason"},
+		{d.Collection != nil && u.insights != nil, "updateInsights"},
+		{u.ownersSet, "manageOwners"},
+	} {
+		if check.when && !policy.CanDocument(r.Actor, check.action, d) {
+			return nil, nil, api.AuthorizationError()
+		}
+	}
+	var target *core.Record
+	if u.publish {
+		if target, err = authorizePublish(r, app, d, u.collectionID); err != nil {
+			return nil, nil, err
+		}
+	}
+	if u.templateID != "" && u.templateID != d.GetString("templateId") {
+		// Template.findByPk with read on it: templates are documents, and
+		// their policies come with the templates.* endpoints, so the
+		// template must be one of the workspace's.
+		n, err := app.CountRecords(documentsName, dbx.HashExp{
+			"id": u.templateID, "teamId": r.Actor.TeamID(), "template": true, "deletedAt": "",
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if n == 0 {
+			return nil, nil, api.AuthorizationError()
+		}
+	}
+	return d, target, nil
+}
+
+// authorizePublish is authorizeDocumentPublish: publishing places the
+// document in its collection, or collectionID for a draft without one,
+// which needs createDocument there, or createChildDocument on its parent
+// when the parent is in that collection. It returns the collection.
+func authorizePublish(r *service.Request, app core.App, d *policy.Document, collectionID string) (*core.Record, error) {
+	if d.IsDraft() && !policy.CanDocument(r.Actor, "publish", d) {
+		return nil, api.AuthorizationError()
+	}
+	c := d.Collection
+	if d.GetString("outlineCollectionId") == "" {
+		if collectionID == "" {
+			return nil, api.ValidationError("collectionId is required to publish a draft without collection")
+		}
+		rec, err := collections.Find(app, collectionID, false)
+		if err != nil {
+			return nil, err
+		}
+		c = nil
+		if rec != nil {
+			if c, err = policy.LoadCollection(app, r.Actor, rec); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if c == nil {
+		return nil, api.AuthorizationError()
+	}
+	if parentID := d.GetString("parentDocumentId"); parentID != "" {
+		parent, err := Find(app, parentID, false)
+		if err != nil {
+			return nil, err
+		}
+		if parent != nil && parent.GetString("outlineCollectionId") == c.Id {
+			p, err := policy.LoadDocument(app, r.Actor, parent)
+			if err != nil {
+				return nil, err
+			}
+			if !policy.CanDocument(r.Actor, "createChildDocument", p) {
+				return nil, api.AuthorizationError()
+			}
+			return c.Record, nil
+		}
+	}
+	if !policy.CanCollection(r.Actor, "createDocument", c) {
+		return nil, api.AuthorizationError()
+	}
+	return c.Record, nil
+}
+
+// updateReason changes the deprecation reason of an archived or deleted
+// document.
+func updateReason(r *service.Request, tx core.App, d *policy.Document, reason string) error {
+	if d.IsActive() {
+		return api.ValidationError("The document must be archived or deleted")
+	}
+	if reason == d.GetString("deprecatedReason") {
+		return nil
+	}
+	d.Set("deprecatedReason", reason)
+	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d.Record)
+}
+
+// updateDocument is documentUpdater without the deprecation reason: the
+// request's fields and text are applied, then the document is published
+// to target, or saved when it changed, and new owners get access.
+func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u update, applied *content.Updated) error {
+	before := d.GetStringSlice("ownerIds")
+	if u.ownersSet {
+		ids, err := collections.ValidateOwners(tx, r.Actor, u.ownerIDs, before)
+		if err != nil {
+			return err
+		}
+		if !collections.SameSet(before, ids) {
+			d.Set("ownerIds", ids)
+		}
+	}
+	if u.title != nil {
+		title := strings.TrimSpace(*u.title)
+		u.title = &title
+	}
+	u.fields.apply(d)
+	if u.editorVersion != "" {
+		d.Set("editorVersion", u.editorVersion)
+	}
+	if u.templateID != "" {
+		d.Set("templateId", u.templateID)
+	}
+	if u.insights != nil {
+		d.Set("insightsEnabled", *u.insights)
+	}
+	if applied != nil {
+		d.Set("content", applied.Content)
+		d.Set("text", applied.Text)
+		if applied.State != "" {
+			d.Set("state", applied.State)
+		}
+	}
+
+	switch {
+	case u.publish && target != nil:
+		// Publishing a published document is a save with the event.
+		if d.GetString("publishedAt") == "" {
+			zero := 0
+			if err := publish(r, tx, d, target, &zero); err != nil {
+				return err
+			}
+		}
+		touch(r, d)
+		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "publish"}), d); err != nil {
+			return err
+		}
+	case applied != nil || records.Changed(d):
+		touch(r, d)
+		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
+			return err
+		}
+	}
+	if added := list.SubtractSlice(d.GetStringSlice("ownerIds"), before); len(added) > 0 {
+		return grantOwnerAccess(r, tx, d, added)
+	}
+	return nil
+}

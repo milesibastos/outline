@@ -24,6 +24,11 @@ type EventOptions struct {
 	// Name overrides the event name; the namespace is prefixed automatically.
 	Name string
 
+	// Namespace overrides the event namespace, which is the record's
+	// collection by default. Memberships use it: their events belong to the
+	// collection or document ("collections.add_user").
+	Namespace string
+
 	// Data is extra data stored and published with the event.
 	Data map[string]any
 

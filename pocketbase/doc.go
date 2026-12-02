@@ -16,8 +16,7 @@ storage, search and collaboration follow.
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
-    lookups by storage key, and 1764720000_collections_commenting_nullable.go
-    turns collections.commenting into JSON so it can be null.
+    lookups by storage key.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -40,7 +39,18 @@ storage, search and collaboration follow.
     /collaboration WebSockets; see Collaboration below.
   - internal/urls/: slugs, urlIds and frontend paths of documents and
     collections, matching the Node server's.
-  - internal/testutil/: a migrated app and record helpers for tests.
+  - internal/service/: what the ported endpoint groups share: their
+    dependencies (sidecar, job queue, event publisher) and the request
+    context (actor, audited writes, presenter).
+  - internal/collections/, internal/documents/: the collections.* and
+    documents.* endpoints; see API endpoints below.
+  - internal/filter/: Outline's "filters" DSL for list endpoints, validated
+    against a field allowlist and turned into a where clause.
+  - internal/testutil/: a migrated app, record helpers and an API client
+    for tests.
+  - internal/pgimport/: the import-postgres command, which copies an
+    existing Outline Postgres database into PocketBase; see Importing from
+    Postgres below.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
@@ -82,7 +92,9 @@ migrations instead.
   - createdAt / updatedAt: autodate.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
-  - Boolean: bool.
+  - Boolean: bool. A nullable boolean without a default is json instead,
+    so it can hold null: collections.commenting uses null for "the team
+    setting applies".
   - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
     (see Search).
   - Composite primary key (group_users): generated id plus a unique index on
@@ -111,9 +123,6 @@ Collection and field ids are derived from names, so regenerating is stable.
     before deleting.
   - All API rules are locked (superusers only). Outline's permission policies
     will be enforced in Go handlers, not through PocketBase's API.
-  - collections.commenting is JSON rather than bool
-    (1764720000_collections_commenting_nullable.go), as Outline's column is
-    a nullable boolean whose null means the team setting applies.
   - GIN indexes are dropped: teams.previousSubdomains and documents.ownerIds
     have no replacement yet. The search vectors and the trigram index on
     titles are replaced by FTS5 tables (see Search).
@@ -170,12 +179,28 @@ A document search looks like this:
 	  AND d.teamId = {:teamId} AND d.deletedAt = ''
 	ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
 
-Differences to handle in the Go search provider:
+documents.search and documents.search_titles (internal/documents/search.go)
+query these tables like PostgresSearchProvider. Differences from Postgres:
 
   - Query syntax. to_tsquery and FTS5 MATCH differ (& | ! versus AND OR NOT,
-    :* versus *, <-> versus "phrase"). The provider builds MATCH strings from
-    user input and must quote each term, as bare FTS5 syntax errors on input
-    like foo-bar or a lone double quote.
+    :* versus *, <-> versus "phrase"). ftsQuery builds the MATCH string from
+    user input and quotes each term, as bare FTS5 syntax errors on input
+    like foo-bar or a lone double quote. Words must all match, "quoted
+    phrases" match as phrases, -word excludes and "or" joins two terms, and
+    the last word matches as a prefix unless the whole query is quoted.
+    Quoting also lets the tokenizer split identifiers such as
+    config.ws_value into a phrase, which Outline matches as literal text
+    instead. As in Outline, quoted phrases and URLs must also appear as
+    literal text, and a query that matches nothing is tried again as
+    literal text.
+  - Ranking. The ranking in results is -bm25 with the popularity boost, so
+    higher is better, as ts_rank was, but the values differ.
+  - Context. The snippet around the first match is cut from the stored
+    Markdown text, where Outline uses the plain text of the content.
+  - Letter case. documents.search_titles matches titles through
+    _documents_title_trgm, which folds case beyond ASCII, as iLike does;
+    queries under 3 characters, and quoted phrases matched as literal text,
+    compare with SQLite's lower(), which folds ASCII only.
   - Stop words. Postgres's english configuration drops stop words. FTS5
     indexes every word, so a search for "the" matches more, and bm25
     discounts common words in ranking instead.
@@ -183,9 +208,6 @@ Differences to handle in the Go search provider:
     differently.
   - Accents. Postgres's english configuration keeps accents. FTS5 folds
     them, so "cafe" now also matches "Café".
-  - Popularity boost. Multiply as before. bm25 is negative, so
-    bm25(...) * (1 + 0.25 * ln(1 + popularityScore)) still sorts best first
-    in ascending order.
   - Column filters. title:foo or {title previousTitles}:foo restrict a term
     to columns, as setweight labels could.
 
@@ -224,6 +246,71 @@ as in a self-hosted Outline, so its only entitlement is document owners.
 policy.CanReadDocument and CanUpdateDocument take plain records, for the
 file routes and the collaboration server.
 
+# API endpoints
+
+Each ported endpoint group binds its routes under /api with the same
+middleware as the Node server: the response envelope, a signed-in user,
+CSRF for cookie sessions and Outline's rate limits. Request bodies are
+read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+the Node shapes: data, policies and pagination, with ProseMirror content
+under data for x-api-version 3 and up and markdown otherwise.
+
+main.go builds one service.Deps for every group and registers auditing once
+for the collections the groups write (collections.Audited). Writes go
+through SaveWithContext with event options, so each one is audited like
+Outline's insertEvent. Model behavior that every writer needs is a record
+hook, such as Collection.onBeforeSave keeping description and content in
+step; handlers convert content before their transaction, so no sidecar
+call holds SQLite's write lock. Membership events take the
+collection's namespace (collections.add_user), and models whose
+eventNamespace differs from their table keep Outline's name
+(fileOperations.create). Work Outline runs in a queue goes to the job queue
+or waits for its event: exports start from fileOperations.create, as in
+FileOperationCreatedProcessor.
+
+List endpoints scope documents like Document.findAllWithCtx:
+policy.AccessibleDocuments limits them to collections the actor can read
+and documents they are a member of, and the default scope hides drafts,
+templates and trial imports. Outline's NULL ordering is kept (NULLs last
+ascending, first descending), and when the web app sends x-client-version
+a page fetches one extra row instead of counting, as paginateQuery does.
+documents.info answers for ids and urlId slugs only; shared links wait
+for the shares endpoints, as does searching a share (documents.search with
+shareId).
+
+The Document model's hooks are record hooks on documents (bindHooks in
+internal/documents): every save fills the urlId and version, limits the
+title to 100 characters, counts a revision, keeps previousTitles and
+collaboratorIds, refuses to nest a document inside its own subtree, removes
+the pins of a document being deleted, records owner changes
+(documents.add_owner), and keeps the collection's documentStructure in
+step: a document leaving it (archived, deleted, unpublished) is removed,
+and a new title, icon or color reaches its node. Moves, restores and
+publishing place documents in the structure themselves, as they choose the
+position. Descendants of an archived, deleted, restored or moved document
+are updated in bulk without the save hooks, where Outline saves each one.
+Templates share the documents table but are Outline's Template model:
+they only get a urlId from these hooks, and the documents.* endpoints do
+not find them. Hooks on user_permissions and group_permissions copy a
+document's membership to its published descendants (sourceId), as
+UserMembership and GroupMembership do.
+
+Memberships of collections and documents share one implementation
+(collections.SaveMembership and friends, keyed by a Scope): the events take
+the collection's or document's namespace (documents.add_user), and only
+collections refuse to remove their last manager. Removing a membership
+disconnects the affected users from collaboration after the commit
+(service.Deps.Disconnect).
+
+documents.create and documents.update send text to the sidecar
+(content.Converter.ApplyUpdate) before their transaction. The update
+transaction then refuses, with Outline's document_conflict error, to save
+text over a document whose state or content changed meanwhile, as well as
+a stale lastRevision; editors are told to reload new state after the
+commit. Creating from a template or into a personal collection that does
+not exist yet is refused until templates and personal collections are
+ported.
+
 # Sign-in
 
 internal/auth signs people in through PocketBase, while Outline's workspace
@@ -257,6 +344,19 @@ the details.
 The routes keep the Node server's URLs: GET /auth/{google,oidc},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
+
+# Importing from Postgres
+
+	go run . import-postgres --dsn postgres://user@localhost/outline \
+	  --files-dir /var/lib/outline/data
+
+copies an Outline Postgres database, migrated to the version the
+collections were generated from, into an empty PocketBase database: every
+table, accounts and provider identities for sign-in, documents' Y.js state,
+attachment records and, with --files-dir, the files of local storage. It
+rebuilds the search indexes and then verifies the copy against Postgres
+(row counts, values per column, binary values, relations, search and
+accounts). internal/pgimport's package doc has the details.
 
 # File storage
 

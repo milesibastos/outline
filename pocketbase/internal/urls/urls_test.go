@@ -64,3 +64,18 @@ func TestParseID(t *testing.T) {
 		t.Fatal(id)
 	}
 }
+
+func TestCanonicalUUID(t *testing.T) {
+	for id, want := range map[string]string{
+		"6f1c7a1e-0000-4000-8000-000000000000":          "6f1c7a1e-0000-4000-8000-000000000000",
+		"6F1C7A1E-0000-4000-8000-00000000000A":          "6f1c7a1e-0000-4000-8000-00000000000a",
+		"{6f1c7a1e-0000-4000-8000-000000000000}":        "",
+		"6f1c7a1e000040008000000000000000":              "",
+		"urn:uuid:6f1c7a1e-0000-4000-8000-000000000000": "",
+	} {
+		got, ok := CanonicalUUID(id)
+		if got != want || ok != (want != "") {
+			t.Errorf("CanonicalUUID(%q) = %q, %v", id, got, ok)
+		}
+	}
+}

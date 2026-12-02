@@ -99,12 +99,21 @@ func CurrentUser(e *core.RequestEvent) (user, team *core.Record) {
 	return user, team
 }
 
-func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Record, err error) {
-	token := ""
+// BearerToken returns the token of an "Authorization: Bearer" header, or "".
+// A request with one is authenticated by it rather than by the cookie.
+func BearerToken(e *core.RequestEvent) string {
 	if header := e.Request.Header.Get("Authorization"); len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
-		token = header[7:]
-	} else if c, cerr := e.Request.Cookie(SessionCookie); cerr == nil {
-		token = c.Value
+		return header[7:]
+	}
+	return ""
+}
+
+func sessionUser(e *core.RequestEvent, cfg Config) (user, team, account *core.Record, err error) {
+	token := BearerToken(e)
+	if token == "" {
+		if c, cerr := e.Request.Cookie(SessionCookie); cerr == nil {
+			token = c.Value
+		}
 	}
 	s, err := UserForToken(e.App, cfg, token, requestHost(e))
 	if err != nil {

@@ -4,10 +4,16 @@
 package records
 
 import (
+	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 
+	"github.com/google/uuid"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 //go:embed defaults.json
@@ -23,12 +29,71 @@ var defaults = func() map[string]map[string]any {
 }()
 
 // New returns a new record of collection whose fields start at Outline's
-// column defaults, as a row inserted in Postgres would. Use it instead of
-// core.NewRecord for Outline's collections.
+// column defaults, as a row inserted in Postgres would, and whose uuid is
+// set, as Sequelize sets it on build, so it can be referenced before the
+// record is saved. Use it instead of core.NewRecord for Outline's
+// collections.
 func New(collection *core.Collection) *core.Record {
 	record := core.NewRecord(collection)
+	record.Id = uuid.NewString()
 	for name, value := range defaults[collection.Name] {
 		record.Set(name, value)
 	}
 	return record
+}
+
+// NewIn is New for the collection with that name.
+func NewIn(app core.App, name string) (*core.Record, error) {
+	c, err := app.FindCachedCollectionByNameOrId(name)
+	if err != nil {
+		return nil, err
+	}
+	return New(c), nil
+}
+
+// Changed reports whether any field of the record differs from its
+// original, as Sequelize's changed().
+func Changed(r *core.Record) bool {
+	orig := r.Original()
+	for _, f := range r.Collection().Fields {
+		if r.GetString(f.GetName()) != orig.GetString(f.GetName()) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsNull reports whether a field holds Outline's NULL: PocketBase stores
+// it as "" in text and date fields, and as "" or null in JSON fields.
+func IsNull(r *core.Record, field string) bool {
+	raw := r.GetString(field)
+	return raw == "" || raw == "null"
+}
+
+// FindByPk is Sequelize's findByPk for Outline's models with url slugs
+// (collections and documents): id is a uuid or a "slug-urlId". Deleted
+// records are found only with withDeleted. It returns nil when there is no
+// such record.
+func FindByPk(app core.App, table, id string, withDeleted bool) (*core.Record, error) {
+	uuidID, urlID := urls.ParseID(id)
+	q := app.RecordQuery(table)
+	switch {
+	case uuidID != "":
+		q.AndWhere(dbx.HashExp{"id": uuidID})
+	case urlID != "":
+		q.AndWhere(dbx.HashExp{"urlId": urlID})
+	default:
+		return nil, nil
+	}
+	if !withDeleted {
+		q.AndWhere(dbx.HashExp{"deletedAt": ""})
+	}
+	rec := &core.Record{}
+	if err := q.Limit(1).One(rec); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return rec, nil
 }
