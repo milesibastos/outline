@@ -26,8 +26,9 @@ func DeleteOlderThan(ctx context.Context, app core.App, table, column string, cu
 	return deleteOlderThan(ctx, app, prune{table: table, column: column}, cutoff.String(), limit)
 }
 
-// PopularityDue reports whether a popularity run scheduled at at does work.
-func PopularityDue(c PopularityConfig, at time.Time) bool { return c.due(at) }
+// PopularityDue reports whether a popularity run scheduled at at that starts
+// at now does work.
+func PopularityDue(c PopularityConfig, at, now time.Time) bool { return c.due(at, now) }
 
 // Exported for tests.
 var (

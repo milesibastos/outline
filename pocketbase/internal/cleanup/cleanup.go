@@ -165,10 +165,11 @@ func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig
 
 	registerTeams(q)
 	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
-		if !popularity.due(props.ScheduledAt) {
+		now := time.Now()
+		if !popularity.due(props.ScheduledAt, now) {
 			return nil
 		}
-		n, err := UpdatePopularityScores(ctx, app, popularity, time.Now())
+		n, err := UpdatePopularityScores(ctx, app, popularity, now)
 		if n > 0 {
 			app.Logger().Info("Updated document popularity scores", "count", n)
 		}

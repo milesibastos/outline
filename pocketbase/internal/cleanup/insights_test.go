@@ -236,6 +236,21 @@ func TestRollupWeeklyDocumentInsights(t *testing.T) {
 			t.Fatalf("%d rows", len(rows))
 		}
 	})
+
+	t.Run("skips daily rows without a date", func(t *testing.T) {
+		f := setup(t)
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		f.dailyInsight(t, doc, f.ago(60*day), map[string]any{"viewCount": 1})
+		f.view(t, doc, f.admin, f.ago(60*day))
+		undated := f.save(t, "document_insights", map[string]any{"documentId": doc.Id, "teamId": f.team.Id, "period": "day"})
+		f.rollupWeekly(t)
+		if !f.exists(t, "document_insights", undated.Id) {
+			t.Fatal("the undated row was deleted")
+		}
+		if rows := f.insights(t, doc); len(rows) != 2 {
+			t.Fatalf("%d rows", len(rows))
+		}
+	})
 }
 
 // --- UpdateDocumentsPopularityScoreTask.test.ts --------------------------------
@@ -256,14 +271,29 @@ func (f *fixture) updateScores(t *testing.T) {
 
 func TestUpdatePopularityScores(t *testing.T) {
 	t.Run("should skip execution based on when the run was scheduled", func(t *testing.T) {
-		y, m, d := time.Now().Date()
-		midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-		for at, want := range map[time.Time]bool{
-			midnight: true, midnight.Add(time.Hour): false, midnight.Add(12 * time.Hour): true, midnight.Add(23 * time.Hour): false,
+		// A fixed winter day, so that no daylight saving change shifts the
+		// local hours.
+		at := func(hour, minute int) time.Time { return time.Date(2026, 1, 15, hour, minute, 0, 0, time.Local) }
+		for _, c := range []struct {
+			scheduled, started time.Time
+			want               bool
+		}{
+			{at(0, 5), at(0, 5), true},
+			{at(1, 5), at(1, 5), false},
+			{at(12, 5), at(12, 5), true},
+			{at(23, 5), at(23, 5), false},
+			{at(1, 5), at(1, 50), false},
+			{at(10, 5), at(11, 55), false},
+
+			// The run of 12:05 was dropped while this one was pending.
+			{at(11, 5), at(12, 15), true},
 		} {
-			if got := cleanup.PopularityDue(popularity, at); got != want {
-				t.Errorf("due at %s = %v", at.Format(time.Kitchen), got)
+			if got := cleanup.PopularityDue(popularity, c.scheduled, c.started); got != c.want {
+				t.Errorf("due when scheduled at %s and started at %s = %v", c.scheduled.Format(time.Kitchen), c.started.Format(time.Kitchen), got)
 			}
+		}
+		if !cleanup.PopularityDue(cleanup.PopularityConfig{}, at(12, 5), at(12, 5)) {
+			t.Error("a zero interval should default to 12 hours")
 		}
 	})
 
@@ -299,6 +329,7 @@ func TestUpdatePopularityScores(t *testing.T) {
 		f.dailyInsight(t, doc, f.ago(day), map[string]any{"viewCount": 2, "commentCount": 1})
 		f.dailyInsight(t, doc, f.ago(3*day), map[string]any{"viewCount": 3, "revisionCount": 1})
 		f.updateScores(t)
+
 		// (2*0.5 + 1.2) / 26^0.7 + (3*0.5 + 1) / 74^0.7
 		want := 2.2/math.Pow(26, 0.7) + 2.5/math.Pow(74, 0.7)
 		if s := f.score(t, doc); s < want-1e-9 || s > want+1e-9 {
