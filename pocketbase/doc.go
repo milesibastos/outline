@@ -68,6 +68,7 @@ storage, search and collaboration follow.
     authenticationProviders.* endpoints; see the package doc.
   - internal/accessrequests/: the accessRequests.* endpoints.
   - internal/comments/: the comments.* and reactions.* endpoints.
+  - internal/suggestions/: suggestions.mention.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
