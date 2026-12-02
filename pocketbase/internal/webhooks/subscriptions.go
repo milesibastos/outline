@@ -9,6 +9,7 @@ package webhooks
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/pocketbase/dbx"
@@ -87,7 +88,10 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	direction, _ := b.String("direction")
+	direction, err := b.String("direction")
+	if err != nil {
+		return err
+	}
 	if direction != "ASC" {
 		direction = "DESC"
 	}
@@ -98,7 +102,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if sort == "" {
 		sort = "createdAt"
 	}
-	if !contains(sortColumns, sort) {
+	if !slices.Contains(sortColumns, sort) {
 		return api.ValidationError("sort: Invalid sort parameter")
 	}
 	query, err := b.String("query")
@@ -214,11 +218,10 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if !policy.CanCreateWebhookSubscription(r.Actor) {
 		return api.AuthorizationError()
 	}
-	c, err := r.E.App.FindCachedCollectionByNameOrId(Subscriptions)
+	rec, err := records.NewIn(r.E.App, Subscriptions)
 	if err != nil {
 		return err
 	}
-	rec := records.New(c)
 	rec.Load(map[string]any{
 		"name":        in.name,
 		"url":         in.url,
@@ -307,9 +310,11 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 // load finds a subscription that is not deleted and that the actor may
 // change.
 func load(r *service.Request, app core.App, id string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(Subscriptions).AndWhere(dbx.HashExp{"id": id, "deletedAt": ""}).Limit(1).One(rec)
+	rec, err := records.FindByPk(app, Subscriptions, id, false)
 	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
 		return nil, api.NotFoundError()
 	}
 	if !policy.CanWebhookSubscription(r.Actor, rec) {
@@ -385,13 +390,4 @@ func Secret(secretKey string, s *core.Record) (string, error) {
 	var secret string
 	err := vault.Decrypt(secretKey, stored, &secret)
 	return secret, err
-}
-
-func contains(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }

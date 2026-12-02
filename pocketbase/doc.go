@@ -56,6 +56,8 @@ storage, search and collaboration follow.
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
