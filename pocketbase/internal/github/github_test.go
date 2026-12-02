@@ -350,12 +350,14 @@ func TestCanManageInstallation(t *testing.T) {
 	}
 }
 
-func (f *fixture) integration(t *testing.T, installationID int64, sources string) *core.Record {
+// integration saves a GitHub integration for an installation on the owner's
+// account.
+func (f *fixture) integration(t *testing.T, installationID int64, owner, sources string) *core.Record {
 	t.Helper()
 	authn := testutil.Save(t, f.app, integrations.AuthenticationsCollection, map[string]any{"service": Service, "teamId": f.team.Id, "scopes": []string{"issues:read"}})
 	data := map[string]any{
 		"service": Service, "type": "embed", "teamId": f.team.Id, "userId": f.admin.Id, "authenticationId": authn.Id,
-		"settings": map[string]any{"github": map[string]any{"installation": map[string]any{"id": installationID, "account": map[string]any{"id": 2, "name": "acme"}}}},
+		"settings": map[string]any{"github": map[string]any{"installation": map[string]any{"id": installationID, "account": map[string]any{"id": 2, "name": owner}}}},
 	}
 	if sources != "" {
 		data["issueSources"] = json.RawMessage(sources)
@@ -424,7 +426,7 @@ func TestWebhookTask(t *testing.T) {
 	repo := func(id, name string) string {
 		return `{"id":"` + id + `","name":"` + name + `","owner":{"id":"2","name":"acme"},"service":"github"}`
 	}
-	i := f.integration(t, 1, "["+repo("10", "api")+"]")
+	i := f.integration(t, 1, "acme", "["+repo("10", "api")+"]")
 	handle := func(event, payload string) {
 		t.Helper()
 		if err := f.p.handleWebhook(ctx, f.app, webhookProps{Event: event, Payload: json.RawMessage(payload)}); err != nil {
@@ -480,7 +482,7 @@ func TestIntegrationProcessors(t *testing.T) {
 	}
 	f.gh.set("GET api.github.com/installation/repositories", 200, `{"repositories":[`+strings.Join(page, ",")+`]}`)
 	f.gh.set("GET api.github.com/installation/repositories?2", 200, `{"repositories":[{"id":100,"name":"last","owner":{"id":2,"login":"acme"}}]}`)
-	i := f.integration(t, 1, "")
+	i := f.integration(t, 1, "acme", "")
 	sources, err := plugin.FetchSources(ctx, f.app, i)
 	if err != nil || len(sources) != 101 || sources[100].Name != "last" || sources[0].Owner.Name != "acme" {
 		t.Fatalf("sources %d %v", len(sources), err)

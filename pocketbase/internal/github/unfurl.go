@@ -97,7 +97,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	}
 	integration := &core.Record{}
 	err := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "teamId": actor.TeamID(), "deletedAt": ""}).
+		AndWhere(dbx.HashExp{"service": Service, "type": policy.IntegrationTypeEmbed, "teamId": actor.TeamID(), "deletedAt": ""}).
 		OrderBy("CASE WHEN json_extract([[settings]], '$.github.installation.account.name') = {:owner} THEN 0 ELSE 1 END").
 		Bind(dbx.Params{"owner": r.Owner}).
 		Limit(1).One(integration)
@@ -108,22 +108,15 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 		return nil, err
 	}
 
-	id := installationID(integration)
-	token, err := p.gh.installationToken(ctx, id)
+	token, err := p.gh.installationToken(ctx, installationID(integration))
 	if err == nil {
-		var unfurl links.Unfurl
 		if r.Type == present.UnfurlTypeProject {
-			unfurl, err = p.unfurlProject(ctx, app, token, r)
-		} else {
-			unfurl, err = p.unfurlIssue(ctx, token, r)
+			return p.unfurlProject(ctx, app, token, r)
 		}
-		if err == nil {
+		var unfurl links.Unfurl
+		if unfurl, err = p.unfurlIssue(ctx, token, r); err == nil {
 			return unfurl, nil
 		}
-	}
-	var unfurlErr *links.UnfurlError
-	if errors.As(err, &unfurlErr) {
-		return nil, err
 	}
 	app.Logger().Warn("Failed to fetch resource from GitHub", "error", err)
 	return nil, &links.UnfurlError{Message: err.Error()}
@@ -147,7 +140,7 @@ func (p *Plugin) unfurlIssue(ctx context.Context, token string, r *resource) (li
 		Title       string  `json:"title"`
 		Body        *string `json:"body"`
 		BodyText    *string `json:"body_text"`
-		User        *user   `json:"user"`
+		User        user    `json:"user"`
 		State       string  `json:"state"`
 		StateReason string  `json:"state_reason"`
 		Merged      bool    `json:"merged"`
@@ -162,10 +155,7 @@ func (p *Plugin) unfurlIssue(ctx context.Context, token string, r *resource) (li
 	if err := p.gh.send(ctx, http.MethodGet, path, token, mediaText, nil, &data); err != nil {
 		return nil, err
 	}
-	author := user{}
-	if data.User != nil {
-		author = *data.User
-	}
+	author := data.User
 	id := "#" + strconv.FormatInt(data.Number, 10)
 
 	if r.Type == present.UnfurlTypeIssue {

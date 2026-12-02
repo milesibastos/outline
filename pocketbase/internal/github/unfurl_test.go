@@ -50,21 +50,9 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// The installation on the resource's owner is preferred.
-	f.integration(t, 2, "")
-	f.integration(t, 1, "")
+	f.integration(t, 2, "other", "")
+	f.integration(t, 1, "acme", "")
 	f.gh.set("POST api.github.com/app/installations/2/access_tokens", 201, `{"token":"other-token","expires_at":"2099-01-01T00:00:00Z"}`)
-	setOwner := func(id int64, name string) {
-		rec, err := findByInstallation(f.app, id)
-		if err != nil || rec == nil {
-			t.Fatal(err)
-		}
-		rec.Set("settings", map[string]any{"github": map[string]any{"installation": map[string]any{"id": id, "account": map[string]any{"id": id, "name": name}}}})
-		if err := f.app.Save(rec); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setOwner(2, "other")
-	setOwner(1, "acme")
 
 	f.gh.set("GET api.github.com/repos/acme/api/issues/12", 200, `{
 		"html_url": "https://github.com/acme/api/issues/12", "number": 12, "title": "Crash", "body_text": "It crashes",
