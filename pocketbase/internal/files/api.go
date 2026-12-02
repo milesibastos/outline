@@ -618,6 +618,19 @@ func redirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
 
+// AttachmentURL is Attachment.url: the redirect for a private attachment,
+// which signs a download for the session, and the file's own URL for a
+// public one. A nil attachment has no URL.
+func AttachmentURL(rec *core.Record) string {
+	switch {
+	case rec == nil:
+		return ""
+	case isPrivate(rec):
+		return redirectURL(rec.Id)
+	}
+	return URLForKey(rec.GetString("key"))
+}
+
 // present mirrors presenters/attachment.ts.
 func present(rec *core.Record) map[string]any {
 	key := rec.GetString("key")
