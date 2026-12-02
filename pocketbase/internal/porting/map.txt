@@ -165,7 +165,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-ported  server/routes/api/documents/**              pocketbase/internal/documents
+partial server/routes/api/documents/**              pocketbase/internal/documents # waiting: searching a share (shareId, F3.3), creating from a template and into personal collections
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 todo    server/routes/api/{users,userMemberships}/** # F3.1
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
