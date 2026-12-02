@@ -99,7 +99,7 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 		}
 		return api.InvalidRequestError("Failed to upload file from URL")
 	}
-	return api.OK(e, map[string]any{"data": present(rec)})
+	return api.OK(e, map[string]any{"data": PresentAttachment(rec)})
 }
 
 // uploadFromURL ports UploadAttachmentFromUrlTask and storeFromUrl: it
