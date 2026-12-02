@@ -132,8 +132,12 @@ func (p *Plugin) get(ctx context.Context, instance, token, path string, out any)
 // logged and leaves no sources, as in Node.
 func (p *Plugin) fetchSources(ctx context.Context, app core.App, integration *core.Record) ([]integrations.IssueSource, error) {
 	instance := settingsOf(integration).URL
+	if instance == "" {
+		app.Logger().Warn("Gitea integration without authentication")
+		return []integrations.IssueSource{}, nil
+	}
 	token, err := p.token(ctx, app, integration, instance)
-	if err != nil || token == "" || instance == "" {
+	if err != nil || token == "" {
 		app.Logger().Warn("Gitea integration without authentication", "error", err)
 		return []integrations.IssueSource{}, nil
 	}
@@ -220,11 +224,12 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if r == nil {
 		return nil, nil
 	}
+	// As in Node, a failure to read the token is the unfurl's error too.
+	var unfurl links.Unfurl
 	token, err := p.token(ctx, app, integration, instance)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		unfurl, err = p.read(ctx, instance, token, r)
 	}
-	unfurl, err := p.read(ctx, instance, token, r)
 	if err != nil {
 		app.Logger().Warn("Failed to fetch resource from Gitea", "error", err)
 		return nil, &links.UnfurlError{Message: err.Error()}

@@ -1,6 +1,7 @@
 package gitea
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 
@@ -51,8 +52,9 @@ func readConnect(b api.Body) (instance, clientID, clientSecret string, err error
 		}
 	}
 
-	// The instance's origin and path, without a trailing slash.
-	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), creds[0], creds[1], nil
+	// The instance's origin and path, normalized as Node's URL does, without
+	// a trailing slash.
+	return strings.TrimRight(u.Scheme+"://"+hostOf(u)+cleanPath(u), "/"), creds[0], creds[1], nil
 }
 
 // connect is gitea.connect: it starts the OAuth flow with the instance's
@@ -150,15 +152,23 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		return "", err
 	}
 
+	// UserSchema requires the account, which the installation records.
+	if me.ID == 0 || me.Login == "" {
+		return "", errors.New("Gitea answered /user without an account")
+	}
+
 	err = app.RunInTransaction(func(tx core.App) error {
 		columns := token.Columns()
 		columns["scopes"] = scopes
 		if err := integrations.UpdateAuthentication(tx, p.deps.SecretKey, pendingAuthn, columns); err != nil {
 			return err
 		}
+		// A concurrent callback of the same pending connection may have
+		// installed it already, which is then not another integration.
 		existing, err := findOne(tx, teamID, dbx.And(
 			dbx.NewExp("json_extract([[settings]], '$.gitea.url') = {:instance}", dbx.Params{"instance": instance}),
 			installed,
+			dbx.Not(dbx.HashExp{"id": pending.Id}),
 		))
 		if err != nil {
 			return err

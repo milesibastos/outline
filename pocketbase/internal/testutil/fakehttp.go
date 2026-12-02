@@ -30,12 +30,15 @@ type FakeRoute struct {
 // Client returns an http.Client that uses the fake.
 func (f *FakeHTTP) Client() *http.Client { return &http.Client{Transport: f} }
 
+// RoundTrip records the request and its body, and answers it from its
+// route. It closes the request's body, as the RoundTripper contract asks.
 func (f *FakeHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body := ""
 	if req.Body != nil {
 		raw, _ := io.ReadAll(req.Body)
+		_ = req.Body.Close()
 		body = string(raw)
 	}
 	f.requests = append(f.requests, req)
