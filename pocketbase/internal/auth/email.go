@@ -14,7 +14,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/routine"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -89,11 +88,15 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 	}
 
 	// The email carries either a link or a code to type on the login page.
-	var content signinContent
+	signin := &mail.SigninEmail{
+		Recipient: mail.Recipient{To: user.GetString("email"), Language: user.GetString("language")},
+		TeamURL:   base,
+		Client:    cmp.Or(body.Client, "web"),
+	}
 	if body.PreferOTP {
 		codes := kv.VerificationCodes(e.App)
-		content.Code = codes.Generate()
-		if err := codes.Store(team.Id, user.GetString("email"), content.Code); err != nil {
+		signin.VerificationCode = codes.Generate()
+		if err := codes.Store(team.Id, user.GetString("email"), signin.VerificationCode); err != nil {
 			return err
 		}
 	} else {
@@ -101,24 +104,13 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		content.Link = base + "/auth/email.callback?" + url.Values{
-			"token":  {token},
-			"client": {cmp.Or(body.Client, "web")},
-		}.Encode()
+		signin.Token = token
 	}
-	message, err := signinEmail(user.GetString("email"), base, h.cfg.AppName, content)
-	if err != nil {
+	// Queued, so a slow mail server neither holds the request nor shows
+	// that the address exists.
+	if err := mail.Schedule(e.App, signin); err != nil {
 		return err
 	}
-
-	// Sent in the background, as the Node server queues it, so a slow mail
-	// server neither holds the request nor shows that the address exists.
-	app := e.App
-	routine.FireAndForget(func() {
-		if err := mail.Send(app, message); err != nil {
-			app.Logger().Error("Could not send the sign-in email", "userId", user.Id, "error", err)
-		}
-	})
 
 	user.Set("lastSigninEmailSentAt", types.NowDateTime())
 	if err := e.App.Save(user); err != nil {
@@ -287,39 +279,6 @@ func verifyEmailSigninToken(tx core.App, token, ip string) (*core.Record, error)
 		return nil, errAuth("Token has already been used")
 	}
 	return user, nil
-}
-
-var signinEmailHTML = template.Must(template.New("signin").Parse(
-	`{{if .Code}}<p>Enter this verification code to sign in to {{.AppName}}:</p>` +
-		`<p style="font-size:24px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>` +
-		`{{else}}<p>Click the link below to sign in to {{.AppName}}.</p>` +
-		`<p><a href="{{.Link}}">Sign In</a></p>{{end}}` +
-		`<p>If the {{.Kind}} expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>`))
-
-// signinContent is what a sign-in email carries: a link, or a code to
-// type on the login page.
-type signinContent struct {
-	Link, Code string
-}
-
-// signinEmail is a minimal SigninEmail template.
-func signinEmail(to, teamURL, appName string, c signinContent) (mail.Message, error) {
-	subject, kind, text := "Magic Sign-in Link", "link", "Use the link below to sign in to "+appName+":\n\n"+c.Link
-	if c.Code != "" {
-		subject, kind, text = "Sign-in verification code", "code", "Enter this verification code: "+c.Code
-	}
-	var html strings.Builder
-	data := map[string]string{"AppName": appName, "Link": c.Link, "Code": c.Code, "Kind": kind, "TeamURL": teamURL}
-	if err := signinEmailHTML.Execute(&html, data); err != nil {
-		return mail.Message{}, err
-	}
-	return mail.Message{
-		To:      to,
-		Subject: subject,
-		HTML:    html.String(),
-		Text: text + "\n\nIf the " + kind + " expired, you can request a new one from your workspace’s sign-in page at: " +
-			teamURL + "\n",
-	}, nil
 }
 
 // botAgent matches the user agents of link scanners and crawlers, which are

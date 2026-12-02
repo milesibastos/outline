@@ -1,0 +1,15 @@
+package mail
+
+import (
+	"context"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+// Use makes m the app's mailer, as Register does.
+func Use(app core.App, m *Mailer) { app.Store().Set(storeKey, m) }
+
+// SendNow sends an email right away, as EmailTask does.
+func (m *Mailer) SendNow(app core.App, t Template, notificationID string) error {
+	return m.send(context.Background(), app, t, notificationID)
+}

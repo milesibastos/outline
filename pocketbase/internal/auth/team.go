@@ -11,6 +11,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // teamForHost is getTeamFromContext in server/utils/passport.ts. In a
@@ -49,17 +51,7 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 // baseDomain is getBaseDomain in shared/utils/domains.ts: the host of the
 // URL setting without a reserved first label, so "app.example.com" gives
 // "example.com" and workspaces live at "<subdomain>.example.com".
-func baseDomain(cfg Config) string {
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	if first, rest, ok := strings.Cut(host, "."); ok && slices.Contains(reservedSubdomains, first) {
-		return rest
-	}
-	return host
-}
+func baseDomain(cfg Config) string { return urls.BaseDomain(cfg.URL) }
 
 // cookieDomain is getCookieDomain in shared/utils/domains.ts. When cloud
 // hosted, cookies set on the base domain or on a workspace subdomain are
@@ -128,21 +120,8 @@ func normalizeSubdomain(requested string) string {
 		}
 	}
 	slug := strings.Join(words, "-")
-	if len(slug) < 3 || slices.Contains(reservedSubdomains, slug) {
+	if len(slug) < 3 || slices.Contains(urls.ReservedSubdomains, slug) {
 		return "team"
 	}
 	return slug
-}
-
-// reservedSubdomains is RESERVED_SUBDOMAINS in shared/utils/domains.ts.
-var reservedSubdomains = []string{
-	"about", "account", "admin", "advertising", "api", "app", "assets",
-	"archive", "beta", "billing", "blog", "cache", "cdn", "code", "community",
-	"dashboard", "developer", "developers", "forum", "help", "home", "http",
-	"https", "imap", "localhost", "mail", "marketing", "mcp", "mobile",
-	"multiplayer", "new", "news", "newsletter", "ns1", "ns2", "ns3", "ns4",
-	"password", "profile", "realtime", "sandbox", "script", "scripts", "setup",
-	"signin", "signup", "site", "smtp", "support", "status", "static", "stats",
-	"test", "update", "updates", "ws", "wss", "web", "websockets", "www",
-	"www1", "www2", "www3", "www4",
 }

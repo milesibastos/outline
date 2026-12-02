@@ -2,22 +2,32 @@
 //
 // The Node server's SMTP_* variables are saved on PocketBase's mail settings
 // when the server starts, so an existing deployment keeps its configuration
-// and the PocketBase dashboard shows it. Emails are sent right away; they
-// move to the job queue once there is one.
+// and the PocketBase dashboard shows it.
+//
+// Emails are templates (ports of server/emails/templates) rendered to HTML
+// and text in the recipient's language, and queued as EmailTask jobs, which
+// retry a failed send. See Template and Schedule.
 package mail
 
 import (
+	"bytes"
+	"io"
+	"maps"
 	"net/mail"
 	"os"
 	"strconv"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/mailer"
+
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
 // Register saves the SMTP settings found in the environment when the server
-// starts.
-func Register(app core.App) {
+// starts, and sends the emails scheduled with Schedule through the queue
+// as EmailTask jobs.
+func Register(app core.App, q *jobs.Queue) {
+	app.Store().Set(storeKey, New(ConfigFromEnv(), q))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := ConfigureFromEnv(se.App, os.Getenv); err != nil {
 			return err
@@ -88,20 +98,46 @@ func Enabled(app core.App) bool {
 
 // Message is an email to one person.
 type Message struct {
+	// From is the sender; the configured one when empty.
+	From    mail.Address
 	To      string
+	ReplyTo string
 	Subject string
 	HTML    string
 	Text    string
+	Headers map[string]string
+	// InlineAttachments are files the HTML shows, by Content-ID.
+	InlineAttachments map[string][]byte
 }
 
-// Send sends the message from the configured sender.
+// Send sends the message.
 func Send(app core.App, m Message) error {
-	meta := app.Settings().Meta
+	from := m.From
+	if from.Address == "" {
+		meta := app.Settings().Meta
+		from = mail.Address{Name: meta.SenderName, Address: meta.SenderAddress}
+	}
+	headers := maps.Clone(m.Headers)
+	if m.ReplyTo != "" {
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers["Reply-To"] = m.ReplyTo
+	}
+	var inline map[string]io.Reader
+	for name, data := range m.InlineAttachments {
+		if inline == nil {
+			inline = map[string]io.Reader{}
+		}
+		inline[name] = bytes.NewReader(data)
+	}
 	return app.NewMailClient().Send(&mailer.Message{
-		From:    mail.Address{Name: meta.SenderName, Address: meta.SenderAddress},
-		To:      []mail.Address{{Address: m.To}},
-		Subject: m.Subject,
-		HTML:    m.HTML,
-		Text:    m.Text,
+		From:              from,
+		To:                []mail.Address{{Address: m.To}},
+		Subject:           m.Subject,
+		HTML:              m.HTML,
+		Text:              m.Text,
+		Headers:           headers,
+		InlineAttachments: inline,
 	})
 }
