@@ -176,12 +176,28 @@ A document search looks like this:
 	  AND d.teamId = {:teamId} AND d.deletedAt = ''
 	ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
 
-Differences to handle in the Go search provider:
+documents.search and documents.search_titles (internal/documents/search.go)
+query these tables like PostgresSearchProvider. Differences from Postgres:
 
   - Query syntax. to_tsquery and FTS5 MATCH differ (& | ! versus AND OR NOT,
-    :* versus *, <-> versus "phrase"). The provider builds MATCH strings from
-    user input and must quote each term, as bare FTS5 syntax errors on input
-    like foo-bar or a lone double quote.
+    :* versus *, <-> versus "phrase"). ftsQuery builds the MATCH string from
+    user input and quotes each term, as bare FTS5 syntax errors on input
+    like foo-bar or a lone double quote. Words must all match, "quoted
+    phrases" match as phrases, -word excludes and "or" joins two terms, and
+    the last word matches as a prefix unless the whole query is quoted.
+    Quoting also lets the tokenizer split identifiers such as
+    config.ws_value into a phrase, which Outline matches as literal text
+    instead. As in Outline, quoted phrases and URLs must also appear as
+    literal text, and a query that matches nothing is tried again as
+    literal text.
+  - Ranking. The ranking in results is -bm25 with the popularity boost, so
+    higher is better, as ts_rank was, but the values differ.
+  - Context. The snippet around the first match is cut from the stored
+    Markdown text, where Outline uses the plain text of the content.
+  - Letter case. documents.search_titles matches titles through
+    _documents_title_trgm, which folds case beyond ASCII, as iLike does;
+    queries under 3 characters, and quoted phrases matched as literal text,
+    compare with SQLite's lower(), which folds ASCII only.
   - Stop words. Postgres's english configuration drops stop words. FTS5
     indexes every word, so a search for "the" matches more, and bm25
     discounts common words in ranking instead.
@@ -189,9 +205,6 @@ Differences to handle in the Go search provider:
     differently.
   - Accents. Postgres's english configuration keeps accents. FTS5 folds
     them, so "cafe" now also matches "Café".
-  - Popularity boost. Multiply as before. bm25 is negative, so
-    bm25(...) * (1 + 0.25 * ln(1 + popularityScore)) still sorts best first
-    in ascending order.
   - Column filters. title:foo or {title previousTitles}:foo restrict a term
     to columns, as setweight labels could.
 
@@ -259,7 +272,8 @@ templates and trial imports. Outline's NULL ordering is kept (NULLs last
 ascending, first descending), and when the web app sends x-client-version
 a page fetches one extra row instead of counting, as paginateQuery does.
 documents.info answers for ids and urlId slugs only; shared links wait
-for the shares endpoints.
+for the shares endpoints, as does searching a share (documents.search with
+shareId).
 
 The Document model's hooks are record hooks on documents (bindHooks in
 internal/documents): every save fills the urlId and version, limits the
