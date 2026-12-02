@@ -1,6 +1,9 @@
 package auth
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -25,3 +28,36 @@ func RequestHost(e *core.RequestEvent) string {
 func BaseDomain(cfg Config) string {
 	return urls.BaseDomain(cfg.URL)
 }
+
+// HostURL is the URL setting's scheme and port on another host, as Team.url
+// and Share.canonicalUrl build it for a custom domain.
+func HostURL(cfg Config, host string) string {
+	return hostURL(cfg, host)
+}
+
+// IsTeamURL is Team.isTeamUrl: whether raw is on the workspace's host.
+func IsTeamURL(cfg Config, team *core.Record, raw string) bool {
+	return raw != "" && hostOf(raw) == hostOf(TeamURL(cfg, team))
+}
+
+// hostOf is parseDomain(raw).host (normalizeUrl in shared/utils/domains.ts):
+// the lowercased host of a URL or hostname, without scheme, userinfo, port
+// or trailing dot.
+func hostOf(raw string) string {
+	s := raw
+	if loc := schemeSlashes.FindStringIndex(s); loc != nil {
+		s = s[:loc[0]] + s[loc[1]:]
+	}
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, `/\?#`); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = s[i+1:]
+	}
+	s, _, _ = strings.Cut(s, ":")
+	return strings.TrimSuffix(strings.ToLower(s), ".")
+}
+
+// schemeSlashes is what normalizeUrl strips first.
+var schemeSlashes = regexp.MustCompile(`(?i)(https?:)?//`)
