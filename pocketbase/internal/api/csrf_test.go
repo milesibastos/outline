@@ -91,3 +91,34 @@ func TestVerifyCSRFTokenFormField(t *testing.T) {
 		}
 	}
 }
+
+// A _csrf field in a multipart form is checked like the header: a missing,
+// malformed or mismatched token is still refused.
+func TestVerifyCSRFTokenFormFieldRefused(t *testing.T) {
+	raw := []byte("0123456789abcdef")
+	token := hex.EncodeToString(raw) + "." + signCSRF(raw, "secret")
+	other := []byte("fedcba9876543210")
+	otherToken := hex.EncodeToString(other) + "." + signCSRF(other, "secret")
+	for name, field := range map[string]string{
+		"missing":    "",
+		"malformed":  "not-a-token",
+		"mismatched": otherToken,
+	} {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		if field != "" {
+			_ = w.WriteField(CSRFFieldName, field)
+		}
+		f, _ := w.CreateFormFile("file", "a.md")
+		_, _ = f.Write([]byte("# Hello"))
+		_ = w.Close()
+		r := httptest.NewRequest(http.MethodPost, "/api/documents.import", &buf)
+		r.Header.Set("Content-Type", w.FormDataContentType())
+		r.AddCookie(&http.Cookie{Name: "accessToken", Value: "session"})
+		r.AddCookie(&http.Cookie{Name: CSRFCookieName, Value: token})
+		e := &core.RequestEvent{Event: router.Event{Response: httptest.NewRecorder(), Request: r}}
+		if err := VerifyCSRFToken(e, "secret", "accessToken"); err == nil {
+			t.Errorf("%s: expected a CSRF error", name)
+		}
+	}
+}

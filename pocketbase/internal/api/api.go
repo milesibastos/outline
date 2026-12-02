@@ -85,22 +85,25 @@ type Errorer interface {
 	APIError() *Error
 }
 
+// EnvelopePriority runs an error envelope inside PocketBase's request
+// logger, so the log records the status written there, and before any other
+// route middleware.
+const EnvelopePriority = apis.DefaultActivityLoggerMiddlewarePriority + 1
+
 // Envelope returns a middleware that writes errors returned by the route, or
 // by middlewares that run after it (such as apis.BodyLimit), in Outline's
 // format: {ok: false, error, status, message}. Bind it to the route group of
 // the ported endpoints.
 func Envelope() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
-		Id: "outlineApiEnvelope",
-		// Inside PocketBase's request logger, so the log records the status
-		// written here, and before any other route middleware.
-		Priority: apis.DefaultActivityLoggerMiddlewarePriority + 1,
+		Id:       "outlineApiEnvelope",
+		Priority: EnvelopePriority,
 		Func: func(e *core.RequestEvent) error {
 			err := e.Next()
 			if err == nil || e.Written() {
 				return err
 			}
-			ae := toError(e, err)
+			ae := ToError(e, err)
 			if jsonErr := e.JSON(ae.Status, map[string]any{
 				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
 			}); jsonErr != nil {
@@ -131,8 +134,8 @@ var statusIDs = map[int]string{
 	http.StatusTooManyRequests:       "rate_limit_exceeded",
 }
 
-// toError converts any error returned by a route into an Outline API error.
-func toError(e *core.RequestEvent, err error) *Error {
+// ToError converts any error returned by a route into an Outline API error.
+func ToError(e *core.RequestEvent, err error) *Error {
 	var ae *Error
 	var errorer Errorer
 	var re *router.ApiError
