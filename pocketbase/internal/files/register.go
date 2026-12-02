@@ -72,9 +72,10 @@ type DeleteAttachmentProps struct {
 	AttachmentID string `json:"attachmentId"`
 }
 
-// RegisterTasks registers DeleteAttachmentTask, and
-// CleanupExpiredAttachmentsTask, which deletes expired attachments (imports
-// expire after 24 hours) every hour.
+// RegisterTasks registers DeleteAttachmentTask; CleanupExpiredAttachmentsTask,
+// which deletes expired attachments (imports expire after 24 hours) every
+// hour; and UpdateTeamsAttachmentsSizeTask with UpdateTeamAttachmentsSizeTask,
+// which recount teams' attachment storage daily.
 func RegisterTasks(q *jobs.Queue) {
 	jobs.Define(q, DeleteAttachmentTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
 		func(_ context.Context, app core.App, props DeleteAttachmentProps) error {
@@ -89,6 +90,15 @@ func RegisterTasks(q *jobs.Queue) {
 				app.Logger().Info("Deleted expired attachments", "deleted", n)
 			}
 			return err
+		})
+
+	// Recount the storage of teams that uploaded files in the last day.
+	q.Cron("UpdateTeamsAttachmentsSizeTask", jobs.Daily, 0, func(_ context.Context, app core.App, _ jobs.CronProps) error {
+		return ScheduleTeamAttachmentsSizes(app, q, time.Now())
+	})
+	jobs.Define(q, UpdateTeamAttachmentsSizeTask, jobs.TaskOptions{MaxAttempts: 1, Priority: jobs.PriorityBackground},
+		func(_ context.Context, app core.App, props UpdateTeamAttachmentsSizeProps) error {
+			return UpdateTeamAttachmentsSize(app, props.TeamID)
 		})
 }
 

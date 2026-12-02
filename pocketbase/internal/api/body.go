@@ -137,12 +137,10 @@ func (b Body) Required(key string) (string, error) {
 	return v, nil
 }
 
-// ID returns a key that must be a uuid or a urlId slug (zodIdType).
+// ID returns a key that must be a uuid or a urlId slug (zodIdType). Like
+// the union's error, one message covers a missing, null or invalid id.
 func (b Body) ID(key string) (string, error) {
-	id, err := b.Required(key)
-	if err != nil {
-		return "", err
-	}
+	id, _, _ := Get[string](b, key)
 	if u, s := urls.ParseID(id); u == "" && s == "" {
 		return "", ValidationError("%s: Must be a valid UUID or slug", key)
 	}

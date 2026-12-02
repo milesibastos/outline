@@ -1,6 +1,8 @@
 package documents_test
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,6 +65,7 @@ func TestImportRejectsAttachmentThatIsNotAnImportUpload(t *testing.T) {
 	if res.JSON["message"] != "Attachment is not an import upload" {
 		t.Fatalf("unexpected error %v", res.JSON)
 	}
+
 	// The file is not deleted.
 	if !f.stored(t, key) {
 		t.Fatal("expected the attachment's file to remain")
@@ -159,6 +162,7 @@ func TestImportFromImportUpload(t *testing.T) {
 	if data := res.Data(); data["title"] != "Notes" || data["text"] != "From an upload" || data["publishedAt"] == nil {
 		t.Fatalf("unexpected document %v", data)
 	}
+
 	// The upload's file is removed, its record stays until it expires.
 	if f.stored(t, key) || !f.exists(t, "attachments", id) {
 		t.Fatal("expected the upload's file to be removed and its record kept")
@@ -175,6 +179,40 @@ func TestImportReportsConversionErrors(t *testing.T) {
 	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)
 	if res.JSON["error"] != "invalid_request" || res.JSON["message"] != "File type text/markdown not supported" {
 		t.Fatalf("unexpected error %v", res.JSON)
+	}
+}
+
+func TestImportHidesInternalErrors(t *testing.T) {
+	f := setup(t)
+	id := "5e3f0b8c-2d4a-4f6b-9c7d-0e1f2a3b4c50"
+	key := f.importUpload(t, id, true, []byte("x"))
+	f.stub.ImportError = errors.New(`sidecar documents.convertImport: Post "http://127.0.0.1:3002/documents.convertImport": connection refused`)
+
+	// A failure that is not the import's own is an invalid request without
+	// its details, and the upload's file is still removed.
+	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)
+	if res.JSON["error"] != "invalid_request" || res.JSON["message"] != "The file could not be imported" {
+		t.Fatalf("unexpected error %v", res.JSON)
+	}
+	if f.stored(t, key) {
+		t.Fatal("expected the upload's file to be removed")
+	}
+}
+
+func TestImportPublishValues(t *testing.T) {
+	f := setup(t)
+
+	// As DocumentsImportSchema: a boolean, or else whether it is "true".
+	for i, tc := range []struct {
+		publish   any
+		published bool
+	}{{true, true}, {"true", true}, {false, false}, {"false", false}, {1, false}, {nil, false}} {
+		id := fmt.Sprintf("7a1b2c3d-4e5f-4a6b-8c7d-%012d", i)
+		f.importUpload(t, id, true, []byte("# Notes\nText"))
+		res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id, "publish": tc.publish}).Expect(t, http.StatusOK)
+		if published := res.Data()["publishedAt"] != nil; published != tc.published {
+			t.Fatalf("publish %v: published is %v", tc.publish, published)
+		}
 	}
 }
 
@@ -197,4 +235,11 @@ func TestImportMultipartLimits(t *testing.T) {
 	other := markdownFile("notes.md")
 	other.Field = "upload"
 	member.PostMultipart("/api/documents.import", map[string]string{"collectionId": f.open.Id}, other).Expect(t, http.StatusOK)
+
+	// The file field is preferred over fields that sort before it.
+	extra := testutil.Upload{Field: "attachment", Name: "extra.md", ContentType: "text/markdown", Data: []byte("# Extra\nNot this one")}
+	res = member.PostMultipart("/api/documents.import", map[string]string{"collectionId": f.open.Id}, extra, markdownFile("markdown.md")).Expect(t, http.StatusOK)
+	if res.Data()["title"] != "Heading 1" {
+		t.Fatalf("unexpected document %v", res.Data())
+	}
 }

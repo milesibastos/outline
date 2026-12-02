@@ -141,9 +141,14 @@ func (q query) conditions(actor *policy.Actor) dbx.Expression {
 
 // find returns a page of the documents with the actor's memberships.
 func (q query) find(r *service.Request, offset, limit int) ([]*policy.Document, error) {
+	return q.findContext(context.Background(), r, offset, limit)
+}
+
+// findContext is find with a query that stops when ctx is done.
+func (q query) findContext(ctx context.Context, r *service.Request, offset, limit int) ([]*policy.Document, error) {
 	var recs []*core.Record
 	err := r.E.App.RecordQuery(documentsName).AndWhere(q.conditions(r.Actor)).
-		OrderBy(q.order...).Offset(int64(offset)).Limit(int64(limit)).All(&recs)
+		OrderBy(q.order...).Offset(int64(offset)).Limit(int64(limit)).WithContext(ctx).All(&recs)
 	if err != nil {
 		return nil, err
 	}

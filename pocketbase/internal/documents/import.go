@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"mime/multipart"
+	"net/http"
 	"slices"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -34,10 +35,7 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	var to importTarget
-	if to.publish, err = readImportPublish(b); err != nil {
-		return err
-	}
+	to := importTarget{publish: readImportPublish(b)}
 	if to.collectionID, err = readCollectionID(b); err != nil {
 		return err
 	}
@@ -59,16 +57,28 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 		return err
 	}
 
+	id, err := h.importFile(r, attachmentID, upload, to)
+	if err != nil {
+		return err
+	}
+	return respondDocument(r, id, false)
+}
+
+// importFile imports the import upload attachmentID, or else the uploaded
+// file, returning the document's id. An import upload's file is removed
+// before it returns, once imported or not, as DocumentImportTask removes
+// it before the request is answered.
+func (h *handlers) importFile(r *service.Request, attachmentID string, upload *multipart.FileHeader, to importTarget) (string, error) {
 	var file content.ImportFile
 	if attachmentID != "" {
 		a, err := r.E.App.FindRecordById("attachments", attachmentID)
 		if err != nil || !files.CanManageAttachment(files.ActorFor(r.Actor), a) {
-			return api.AuthorizationError()
+			return "", api.AuthorizationError()
 		}
 
 		// The import task deletes the file, so only accept temporary import uploads.
 		if a.GetDateTime("expiresAt").IsZero() {
-			return api.ValidationError("Attachment is not an import upload")
+			return "", api.ValidationError("Attachment is not an import upload")
 		}
 
 		// The upload's file is removed once imported, or not.
@@ -80,22 +90,23 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 		}()
 		file = content.ImportFile{FileName: files.AttachmentName(a), MimeType: a.GetString("contentType")}
 		if file.Data, err = h.deps.Storage.Read(key); err != nil {
-			return importError(err)
+			return "", importError(r, err)
 		}
 	} else {
 		// Outline stores the upload for its worker to read back; here the
 		// import runs in the request, so the file is read directly.
 		file = content.ImportFile{FileName: upload.Filename, MimeType: upload.Header.Get("Content-Type")}
+		var err error
 		if file.Data, err = readUpload(upload); err != nil {
-			return err
+			return "", err
 		}
 	}
 
 	id, err := h.runImport(r, file, to)
 	if err != nil {
-		return importError(err)
+		return "", importError(r, err)
 	}
-	return respondDocument(r, id, false)
+	return id, nil
 }
 
 // readCollectionID reads collectionId: a uuid, or "personal" for the
@@ -110,17 +121,23 @@ func readCollectionID(b api.Body) (string, error) {
 
 // importUpload is the multipart middleware: the uploaded file of a
 // multipart request, which must fit FILE_STORAGE_IMPORT_MAX_SIZE, or nil
-// for another request. Outline takes the first file, whatever its field.
+// for another request. Outline takes the first file sent, whatever its
+// field; the parsed form does not keep that order, so this takes the file
+// field, which Outline's clients send, or else the first field by name.
 func (h *handlers) importUpload(r *service.Request) (*multipart.FileHeader, error) {
 	form := r.E.Request.MultipartForm
 	if form == nil {
 		return nil, nil
 	}
-	fields := slices.Sorted(maps.Keys(form.File))
-	if len(fields) == 0 {
+	names := slices.Sorted(maps.Keys(form.File))
+	if len(names) == 0 {
 		return nil, api.InvalidRequestError("Request must include a file parameter")
 	}
-	upload := form.File[fields[0]][0]
+	name := names[0]
+	if len(form.File["file"]) > 0 {
+		name = "file"
+	}
+	upload := form.File[name][0]
 	if maxSize := h.deps.Files.ImportMaxSize; upload.Size > maxSize {
 		return nil, api.InvalidRequestError("The selected file was larger than the " + files.HumanBytes(maxSize) + " maximum size")
 	}
@@ -138,14 +155,21 @@ func readUpload(upload *multipart.FileHeader) ([]byte, error) {
 	return data, err
 }
 
-// readImportPublish reads publish, which a multipart form sends as the
-// string "true".
-func readImportPublish(b api.Body) (bool, error) {
-	var s string
-	if json.Unmarshal(b["publish"], &s) == nil {
-		return s == "true", nil
+// readImportPublish reads publish as DocumentsImportSchema does: a
+// boolean, or else whether it is the string "true", which a multipart form
+// sends. Any other value, null included, is false.
+func readImportPublish(b api.Body) bool {
+	var v any
+	if json.Unmarshal(b["publish"], &v) != nil {
+		return false
 	}
-	return b.Bool("publish", false)
+	switch p := v.(type) {
+	case bool:
+		return p
+	case string:
+		return p == "true"
+	}
+	return false
 }
 
 // runImport is DocumentImportTask.perform with documentImporter and
@@ -209,10 +233,17 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 }
 
 // importError is how DocumentImportTask.scheduleAndWait reports a failed
-// import: any error, as an invalid request with its message.
-func importError(err error) error {
-	if se, ok := errors.AsType[*content.Error](err); ok {
+// import: as an invalid request with its message. Failures that are not
+// the import's own, such as the sidecar or storage being unreachable or a
+// database error, are logged and answered without their details, which
+// would name internal hosts and paths.
+func importError(r *service.Request, err error) error {
+	if se, ok := errors.AsType[*content.Error](err); ok && se.Status < http.StatusInternalServerError {
 		return api.InvalidRequestError(se.Message)
 	}
-	return api.InvalidRequestError(err.Error())
+	if ae, ok := errors.AsType[*api.Error](err); ok {
+		return api.InvalidRequestError(ae.Message)
+	}
+	r.E.App.Logger().Error("Failed to import document", "error", err)
+	return api.InvalidRequestError("The file could not be imported")
 }

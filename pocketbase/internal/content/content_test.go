@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestSidecarClient(t *testing.T) {
@@ -73,5 +74,30 @@ func TestIsEmpty(t *testing.T) {
 		if got := IsEmpty(Data(doc)); got != want {
 			t.Errorf("IsEmpty(%s) = %v, want %v", doc, got, want)
 		}
+	}
+}
+
+func TestSidecarImportTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"content":{"type":"doc"},"title":"t","text":"","state":""}`))
+	}))
+	defer srv.Close()
+	s := NewSidecar(srv.URL, "")
+	s.Client.Timeout = 10 * time.Millisecond
+
+	// Other calls keep the client's timeout, an import's calls wait longer.
+	if _, err := s.MarkdownToProsemirror(context.Background(), "x"); err == nil {
+		t.Fatal("expected a timeout")
+	}
+	converted, err := s.ConvertImport(context.Background(), ImportFile{FileName: "a.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SerializeImport(context.Background(), converted.Content, converted.Title); err != nil {
+		t.Fatal(err)
+	}
+	if s.Client.Timeout != 10*time.Millisecond {
+		t.Fatal("expected the client's timeout to be kept")
 	}
 }

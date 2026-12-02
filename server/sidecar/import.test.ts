@@ -168,6 +168,7 @@ describe("import", () => {
     expect(response.text).not.toContain("title: Test Document");
     expect(response.text).not.toContain("author: John Doe");
     expect(response.text).toContain("This is content after frontmatter");
+
     // Frontmatter title is authoritative, the heading stays in the body
     expect(response.title).toEqual("Test Document");
     expect(response.text).toContain("# Heading 1");

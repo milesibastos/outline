@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
-
 )
 
 // importDoc imports a file the stub converts to doc, and returns the
