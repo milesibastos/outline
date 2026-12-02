@@ -103,7 +103,7 @@ ported  server/queues/tasks/base/**                 pocketbase/internal/jobs # B
 ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
 dropped server/queues/processors/DebounceProcessor.ts    # jobs carry a delay and a key (internal/jobs)
-partial server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/service pocketbase/internal/collab pocketbase/internal/groups # disconnects on access changes (groups.add_user, remove_user and delete in internal/groups); F5.3 makes it event driven
+ported  server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/collab # F5.3: event driven, collab.RegisterProcessor
 partial server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/collections # exports enqueue their task; the zip tasks are F2.11
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
@@ -118,7 +118,7 @@ todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
 todo    server/queues/processors/{NotificationsProcessor,NotificationsRevokeProcessor,DocumentSubscriptionProcessor}.ts # F4.5
 todo    server/queues/tasks/{*NotificationsTask,*NotificationTask,*SubscriptionAddOwnerTask,*SubscriptionRemoveUserTask}.ts # F4.5
-todo    server/queues/processors/WebsocketsProcessor.ts # F5.2: PocketBase realtime
+ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
@@ -131,7 +131,7 @@ ported  server/queues/processors/TeamUpdatedProcessor.ts pocketbase/internal/oau
 ported  server/queues/tasks/{RevokeDynamicOAuthClientsTask,UploadOAuthClientLogoTask}.ts pocketbase/internal/oauth/tasks.go
 partial server/services/worker.ts                   pocketbase/internal/jobs
 partial server/services/cron.ts                     pocketbase/internal/jobs # app.Cron() schedules the cron tasks
-todo    server/services/websockets.ts               # F5.1: PocketBase realtime
+ported  server/services/websockets.ts               pocketbase/internal/realtime # F5.1: PocketBase realtime (SSE)
 ported  server/services/collaboration.ts            server/sidecar/server.ts pocketbase/internal/collab/proxy.go
 todo    server/services/admin.ts                    # F8.1
 partial server/services/web.ts                      pocketbase/internal/web/csp.go # the CSP and helmet's Referrer-Policy and X-DNS-Prefetch-Control on the web routes; the rest is F8.1

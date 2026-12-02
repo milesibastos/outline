@@ -124,6 +124,11 @@ export type PublicEnv = {
   ROOT_SHARE_ID?: string;
   /** Whether the page is a publicly shared view. */
   isShare?: boolean;
+  /**
+   * How the web app receives live updates: "socket.io" from the Node server,
+   * or PocketBase realtime (server-sent events) from the Go server when unset.
+   */
+  REALTIME_TRANSPORT?: "socket.io" | "pocketbase";
   analytics: {
     service: IntegrationService;
     settings: IntegrationSettings<IntegrationType.Analytics>;
