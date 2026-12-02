@@ -81,15 +81,9 @@ func TestRelationshipsInfo(t *testing.T) {
 
 	testutil.Anonymous(t, f.handler).Post("/api/relationships.info", map[string]any{"id": rel.Id}).Expect(t, http.StatusUnauthorized)
 	f.as(t, f.user).Post("/api/relationships.info", nil).Expect(t, http.StatusBadRequest)
-	if res := f.as(t, f.user).Post("/api/relationships.info", map[string]any{"id": "invalid-uuid"}).Expect(t, http.StatusBadRequest); res.JSON["message"] != "id: Invalid UUID" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
-	if res := f.as(t, f.admin).Post("/api/relationships.info", map[string]any{"id": "550e8400-e29b-41d4-a716-446655440000"}).Expect(t, http.StatusNotFound); res.JSON["message"] != "Resource not found" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
-	if res := f.as(t, f.outsider).Post("/api/relationships.info", map[string]any{"id": rel.Id}).Expect(t, http.StatusForbidden); res.JSON["message"] != "Authorization error" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
+	f.as(t, f.user).Post("/api/relationships.info", map[string]any{"id": "invalid-uuid"}).ExpectError(t, http.StatusBadRequest, "id: Invalid UUID")
+	f.as(t, f.admin).Post("/api/relationships.info", map[string]any{"id": "550e8400-e29b-41d4-a716-446655440000"}).ExpectError(t, http.StatusNotFound, "Resource not found")
+	f.as(t, f.outsider).Post("/api/relationships.info", map[string]any{"id": rel.Id}).ExpectError(t, http.StatusForbidden, "Authorization error")
 
 	// should succeed with status 200 ok when user can read the document, and
 	// include both documents when user can read both
@@ -120,37 +114,27 @@ func TestRelationshipsList(t *testing.T) {
 
 	testutil.Anonymous(t, f.handler).Post("/api/relationships.list", map[string]any{}).Expect(t, http.StatusUnauthorized)
 	for _, body := range []map[string]any{nil, {"documentId": f.docs[0].Id, "reverseDocumentId": f.docs[1].Id}} {
-		if res := admin.Post("/api/relationships.list", body).Expect(t, http.StatusBadRequest); res.JSON["message"] != "body: One of documentId or reverseDocumentId is required" {
-			t.Fatalf("unexpected error %v", res.JSON)
-		}
+		admin.Post("/api/relationships.list", body).ExpectError(t, http.StatusBadRequest, "body: One of documentId or reverseDocumentId is required")
 	}
 	admin.Post("/api/relationships.list", map[string]any{"documentId": "invalid-id"}).Expect(t, http.StatusBadRequest)
-	if res := admin.Post("/api/relationships.list", map[string]any{"reverseDocumentId": "invalid-id"}).Expect(t, http.StatusBadRequest); res.JSON["message"] != "reverseDocumentId: Must be uuid or url slug" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
+	admin.Post("/api/relationships.list", map[string]any{"reverseDocumentId": "invalid-id"}).ExpectError(t, http.StatusBadRequest, "reverseDocumentId: Must be uuid or url slug")
 	admin.Post("/api/relationships.list", map[string]any{"documentId": f.docs[0].Id, "type": "nope"}).Expect(t, http.StatusBadRequest)
 
-	list := func(body map[string]any) []string {
-		t.Helper()
-		data := admin.Post("/api/relationships.list", body).Expect(t, http.StatusOK).Data()
-		return ids(data["relationships"].([]any))
-	}
-	// filtered by documentId, by type, by reverseDocumentId and by both
-	if got := list(map[string]any{"documentId": f.docs[1].Id}); !slices.Equal(got, sorted(f.rels[1])) {
-		t.Fatalf("unexpected relationships %v", got)
-	}
-	if got := list(map[string]any{"documentId": f.docs[1].Id, "type": "backlink"}); len(got) != 0 {
-		t.Fatalf("unexpected backlinks %v", got)
-	}
-	if got := list(map[string]any{"reverseDocumentId": f.docs[0].Id}); !slices.Equal(got, sorted(f.rels[2])) {
-		t.Fatalf("unexpected relationships %v", got)
-	}
-	if got := list(map[string]any{"documentId": f.docs[0].Id, "type": "backlink"}); !slices.Equal(got, sorted(f.rels[0])) {
-		t.Fatalf("unexpected relationships %v", got)
-	}
-	// by the document's urlId too
-	if got := list(map[string]any{"documentId": f.docs[0].GetString("urlId")}); !slices.Equal(got, sorted(f.rels[0])) {
-		t.Fatalf("unexpected relationships %v", got)
+	// filtered by documentId (or its urlId), type and reverseDocumentId
+	for _, c := range []struct {
+		body map[string]any
+		want []string
+	}{
+		{map[string]any{"documentId": f.docs[1].Id}, sorted(f.rels[1])},
+		{map[string]any{"documentId": f.docs[1].Id, "type": "backlink"}, sorted()},
+		{map[string]any{"reverseDocumentId": f.docs[0].Id}, sorted(f.rels[2])},
+		{map[string]any{"documentId": f.docs[0].Id, "type": "backlink"}, sorted(f.rels[0])},
+		{map[string]any{"documentId": f.docs[0].GetString("urlId")}, sorted(f.rels[0])},
+	} {
+		data := admin.Post("/api/relationships.list", c.body).Expect(t, http.StatusOK).Data()
+		if got := ids(data["relationships"].([]any)); !slices.Equal(got, c.want) {
+			t.Fatalf("%v: expected %v, got %v", c.body, c.want, got)
+		}
 	}
 
 	// should respect pagination

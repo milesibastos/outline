@@ -113,19 +113,8 @@ func remove(r *service.Request, b api.Body) error {
 	default:
 		return api.ValidationError("id or query is required")
 	}
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		var searches []*core.Record
-		if err := tx.RecordQuery(collection).AndWhere(where).All(&searches); err != nil {
-			return err
-		}
-		for _, s := range searches {
-			if err := tx.DeleteWithContext(r.Ctx, s); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	// SearchQuery.destroy: a bulk delete, without hooks or events.
+	if _, err := r.E.App.NonconcurrentDB().Delete(collection, where).Execute(); err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})

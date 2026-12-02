@@ -35,13 +35,12 @@ func (f *fixture) search(t *testing.T, user *core.Record, query, source string) 
 	})
 }
 
+func (f *fixture) as(t *testing.T, u *core.Record) *testutil.Client {
+	return testutil.NewClient(t, f.app, f.handler, u)
+}
+
 func (f *fixture) remaining(t *testing.T) int {
-	t.Helper()
-	n, err := f.app.CountRecords("search_queries", dbx.HashExp{"userId": f.user.Id, "teamId": f.user.GetString("teamId")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return int(n)
+	return testutil.Count(t, f.app, "search_queries", dbx.HashExp{"userId": f.user.Id, "teamId": f.user.GetString("teamId")})
 }
 
 func TestSearchesList(t *testing.T) {
@@ -51,7 +50,7 @@ func TestSearchesList(t *testing.T) {
 	f.search(t, f.user, "bar", "api")
 	other := testutil.User(t, f.app, testutil.Team(t, f.app, "Other"), "other@other.test", "member")
 	f.search(t, other, "secret", "app")
-	user := testutil.NewClient(t, f.app, f.handler, f.user)
+	user := f.as(t, f.user)
 
 	// should succeed with status 200 ok returning results
 	data := user.Post("/api/searches.list", nil).Expect(t, http.StatusOK).List()
@@ -76,7 +75,7 @@ func TestSearchesList(t *testing.T) {
 func TestSearchesUpdate(t *testing.T) {
 	f := setup(t)
 	search := f.search(t, f.user, "query", "app")
-	user := testutil.NewClient(t, f.app, f.handler, f.user)
+	user := f.as(t, f.user)
 
 	// should fail with status 400 bad request when an invalid id is provided
 	user.Post("/api/searches.update", map[string]any{"id": "id", "score": 1}).Expect(t, http.StatusBadRequest)
@@ -86,7 +85,7 @@ func TestSearchesUpdate(t *testing.T) {
 
 	// Another user's search is not found.
 	other := testutil.User(t, f.app, testutil.Team(t, f.app, "Other"), "other@other.test", "member")
-	testutil.NewClient(t, f.app, f.handler, other).Post("/api/searches.update", map[string]any{"id": search.Id, "score": 1}).Expect(t, http.StatusNotFound)
+	f.as(t, other).Post("/api/searches.update", map[string]any{"id": search.Id, "score": 1}).Expect(t, http.StatusNotFound)
 
 	// should succeed with status 200 ok and successfully update the query
 	if data := user.Post("/api/searches.update", map[string]any{"id": search.Id, "score": 1}).Expect(t, http.StatusOK).Data(); data["score"] != float64(1) {
@@ -100,20 +99,16 @@ func TestSearchesUpdate(t *testing.T) {
 func TestSearchesDelete(t *testing.T) {
 	f := setup(t)
 	search := f.search(t, f.user, "query", "app")
-	user := testutil.NewClient(t, f.app, f.handler, f.user)
+	user := f.as(t, f.user)
 
 	// should fail with status 400 bad request when no id or query is provided
-	if res := user.Post("/api/searches.delete", nil).Expect(t, http.StatusBadRequest); res.JSON["message"] != "id or query is required" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
+	user.Post("/api/searches.delete", nil).ExpectError(t, http.StatusBadRequest, "id or query is required")
 	// should fail with status 400 bad request when an invalid id is provided
-	if res := user.Post("/api/searches.delete", map[string]any{"id": "id"}).Expect(t, http.StatusBadRequest); res.JSON["message"] != "id: Invalid UUID" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
+	user.Post("/api/searches.delete", map[string]any{"id": "id"}).ExpectError(t, http.StatusBadRequest, "id: Invalid UUID")
 
 	// Another user cannot delete it.
 	other := testutil.User(t, f.app, testutil.Team(t, f.app, "Other"), "other@other.test", "member")
-	testutil.NewClient(t, f.app, f.handler, other).Post("/api/searches.delete", map[string]any{"id": search.Id}).Expect(t, http.StatusOK)
+	f.as(t, other).Post("/api/searches.delete", map[string]any{"id": search.Id}).Expect(t, http.StatusOK)
 	if f.remaining(t) != 1 {
 		t.Fatal("expected the search kept")
 	}

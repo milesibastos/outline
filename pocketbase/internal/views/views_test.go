@@ -2,6 +2,7 @@ package views_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -45,15 +46,6 @@ func (f *fixture) as(t *testing.T, u *core.Record) *testutil.Client {
 func (f *fixture) view(t *testing.T, u, doc *core.Record) map[string]any {
 	t.Helper()
 	return f.as(t, u).Post("/api/views.create", map[string]any{"documentId": doc.Id}).Expect(t, http.StatusOK).Data()
-}
-
-func (f *fixture) count(t *testing.T, collection string, where ...dbx.Expression) int {
-	t.Helper()
-	n, err := f.app.CountRecords(collection, where...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return int(n)
 }
 
 func TestViewsList(t *testing.T) {
@@ -136,10 +128,7 @@ func TestViewsReadOnlyCollection(t *testing.T) {
 func TestViewsInsightsDisabled(t *testing.T) {
 	f := setup(t)
 	doc := testutil.Document(t, f.app, f.open, f.user, "Private insights", map[string]any{"insightsEnabled": false})
-	res := f.as(t, f.user).Post("/api/views.list", map[string]any{"documentId": doc.Id}).Expect(t, http.StatusBadRequest)
-	if res.JSON["message"] != "Insights are not enabled for this document" {
-		t.Fatalf("unexpected error %v", res.JSON)
-	}
+	f.as(t, f.user).Post("/api/views.list", map[string]any{"documentId": doc.Id}).ExpectError(t, http.StatusBadRequest, "Insights are not enabled for this document")
 }
 
 func TestViewsCreate(t *testing.T) {
@@ -157,7 +146,7 @@ func TestViewsCreate(t *testing.T) {
 		t.Fatalf("expected the view counted again, got %v", second)
 	}
 	where := dbx.HashExp{"name": "views.create", "modelId": first["id"], "documentId": f.doc.Id, "userId": f.user.Id, "actorId": f.user.Id}
-	if n := f.count(t, "events", where); n != 2 {
+	if n := testutil.Count(t, f.app, "events", where); n != 2 {
 		t.Fatalf("expected 2 views.create events, got %d", n)
 	}
 }
@@ -173,7 +162,17 @@ func TestViewsAuth(t *testing.T) {
 		outsider.Post(path, map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusForbidden)
 		f.as(t, f.user).Post(path, map[string]any{"documentId": "nope"}).Expect(t, http.StatusBadRequest)
 	}
-	if f.count(t, "views") != 0 {
+	if testutil.Count(t, f.app, "views") != 0 {
 		t.Fatal("expected no views")
 	}
+}
+
+func TestViewsCreateRefusesAPIKeys(t *testing.T) {
+	f := setup(t)
+	secret := strings.Repeat("a", 38) // a legacy key, stored as is
+	testutil.Save(t, f.app, "apiKeys", map[string]any{"name": "Key", "userId": f.user.Id, "secret": secret})
+	client := testutil.Anonymous(t, f.handler)
+	client.Header.Set("Authorization", "Bearer "+secret)
+	client.Post("/api/views.list", map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusOK)
+	client.Post("/api/views.create", map[string]any{"documentId": f.doc.Id}).ExpectError(t, http.StatusForbidden, "Invalid authentication type")
 }

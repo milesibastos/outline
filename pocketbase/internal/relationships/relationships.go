@@ -31,20 +31,10 @@ func Register(app core.App, deps service.Deps) {
 	})
 }
 
-// readable is Document.findByPk(id, { userId, rejectOnEmpty: true })
-// followed by authorize(user, "read", document): a missing document is not
-// found, one the actor cannot read an authorization error.
-func readable(r *service.Request, id string) (*policy.Document, error) {
-	d, err := service.FindDocument(r, r.E.App, id)
-	switch {
-	case err != nil:
-		return nil, err
-	case d == nil:
-		return nil, api.NotFoundError()
-	case !policy.CanDocument(r.Actor, "read", d):
-		return nil, api.AuthorizationError()
-	}
-	return d, nil
+// readable is authorize(user, "read", document) on a document found with
+// rejectOnEmpty.
+func readable(app core.App, actor *policy.Actor, id string) (*policy.Document, error) {
+	return service.AuthorizeDocument(app, actor, id, "read", true)
 }
 
 func info(r *service.Request, b api.Body) error {
@@ -56,11 +46,11 @@ func info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return api.NotFoundError()
 	}
-	doc, err := readable(r, rel.GetString("documentId"))
+	doc, err := readable(r.E.App, r.Actor, rel.GetString("documentId"))
 	if err != nil {
 		return err
 	}
-	reverse, err := readable(r, rel.GetString("reverseDocumentId"))
+	reverse, err := readable(r.E.App, r.Actor, rel.GetString("reverseDocumentId"))
 	if err != nil {
 		return err
 	}
@@ -114,7 +104,7 @@ func listRelationships(r *service.Request, b api.Body) error {
 	if documentID == "" {
 		anchorKey, relatedKey, anchorID = "reverseDocumentId", "documentId", reverseDocumentID
 	}
-	anchor, err := readable(r, anchorID)
+	anchor, err := readable(r.E.App, r.Actor, anchorID)
 	if err != nil {
 		return err
 	}
@@ -142,7 +132,7 @@ func listRelationships(r *service.Request, b api.Body) error {
 		var recs []*core.Record
 		err = r.E.App.RecordQuery("documents").
 			AndWhere(dbx.In("documents.id", list.ToInterfaceSlice(ids)...)).
-			AndWhere(dbx.HashExp{"documents.deletedAt": ""}).
+			AndWhere(dbx.HashExp{"documents.deletedAt": "", "documents.template": false}).
 			AndWhere(policy.AccessibleDocuments(r.Actor, false)).
 			All(&recs)
 		if err != nil {

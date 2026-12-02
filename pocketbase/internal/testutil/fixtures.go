@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -44,4 +45,25 @@ func Document(t testing.TB, app core.App, c, creator *core.Record, title string,
 // Anonymous returns a client that calls handler without signing in.
 func Anonymous(t testing.TB, handler http.Handler) *Client {
 	return &Client{t: t, handler: handler, Header: http.Header{}}
+}
+
+// Count counts the records of collection that match where.
+func Count(t testing.TB, app core.App, collection string, where ...dbx.Expression) int {
+	t.Helper()
+	n, err := app.CountRecords(collection, where...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(n)
+}
+
+// ExpectError fails the test unless the response is an error with the
+// status and message.
+func (r Response) ExpectError(t testing.TB, status int, message string) Response {
+	t.Helper()
+	r.Expect(t, status)
+	if r.JSON["message"] != message {
+		t.Fatalf("expected error %q, got %v", message, r.JSON["message"])
+	}
+	return r
 }

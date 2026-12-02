@@ -4,16 +4,13 @@ package views
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -27,10 +24,9 @@ var Audited = []string{"views"}
 // Register binds the views.* endpoints. The app must audit Audited
 // (events.Register).
 func Register(app core.App, deps service.Deps) {
-	h := &handlers{deps: deps}
 	routes := []service.Route{
-		{Name: "views.list", Fn: h.list},
-		{Name: "views.create", Fn: h.create, Limit: &service.Limit{Requests: 1000, Window: time.Hour}},
+		{Name: "views.list", Fn: list},
+		{Name: "views.create", Fn: create(deps.Events), Limit: &service.Limit{Requests: 1000, Window: time.Hour}, AppOnly: true},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
@@ -38,14 +34,7 @@ func Register(app core.App, deps service.Deps) {
 	})
 }
 
-type handlers struct {
-	deps service.Deps
-}
-
-// listLimit is views.list's pagination({ defaultLimit: 100 }).
-const listLimit = "100"
-
-func (h *handlers) list(r *service.Request, b api.Body) error {
+func list(r *service.Request, b api.Body) error {
 	documentID, err := b.UUID("documentId")
 	if err != nil {
 		return err
@@ -54,14 +43,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if !b.Set("limit") && r.E.Request.URL.Query().Get("limit") == "" {
-		b["limit"] = json.RawMessage(listLimit)
-	}
-	p, err := api.Paginate(r.E, b)
+	p, err := api.PaginateDefault(r.E, b, 100)
 	if err != nil {
 		return err
 	}
-	d, err := service.AuthorizeDocument(r, r.E.App, documentID, "listViews")
+	d, err := service.AuthorizeDocument(r.E.App, r.Actor, documentID, "listViews", false)
 	if err != nil {
 		return err
 	}
@@ -99,28 +85,26 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"pagination": p.Info(), "data": data})
 }
 
-func (h *handlers) create(r *service.Request, b api.Body) error {
-	// auth({ type: AuthenticationType.APP }): API keys may not record views.
-	if auth.CurrentAuthType(r.E) != auth.AuthTypeApp {
-		return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Invalid authentication type"}
-	}
-	documentID, err := b.UUID("documentId")
-	if err != nil {
-		return err
-	}
-	var view *core.Record
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := service.AuthorizeDocument(r, tx, documentID, "read")
+func create(pub events.Publisher) service.Handler {
+	return func(r *service.Request, b api.Body) error {
+		documentID, err := b.UUID("documentId")
 		if err != nil {
 			return err
 		}
-		view, err = incrementOrCreate(r, tx, h.deps.Events, d.Id)
-		return err
-	})
-	if err != nil {
-		return err
+		d, err := service.AuthorizeDocument(r.E.App, r.Actor, documentID, "read", false)
+		if err != nil {
+			return err
+		}
+		var view *core.Record
+		err = r.E.App.RunInTransaction(func(tx core.App) error {
+			view, err = incrementOrCreate(r, tx, pub, d.Id)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return api.OK(r.E, map[string]any{"data": present.View(view, r.Actor.User)})
 	}
-	return api.OK(r.E, map[string]any{"data": present.View(view, r.Actor.User)})
 }
 
 // incrementOrCreate is View.incrementOrCreate: it counts one more view of

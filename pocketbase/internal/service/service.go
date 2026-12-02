@@ -152,6 +152,9 @@ type Route struct {
 	// Role is the lowest role allowed, as auth({ role }) (member lets
 	// admins and members in).
 	Role string
+
+	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP }).
+	AppOnly bool
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -178,6 +181,9 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		})
 		if rt.Limit != nil {
 			route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+		}
+		if rt.AppOnly {
+			route.Bind(auth.RequireAppSession())
 		}
 	}
 }
