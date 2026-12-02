@@ -115,8 +115,9 @@ func GroupMembership(m *core.Record) map[string]any {
 	}
 }
 
-// Groups is presentGroup for each group, without the external group of
-// synced groups. Member counts are read in one query.
+// Groups is presentGroup for each group. Member counts (Group.memberCount:
+// members who are not suspended) and external groups are read in one query
+// each.
 func Groups(app core.App, groups []*core.Record) ([]any, error) {
 	out := make([]any, len(groups))
 	if len(groups) == 0 {
@@ -130,8 +131,13 @@ func Groups(app core.App, groups []*core.Record) ([]any, error) {
 		GroupID string `db:"groupId"`
 		Count   int    `db:"count"`
 	}
-	err := app.DB().Select("groupId", "count(*) AS count").From("group_users").
-		Where(dbx.In("groupId", ids...)).GroupBy("groupId").All(&rows)
+	err := app.DB().Select("gu.groupId", "count(*) AS count").From("group_users gu").
+		InnerJoin("users u", dbx.NewExp("u.id = gu.userId AND u.suspendedAt = '' AND u.deletedAt = ''")).
+		Where(dbx.In("gu.groupId", ids...)).GroupBy("gu.groupId").All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	external, err := externalGroups(app, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +157,9 @@ func Groups(app core.App, groups []*core.Record) ([]any, error) {
 			"disableMentions": g.GetBool("disableMentions"),
 			"createdAt":       Time(g.GetDateTime("createdAt")),
 			"updatedAt":       Time(g.GetDateTime("updatedAt")),
+		}
+		if eg, ok := external[g.Id]; ok {
+			out[i].(map[string]any)["externalGroup"] = eg
 		}
 	}
 	return out, nil
