@@ -43,7 +43,7 @@ func (f *exportFixture) reload(t *testing.T, rec *core.Record) *core.Record {
 
 func (f *exportFixture) detach(t *testing.T, c *core.Record) {
 	t.Helper()
-	if err := DetachDrafts(context.Background(), f.app, f.deps, DetachDraftsProps{CollectionID: c.Id, ActorID: f.user.Id, IP: testIP}); err != nil {
+	if err := DetachDrafts(context.Background(), f.app, DetachDraftsProps{CollectionID: c.Id, ActorID: f.user.Id, IP: testIP}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -111,7 +111,7 @@ func TestDetachDraftsKeepsOthers(t *testing.T) {
 	other := f.collection(t, "Other")
 	draft := f.draft(t, other, "Draft", "")
 	f.set(t, other, "deletedAt", types.NowDateTime())
-	if err := DetachDrafts(context.Background(), f.app, f.deps, DetachDraftsProps{CollectionID: other.Id, ActorID: "0b4f1c1e-0000-4000-8000-00000000dead"}); err != nil {
+	if err := DetachDrafts(context.Background(), f.app, DetachDraftsProps{CollectionID: other.Id, ActorID: "0b4f1c1e-0000-4000-8000-00000000dead"}); err != nil {
 		t.Fatal(err)
 	}
 	if f.reload(t, draft).GetString("outlineCollectionId") != other.Id {
@@ -122,15 +122,6 @@ func TestDetachDraftsKeepsOthers(t *testing.T) {
 // archiveEvent is the documents.archive event of d by actor.
 func (f *exportFixture) archiveEvent(d, actor *core.Record) events.Event {
 	return events.Event{Name: "documents.archive", DocumentID: d.Id, CollectionID: d.GetString("outlineCollectionId"), ActorID: actor.Id, TeamID: f.team.Id, IP: testIP}
-}
-
-func (f *exportFixture) stars(t *testing.T, where dbx.HashExp) int {
-	t.Helper()
-	n, err := f.app.CountRecords("stars", where)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return int(n)
 }
 
 func TestDocumentArchivedProcessor(t *testing.T) {
@@ -147,7 +138,7 @@ func TestDocumentArchivedProcessor(t *testing.T) {
 	if err := documentArchived(context.Background(), f.app, f.archiveEvent(d, f.user)); err != nil {
 		t.Fatal(err)
 	}
-	if f.stars(t, dbx.HashExp{"userId": f.user.Id, "documentId": d.Id}) != 0 || f.stars(t, dbx.HashExp{"userId": other.Id, "documentId": d.Id}) != 1 {
+	if testutil.Count(t, f.app, "stars", dbx.HashExp{"userId": f.user.Id, "documentId": d.Id}) != 0 || testutil.Count(t, f.app, "stars", dbx.HashExp{"userId": other.Id, "documentId": d.Id}) != 1 {
 		t.Fatal("expected only the actor's star to be removed")
 	}
 
@@ -161,7 +152,7 @@ func TestDocumentArchivedProcessor(t *testing.T) {
 func TestCollectionsProcessor(t *testing.T) {
 	f := newExportFixture(t)
 	q := jobs.New(f.app, jobs.Config{PollInterval: 20 * time.Millisecond})
-	RegisterProcessors(q, f.deps)
+	RegisterProcessors(q)
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}

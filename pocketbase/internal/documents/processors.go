@@ -7,12 +7,10 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
 
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -20,9 +18,6 @@ import (
 
 // This file holds the event processors and tasks that follow collection
 // and document changes in the background.
-
-// detachDraftsTask is DetachDraftsFromCollectionTask.
-const detachDraftsTask = "DetachDraftsFromCollectionTask"
 
 // DetachDraftsProps are the props of DetachDraftsFromCollectionTask.
 type DetachDraftsProps struct {
@@ -34,23 +29,40 @@ type DetachDraftsProps struct {
 // JobKey is the task's jobId: one job per collection.
 func (p DetachDraftsProps) JobKey() string { return "detach-drafts:" + p.CollectionID }
 
-// RegisterProcessors registers CollectionsProcessor and
-// DocumentArchivedProcessor, and DetachDraftsFromCollectionTask, on the
-// queue.
-func RegisterProcessors(q *jobs.Queue, deps service.Deps) {
-	detach := jobs.Define(q, detachDraftsTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, p DetachDraftsProps) error {
-		return DetachDrafts(ctx, app, deps, p)
-	})
+// RegisterProcessors registers CollectionsProcessor,
+// DocumentArchivedProcessor and DetachDraftsFromCollectionTask on the queue.
+func RegisterProcessors(q *jobs.Queue) {
+	detach := jobs.Define(q, "DetachDraftsFromCollectionTask", jobs.TaskOptions{}, DetachDrafts)
 	q.Processor("CollectionsProcessor", []string{"collections.delete", "collections.archive"}, func(ctx context.Context, app core.App, ev events.Event) error {
-		return collectionRemoved(app, detach, ev)
+		return collectionRemoved(ctx, app, detach, ev)
 	})
 	q.Processor("DocumentArchivedProcessor", []string{"documents.archive"}, documentArchived)
 }
 
+// errNoActor is User.findByPk with rejectOnEmpty for a missing actor.
+var errNoActor = errors.New("the actor was not found")
+
+// taskRequest is the Request of a task or processor acting as the user
+// actorID, as createContext({ user, ip }): its writes are audited for the
+// user. It is nil when the user is not found, deleted users only being
+// found withDeleted. It has no RequestEvent, as nothing is sent back.
+func taskRequest(ctx context.Context, app core.App, actorID, ip string, withDeleted bool) (*service.Request, error) {
+	user, err := records.FindByPk(app, "users", actorID, withDeleted)
+	if err != nil || user == nil {
+		return nil, err
+	}
+	actor, err := policy.ActorFor(app, user)
+	if err != nil {
+		return nil, err
+	}
+	ctx = reqctx.WithActor(ctx, reqctx.Actor{UserID: user.Id, TeamID: actor.TeamID(), IP: ip})
+	return &service.Request{Actor: actor, Ctx: ctx}, nil
+}
+
 // collectionRemoved is CollectionsProcessor: once a collection is deleted
 // or archived, its drafts are detached from it by a task, and it stops
-// being the team's default collection.
-func collectionRemoved(app core.App, detach jobs.Task[DetachDraftsProps], ev events.Event) error {
+// being the team's default collection (teamUpdater, as the actor).
+func collectionRemoved(ctx context.Context, app core.App, detach jobs.Task[DetachDraftsProps], ev events.Event) error {
 	if err := detach.Schedule(app, DetachDraftsProps{CollectionID: ev.CollectionID, ActorID: ev.ActorID, IP: ev.IP}); err != nil {
 		return err
 	}
@@ -59,30 +71,28 @@ func collectionRemoved(app core.App, detach jobs.Task[DetachDraftsProps], ev eve
 		if err != nil || team == nil || team.GetString("defaultCollectionId") != ev.CollectionID {
 			return err
 		}
-		// teamUpdater, as the actor, who may have been deleted since.
-		actor, err := records.FindByPk(tx, "users", ev.ActorID, true)
+		r, err := taskRequest(ctx, tx, ev.ActorID, ev.IP, true)
 		if err != nil {
 			return err
 		}
-		if actor == nil {
+		if r == nil {
 			return errNoActor
 		}
-		ctx := reqctx.WithEvent(reqctx.WithActor(context.Background(), reqctx.Actor{UserID: actor.Id, TeamID: team.Id, IP: ev.IP}), reqctx.EventOptions{})
 		team.Set("defaultCollectionId", "")
-		return tx.SaveWithContext(ctx, team)
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), team)
 	})
 }
 
 // DetachDrafts is DetachDraftsFromCollectionTask: the drafts of a deleted
-// or archived collection, deleted ones included, are moved out of it, to
-// stay with their authors. Nothing happens when the collection is active
-// again, or the actor is gone.
-func DetachDrafts(ctx context.Context, app core.App, deps service.Deps, p DetachDraftsProps) error {
+// or archived collection, deleted ones included, leave it (documentMover
+// with no collection), so they stay with their authors. Nothing happens
+// when the collection is active again, or the actor is gone.
+func DetachDrafts(ctx context.Context, app core.App, p DetachDraftsProps) error {
 	c, err := records.FindByPk(app, "collections", p.CollectionID, true)
 	if err != nil || c == nil || (c.GetString("deletedAt") == "" && c.GetString("archivedAt") == "") {
 		return err
 	}
-	r, err := service.TaskRequest(ctx, app, deps, p.ActorID, p.IP, false)
+	r, err := taskRequest(ctx, app, p.ActorID, p.IP, false)
 	if err != nil || r == nil {
 		return err
 	}
@@ -98,41 +108,12 @@ func DetachDrafts(ctx context.Context, app core.App, deps service.Deps, p Detach
 			if err != nil {
 				return err
 			}
-			if err := detachDraft(r, tx, d); err != nil {
+			if _, _, err := move(r, tx, d, nil, "", nil); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-}
-
-// detachDraft is documentMover with collectionId null for a draft: it
-// leaves its collection and its parent, its children move up to the top
-// level, and pins of them all to the collection go.
-func detachDraft(r *service.Request, tx core.App, d *core.Record) error {
-	previousID := d.GetString("outlineCollectionId")
-	d.Set("outlineCollectionId", "")
-	d.Set("parentDocumentId", "")
-	touch(r, d)
-
-	children, err := childDocumentIDs(tx, d.Id, "")
-	if err != nil {
-		return err
-	}
-	if len(children) > 0 {
-		// Document.update, which only sets updatedAt besides.
-		params := dbx.Params{"parentDocumentId": "", "updatedAt": types.NowDateTime().String()}
-		if _, err := tx.DB().Update(documentsName, params, dbx.In("id", list.ToInterfaceSlice(children)...)).Execute(); err != nil {
-			return err
-		}
-	}
-	moved := append(children, d.Id)
-	pins := dbx.And(dbx.In("documentId", list.ToInterfaceSlice(moved)...), dbx.HashExp{"outlineCollectionId": previousID})
-	if err := collections.DeletePins(r, tx, pins); err != nil {
-		return err
-	}
-	event := reqctx.EventOptions{Name: "move", Data: map[string]any{"collectionIds": []string{}, "documentIds": moved}}
-	return tx.SaveWithContext(r.Audited(event), d)
 }
 
 // documentArchived is DocumentArchivedProcessor: archiving a document
@@ -145,9 +126,12 @@ func documentArchived(ctx context.Context, app core.App, ev events.Event) error 
 	} else if err != nil {
 		return err
 	}
-	ctx = reqctx.WithEvent(reqctx.WithActor(ctx, reqctx.Actor{UserID: ev.ActorID, TeamID: ev.TeamID, IP: ev.IP}), reqctx.EventOptions{})
-	return app.DeleteWithContext(ctx, &star)
+	r, err := taskRequest(ctx, app, ev.ActorID, ev.IP, false)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return errNoActor
+	}
+	return app.DeleteWithContext(r.Audited(reqctx.EventOptions{}), &star)
 }
-
-// errNoActor is User.findByPk with rejectOnEmpty for a missing actor.
-var errNoActor = errors.New("the actor was not found")

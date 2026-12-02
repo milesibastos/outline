@@ -588,12 +588,18 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 }
 
 // move is documentMover: the document, with its subtree, moves to the
-// collection c under parentID at index (appended when nil). It returns the
-// ids of the moved documents (the descendants when the collection changed,
-// then the document) and whether the collection changed.
+// collection c under parentID at index (appended when nil). With no
+// collection (nil c) it leaves its collection: a draft's children then
+// take its place under parentID. It returns the ids of the moved documents
+// (the descendants when the collection changed, then the document) and
+// whether the collection changed.
 func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, index *int) ([]string, bool, error) {
 	previousID, previousParent := d.GetString("outlineCollectionId"), d.GetString("parentDocumentId")
-	changed := c.Id != previousID
+	collectionID := ""
+	if c != nil {
+		collectionID = c.Id
+	}
+	changed := collectionID != previousID
 	collectionIDs := []string{}
 
 	var current *core.Record
@@ -603,16 +609,19 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 			return nil, false, err
 		}
 	}
-	d.Set("outlineCollectionId", c.Id)
+	d.Set("outlineCollectionId", collectionID)
 	d.Set("parentDocumentId", parentID)
 	touch(r, d)
 
 	if d.GetString("publishedAt") != "" {
 		var (
-			nodes   = Structure(c)
+			nodes   []Node
 			removed *Node
 			from    int
 		)
+		if c != nil {
+			nodes = Structure(c)
+		}
 		if current != nil {
 			var currentNodes []Node
 			currentNodes, removed, from = removeNode(Structure(current), d.Id)
@@ -622,29 +631,31 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 				return nil, false, err
 			}
 		}
-		node := Node{}
-		if removed != nil {
-			node = *removed
-		} else {
-			var err error
-			if node, err = navigationNode(tx, d, false); err != nil {
+		if c != nil {
+			node := Node{}
+			if removed != nil {
+				node = *removed
+			} else {
+				var err error
+				if node, err = navigationNode(tx, d, false); err != nil {
+					return nil, false, err
+				}
+			}
+
+			// Reordering within the same parent shifts the later siblings
+			// once the document is removed.
+			if index != nil && !changed && previousParent == parentID && from < *index {
+				i := *index - 1
+				index = &i
+			}
+			if findNode(nodes, d.Id) == nil {
+				nodes = insertNode(nodes, parentID, node, index)
+			}
+			if err := saveStructure(r.Ctx, tx, c, nodes); err != nil {
 				return nil, false, err
 			}
 		}
-
-		// Reordering within the same parent shifts the later siblings once
-		// the document is removed.
-		if index != nil && !changed && previousParent == parentID && from < *index {
-			i := *index - 1
-			index = &i
-		}
-		if findNode(nodes, d.Id) == nil {
-			nodes = insertNode(nodes, parentID, node, index)
-		}
-		if err := saveStructure(r.Ctx, tx, c, nodes); err != nil {
-			return nil, false, err
-		}
-	} else if c.GetString("ownerId") != "" {
+	} else if c != nil && c.GetString("ownerId") != "" {
 		// A personal collection has no drafts, so a draft moved into it is
 		// published.
 		if err := publish(r, tx, d, c, index); err != nil {
@@ -664,16 +675,31 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 	var moved []string
 	if changed {
 		var err error
-		if moved, err = updateDescendants(r, tx, d, "", dbx.Params{"outlineCollectionId": c.Id}); err != nil {
-			return nil, false, err
+		if c != nil {
+			if moved, err = updateDescendants(r, tx, d, "", dbx.Params{"outlineCollectionId": c.Id}); err != nil {
+				return nil, false, err
+			}
+			collectionIDs = append(collectionIDs, c.Id)
+		} else {
+			// The document becomes a draft, and its children take its
+			// place (Document.update, which sets no last editor).
+			d.Set("publishedAt", "")
+			if moved, err = childDocumentIDs(tx, d.Id, ""); err != nil {
+				return nil, false, err
+			}
+			if len(moved) > 0 {
+				where := dbx.In("id", list.ToInterfaceSlice(moved)...)
+				if _, err := tx.DB().Update(documentsName, dbx.Params{"parentDocumentId": parentID, "updatedAt": now()}, where).Execute(); err != nil {
+					return nil, false, err
+				}
+			}
 		}
-		collectionIDs = append(collectionIDs, c.Id)
 
 		// Pins of the moved documents to the previous collection go, and
 		// all of their pins when they move to a personal collection, which
 		// shows no pins.
 		var pins dbx.Expression = dbx.In("documentId", list.ToInterfaceSlice(append([]string{d.Id}, moved...))...)
-		if c.GetString("ownerId") == "" {
+		if c == nil || c.GetString("ownerId") == "" {
 			pins = dbx.And(pins, dbx.HashExp{"outlineCollectionId": previousID})
 		}
 		if err := collections.DeletePins(r, tx, pins); err != nil {
