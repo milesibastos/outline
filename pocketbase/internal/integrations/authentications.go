@@ -39,9 +39,11 @@ func SaveAuthentication(tx core.App, secretKey string, data map[string]any) (*co
 // cleared.
 func UpdateAuthentication(tx core.App, secretKey string, rec *core.Record, data map[string]any) error {
 	for k, v := range data {
-		if s, ok := v.(string); ok && s != "" && slices.Contains(encryptedColumns, k) {
+		if slices.Contains(encryptedColumns, k) && v != nil && v != "" {
+			// A value of another type is encrypted too, so none is kept in
+			// plain text.
 			var err error
-			if v, err = vault.Encrypt(secretKey, s); err != nil {
+			if v, err = vault.Encrypt(secretKey, v); err != nil {
 				return err
 			}
 		}
@@ -156,7 +158,8 @@ func expiringSoon(rec *core.Record) bool {
 }
 
 // AuthenticationToken decrypts the token of the IntegrationAuthentication
-// with the id.
+// with the id. One that keeps no token, which SaveAuthentication leaves
+// empty, has the empty token, as the @Encrypted getter's default.
 func AuthenticationToken(app core.App, secretKey, id string) (string, error) {
 	rec, err := app.FindRecordById(AuthenticationsCollection, id)
 	if err != nil {

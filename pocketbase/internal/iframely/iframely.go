@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,9 +25,6 @@ import (
 
 // DefaultURL is Iframely's cloud service.
 const DefaultURL = "https://iframe.ly"
-
-// maxResponse bounds the response read from Iframely.
-const maxResponse = 1 << 20
 
 // Config configures the plugin (plugins/iframely/server/env.ts).
 type Config struct {
@@ -57,12 +55,6 @@ func (c Config) Enabled() bool {
 	return c.APIKey != "" || cmp.Or(c.URL, DefaultURL) != DefaultURL
 }
 
-// provider unfurls URLs with Iframely's API at apiURL.
-type provider struct {
-	cfg    Config
-	apiURL string
-}
-
 // Provider returns the unfurl provider, or nil when the plugin is off.
 func Provider(cfg Config) *links.UnfurlProvider {
 	if !cfg.Enabled() {
@@ -78,6 +70,15 @@ func Provider(cfg Config) *links.UnfurlProvider {
 		p.apiURL = DefaultURL + "/api"
 	}
 	return &links.UnfurlProvider{Name: "Iframely", Unfurl: p.unfurl, CacheExpiry: 24 * time.Hour, Fallback: true}
+}
+
+// maxResponse bounds the response read from Iframely.
+const maxResponse = 1 << 20
+
+// provider unfurls URLs with Iframely's API at apiURL.
+type provider struct {
+	cfg    Config
+	apiURL string
 }
 
 // resource is the part of Iframely's response that unfurls read.
@@ -108,17 +109,27 @@ func (p *provider) requestResource(ctx context.Context, raw string) (resource, e
 	endpoint := p.apiURL + "/iframely?url=" + url.QueryEscape(raw) + "&api_key=" + p.cfg.APIKey
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return out, err
+		return out, p.withoutKey(err)
 	}
 	res, err := p.cfg.Client.Do(req)
 	if err != nil {
-		return out, err
+		return out, p.withoutKey(err)
 	}
 	defer res.Body.Close()
 	body := io.LimitReader(res.Body, maxResponse)
 	err = json.NewDecoder(body).Decode(&out)
 	_, _ = io.Copy(io.Discard, body)
 	return out, err
+}
+
+// withoutKey leaves the query out of the URL in err, as it holds the API
+// key, so that the error can be logged.
+func (p *provider) withoutKey(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		urlErr.URL = p.apiURL + "/iframely"
+	}
+	return err
 }
 
 func (p *provider) unfurl(ctx context.Context, app core.App, raw string, _ *policy.Actor) (links.Unfurl, error) {
