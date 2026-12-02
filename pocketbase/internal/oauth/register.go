@@ -1,0 +1,92 @@
+package oauth
+
+import (
+	"context"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+)
+
+// Audited are the collections the endpoints here write with audit events.
+var Audited = []string{ClientsCollection, AuthenticationsCollection}
+
+// Register binds the client validators, the oauthClients.* and
+// oauthAuthentications.* endpoints and, when q is not nil, the event
+// processors that revoke grants. deps must already have its defaults
+// applied (service.Deps.WithDefaults).
+func Register(app core.App, deps service.Deps, q *jobs.Queue) {
+	app.OnRecordValidate(ClientsCollection).BindFunc(func(e *core.RecordEvent) error {
+		if err := validateClient(Client{e.Record}); err != nil {
+			return err
+		}
+		return e.Next()
+	})
+
+	// The IsScope validator of OAuthAuthentication and
+	// OAuthAuthorizationCode.
+	app.OnRecordValidate(AuthenticationsCollection, CodesCollection).BindFunc(func(e *core.RecordEvent) error {
+		var scope []string
+		_ = e.Record.UnmarshalJSONField("scope", &scope)
+		for _, s := range scope {
+			if !auth.IsValidScope(s, true) {
+				return api.ValidationError("Scope must be a valid API scope (scope)")
+			}
+		}
+		return e.Next()
+	})
+
+	h := &handlers{deps: deps}
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		service.Bind(se.Router, deps, h.routes())
+		return se.Next()
+	})
+	if q != nil {
+		RegisterProcessors(q)
+	}
+}
+
+// RegisterProcessors registers OAuthClientDeletedProcessor and
+// OAuthClientUnpublishedProcessor, which revoke the grants of a deleted
+// client, and of an unpublished one outside its workspace.
+func RegisterProcessors(q *jobs.Queue) {
+	q.Processor("OAuthClientDeletedProcessor", []string{"oauthClients.delete"},
+		func(_ context.Context, app core.App, ev events.Event) error {
+			return revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})
+		})
+
+	q.Processor("OAuthClientUnpublishedProcessor", []string{"oauthClients.update"},
+		func(_ context.Context, app core.App, ev events.Event) error {
+			if ev.Changes == nil || ev.Changes.Previous["published"] != true || ev.Changes.Attributes["published"] != false {
+				return nil
+			}
+			c, err := app.FindRecordById(ClientsCollection, ev.ModelID)
+			if err != nil {
+				return err
+			}
+			team := c.GetString("teamId")
+			if team == "" {
+				return nil
+			}
+			// Users outside the client's workspace lose access.
+			return revokeGrants(app, dbx.And(
+				dbx.HashExp{"oauthClientId": c.Id},
+				dbx.NewExp("[[userId]] NOT IN (SELECT [[id]] FROM {{users}} WHERE [[teamId]] = {:team} AND [[deletedAt]] = '')", dbx.Params{"team": team}),
+			))
+		})
+}
+
+// revokeGrants soft deletes the live oauth_authentications matching where,
+// as OAuthAuthentication.destroy does, without hooks or events.
+func revokeGrants(app core.App, where dbx.Expression) error {
+	_, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
+		dbx.Params{"deletedAt": types.NowDateTime().String()},
+		dbx.And(where, dbx.HashExp{"deletedAt": ""})).Execute()
+	return err
+}

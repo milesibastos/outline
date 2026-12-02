@@ -55,6 +55,10 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
+    clients; see the package doc.
+  - internal/encrypted/: AES-256-CBC encryption of secret columns with
+    SECRET_KEY, compatible with the Node server's.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
