@@ -5,6 +5,7 @@ package developer_test
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -82,6 +83,7 @@ func TestRequiresAuthentication(t *testing.T) {
 
 func TestCreateTestUsers(t *testing.T) {
 	f := setup(t, "development")
+
 	// Turn on SMTP (EMAIL_ENABLED), so invites are emailed.
 	s := f.app.Settings()
 	s.SMTP.Enabled, s.SMTP.Host = true, "smtp.example.com"
@@ -107,14 +109,17 @@ func TestCreateTestUsers(t *testing.T) {
 		if rec.GetString("role") != "member" || rec.GetString("teamId") != f.team.Id || rec.GetString("invitedById") != f.admin.Id {
 			t.Fatalf("unexpected test user %v", rec)
 		}
-		// Marked active, so they are not listed as invited.
-		if rec.GetDateTime("lastActiveAt").IsZero() {
-			t.Fatal("the test user is not active")
+
+		// Marked active, so they are not listed as invited, and updated then
+		// as Sequelize's save does.
+		if active := rec.GetDateTime("lastActiveAt"); active.IsZero() || !rec.GetDateTime("updatedAt").Equal(active) {
+			t.Fatalf("the test user is not active: %v", rec)
 		}
 		if _, ok := u["email"]; ok {
 			t.Fatal("presentUser without options leaves out the email")
 		}
 	}
+
 	// userInviter audits the invites and emails them.
 	if n := countRecords(t, f.app, "events", dbx.HashExp{"name": "users.invite"}); n != 3 {
 		t.Fatalf("%d users.invite events, want 3", n)
@@ -129,10 +134,14 @@ func TestCreateTestUsersCount(t *testing.T) {
 	if n := len(list(f.post(t, "/api/developer.create_test_users", nil).Expect(t, http.StatusOK), "users")); n != 10 {
 		t.Fatalf("default count created %d users, want 10", n)
 	}
-	if n := len(list(f.post(t, "/api/developer.create_test_users", map[string]any{"count": 150}).Expect(t, http.StatusOK), "users")); n != 100 {
-		t.Fatalf("count 150 created %d users, want 100", n)
+
+	// Math.min(count, 100) caps before Array() needs a whole number.
+	for _, big := range []any{150, 150.5, "1e3", "1e400"} {
+		if n := len(list(f.post(t, "/api/developer.create_test_users", map[string]any{"count": big}).Expect(t, http.StatusOK), "users")); n != 100 {
+			t.Fatalf("count %v created %d users, want 100", big, n)
+		}
 	}
-	for _, bad := range []any{"many", -1, 1.5} {
+	for _, bad := range []any{"many", -1, 1.5, "-1e400"} {
 		f.post(t, "/api/developer.create_test_users", map[string]any{"count": bad}).Expect(t, http.StatusBadRequest)
 	}
 }
@@ -145,6 +154,21 @@ func TestCreateTestNotifications(t *testing.T) {
 		"title": "Doc", "urlId": "dev0000001", "teamId": f.team.Id, "createdById": f.admin.Id,
 		"lastModifiedById": f.admin.Id, "publishedAt": types.NowDateTime(), "content": content.EmptyDoc,
 	})
+
+	// Drafts, templates and trial imports are not in the Document default
+	// scope, so they are never linked.
+	for i, extra := range []map[string]any{
+		{"publishedAt": ""},
+		{"template": true},
+		{"sourceMetadata": map[string]any{"trial": true}},
+	} {
+		data := map[string]any{
+			"title": "Hidden", "urlId": fmt.Sprintf("dev000010%d", i), "teamId": f.team.Id, "createdById": f.admin.Id,
+			"lastModifiedById": f.admin.Id, "publishedAt": types.NowDateTime(), "content": content.EmptyDoc,
+		}
+		maps.Copy(data, extra)
+		testutil.Save(t, f.app, "documents", data)
+	}
 
 	res := f.post(t, "/api/developer.create_test_notifications", map[string]any{"count": 5}).Expect(t, http.StatusOK)
 	if n := len(list(res, "notifications")); n != 5 {

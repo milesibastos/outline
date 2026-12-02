@@ -16,7 +16,10 @@ package developer
 
 import (
 	"encoding/json"
+	"errors"
+	"math"
 	"math/rand/v2"
+	"strconv"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -64,17 +67,27 @@ type handlers struct {
 }
 
 // count reads the count field like z.coerce.number().prefault(10): a
-// number or numeric string, 10 when missing, at most maxCount used.
+// number or numeric string, 10 when missing, at most maxCount used. As
+// with Array(Math.min(count, 100)), the cap applies before the count must
+// be a whole number, so 150.5, 1e3 or a number too large for int64 create
+// maxCount records.
 func count(b api.Body) (int, error) {
 	raw, ok, err := api.Get[json.Number](b, "count")
 	if err != nil || !ok {
 		return 10, err
 	}
-	n, err := raw.Int64()
-	if err != nil || n < 0 {
+
+	// A json.Number is a valid number, so parsing fails only when it is out
+	// of range, with ±Inf (capped below, or refused when negative) or ±0.
+	f, err := raw.Float64()
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return 0, api.ValidationError("count: must be a non-negative integer")
 	}
-	return int(min(n, maxCount)), nil
+	f = min(f, maxCount)
+	if f < 0 || f != math.Trunc(f) {
+		return 0, api.ValidationError("count: must be a non-negative integer")
+	}
+	return int(f), nil
 }
 
 // --- developer.create_test_users -------------------------------------------
@@ -98,12 +111,16 @@ func (h *handlers) createTestUsers(r *service.Request, b api.Body) error {
 			return err
 		}
 		created = invited
+
 		// Invites become active users, as with user.updateActiveAt(ctx, true),
-		// which saves without hooks.
+		// which saves without hooks. Sequelize still bumps updatedAt then,
+		// which PocketBase's autodate does only through hooks (and only
+		// SetRaw writes an autodate field).
 		now, ip := types.NowDateTime(), r.E.RealIP()
 		for _, u := range created {
 			u.Set("lastActiveAt", now)
 			u.Set("lastActiveIp", ip)
+			u.SetRaw("updatedAt", now)
 			if err := tx.UnsafeWithoutHooks().Save(u); err != nil {
 				return err
 			}
@@ -129,13 +146,19 @@ func (h *handlers) createTestNotifications(r *service.Request, b api.Body) error
 	}
 	app, teamID, userID := r.E.App, r.Actor.TeamID(), r.Actor.ID()
 
-	// Up to 25 live documents and other users of the workspace.
+	// Up to 25 live documents and other users of the workspace. Documents
+	// are those the Document default scope finds: published, not templates
+	// and not trial imports.
 	teamIDs := func(table string, where dbx.Expression) (ids []string, err error) {
 		err = app.DB().Select("id").From(table).
 			Where(dbx.HashExp{"teamId": teamID, "deletedAt": ""}).AndWhere(where).Limit(25).Column(&ids)
 		return ids, err
 	}
-	documentIDs, err := teamIDs("documents", nil)
+	documentIDs, err := teamIDs("documents", dbx.And(
+		dbx.NewExp("[[publishedAt]] != ''"),
+		dbx.NewExp("[[template]] = 0"),
+		dbx.NewExp("json_extract([[sourceMetadata]], '$.trial') IS NULL"),
+	))
 	if err != nil {
 		return err
 	}
