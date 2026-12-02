@@ -157,9 +157,10 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		return err
 	}
 	if permanent {
-		// documentPermanentDeleter also removes attachments and the
-		// document's other rows, which come with the trash endpoints.
-		return api.InvalidRequestError("permanent deletion is not supported yet")
+		if err := h.permanentDelete(r, id); err != nil {
+			return err
+		}
+		return api.OK(r.E, map[string]any{"success": true})
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		d, err := load(r, tx, id, "delete", false)

@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"time"
@@ -60,9 +61,25 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 	return storage
 }
 
-// RegisterTasks registers CleanupExpiredAttachmentsTask, which deletes
-// expired attachments (imports expire after 24 hours) every hour.
+// DeleteAttachmentTask is the Node task that deletes an attachment and its
+// file, scheduled with DeleteAttachmentProps.
+const DeleteAttachmentTask = "DeleteAttachmentTask"
+
+// DeleteAttachmentProps is DeleteAttachmentTask's payload.
+type DeleteAttachmentProps struct {
+	TeamID       string `json:"teamId"`
+	AttachmentID string `json:"attachmentId"`
+}
+
+// RegisterTasks registers DeleteAttachmentTask, and
+// CleanupExpiredAttachmentsTask, which deletes expired attachments (imports
+// expire after 24 hours) every hour.
 func RegisterTasks(q *jobs.Queue) {
+	jobs.Define(q, DeleteAttachmentTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
+		func(_ context.Context, app core.App, props DeleteAttachmentProps) error {
+			return DeleteAttachment(app, props)
+		})
+
 	// 1000 per run, as the cron job this replaces.
 	q.Cron("CleanupExpiredAttachmentsTask", jobs.Hourly, 1000,
 		func(_ context.Context, app core.App, props jobs.CronProps) error {
@@ -72,6 +89,20 @@ func RegisterTasks(q *jobs.Queue) {
 			}
 			return err
 		})
+}
+
+// DeleteAttachment deletes the team's attachment and its file, if it still
+// exists.
+func DeleteAttachment(app core.App, props DeleteAttachmentProps) error {
+	rec, err := app.FindFirstRecordByFilter(attachmentsCollection, "id = {:id} && teamId = {:team}",
+		dbx.Params{"id": props.AttachmentID, "team": props.TeamID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return app.Delete(rec)
 }
 
 // DeleteExpiredAttachments deletes up to limit attachments whose expiresAt is

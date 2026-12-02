@@ -146,7 +146,7 @@ func TestDeleteAndRestore(t *testing.T) {
 		t.Fatal("expected a documents.delete event")
 	}
 	member.Post("/api/documents.info", map[string]any{"id": parent.Id}).Expect(t, http.StatusOK)
-	member.Post("/api/documents.delete", map[string]any{"id": parent.Id, "permanent": true}).Expect(t, http.StatusBadRequest)
+	member.Post("/api/documents.delete", map[string]any{"id": parent.Id, "permanent": true}).Expect(t, http.StatusForbidden)
 
 	member.Post("/api/documents.restore", map[string]any{"id": parent.Id}).Expect(t, http.StatusOK)
 	restored := f.find(t, "documents", parent.Id)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -29,17 +30,51 @@ type fixture struct {
 	open, closed *core.Record
 	// stub is the sidecar, which records collaboration reloads.
 	stub *content.Stub
+	// jobs records the scheduled tasks.
+	jobs *recordedJobs
+}
+
+// recordedJobs is a job queue that records what is scheduled.
+type recordedJobs struct {
+	mu   sync.Mutex
+	jobs []recordedJob
+}
+
+type recordedJob struct {
+	task  string
+	props any
+}
+
+func (j *recordedJobs) Enqueue(_ core.App, task string, props any) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.jobs = append(j.jobs, recordedJob{task, props})
+	return nil
+}
+
+// named returns the props of the tasks scheduled as task.
+func (j *recordedJobs) named(task string) []any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []any
+	for _, job := range j.jobs {
+		if job.task == task {
+			out = append(out, job.props)
+		}
+	}
+	return out
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
-	deps := service.Deps{Content: stub, Collab: stub}.WithDefaults(app)
+	jobs := &recordedJobs{}
+	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
-	f := &fixture{app: app, stub: stub}
+	f := &fixture{app: app, stub: stub, jobs: jobs}
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
