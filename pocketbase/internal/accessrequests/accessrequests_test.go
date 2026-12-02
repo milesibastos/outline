@@ -3,6 +3,7 @@ package accessrequests_test
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -89,9 +90,7 @@ func (f *fixture) as(t *testing.T, user *core.Record) *testutil.Client {
 
 func (f *fixture) request(t *testing.T, doc *core.Record, extra map[string]any) *core.Record {
 	data := map[string]any{"documentId": doc.Id, "userId": f.requester.Id, "teamId": f.team.Id, "status": "pending"}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return testutil.Save(t, f.app, "access_requests", data)
 }
 
@@ -123,7 +122,7 @@ func TestAccessRequestsCreate(t *testing.T) {
 	// should require id
 	res := requester.Post("/api/accessRequests.create", nil).Expect(t, http.StatusBadRequest)
 	if res.JSON["message"] != "documentId: Required" {
-		t.Logf("message: %v", res.JSON["message"])
+		t.Fatalf("unexpected message: %v", res.JSON["message"])
 	}
 
 	// should return 404 for non-existent document

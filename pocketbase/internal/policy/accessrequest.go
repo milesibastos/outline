@@ -1,21 +1,15 @@
 package policy
 
-import (
-	"slices"
-
-	"github.com/pocketbase/pocketbase/core"
-)
+import "github.com/pocketbase/pocketbase/core"
 
 // AccessRequestActions are the abilities on an access request
 // (server/policies/accessRequest.ts).
 var AccessRequestActions = []string{"read", "update", "delete"}
 
-// CanAccessRequest reports whether the actor may take the action on the
-// request: workspace admins and the person who asked may.
-func (a *Actor) CanAccessRequest(action string, request *core.Record) bool {
-	if !slices.Contains(AccessRequestActions, action) {
-		return false
-	}
+// CanAccessRequest reports whether the actor may read, update or delete the
+// request, which all follow one rule: workspace admins and the person who
+// asked may.
+func (a *Actor) CanAccessRequest(request *core.Record) bool {
 	return a.inTeam(request) && (a.IsAdmin() || request.GetString("userId") == a.ID())
 }
 
@@ -23,14 +17,12 @@ func (a *Actor) CanAccessRequest(action string, request *core.Record) bool {
 func AccessRequestPolicies(a *Actor, requests []*core.Record) []Policy {
 	out := make([]Policy, len(requests))
 	for i, r := range requests {
+		can := a.CanAccessRequest(r)
 		abilities := make(map[string]Ability, len(AccessRequestActions))
 		for _, action := range AccessRequestActions {
-			abilities[action] = a.CanAccessRequest(action, r)
+			abilities[action] = can
 		}
 		out[i] = Policy{ID: r.Id, Abilities: abilities}
 	}
 	return out
 }
-
-// CanReadUser is "read" on a user: a member of the same workspace.
-func (a *Actor) CanReadUser(u *core.Record) bool { return a.canUser("read", u) }

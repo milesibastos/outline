@@ -4,14 +4,15 @@
 // members approves it, which adds the member to the document, or
 // dismisses it.
 //
-// A person has at most one pending request per document, which the
-// AccessRequest model checks before creating one and the partial unique
-// index access_requests_document_id_user_id_pending enforces.
+// A person has at most one pending request per document, which a create
+// hook checks as the AccessRequest model does, and the partial unique index
+// access_requests_document_id_user_id_pending enforces.
 package accessrequests
 
 import (
 	"database/sql"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -42,6 +43,7 @@ const collection = "access_requests"
 // already have its defaults applied (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps) {
 	events.Register(app, deps.Events, collection)
+	app.OnRecordCreate(collection).BindFunc(checkNoPendingRequest)
 	limit := &service.Limit{Requests: 25, Window: time.Minute}
 	routes := []service.Route{
 		{Name: "accessRequests.create", Fn: create, Limit: limit},
@@ -68,33 +70,40 @@ func findDocument(app core.App, id string) (*core.Record, error) {
 	return d, nil
 }
 
-// canDocument checks an action on a document for the actor.
-func canDocument(r *service.Request, app core.App, d *core.Record, action string) (bool, error) {
-	docs, err := policy.LoadDocuments(app, r.Actor, []*core.Record{d}, false)
-	if err != nil {
-		return false, err
-	}
-	return policy.CanDocument(r.Actor, action, docs[0]), nil
-}
-
-// requester returns the person who asked, or nil when the user is deleted:
-// the AccessRequest default scope only finds requests of live users.
-func requester(app core.App, request *core.Record) (*core.Record, error) {
-	user, err := app.FindRecordById("users", request.GetString("userId"))
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !user.GetDateTime("deletedAt").IsZero() {
-		return nil, nil
-	}
-	return user, err
-}
-
-// respond writes the request with its requester and responder.
-func respond(r *service.Request, request *core.Record) error {
-	user, err := requester(r.E.App, request)
+// checkNoPendingRequest is validateNoDuplicatePendingRequest.
+func checkNoPendingRequest(e *core.RecordEvent) error {
+	r := e.Record
+	pending, err := e.App.CountRecords(collection, dbx.HashExp{
+		"documentId": r.GetString("documentId"), "userId": r.GetString("userId"), "status": statusPending,
+	})
 	if err != nil {
 		return err
 	}
+	if pending > 0 {
+		return api.ValidationError("A pending access request already exists for this document and user.")
+	}
+	return e.Next()
+}
+
+// canDocument checks an action on a document for the actor.
+func canDocument(r *service.Request, app core.App, d *core.Record, action string) (bool, error) {
+	doc, err := policy.LoadDocument(app, r.Actor, d)
+	if err != nil {
+		return false, err
+	}
+	return policy.CanDocument(r.Actor, action, doc), nil
+}
+
+// respond writes the request with its requester, user, and its responder,
+// who is the actor when someone answered it in this request.
+func respond(r *service.Request, request, user *core.Record) error {
 	var responder *core.Record
-	if id := request.GetString("responderId"); id != "" {
+	switch id := request.GetString("responderId"); id {
+	case "":
+	case r.Actor.ID():
+		responder = r.Actor.User
+	default:
+		var err error
 		if responder, err = r.E.App.FindRecordById("users", id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -111,44 +120,34 @@ func create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var request *core.Record
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := findDocument(tx, documentID)
-		if err != nil {
-			return err
-		}
-		canRead, err := canDocument(r, tx, d, "read")
-		if err != nil {
-			return err
-		}
-		if canRead {
-			return api.InvalidRequestError("User already has document access")
-		}
-		if d.GetString("teamId") != r.Actor.TeamID() {
-			return api.NotFoundError()
-		}
-		pending, err := tx.CountRecords(collection, dbx.HashExp{"documentId": d.Id, "userId": r.Actor.ID(), "status": statusPending})
-		if err != nil {
-			return err
-		}
-		if pending > 0 {
-			return api.ValidationError("A pending access request already exists for this document and user.")
-		}
-		if request, err = records.NewIn(tx, collection); err != nil {
-			return err
-		}
-		request.Load(map[string]any{
-			"documentId": d.Id,
-			"teamId":     r.Actor.TeamID(),
-			"userId":     r.Actor.ID(),
-			"status":     statusPending,
-		})
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), request)
-	})
+	d, err := findDocument(r.E.App, documentID)
 	if err != nil {
 		return err
 	}
-	return respond(r, request)
+	canRead, err := canDocument(r, r.E.App, d, "read")
+	if err != nil {
+		return err
+	}
+	if canRead {
+		return api.InvalidRequestError("User already has document access")
+	}
+	if d.GetString("teamId") != r.Actor.TeamID() {
+		return api.NotFoundError()
+	}
+	request, err := records.NewIn(r.E.App, collection)
+	if err != nil {
+		return err
+	}
+	request.Load(map[string]any{
+		"documentId": d.Id,
+		"teamId":     r.Actor.TeamID(),
+		"userId":     r.Actor.ID(),
+		"status":     statusPending,
+	})
+	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), request); err != nil {
+		return err
+	}
+	return respond(r, request, r.Actor.User)
 }
 
 // info is accessRequests.info, by id or by document for the actor's
@@ -166,32 +165,37 @@ func info(r *service.Request, b api.Body) error {
 		return api.ValidationError("body: Either 'id' or 'documentId' must be provided")
 	}
 
-	var request *core.Record
-	switch {
-	case id != "":
-		request, err = find(r.E.App, dbx.HashExp{"access_requests.id": id})
-	default:
-		d, findErr := documents.Find(r.E.App, documentID, false)
-		if findErr != nil {
-			return findErr
+	where := dbx.HashExp{"access_requests.id": id}
+	if id == "" {
+		d, err := documents.Find(r.E.App, documentID, false)
+		if err != nil {
+			return err
 		}
-		if d != nil {
-			request, err = find(r.E.App, dbx.HashExp{
-				"access_requests.documentId": d.Id, "access_requests.userId": r.Actor.ID(), "access_requests.status": statusPending,
-			})
+		if d == nil {
+			return requestNotFound
+		}
+		where = dbx.HashExp{
+			"access_requests.documentId": d.Id, "access_requests.userId": r.Actor.ID(), "access_requests.status": statusPending,
 		}
 	}
+	request, err := find(r.E.App, where)
 	if err != nil {
 		return err
 	}
 	if request == nil {
-		return &api.Error{Status: 404, ID: "not_found", Message: "Access request not found"}
+		return requestNotFound
 	}
-	if !r.Actor.CanAccessRequest("read", request) {
+	if !r.Actor.CanAccessRequest(request) {
 		return api.AuthorizationError()
 	}
-	return respond(r, request)
+	user, err := r.E.App.FindRecordById("users", request.GetString("userId"))
+	if err != nil {
+		return err
+	}
+	return respond(r, request, user)
 }
+
+var requestNotFound = &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "Access request not found"}
 
 // find returns the first request matching where whose requester is not
 // deleted, or nil.
@@ -253,7 +257,7 @@ func answer(r *service.Request, b api.Body, fn func(tx core.App, request *core.R
 	if err != nil {
 		return err
 	}
-	var request *core.Record
+	var request, user *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		if request, err = find(tx, dbx.HashExp{"access_requests.id": id}); err != nil {
 			return err
@@ -269,19 +273,18 @@ func answer(r *service.Request, b api.Body, fn func(tx core.App, request *core.R
 		if err != nil {
 			return err
 		}
-		user, err := requester(tx, request)
-		if err != nil {
-			return err
-		}
-		if !canManage || user == nil || !r.Actor.CanReadUser(user) {
+		if !canManage {
 			return api.AuthorizationError()
+		}
+		if user, err = collections.FindTeamUser(tx, r.Actor, request.GetString("userId")); err != nil {
+			return err
 		}
 		return fn(tx, request)
 	})
 	if err != nil {
 		return err
 	}
-	return respond(r, request)
+	return respond(r, request, user)
 }
 
 // respondTo is AccessRequest.approve and dismiss: the actor answers.
