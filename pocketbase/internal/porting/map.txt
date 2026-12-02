@@ -170,7 +170,7 @@ ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/f
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect; the rest is F3.3, F8.2
+partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect and urls.unfurl; the rest is F3.3, F8.2
 ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
 
 # --- Policies and presenters -------------------------------------------------
@@ -195,6 +195,7 @@ ported  server/policies/{notification,subscription}.ts pocketbase/internal/polic
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
 ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
+ported  server/policies/searchQuery.ts              pocketbase/internal/searches # owner checks in the queries
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -213,7 +214,7 @@ partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
 ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
-ported  server/presenters/event.ts                  pocketbase/internal/present/event.go
+ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts pocketbase/internal/present
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -233,10 +234,12 @@ ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/n
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-ported  server/routes/api/events/**                 pocketbase/internal/activity # F3.8
-partial server/routes/api/urls/**                   pocketbase/internal/links # F3.8; urls.unfurl not ported yet
-ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
-ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
+ported  server/routes/api/views/**                  pocketbase/internal/views
+ported  server/routes/api/events/**                 pocketbase/internal/activity
+ported  server/routes/api/searches/**               pocketbase/internal/searches
+partial server/routes/api/urls/**                   pocketbase/internal/links # external URLs unfurl through plugins, none ported yet
+ported  server/routes/api/relationships/**          pocketbase/internal/relationships
+ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth

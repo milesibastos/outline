@@ -66,6 +66,7 @@ storage, search and collaboration follow.
   - internal/activity/: the events.list endpoint (activity stream and
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
+    validation, link unfurls).
     validation).
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions

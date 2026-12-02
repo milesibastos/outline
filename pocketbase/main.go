@@ -96,7 +96,7 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps)
+	links.Register(app, deps, filesConfig)
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)

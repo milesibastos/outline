@@ -345,7 +345,7 @@ func redirect(cfg auth.Config, fc files.Config) func(e *core.RequestEvent) error
 			if team != nil {
 				teamID = team.Id
 			}
-			share, err := shares.LoadPublic(e.App, shareID, teamID)
+			share, err := shares.LoadPublic(e.App, shareID, teamID, "")
 			if err != nil {
 				return err
 			}
