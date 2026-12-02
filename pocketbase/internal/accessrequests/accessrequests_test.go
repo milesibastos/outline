@@ -2,6 +2,8 @@ package accessrequests_test
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -89,16 +91,23 @@ func (f *fixture) as(t *testing.T, user *core.Record) *testutil.Client {
 }
 
 func (f *fixture) request(t *testing.T, doc *core.Record, extra map[string]any) *core.Record {
+	t.Helper()
 	data := map[string]any{"documentId": doc.Id, "userId": f.requester.Id, "teamId": f.team.Id, "status": "pending"}
 	maps.Copy(data, extra)
 	return testutil.Save(t, f.app, "access_requests", data)
 }
 
+// membership returns the user's membership on the document, or nil when
+// there is none. Other errors fail the test, so a broken lookup cannot pass
+// for a missing membership.
 func (f *fixture) membership(t *testing.T, doc *core.Record, user *core.Record) *core.Record {
 	t.Helper()
 	m, err := f.app.FindFirstRecordByFilter("user_permissions", "documentId = {:d} && userId = {:u}", dbx.Params{"d": doc.Id, "u": user.Id})
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
+	}
+	if err != nil {
+		t.Fatalf("membership lookup: %v", err)
 	}
 	return m
 }
@@ -173,6 +182,12 @@ func TestAccessRequestsInfo(t *testing.T) {
 	// should fail if both id and documentId are missing
 	requester.Post("/api/accessRequests.info", nil).Expect(t, http.StatusBadRequest)
 
+	// documentId must be a uuid or a urlId slug
+	res := requester.Post("/api/accessRequests.info", map[string]any{"documentId": "not a slug"}).Expect(t, http.StatusBadRequest)
+	if res.JSON["message"] != "documentId: Must be a valid UUID or slug" {
+		t.Fatalf("unexpected message: %v", res.JSON["message"])
+	}
+
 	// should return access request correctly by id, and by documentId
 	request := f.request(t, f.openDoc, nil)
 	if got := requester.Post("/api/accessRequests.info", map[string]any{"id": request.Id}).Expect(t, http.StatusOK).Data(); got["id"] != request.Id || got["status"] != "pending" {
@@ -189,6 +204,18 @@ func TestAccessRequestsInfo(t *testing.T) {
 	// Only the requester and admins read it.
 	f.as(t, f.owner).Post("/api/accessRequests.info", map[string]any{"id": request.Id}).Expect(t, http.StatusForbidden)
 	f.as(t, f.admin).Post("/api/accessRequests.info", map[string]any{"id": request.Id}).Expect(t, http.StatusOK)
+
+	// A deleted responder is left out, as the paranoid User scope does.
+	gone := testutil.User(t, f.app, f.team, "gone@acme.test", "admin")
+	dismissed := f.request(t, f.managedDoc, map[string]any{"status": "dismissed", "responderId": gone.Id, "respondedAt": types.NowDateTime()})
+	gone.Set("deletedAt", types.NowDateTime())
+	if err := f.app.Save(gone); err != nil {
+		t.Fatal(err)
+	}
+	data := f.as(t, f.admin).Post("/api/accessRequests.info", map[string]any{"id": dismissed.Id}).Expect(t, http.StatusOK).Data()
+	if _, ok := data["responder"]; ok || data["responderId"] != gone.Id {
+		t.Fatalf("expected the deleted responder left out, got %v", data)
+	}
 }
 
 func TestAccessRequestsApprove(t *testing.T) {
@@ -233,6 +260,7 @@ func TestAccessRequestsApprove(t *testing.T) {
 
 func TestAccessRequestsApproveKeepsMembership(t *testing.T) {
 	f := setup(t)
+
 	// should be a no-op when user already has membership
 	testutil.Save(t, f.app, "user_permissions", map[string]any{
 		"userId": f.requester.Id, "documentId": f.openDoc.Id, "createdById": f.admin.Id, "permission": "read",

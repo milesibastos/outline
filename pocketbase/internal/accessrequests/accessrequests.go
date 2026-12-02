@@ -27,6 +27,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -95,7 +96,9 @@ func canDocument(r *service.Request, app core.App, d *core.Record, action string
 }
 
 // respond writes the request with its requester, user, and its responder,
-// who is the actor when someone answered it in this request.
+// who is the actor when someone answered it in this request. A deleted
+// responder is left out, as the paranoid User scope leaves it out of the
+// AccessRequest default scope.
 func respond(r *service.Request, request, user *core.Record) error {
 	var responder *core.Record
 	switch id := request.GetString("responderId"); id {
@@ -106,6 +109,9 @@ func respond(r *service.Request, request, user *core.Record) error {
 		var err error
 		if responder, err = r.E.App.FindRecordById("users", id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if responder != nil && !responder.GetDateTime("deletedAt").IsZero() {
+			responder = nil
 		}
 	}
 	return api.OK(r.E, map[string]any{
@@ -161,6 +167,13 @@ func info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
+	// documentId is zodIdType().optional(): a uuid or a urlId slug when sent.
+	if b.Set("documentId") {
+		if u, s := urls.ParseID(documentID); u == "" && s == "" {
+			return api.ValidationError("documentId: Must be a valid UUID or slug")
+		}
+	}
 	if id == "" && documentID == "" {
 		return api.ValidationError("body: Either 'id' or 'documentId' must be provided")
 	}
@@ -171,7 +184,9 @@ func info(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if d == nil {
+
+		// Document.findByPk looks for template: false.
+		if d == nil || d.GetBool("template") {
 			return requestNotFound
 		}
 		where = dbx.HashExp{
