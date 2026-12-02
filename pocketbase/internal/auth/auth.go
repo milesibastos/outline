@@ -114,7 +114,7 @@ func Register(app core.App, cfg Config) {
 		se.Router.GET("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
-		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
+		se.Router.POST("/api/auth.info", h.info).Bind(api.Envelope(), RequireUser(cfg))
 		// Signing out changes data, so a cookie request needs the CSRF token,
 		// as the Node server's verifyCSRFToken requires.
 		api.BindCSRFToken(se.Router, cfg.SecretKey)
@@ -293,8 +293,14 @@ func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record
 	})
 
 	// When cloud hosted, sign-in finishes on the URL setting's host, so
-	// send the browser on to the workspace.
-	return e.Redirect(http.StatusFound, teamURL(h.cfg, team)+"/home")
+	// send the browser on to the workspace. The cookie only reaches a custom
+	// domain when the sign-in finished on it, so otherwise the browser goes
+	// to the workspace's subdomain, or stays on this host.
+	target := teamURL(h.cfg, team)
+	if domain := team.GetString("domain"); domain != "" && !strings.EqualFold(domain, requestHost(e)) {
+		target = subdomainURL(h.cfg, team)
+	}
+	return e.Redirect(http.StatusFound, target+"/home")
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {
@@ -341,7 +347,7 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	accounts, err := e.App.FindCachedCollectionByNameOrId(AccountsCollection)
+	configured, err := SignInProviders(e.App)
 	if err != nil {
 		return err
 	}
@@ -362,20 +368,11 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	}
 
 	list := []providerConfig{}
-	for _, p := range accounts.OAuth2.Providers {
+	for _, p := range configured {
 		if on, known := enabled[p.Name]; known && !on {
 			continue
 		}
-		if _, ok := providers[p.Name]; !ok {
-			continue
-		}
-		display := p.DisplayName
-		if display == "" {
-			if provider, err := p.InitProvider(); err == nil {
-				display = provider.DisplayName()
-			}
-		}
-		list = append(list, providerConfig{ID: p.Name, Name: display, AuthURL: "/auth/" + p.Name})
+		list = append(list, providerConfig{ID: p.Name, Name: p.DisplayName, AuthURL: "/auth/" + p.Name})
 	}
 	if emailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
@@ -391,35 +388,6 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	}
 	data["providers"] = list
 	return e.JSON(http.StatusOK, map[string]any{"data": data})
-}
-
-// info is a minimal auth.info: enough for the web app to know who is
-// signed in. The full presenters belong to the API port.
-func (h *handlers) info(e *core.RequestEvent) error {
-	user, team := CurrentUser(e)
-	collaborationToken, err := NewCollaborationToken(e.Auth, team.Id)
-	if err != nil {
-		return err
-	}
-	return e.JSON(http.StatusOK, map[string]any{
-		"data": map[string]any{
-			"user": map[string]any{
-				"id":        user.Id,
-				"name":      user.GetString("name"),
-				"email":     user.GetString("email"),
-				"avatarUrl": user.GetString("avatarUrl"),
-				"role":      user.GetString("role"),
-				"language":  user.GetString("language"),
-			},
-			"team": map[string]any{
-				"id":        team.Id,
-				"name":      team.GetString("name"),
-				"subdomain": team.GetString("subdomain"),
-				"avatarUrl": team.GetString("avatarUrl"),
-			},
-			"collaborationToken": collaborationToken,
-		},
-	})
 }
 
 // signOut is auth.delete. Rotating the account's token key revokes every

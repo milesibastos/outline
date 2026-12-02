@@ -10,10 +10,12 @@ import (
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
+	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/comments"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -26,6 +28,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/teams"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/web"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
@@ -49,7 +52,7 @@ func main() {
 	queue := jobs.Register(app, jobs.ConfigFromEnv())
 	kv.Register(app)
 
-	mail.Register(app)
+	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
@@ -69,13 +72,16 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, oauth.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	stars.Register(app, deps)
+	teams.Register(app, deps)
+	accessrequests.Register(app, deps)
+	comments.Register(app, deps)
 	oauth.Register(app, deps, queue)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
