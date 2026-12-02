@@ -202,6 +202,7 @@ func (h *handlers) createShare(r *service.Request, tx core.App, target *policy.S
 	rec.Set("documentId", docID)
 	rec.Set("published", published)
 	rec.Set("includeChildDocuments", published || includeChildren)
+
 	// The model's default, which the column's differs from.
 	rec.Set("allowIndexing", false)
 	if _, ok := settings["expiresAt"]; !ok {
@@ -274,6 +275,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			set[key] = v
 		}
 	}
+
 	// Publishing includes child documents unless the request says otherwise.
 	if published, _ := set["published"].(bool); published {
 		if _, ok := set["includeChildDocuments"]; !ok {

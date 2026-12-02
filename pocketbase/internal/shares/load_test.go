@@ -108,3 +108,20 @@ func TestLoadPublicDocument(t *testing.T) {
 		t.Fatalf("expected a missing document not found, got %v", err)
 	}
 }
+
+// A shared draft is not in a collection's tree, but its own slug names it,
+// as its id does.
+func TestLoadPublicSharedDraftBySlug(t *testing.T) {
+	app := testutil.App(t)
+	team := testutil.Team(t, app, "Acme")
+	user := testutil.User(t, app, team, "user@acme.test", "admin")
+	doc := testutil.Document(t, app, nil, user, "Draft", map[string]any{"publishedAt": ""})
+	share := testutil.Save(t, app, "shares", map[string]any{
+		"teamId": team.Id, "userId": user.Id, "documentId": doc.Id, "published": true, "includeChildDocuments": true,
+	})
+	for _, id := range []string{doc.Id, "draft-" + doc.GetString("urlId")} {
+		if p, err := shares.LoadPublic(app, share.Id, "", id); err != nil || p.Document.Id != doc.Id {
+			t.Fatalf("%s: unexpected share %v, %v", id, p, err)
+		}
+	}
+}

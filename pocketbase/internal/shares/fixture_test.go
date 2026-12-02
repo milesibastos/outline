@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -47,9 +48,14 @@ func setup(t *testing.T) *fixture {
 	shares.Register(app, deps, shares.Config{Files: files.Config{URL: "http://outline.test", SecretKey: "secret"}})
 
 	f := &fixture{app: app, handler: testutil.Handler(t, app), events: pub}
+
 	// Self-hosted, public links are for the newest workspace, so the other
-	// one is created first.
-	f.stranger = testutil.User(t, app, testutil.Team(t, app, "Other"), "stranger@other.test", "admin")
+	// one is dated earlier: both can be created in the same millisecond.
+	other := testutil.Team(t, app, "Other")
+	if _, err := app.DB().Update("teams", dbx.Params{"createdAt": "2000-01-01 00:00:00.000Z"}, dbx.HashExp{"id": other.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	f.stranger = testutil.User(t, app, other, "stranger@other.test", "admin")
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
