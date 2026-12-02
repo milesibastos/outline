@@ -69,7 +69,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
-	oauth.Register(app, deps, queue)
+	oauth.Register(app, deps, oauth.ConfigFromEnv(), queue)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

@@ -1,8 +1,13 @@
 // Package oauth ports Outline's OAuth provider, which lets third-party apps
 // and MCP clients act for a user: the OAuth client and grant models
 // (server/models/oauth), their policies and presenters, the
-// oauthClients.* and oauthAuthentications.* API endpoints, and the event
-// processors that revoke grants when a client is deleted or unpublished.
+// oauthClients.* and oauthAuthentications.* API endpoints, the event
+// processors that revoke grants when a client is deleted or unpublished,
+// and the protocol routes of server/routes/oauth: /oauth/authorize,
+// /oauth/token and /oauth/revoke (with the authorization code and refresh
+// token grants of @node-oauth/oauth2-server), dynamic client registration
+// at /oauth/register (RFC 7591 and 7592), and the /.well-known discovery
+// documents. Settings come from the OAUTH_* variables (ConfigFromEnv).
 //
 // Client secrets are encrypted with SECRET_KEY like the Node server's
 // (internal/encrypted), so clients imported from Postgres keep working.

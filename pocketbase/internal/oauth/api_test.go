@@ -14,6 +14,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -56,6 +57,7 @@ type fixture struct {
 	app          core.App
 	handler      http.Handler
 	published    *published
+	jobs         *testutil.Jobs
 	team, other  *core.Record
 	admin, user  *core.Record
 	outsider     *core.Record
@@ -63,14 +65,20 @@ type fixture struct {
 }
 
 func setup(t *testing.T) *fixture {
+	return setupWith(t, auth.Config{}, oauth.Config{})
+}
+
+// setupWith is setup with the sign-in and OAuth settings.
+func setupWith(t *testing.T, authCfg auth.Config, cfg oauth.Config) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	checks.Register(app)
-	f := &fixture{app: app, published: &published{}}
+	f := &fixture{app: app, published: &published{}, jobs: &testutil.Jobs{}}
 	stub := &content.Stub{}
-	deps := service.Deps{SecretKey: secretKey, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: f.published}
+	authCfg.SecretKey = secretKey
+	deps := service.Deps{Auth: authCfg, SecretKey: secretKey, Content: stub, Collab: stub, Jobs: f.jobs, Events: f.published}
 	events.Register(app, deps.Events, oauth.Audited...)
-	oauth.Register(app, deps, nil)
+	oauth.Register(app, deps, cfg, nil)
 	f.team = testutil.Team(t, app, "Acme")
 	f.other = testutil.Team(t, app, "Other")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")

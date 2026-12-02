@@ -25,6 +25,7 @@ const maxAPIRedirectURIs = 10
 
 type handlers struct {
 	deps service.Deps
+	cfg  Config
 }
 
 func (h *handlers) routes() []service.Route {

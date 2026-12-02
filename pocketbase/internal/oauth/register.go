@@ -18,10 +18,11 @@ import (
 var Audited = []string{ClientsCollection, AuthenticationsCollection}
 
 // Register binds the client validators, the oauthClients.* and
-// oauthAuthentications.* endpoints and, when q is not nil, the event
-// processors that revoke grants. deps must already have its defaults
-// applied (service.Deps.WithDefaults).
-func Register(app core.App, deps service.Deps, q *jobs.Queue) {
+// oauthAuthentications.* endpoints, the /oauth routes with the discovery
+// documents and, when q is not nil, the event processors that revoke
+// grants. deps must already have its defaults applied
+// (service.Deps.WithDefaults); cfg gets its defaults here.
+func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 	app.OnRecordValidate(ClientsCollection).BindFunc(func(e *core.RecordEvent) error {
 		if err := validateClient(Client{e.Record}); err != nil {
 			return err
@@ -42,9 +43,10 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue) {
 		return e.Next()
 	})
 
-	h := &handlers{deps: deps}
+	h := &handlers{deps: deps, cfg: cfg.withDefaults()}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, h.routes())
+		h.bindRoutes(se.Router)
 		return se.Next()
 	})
 	if q != nil {
