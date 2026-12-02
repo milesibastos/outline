@@ -89,13 +89,13 @@ func ConfigFromEnv() Config {
 		RequestTimeout:         time.Duration(firstInt(0, "REQUEST_TIMEOUT")) * time.Millisecond,
 		Auth:                   auth.ConfigFromEnv(),
 	}
-	c.withDefaults()
+	c.WithDefaults()
 	return c
 }
 
-// withDefaults fills in unset fields with the Node server's defaults: a
+// WithDefaults fills in unset fields with the Node server's defaults: a
 // 1MB upload limit, which the import limits fall back to, and private ACLs.
-func (c *Config) withDefaults() {
+func (c *Config) WithDefaults() {
 	c.KeyPrefix = strings.Trim(c.KeyPrefix, "/")
 	if c.UploadMaxSize <= 0 {
 		c.UploadMaxSize = defaultMaxSize

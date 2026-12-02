@@ -10,7 +10,6 @@ import (
 
 	"github.com/pocketbase/dbx"
 
-	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
 // importDoc imports a file the stub converts to doc, and returns the
@@ -25,8 +24,7 @@ func (f *fixture) importDoc(t *testing.T, doc map[string]any) map[string]any {
 	f.stub.ImportContent = data
 	res := f.as(t, f.member).PostMultipart("/api/documents.import", map[string]string{"collectionId": f.open.Id}, markdownFile("notes.md")).Expect(t, http.StatusOK)
 	id, _ := res.Data()["id"].(string)
-	stub := &content.Stub{}
-	state, err := stub.StateToProsemirror(t.Context(), f.find(t, "documents", id).GetString("state"))
+	state, err := f.stub.StateToProsemirror(t.Context(), f.find(t, "documents", id).GetString("state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +142,6 @@ func TestImportCopiesDataURLsToAttachments(t *testing.T) {
 // Remote images are downloaded once per URL; one that fails to download is
 // left as it is, with no attachment.
 func TestImportCopiesRemoteImages(t *testing.T) {
-	f := setup(t)
 	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -159,6 +156,7 @@ func TestImportCopiesRemoteImages(t *testing.T) {
 	// The default client refuses private addresses such as the test server's.
 	testFiles.FetchClient = srv.Client()
 	t.Cleanup(func() { testFiles.FetchClient = nil })
+	f := setup(t)
 
 	got := f.importDoc(t, pmDoc(
 		paragraph(image(srv.URL+"/cat.png", "")),

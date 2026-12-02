@@ -33,7 +33,7 @@ func Register(app core.App) *Storage {
 // It returns the Storage so other ported features (exports, imports, avatars)
 // can store files by key.
 func RegisterWithConfig(app core.App, cfg Config) *Storage {
-	cfg.withDefaults()
+	cfg.WithDefaults()
 	storage := NewStorage(app, cfg.KeyPrefix)
 	h := &handlers{app: app, cfg: cfg, storage: storage}
 

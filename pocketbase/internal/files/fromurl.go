@@ -13,12 +13,14 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -85,39 +87,92 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	}
 	// Saved before the download, as in the Node server, so a taken id fails
 	// without fetching anything.
-	rec, err := h.saveAttachment(actor, newAttachment{
-		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: body.Preset,
-		ContentType: defaultContentType, DocumentID: body.DocumentID,
-	})
-	if err != nil {
+	rec, err := h.saveFromURL(e.Request.Context(), actor, id, name, body.DocumentID, *body.URL, body.Preset)
+	if rec == nil {
 		return err
 	}
-	if err := h.fill(e.Request.Context(), rec, *body.URL, body.Preset); err != nil {
+	if err != nil {
 		e.App.Logger().Warn("Failed to upload attachment from URL", "url", loggedURL(*body.URL), "id", rec.Id, "error", err)
 		return api.InvalidRequestError("Failed to upload file from URL")
 	}
 	return api.OK(e, map[string]any{"data": PresentAttachment(rec)})
 }
 
-// CreateFromURL is attachmentCreator with a URL, as
-// ProsemirrorHelper.replaceImagesWithAttachments calls it: it stores the
-// file at rawURL as a new attachment of the preset owned by actor, in no
-// document. It fails, leaving no attachment, when the URL is this server's
-// or the file cannot be fetched or stored; ctx bounds the download.
-func CreateFromURL(ctx context.Context, app core.App, cfg Config, storage *Storage, actor *Actor, name, rawURL string, preset Preset) (*core.Record, error) {
-	cfg.withDefaults()
-	h := &handlers{app: app, cfg: cfg, storage: storage}
-	id := uuid.NewString()
+// CopyToAttachments is the copy of ProsemirrorHelper.replaceImagesWithAttachments:
+// it stores the files that sources point at as document attachments of
+// actor, in no document, and returns the redirect URL of each copied
+// source URL. URLs that are not absolute, point at this server, or fail to
+// download are left out. Downloads run ten at a time and share
+// cfg.RequestTimeout, at most 10 seconds each.
+func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, sources []content.ImageSource) map[string]string {
+	if len(sources) == 0 {
+		return nil
+	}
+	// Outline divides the time by every source, copied or not.
+	timeout := min(cfg.RequestTimeout/time.Duration(len(sources)), 10*time.Second)
+
+	// Each URL is copied once.
+	var pending []content.ImageSource
+	seen := map[string]bool{}
+	for _, s := range sources {
+		if seen[s.URL] || !isAbsoluteURL(s.URL) || urls.IsInternal(cfg.URL, s.URL) {
+			continue
+		}
+		seen[s.URL] = true
+		pending = append(pending, s)
+	}
+
+	h := &handlers{app: app, cfg: *cfg, storage: storage}
+	ids := make([]string, len(pending))
+	slots := make(chan struct{}, maxConcurrentCopies)
+	var wg sync.WaitGroup
+	for i, s := range pending {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			rec, err := h.saveFromURL(ctx, actor, uuid.NewString(), s.Name, "", s.URL, PresetDocumentAttachment)
+			if err != nil {
+				app.Logger().Warn("Failed to download image for attachment", "src", loggedURL(s.URL), "error", err)
+				return
+			}
+			ids[i] = rec.Id
+		})
+	}
+	wg.Wait()
+
+	redirects := map[string]string{}
+	for i, s := range pending {
+		if ids[i] != "" {
+			redirects[s.URL] = RedirectURL(ids[i])
+		}
+	}
+	return redirects
+}
+
+// maxConcurrentCopies is how many files CopyToAttachments downloads at once.
+const maxConcurrentCopies = 10
+
+// isAbsoluteURL approximates URL.canParse without a base: a scheme and,
+// for hierarchical URLs, a host.
+func isAbsoluteURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme != "" && (u.Opaque != "" || u.Host != "")
+}
+
+// saveFromURL saves a new attachment named name and fills it with the file
+// at rawURL. The record is nil when the save fails, such as for a taken id;
+// a failed download returns the deleted record with fill's error.
+func (h *handlers) saveFromURL(ctx context.Context, actor *Actor, id, name, documentID, rawURL string, preset Preset) (*core.Record, error) {
 	rec, err := h.saveAttachment(actor, newAttachment{
-		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: preset, ContentType: defaultContentType,
+		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: preset,
+		ContentType: defaultContentType, DocumentID: documentID,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := h.fill(ctx, rec, rawURL, preset); err != nil {
-		return nil, err
-	}
-	return rec, nil
+	return rec, h.fill(ctx, rec, rawURL, preset)
 }
 
 // fill uploads the file at rawURL to the new attachment rec. When that
