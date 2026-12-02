@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -151,10 +152,10 @@ func (f *fixture) group(t *testing.T, extra map[string]any, members ...*core.Rec
 	return g
 }
 
-// mentionDoc is a ProseMirror document with one mention. A nil actorID
-// leaves actorId out, "null" stores a null.
-func mentionDoc(mentionType, modelID string, actorID any) string {
-	attrs := map[string]any{"id": "mention-" + modelID, "type": mentionType, "modelId": modelID, "label": "Mention"}
+// mentionNode is buildMention: a mention node. A nil actorID leaves
+// actorId out, "null" stores a null.
+func mentionNode(id, mentionType, modelID string, actorID any) map[string]any {
+	attrs := map[string]any{"id": id, "type": mentionType, "modelId": modelID, "label": "Mention"}
 	switch actorID {
 	case nil:
 	case "null":
@@ -162,10 +163,21 @@ func mentionDoc(mentionType, modelID string, actorID any) string {
 	default:
 		attrs["actorId"] = actorID
 	}
-	doc := map[string]any{"type": "doc", "content": []any{map[string]any{
-		"type": "paragraph", "content": []any{map[string]any{"type": "mention", "attrs": attrs}},
-	}}}
-	out, _ := json.Marshal(doc)
+	return map[string]any{"type": "mention", "attrs": attrs}
+}
+
+// mentionDoc is a ProseMirror document with one mention.
+func mentionDoc(mentionType, modelID string, actorID any) string {
+	return docOf(mentionNode("mention-"+modelID, mentionType, modelID, actorID))
+}
+
+// docOf is a ProseMirror document with a paragraph holding each node.
+func docOf(nodes ...map[string]any) string {
+	var paragraphs []any
+	for _, n := range nodes {
+		paragraphs = append(paragraphs, map[string]any{"type": "paragraph", "content": []any{n}})
+	}
+	out, _ := json.Marshal(map[string]any{"type": "doc", "content": paragraphs})
 	return string(out)
 }
 
@@ -176,7 +188,7 @@ func mentionDoc(mentionType, modelID string, actorID any) string {
 func TestRegisterTasks(t *testing.T) {
 	f := setup(t)
 	q := jobs.New(f.app, jobs.Config{})
-	notifications.RegisterTasks(q, &content.Stub{})
+	notifications.RegisterTasks(q, service.Deps{Content: &content.Stub{}})
 	for _, ev := range []events.Event{
 		{Name: "documents.publish"},
 		{Name: "revisions.create"},

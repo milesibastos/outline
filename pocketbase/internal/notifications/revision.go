@@ -2,8 +2,8 @@ package notifications
 
 import (
 	"context"
+	"slices"
 	"time"
-	"unicode/utf16"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -48,153 +48,68 @@ func (t *tasks) revisionCreated(ctx context.Context, app core.App, ev events.Eve
 	if err != nil {
 		return err
 	}
+
+	// Mentions first, as even a small edit can add one.
+	docData, err := content.DocumentData(ctx, t.content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
+	if err != nil {
+		return err
+	}
 	var beforeData content.Data
 	if before != nil {
-		if beforeData, err = t.prosemirror(ctx, before, ""); err != nil {
+		if beforeData, err = revisions.Data(ctx, t.content, before); err != nil {
 			return err
 		}
 	}
-
-	// Mentions first, as even a small edit can add one.
-	docData, err := t.prosemirror(ctx, d, d.GetString("state"))
-	if err != nil {
-		return err
-	}
-	var ns []notification
-	notify := func(event, userID, actorID, groupID string) {
-		ns = append(ns, notification{
-			Event: event, UserID: userID, ActorID: actorID, GroupID: groupID,
-			TeamID: d.GetString("teamId"), DocumentID: d.Id, RevisionID: rev.Id,
-		})
-	}
-	mentioned, err := notifyDocumentMentions(ctx, app, r, ev,
-		newMentions(parseMentions(docData), parseMentions(beforeData)), notify)
+	base := notification{TeamID: d.GetString("teamId"), DocumentID: d.Id, RevisionID: rev.Id}
+	ns, mentioned, err := notifyDocumentMentions(ctx, app, r, ev, base,
+		newMentions(parseMentions(docData), parseMentions(beforeData)))
 	if err != nil {
 		return err
 	}
 
-	if changed, err := t.changedOver(ctx, before, beforeData, rev); err != nil {
-		return err
-	} else if !changed {
-		app.Logger().Info("suppressing update notifications as change has insignificant edits", "documentId", d.Id)
-		return createNotifications(ctx, app, t.pub, ns...)
-	}
-
+	// The subscribers are found first, as most documents have none to tell
+	// and the size of the change takes the sidecar to measure.
 	editor := d.GetString("lastModifiedById")
 	recipients, err := subscriberRecipients(app, r, "documents.update", editor)
 	if err != nil {
 		return err
 	}
-	quiet, err := caughtUp(app, d)
-	if err != nil {
-		return err
+	var updates []notification
+	if len(recipients) > 0 {
+		quiet, err := caughtUp(app, d)
+		if err != nil {
+			return err
+		}
+		for _, u := range recipients {
+			if !mentioned[u.Id] && !quiet[u.Id] {
+				n := base
+				n.Event, n.UserID, n.ActorID = "documents.update", u.Id, editor
+				updates = append(updates, n)
+			}
+		}
 	}
-	for _, u := range recipients {
-		if !mentioned[u.Id] && !quiet[u.Id] {
-			notify("documents.update", u.Id, editor, "")
+	if len(updates) > 0 {
+		changed, err := revisions.ChangedOver(ctx, t.content, before, rev, changeThreshold)
+		if err != nil {
+			return err
+		}
+		if changed {
+			ns = append(ns, updates...)
+		} else {
+			app.Logger().Info("suppressing update notifications as change has insignificant edits", "documentId", d.Id)
 		}
 	}
 	return createNotifications(ctx, app, t.pub, ns...)
 }
 
-// prosemirror is DocumentHelper.toProsemirror for a document or a
-// revision: its stored content, else its Y.js state, else its text parsed.
-func (t *tasks) prosemirror(ctx context.Context, rec *core.Record, state string) (content.Data, error) {
-	var stored content.Data
-	if !records.IsNull(rec, "content") {
-		stored = content.Data(rec.GetString("content"))
-	}
-	return content.DocumentData(ctx, t.content, stored, state, rec.GetString("text"))
-}
-
-// newMentions is differenceBy(after, before, "id"): the mentions in after
-// whose id is not in before.
+// newMentions is differenceBy(after, before, "id") for each mention type:
+// the mentions in after whose id is not in before.
 func newMentions(after, before []mention) []mention {
-	old := map[string]bool{}
+	old := map[[2]string]bool{}
 	for _, m := range before {
-		old[m.ID] = true
+		old[[2]string{m.Type, m.ID}] = true
 	}
-	var out []mention
-	for _, m := range after {
-		if !old[m.ID] {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// changedOver is DocumentHelper.isChangeOverThreshold: whether the title
-// and plain text of the revision differ from the one before by more than
-// changeThreshold edits. There is no change to tell of without a revision
-// before.
-func (t *tasks) changedOver(ctx context.Context, before *core.Record, beforeData content.Data, rev *core.Record) (bool, error) {
-	if before == nil {
-		return false, nil
-	}
-	revData, err := t.prosemirror(ctx, rev, "")
-	if err != nil {
-		return false, err
-	}
-	a, err := t.content.ProsemirrorToPlainText(ctx, beforeData)
-	if err != nil {
-		return false, err
-	}
-	b, err := t.content.ProsemirrorToPlainText(ctx, revData)
-	if err != nil {
-		return false, err
-	}
-	return editDistanceOver(before.GetString("title")+a, rev.GetString("title")+b, changeThreshold), nil
-}
-
-// editDistanceOver reports whether the Levenshtein distance between a and
-// b, counted in UTF-16 code units like the ukkonen package, is over limit.
-// Only the band of cells within limit of the diagonal is computed.
-func editDistanceOver(a, b string, limit int) bool {
-	x, y := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
-	for len(x) > 0 && len(y) > 0 && x[0] == y[0] {
-		x, y = x[1:], y[1:]
-	}
-	for len(x) > 0 && len(y) > 0 && x[len(x)-1] == y[len(y)-1] {
-		x, y = x[:len(x)-1], y[:len(y)-1]
-	}
-	if len(x) > len(y) {
-		x, y = y, x
-	}
-	if len(y)-len(x) > limit {
-		return true
-	}
-
-	// prev and cur are rows of the distances from a prefix of x to each
-	// prefix of y. Cells outside the band are over limit.
-	over := limit + 1
-	prev, cur := make([]int, len(y)+1), make([]int, len(y)+1)
-	for j := range prev {
-		prev[j] = min(j, over)
-	}
-	for i := 1; i <= len(x); i++ {
-		lo, hi := max(1, i-limit), min(len(y), i+limit)
-		cur[lo-1] = over
-		if lo == 1 {
-			cur[0] = min(i, over)
-		}
-		best := cur[lo-1]
-		for j := lo; j <= hi; j++ {
-			d := prev[j-1]
-			if x[i-1] != y[j-1] {
-				d = 1 + min(d, prev[j], cur[j-1])
-			}
-			cur[j] = min(d, over)
-			best = min(best, cur[j])
-		}
-		if hi < len(y) {
-			cur[hi+1] = over
-		}
-		if best > limit {
-			return true
-		}
-		prev, cur = cur, prev
-	}
-	return prev[len(y)] > limit
+	return slices.DeleteFunc(after, func(m mention) bool { return old[[2]string{m.Type, m.ID}] })
 }
 
 // caughtUp returns the users who need no notification of the document's
@@ -205,8 +120,8 @@ func caughtUp(app core.App, d *core.Record) (map[string]bool, error) {
 	var ids []string
 	err := app.DB().Select("userId").From(notificationsName).
 		Where(dbx.HashExp{"documentId": d.Id}).
-		AndWhere(dbx.NewExp("emailedAt != '' AND emailedAt >= {:since}", dbx.Params{"since": since})).
-		Union(app.DB().Select("userId").From("views").
+		AndWhere(dbx.NewExp("emailedAt >= {:since}", dbx.Params{"since": since})).
+		UnionAll(app.DB().Select("userId").From("views").
 			Where(dbx.HashExp{"documentId": d.Id}).
 			AndWhere(dbx.NewExp("updatedAt > {:updated}", dbx.Params{"updated": d.GetDateTime("updatedAt").String()})).
 			Build()).

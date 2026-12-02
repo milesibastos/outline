@@ -3,8 +3,6 @@ package notifications_test
 // Go versions of RevisionCreatedNotificationsTask.test.ts.
 
 import (
-	"encoding/json"
-	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -18,25 +16,11 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-// textDoc is a ProseMirror document with a paragraph of text and then the
-// nodes.
+// textDoc is a ProseMirror document with a paragraph of text and then a
+// paragraph holding each node.
 func textDoc(text string, nodes ...map[string]any) string {
-	content := []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": text}}}}
-	for _, n := range nodes {
-		content = append(content, map[string]any{"type": "paragraph", "content": []any{n}})
-	}
-	out, _ := json.Marshal(map[string]any{"type": "doc", "content": content})
-	return string(out)
+	return docOf(append([]map[string]any{{"type": "text", "text": text}}, nodes...)...)
 }
-
-// mentionNode is buildMention: a mention node of the type.
-func mentionNode(id, mentionType, modelID, actorID string) map[string]any {
-	return map[string]any{"type": "mention", "attrs": map[string]any{
-		"id": id, "type": mentionType, "modelId": modelID, "actorId": actorID, "label": "Mention",
-	}}
-}
-
-var revisionSeq = 0
 
 // revision is Revision.createFromDocument: it saves a revision of the
 // document as it is now. Each revision is a second newer than the last.
@@ -49,8 +33,8 @@ func (f *fixture) revision(t *testing.T, d *core.Record) *core.Record {
 	if err := f.app.Save(rev); err != nil {
 		t.Fatal(err)
 	}
-	revisionSeq++
-	f.setTime(t, "revisions", rev.Id, "createdAt", time.Now().Add(-time.Hour+time.Duration(revisionSeq)*time.Second))
+	f.revisions++
+	f.setTime(t, "revisions", rev.Id, "createdAt", time.Now().Add(-time.Hour+time.Duration(f.revisions)*time.Second))
 	return rev
 }
 
@@ -156,8 +140,8 @@ func TestRevisionCreated(t *testing.T) {
 		f.setTime(t, "documents", d.Id, "updatedAt", time.Now().Add(-time.Minute))
 		testutil.Save(t, f.app, "views", map[string]any{"userId": f.user.Id, "documentId": d.Id})
 		f.revisionCreated(t, d, rev, f.user)
-		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 
@@ -166,14 +150,14 @@ func TestRevisionCreated(t *testing.T) {
 		d, rev := f.edited(t, map[string]any{"collaboratorIds": []string{f.actor.Id, f.user.Id}})
 		f.notification(t, "documents.update", map[string]any{"documentId": d.Id, "emailedAt": types.NowDateTime().Add(-5 * time.Hour)})
 		f.revisionCreated(t, d, rev, f.user)
-		if n := len(f.docNotifications(t, d, "")); n != 1 {
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 1 {
 			t.Fatalf("expected only the earlier notification, got %d", n)
 		}
 
 		// An email longer ago does not hold the notification back.
 		f.update(t, f.docNotifications(t, d, "")[0], map[string]any{"emailedAt": types.NowDateTime().Add(-7 * time.Hour)})
 		f.revisionCreated(t, d, rev, f.user)
-		if n := len(f.docNotifications(t, d, "")); n != 2 {
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 2 {
 			t.Fatalf("expected a new notification, got %d", n)
 		}
 	})
@@ -182,8 +166,8 @@ func TestRevisionCreated(t *testing.T) {
 		f := setup(t)
 		d, rev := f.edited(t, nil)
 		f.revisionCreated(t, d, rev, f.actor)
-		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 
@@ -265,8 +249,8 @@ func TestRevisionCreated(t *testing.T) {
 		f := setup(t)
 		d := f.doc(t, f.collection, f.actor, "First", map[string]any{"collaboratorIds": []string{f.actor.Id, f.user.Id}})
 		f.revisionCreated(t, d, f.revision(t, d), f.user)
-		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 
@@ -278,8 +262,8 @@ func TestRevisionCreated(t *testing.T) {
 		f.revision(t, d)
 		f.update(t, d, map[string]any{"content": textDoc("Body!")})
 		f.revisionCreated(t, d, f.revision(t, d), f.actor)
-		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 }
@@ -313,8 +297,8 @@ func TestRevisionCreatedMentions(t *testing.T) {
 		f.revision(t, d)
 		f.update(t, d, map[string]any{"content": textDoc("Body changed", mention)})
 		f.revisionCreated(t, d, f.revision(t, d), f.actor)
-		if ns := f.docNotifications(t, d, "documents.mentioned"); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id, "event": "documents.mentioned"}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 
@@ -322,8 +306,8 @@ func TestRevisionCreatedMentions(t *testing.T) {
 		f := setup(t)
 		g := f.group(t, map[string]any{"disableMentions": true}, f.user)
 		d := mentioned(t, f, mentionNode("group-mention", "group", g.Id, f.actor.Id))
-		if ns := f.docNotifications(t, d, ""); len(ns) != 0 {
-			t.Fatalf("expected no notification, got %v", ns)
+		if n := f.count(t, "notifications", dbx.HashExp{"documentId": d.Id}); n != 0 {
+			t.Fatalf("expected no notification, got %d", n)
 		}
 	})
 
@@ -362,70 +346,4 @@ func TestRevisionCreatedMentions(t *testing.T) {
 			t.Fatalf("unexpected notifications %v", ns)
 		}
 	})
-}
-
-func TestEditDistanceOver(t *testing.T) {
-	cases := []struct {
-		a, b  string
-		limit int
-		want  bool
-	}{
-		{"", "", 5, false},
-		{"Body", "Body!", 5, false},
-		{"kitten", "sitting", 3, false},
-		{"kitten", "sitting", 2, true},
-		{"", "abcdef", 5, true},
-		{"abcde", "", 5, false},
-		{"Hello world", "Hxllx wxrld", 3, false},
-		{"Hello world", "Hxllx wxrlx", 3, true},
-		{"prefix middle suffix", "prefix MIDDLE suffix", 6, false},
-		{"prefix middle suffix", "prefix MIDDLE suffix", 5, true},
-		{"abcdefgh", "badcfehg", 5, false},
-		{"abcdefgh", "badcfehg", 4, true},
-		// An emoji is two UTF-16 code units, as in JavaScript.
-		{"a", "a😀😀😀", 5, true},
-	}
-	for _, c := range cases {
-		if got := notifications.EditDistanceOver(c.a, c.b, c.limit); got != c.want {
-			t.Errorf("EditDistanceOver(%q, %q, %d) = %v, want %v", c.a, c.b, c.limit, got, c.want)
-		}
-	}
-
-	// The band gives the answer of the full table.
-	rng := rand.New(rand.NewPCG(1, 2))
-	word := func() string {
-		b := make([]byte, rng.IntN(12))
-		for i := range b {
-			b[i] = "abc"[rng.IntN(3)]
-		}
-		return string(b)
-	}
-	for range 5000 {
-		a, b, limit := word(), word(), rng.IntN(7)
-		if got, want := notifications.EditDistanceOver(a, b, limit), levenshtein(a, b) > limit; got != want {
-			t.Fatalf("EditDistanceOver(%q, %q, %d) = %v, want %v", a, b, limit, got, want)
-		}
-	}
-}
-
-// levenshtein is the edit distance of two ASCII strings, from the full
-// table.
-func levenshtein(a, b string) int {
-	prev := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		cur := make([]int, len(b)+1)
-		cur[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
-		}
-		prev = cur
-	}
-	return prev[len(b)]
 }

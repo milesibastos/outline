@@ -20,9 +20,6 @@ func NewTasks(jobs queue, pub events.Publisher) *Tasks {
 	return &tasks{jobs: jobs, pub: pub, content: &content.Stub{}}
 }
 
-// EditDistanceOver is editDistanceOver.
-var EditDistanceOver = editDistanceOver
-
 // Run performs the processor or task called name with the event.
 func (t *tasks) Run(ctx context.Context, app core.App, name string, ev events.Event) error {
 	switch name {
