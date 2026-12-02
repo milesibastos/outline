@@ -266,7 +266,7 @@ func (s *server) headTags(shortcutIcon, title, description string, opts renderOp
 	b.WriteString(socialMetaTags(title, description, opts.canonical, cmp.Or(opts.siteName, s.appName), opts.image))
 	fmt.Fprintf(&b, `
     <link rel="sitemap" type="application/xml" href="/api/shares.sitemap?id=%s">
-    `, html.EscapeString(opts.shareID))
+    `, html.EscapeString(url.QueryEscape(opts.shareID)))
 	return b.String()
 }
 

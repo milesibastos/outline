@@ -77,10 +77,11 @@ func (p *Page) Children(cfg auth.Config) []Link {
 	return out
 }
 
-// RecordView counts a view of the share by a person, without its hooks or
-// a new updatedAt.
+// RecordView counts a view of the share by a person, without its hooks.
+// Like share.update with hooks: false, which Sequelize still saves with a
+// new updatedAt, it moves the share up shares.list's default order.
 func RecordView(app core.App, share *core.Record) error {
-	_, err := app.DB().NewQuery("UPDATE {{" + sharesName + "}} SET [[lastAccessedAt]] = {:now}, [[views]] = [[views]] + 1 WHERE [[id]] = {:id}").
+	_, err := app.DB().NewQuery("UPDATE {{" + sharesName + "}} SET [[lastAccessedAt]] = {:now}, [[updatedAt]] = {:now}, [[views]] = [[views]] + 1 WHERE [[id]] = {:id}").
 		Bind(dbx.Params{"now": types.NowDateTime().String(), "id": share.Id}).
 		Execute()
 	return err

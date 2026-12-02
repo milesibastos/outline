@@ -14,6 +14,10 @@ func TestIsBot(t *testing.T) {
 		"python-requests/2.31.0":             true,
 		"Go-http-client/1.1":                 true,
 		"Mozilla/5.0 HeadlessChrome/120.0.0": true,
+		"Mozilla/5.0 (compatible; Example/1.0; +https://example.com/about)": true,
+		"okhttp/4.12.0":         true,
+		"axios/1.7.2":           true,
+		"PostmanRuntime/7.39.0": true,
 	} {
 		if got := IsBot(ua); got != want {
 			t.Errorf("IsBot(%q) = %v, want %v", ua, got, want)
