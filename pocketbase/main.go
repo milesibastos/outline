@@ -21,6 +21,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
@@ -32,6 +33,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/web"
+	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -60,7 +62,7 @@ func main() {
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
-	cleanup.Register(queue, storage)
+	cleanup.Register(queue, storage, cleanup.PopularityConfigFromEnv())
 	collabConfig := collab.ConfigFromEnv(authConfig)
 	collabConfig.Publisher = queue
 	collab.Register(app, collabConfig)
@@ -75,12 +77,15 @@ func main() {
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	users.Register(app, deps)
 	groups.Register(app, deps)
+	integrations.Register(app, deps)
+	webhooks.Register(app, deps)
+	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	stars.Register(app, deps)
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
