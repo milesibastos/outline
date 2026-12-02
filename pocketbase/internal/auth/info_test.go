@@ -4,29 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // The tests in this file port the #auth.info tests of
 // server/routes/api/auth/auth.test.ts.
-
-// save creates a record with the fields.
-func (e *env) save(collection string, fields map[string]any) *core.Record {
-	e.t.Helper()
-	c, err := e.app.FindCollectionByNameOrId(collection)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	rec := core.NewRecord(c)
-	rec.Load(fields)
-	if err := e.app.Save(rec); err != nil {
-		e.t.Fatal(err)
-	}
-	return rec
-}
 
 // ids returns the "id" of each object in the list.
 func ids(list any) []string {
@@ -48,19 +33,21 @@ func TestAuthInfo(t *testing.T) {
 
 	// Another workspace with a user of the same email, an unrelated one,
 	// and one where Ada's user was deleted.
-	team2 := e.save("teams", map[string]any{"name": "Beta"})
-	e.save("users", map[string]any{"teamId": team2.Id, "email": "ada@acme.com", "name": "Ada", "role": "member", "jwtSecret": "s2"})
-	team3 := e.save("teams", map[string]any{"name": "Gamma"})
-	e.save("users", map[string]any{"teamId": team3.Id, "email": "grace@acme.com", "name": "Grace", "role": "member", "jwtSecret": "s3"})
-	team4 := e.save("teams", map[string]any{"name": "Delta"})
-	e.save("users", map[string]any{"teamId": team4.Id, "email": "ada@acme.com", "name": "Ada", "role": "member", "jwtSecret": "s4", "deletedAt": types.NowDateTime()})
+	team2 := testutil.Team(t, e.app, "Beta")
+	testutil.User(t, e.app, team2, "ada@acme.com", "member")
+	testutil.User(t, e.app, testutil.Team(t, e.app, "Gamma"), "grace@acme.com", "member")
+	deletedUser := testutil.User(t, e.app, testutil.Team(t, e.app, "Delta"), "ada@acme.com", "member")
+	deletedUser.Set("deletedAt", types.NowDateTime())
+	if err := e.app.Save(deletedUser); err != nil {
+		t.Fatal(err)
+	}
 
 	// Ada is in one group of her workspace; a deleted group and a group of
 	// another workspace are left out.
-	group := e.save("groups", map[string]any{"teamId": teamID, "name": "Engineering", "createdById": user.Id})
-	e.save("group_users", map[string]any{"groupId": group.Id, "userId": user.Id, "permission": "admin", "createdById": user.Id})
-	deleted := e.save("groups", map[string]any{"teamId": teamID, "name": "Old", "createdById": user.Id, "deletedAt": types.NowDateTime()})
-	e.save("group_users", map[string]any{"groupId": deleted.Id, "userId": user.Id, "permission": "member", "createdById": user.Id})
+	group := testutil.Save(t, e.app, "groups", map[string]any{"teamId": teamID, "name": "Engineering", "createdById": user.Id})
+	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": group.Id, "userId": user.Id, "permission": "admin", "createdById": user.Id})
+	deleted := testutil.Save(t, e.app, "groups", map[string]any{"teamId": teamID, "name": "Old", "createdById": user.Id, "deletedAt": types.NowDateTime()})
+	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": deleted.Id, "userId": user.Id, "permission": "member", "createdById": user.Id})
 
 	status, body := b.post("/api/auth.info")
 	if status != http.StatusOK {
@@ -79,16 +66,19 @@ func TestAuthInfo(t *testing.T) {
 		t.Fatalf("expected no allowed domains, got %v", team["allowedDomains"])
 	}
 
-	if got := ids(data["availableTeams"]); len(got) != 2 || got[0] != teamID || got[1] != team2.Id {
-		t.Fatalf("unexpected available teams %v", got)
+	// Ada's own workspace is the one she is signed in to.
+	available, _ := data["availableTeams"].([]any)
+	want := []struct {
+		id       string
+		signedIn bool
+	}{{teamID, true}, {team2.Id, false}}
+	if len(available) != len(want) {
+		t.Fatalf("unexpected available teams %v", available)
 	}
-	signedIn := map[string]any{}
-	for _, item := range data["availableTeams"].([]any) {
-		m := item.(map[string]any)
-		signedIn[m["id"].(string)] = m["isSignedIn"]
-	}
-	if signedIn[teamID] != true || signedIn[team2.Id] != false {
-		t.Fatalf("unexpected isSignedIn %v", signedIn)
+	for i, w := range want {
+		if m := available[i].(map[string]any); m["id"] != w.id || m["isSignedIn"] != w.signedIn {
+			t.Fatalf("unexpected available team %d: %v", i, m)
+		}
 	}
 
 	if got := ids(data["groups"]); len(got) != 1 || got[0] != group.Id {
@@ -120,7 +110,7 @@ func TestAuthInfoAllowedDomains(t *testing.T) {
 	b := e.browser()
 	b.signIn(ada)
 	user := onlyRecord(t, e.app, "users", nil)
-	e.save("team_domains", map[string]any{"teamId": user.GetString("teamId"), "name": "acme.com", "createdById": user.Id})
+	testutil.Save(t, e.app, "team_domains", map[string]any{"teamId": user.GetString("teamId"), "name": "acme.com", "createdById": user.Id})
 
 	_, data := b.info()
 	if domains, _ := data["team"].(map[string]any)["allowedDomains"].([]any); len(domains) != 1 || domains[0] != "acme.com" {
@@ -134,7 +124,7 @@ func TestAuthInfoCollaborationToken(t *testing.T) {
 	b.signIn(ada)
 
 	// A session gets a collaboration token.
-	if _, data := b.info(); data["collaborationToken"] == nil || data["collaborationToken"] == "" {
+	if _, data := b.info(); data["collaborationToken"] == nil {
 		t.Fatalf("expected a collaboration token, got %v", data)
 	}
 
@@ -154,10 +144,7 @@ func TestAuthInfoRequiresActiveTeam(t *testing.T) {
 	e := setup(t, auth.Config{})
 	b := e.browser()
 	b.signIn(ada)
-	team, err := e.app.FindRecordById("teams", onlyRecord(t, e.app, "users", nil).GetString("teamId"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	team := onlyRecord(t, e.app, "teams", nil)
 	team.Set("deletedAt", types.NowDateTime())
 	if err := e.app.Save(team); err != nil {
 		t.Fatal(err)

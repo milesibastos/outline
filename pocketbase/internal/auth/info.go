@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -24,7 +25,16 @@ func (h *handlers) info(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	groupRecs, groupUsers, err := userGroups(e.App, user)
+	memberships, groupRecs, err := userGroups(e.App, user)
+	if err != nil {
+		return err
+	}
+	teams, err := availableTeams(e.App, user)
+	if err != nil {
+		return err
+	}
+	actor := policy.NewActor(user, team)
+	loaded, err := policy.LoadGroups(e.App, actor, groupRecs)
 	if err != nil {
 		return err
 	}
@@ -32,29 +42,21 @@ func (h *handlers) info(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	presentedGroupUsers := make([]any, len(groupUsers))
-	for i, gu := range groupUsers {
-		presentedGroupUsers[i] = present.GroupUser(gu, user, nil)
-	}
-	teams, err := availableTeams(e.App, user)
-	if err != nil {
-		return err
-	}
-	presentedTeams := make([]any, len(teams))
-	for i, t := range teams {
-		presentedTeams[i] = present.AvailableTeam(t, h.teamBaseURL(e, t), t.Id == team.Id)
-	}
 
+	groupUsers := make([]any, len(memberships))
+	for i, gu := range memberships {
+		groupUsers[i] = present.GroupUser(gu, user, nil)
+	}
+	switchable := make([]any, len(teams))
+	for i, t := range teams {
+		switchable[i] = present.AvailableTeam(t, h.teamBaseURL(e, t), t.Id == team.Id)
+	}
 	data := map[string]any{
-		"user": present.UserWith(user, present.UserOptions{IncludeDetails: true, DefaultLanguage: h.cfg.DefaultLanguage}),
-		"team": present.Team(team, present.TeamInfo{
-			URL:                h.teamBaseURL(e, team),
-			EmailSigninEnabled: emailSigninEnabled(e.App, team),
-			AllowedDomains:     domains,
-		}),
+		"user":           present.UserWith(user, present.UserOptions{IncludeDetails: true, DefaultLanguage: h.cfg.DefaultLanguage}),
+		"team":           PresentTeam(e, h.cfg, team, domains),
 		"groups":         groups,
-		"groupUsers":     presentedGroupUsers,
-		"availableTeams": presentedTeams,
+		"groupUsers":     groupUsers,
+		"availableTeams": switchable,
 	}
 	if CurrentAuthType(e) == AuthTypeApp {
 		token, err := NewCollaborationToken(e.Auth, team.Id)
@@ -63,20 +65,16 @@ func (h *handlers) info(e *core.RequestEvent) error {
 		}
 		data["collaborationToken"] = token
 	}
-
-	actor := policy.NewActor(user, team)
-	loaded, err := policy.LoadGroups(e.App, actor, groupRecs)
-	if err != nil {
-		return err
-	}
-	policies := []policy.Policy{policy.TeamPolicy(actor, h.cfg.CloudHosted)}
-	policies = append(policies, policy.UserPolicies(actor, []*core.Record{user})...)
-	policies = append(policies, policy.GroupPolicies(actor, loaded)...)
+	policies := slices.Concat(
+		[]policy.Policy{policy.TeamPolicy(actor, h.cfg.CloudHosted)},
+		policy.UserPolicies(actor, []*core.Record{user}),
+		policy.GroupPolicies(actor, loaded),
+	)
 	return e.JSON(http.StatusOK, map[string]any{"data": data, "policies": policies})
 }
 
-// userGroups is User.groups: the groups of the user's workspace they belong
-// to, with their membership of each, oldest group first.
+// userGroups is User.groups: the user's memberships of the groups of their
+// workspace, oldest group first, and those groups.
 func userGroups(app core.App, user *core.Record) ([]*core.Record, []*core.Record, error) {
 	var memberships []*core.Record
 	err := app.RecordQuery("group_users").
@@ -84,44 +82,33 @@ func userGroups(app core.App, user *core.Record) ([]*core.Record, []*core.Record
 		Where(dbx.HashExp{"group_users.userId": user.Id, "g.teamId": user.GetString("teamId"), "g.deletedAt": ""}).
 		OrderBy("g.createdAt ASC", "g.id ASC").
 		All(&memberships)
-	if err != nil || len(memberships) == 0 {
-		return nil, memberships, err
+	if err != nil {
+		return nil, nil, err
 	}
 	ids := make([]string, len(memberships))
 	for i, m := range memberships {
 		ids[i] = m.GetString("groupId")
 	}
-	groups, err := app.FindRecordsByIds("groups", ids)
+	byID, err := present.ByID(app, "groups", ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	byID := make(map[string]*core.Record, len(groups))
-	for _, g := range groups {
-		byID[g.Id] = g
-	}
-	ordered := make([]*core.Record, len(ids))
+	groups := make([]*core.Record, len(ids))
 	for i, id := range ids {
-		ordered[i] = byID[id]
+		groups[i] = byID[id]
 	}
-	return ordered, memberships, nil
+	return memberships, groups, nil
 }
 
 // availableTeams is User.availableTeams: the workspaces where a user with
 // the same email exists, oldest first. A user without an email only has
 // their own workspace.
 func availableTeams(app core.App, user *core.Record) ([]*core.Record, error) {
-	email := user.GetString("email")
-	if email == "" {
-		team, err := app.FindRecordById("teams", user.GetString("teamId"))
-		if err != nil {
-			return nil, err
-		}
-		return []*core.Record{team}, nil
-	}
 	var teams []*core.Record
-	err := app.RecordQuery("teams").Distinct(true).
-		InnerJoin("users u", dbx.NewExp("u.teamId = teams.id AND u.deletedAt = ''")).
-		Where(dbx.HashExp{"u.email": email, "teams.deletedAt": ""}).
+	err := app.RecordQuery("teams").
+		Where(dbx.NewExp("teams.deletedAt = '' AND (teams.id = {:team} OR ({:email} != '' AND teams.id IN "+
+			"(SELECT teamId FROM users WHERE email = {:email} AND deletedAt = '')))",
+			dbx.Params{"team": user.GetString("teamId"), "email": user.GetString("email")})).
 		OrderBy("teams.createdAt ASC", "teams.id ASC").
 		All(&teams)
 	return teams, err

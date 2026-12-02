@@ -59,7 +59,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		return err
 	}
 	return api.OK(r.E, map[string]any{
-		"data":     h.presentTeam(r.E, team, domains),
+		"data":     auth.PresentTeam(r.E, h.cfg, team, domains),
 		"policies": []policy.Policy{policy.TeamPolicy(policy.NewActor(r.Actor.User, team), h.cfg.CloudHosted)},
 	})
 }

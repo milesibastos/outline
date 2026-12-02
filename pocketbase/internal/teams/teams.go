@@ -27,7 +27,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
-	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -73,14 +72,4 @@ func Register(app core.App, deps service.Deps) {
 type handlers struct {
 	deps service.Deps
 	cfg  auth.Config
-}
-
-// presentTeam is presentTeam for a response. domains are the workspace's
-// allowed domains, or nil to leave them out.
-func (h *handlers) presentTeam(e *core.RequestEvent, team *core.Record, domains []string) map[string]any {
-	return present.Team(team, present.TeamInfo{
-		URL:                auth.TeamBaseURL(e, h.cfg, team),
-		EmailSigninEnabled: auth.EmailSigninEnabled(e.App, team),
-		AllowedDomains:     domains,
-	})
 }

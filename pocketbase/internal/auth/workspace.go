@@ -5,6 +5,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // Helpers for the API endpoints that create workspaces and manage how
@@ -30,6 +32,16 @@ func AllowedDomains(app core.App, teamID string) ([]string, error) {
 	err := app.DB().Select("name").From("team_domains").
 		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
 	return names, err
+}
+
+// PresentTeam is presentTeam for a request. domains are the workspace's
+// allowed domains, or nil to leave them out.
+func PresentTeam(e *core.RequestEvent, cfg Config, team *core.Record, domains []string) map[string]any {
+	return present.Team(team, present.TeamInfo{
+		URL:                TeamBaseURL(e, cfg, team),
+		EmailSigninEnabled: emailSigninEnabled(e.App, team),
+		AllowedDomains:     domains,
+	})
 }
 
 // NewTransferToken is User.getTransferToken: a one-minute token that GET
