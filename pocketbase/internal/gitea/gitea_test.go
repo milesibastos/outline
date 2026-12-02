@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -56,10 +59,40 @@ func TestParseURL(t *testing.T) {
 		{base + "/explore/repos", base, nil},
 		{base + "/owner", base, nil},
 		{"not a url", base, nil},
+
+		// Hosts compare as Node's URL.host, and dot segments resolve.
+		{"https://GITEA.example.com:443/owner/repo/issues/12", "https://Gitea.Example.com", &resource{Type: issue, Owner: "owner", Repo: "repo", ID: 12}},
+		{base + ":8443/owner/repo", base, nil},
+		{base + "/owner/repo/issues/../pulls/3", base, &resource{Type: pr, Owner: "owner", Repo: "repo", ID: 3}},
+		{base + "/../user", base, nil},
+		{"https://example.com/gitea/../owner/repo", "https://example.com/gitea", nil},
 	} {
 		if got := parseURL(tc.url, tc.instance); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("parseURL(%q, %q) = %+v, want %+v", tc.url, tc.instance, got, tc.want)
 		}
+	}
+}
+
+// The instance is stored as Node's URL gives its origin and path.
+func TestReadConnect(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://Gitea.Example.com:443/":     "https://gitea.example.com",
+		"https://example.com/gitea/./?x=1":   "https://example.com/gitea",
+		"https://example.com/a/../gitea/":    "https://example.com/gitea",
+		"https://example.com:8443/gitea#top": "https://example.com:8443/gitea",
+	} {
+		body, _ := json.Marshal(map[string]string{"url": raw, "clientId": "id", "clientSecret": "secret"})
+		var b api.Body
+		_ = json.Unmarshal(body, &b)
+		if got, _, _, err := readConnect(b); err != nil || got != want {
+			t.Errorf("readConnect(%q) = %q, %v, want %q", raw, got, err, want)
+		}
+	}
+}
+
+func TestColorForRepository(t *testing.T) {
+	if got := colorForRepository(-1); got != repositoryColors[len(repositoryColors)-1] {
+		t.Errorf("colorForRepository(-1) = %q", got)
 	}
 }
 
@@ -83,6 +116,13 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupWith(t, func(fake *testutil.FakeHTTP) http.RoundTripper { return fake })
+}
+
+// setupWith is setup with the plugin calling Gitea through the transport
+// that transport returns, around the fake.
+func setupWith(t *testing.T, transport func(fake *testutil.FakeHTTP) http.RoundTripper) *fixture {
+	t.Helper()
 	app := testutil.App(t)
 	f := &fixture{app: app, gitea: &testutil.FakeHTTP{}, events: &testutil.Events{}}
 	deps := service.Deps{
@@ -92,7 +132,7 @@ func setup(t *testing.T) *fixture {
 		Events:    f.events,
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, integrations.Audited...)
-	f.p = Register(app, deps, Config{Client: f.gitea.Client()})
+	f.p = Register(app, deps, Config{Client: &http.Client{Transport: transport(f.gitea)}})
 	links.Register(app, deps, files.Config{SecretKey: "secret"}, f.p.UnfurlProvider())
 	f.handler = testutil.Handler(t, app)
 	f.team = testutil.Team(t, app, "Acme")
@@ -452,5 +492,52 @@ func TestCallback(t *testing.T) {
 	}
 	if rec, _ := f.authentication(t, integration.GetString("authenticationId")); rec != nil {
 		t.Error("the previous authentication was kept")
+	}
+}
+
+// blockFirstToken holds the first token request until release is closed.
+type blockFirstToken struct {
+	http.RoundTripper
+	sent             atomic.Int32
+	started, release chan struct{}
+}
+
+func (b *blockFirstToken) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/access_token") && b.sent.Add(1) == 1 {
+		close(b.started)
+		<-b.release
+	}
+	return b.RoundTripper.RoundTrip(req)
+}
+
+// A callback that completes the pending connection while another one of
+// it waits on Gitea does not make the other drop it as a reconnection.
+func TestConcurrentCallbacks(t *testing.T) {
+	block := &blockFirstToken{started: make(chan struct{}), release: make(chan struct{})}
+	f := setupWith(t, func(fake *testutil.FakeHTTP) http.RoundTripper {
+		block.RoundTripper = fake
+		return block
+	})
+	_, state := f.connect(t, f.admin, connectBody("id"))
+	f.gitea.Set("POST "+giteaHost+"/login/oauth/access_token", 200, `{"access_token":"access","refresh_token":"refresh","token_type":"bearer","expires_in":3600}`)
+	f.gitea.Set("GET "+giteaHost+"/api/v1/user", 200, `{"id":42,"login":"octo","avatar_url":"a"}`)
+
+	var (
+		wg     sync.WaitGroup
+		second testutil.Response
+	)
+	wg.Go(func() { second = f.callback(t, f.admin, state) })
+	<-block.started
+	f.callback(t, f.admin, state).Expect(t, http.StatusFound)
+	close(block.release)
+	wg.Wait()
+	second.Expect(t, http.StatusFound)
+
+	list := f.giteaIntegrations(t)
+	if len(list) != 1 {
+		t.Fatalf("integrations = %d", len(list))
+	}
+	if rec, a := f.authentication(t, list[0].GetString("authenticationId")); rec == nil || a.Token != "access" {
+		t.Errorf("authentication %v", a)
 	}
 }
