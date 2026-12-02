@@ -24,6 +24,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -70,6 +71,7 @@ func main() {
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	notifications.Register(app, deps)
+	stars.Register(app, deps)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
