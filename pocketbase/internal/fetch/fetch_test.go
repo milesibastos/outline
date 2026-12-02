@@ -108,6 +108,23 @@ func TestBlocksHostNameResolvingToPrivateAddress(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
+=======
+// As in the Node agent, allowing private addresses still blocks the
+// unspecified ones, which reach this machine.
+func TestAllowPrivateIPAddressBlocksUnspecifiedAddress(t *testing.T) {
+	srv := newServer(t)
+	u, _ := url.Parse(srv.URL)
+	c := fetch.NewClient(fetch.Options{AllowPrivateIPAddress: true, Proxy: noProxy})
+	if _, err := get(t, c, "http://0.0.0.0:"+u.Port()+"/"); !fetch.IsBlocked(err) {
+		t.Fatalf("err = %v, want a blocked address", err)
+	}
+	if body, err := get(t, c, srv.URL); err != nil || body != "ok" {
+		t.Fatalf("body = %q, err = %v", body, err)
+	}
+}
+
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 func TestSetsUserAgent(t *testing.T) {
 	srv := newServer(t)
 	c := fetch.NewClient(fetch.Options{AllowPrivateIPAddress: true, Proxy: noProxy})
@@ -246,6 +263,7 @@ func TestTimeoutAbortsStalledBody(t *testing.T) {
 
 func TestIsPublic(t *testing.T) {
 	for addr, want := range map[string]bool{
+<<<<<<< HEAD
 		"8.8.8.8":            true,
 		"1.1.1.1":            true,
 		"2606:4700::1111":    true,
@@ -272,6 +290,43 @@ func TestIsPublic(t *testing.T) {
 		"2001:db8::1":        false,
 		"2002:7f00:1::":      false,
 		"2001:0:4136:e378::": false,
+=======
+		"8.8.8.8":              true,
+		"1.1.1.1":              true,
+		"2606:4700::1111":      true,
+		"127.0.0.1":            false,
+		"10.1.2.3":             false,
+		"172.16.0.1":           false,
+		"192.168.1.1":          false,
+		"169.254.169.254":      false,
+		"100.64.0.1":           false,
+		"0.0.0.0":              false,
+		"224.0.0.1":            false,
+		"255.255.255.255":      false,
+		"192.0.2.1":            false,
+		"198.18.0.1":           false,
+		"240.0.0.1":            false,
+		"::1":                  false,
+		"::":                   false,
+		"fe80::1":              false,
+		"fc00::1":              false,
+		"ff02::1":              false,
+		"::ffff:127.0.0.1":     false,
+		"::ffff:8.8.8.8":       true,
+		"64:ff9b::808:808":     false,
+		"2001:db8::1":          false,
+		"2002:7f00:1::":        false,
+		"2001:0:4136:e378::":   false,
+		"64:ff9b:1::a9fe:a9fe": false,
+		"fec0::1":              false,
+		"100::1":               false,
+		"5f00::1":              false,
+		"3fff::1":              false,
+		"2620:4f:8000::1":      false,
+		"192.175.48.1":         false,
+		"192.31.196.1":         false,
+		"192.52.193.1":         false,
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 	} {
 		if got := fetch.IsPublic(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("IsPublic(%s) = %v, want %v", addr, got, want)

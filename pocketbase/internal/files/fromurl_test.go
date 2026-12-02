@@ -19,19 +19,35 @@ import (
 
 var png = []byte("\x89PNG\r\n\x1a\nfake image")
 
+<<<<<<< HEAD
 // remote serves png at /image.png, 404s elsewhere, and a file over the test
 // upload limit (1000 bytes) at /large.bin.
+=======
+// remote serves png at /image.png, 404s elsewhere, a file over the test
+// upload limit (1000 bytes) at /large.bin, and png with a malformed content
+// type at /odd-type.
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 func remote(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+<<<<<<< HEAD
 		case "/image.png", "/My%20Image.png", "/My Image.png":
+=======
+		case "/image.png", "/My%20Image.png", "/My Image.png", "/bad%name.png":
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 			if r.UserAgent() != fetch.UserAgent {
 				http.Error(w, "browsers only", http.StatusForbidden)
 				return
 			}
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(png)
+<<<<<<< HEAD
+=======
+		case "/odd-type":
+			w.Header().Set("Content-Type", "image/png; charset=")
+			_, _ = w.Write(png)
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 		case "/large.bin":
 			_, _ = w.Write(bytes.Repeat([]byte("x"), 2000))
 		case "/empty":
@@ -92,6 +108,7 @@ func TestCreateFromURL(t *testing.T) {
 
 func TestCreateFromDataURL(t *testing.T) {
 	e := newFromURLEnv(t)
+<<<<<<< HEAD
 	res := e.post("/api/attachments.createFromUrl", map[string]any{
 		"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "documentId": e.doc.Id,
 	}, e.owner)
@@ -99,6 +116,47 @@ func TestCreateFromDataURL(t *testing.T) {
 	data := res.json["data"].(map[string]any)
 	if data["contentType"] != "image/png" || data["size"] != float64(len(png)) {
 		t.Fatalf("unexpected attachment %v", data)
+=======
+	// Node's Buffer.from(…, "base64") also accepts missing padding, the
+	// URL-safe alphabet, whitespace and an upper case marker.
+	for _, url := range []string{
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
+		"data:image/png;base64," + base64.RawStdEncoding.EncodeToString(png),
+		"data:image/png;base64," + base64.RawURLEncoding.EncodeToString(png),
+		"data:image/png;BASE64," + base64.StdEncoding.EncodeToString(png)[:8] + "\n" + base64.StdEncoding.EncodeToString(png)[8:],
+	} {
+		res := e.post("/api/attachments.createFromUrl", map[string]any{"url": url, "documentId": e.doc.Id}, e.owner)
+		expectStatus(t, res, http.StatusOK, "")
+		data := res.json["data"].(map[string]any)
+		if data["contentType"] != "image/png" || data["size"] != float64(len(png)) {
+			t.Fatalf("unexpected attachment %v for %q", data, url)
+		}
+		rec, err := e.app.FindRecordById("attachments", data["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := e.storage.Read(rec.GetString("key")); err != nil || !bytes.Equal(stored, png) {
+			t.Fatalf("stored %q, %v for %q", stored, err, url)
+		}
+	}
+}
+
+// URLs that WHATWG URL parsing accepts but url.Parse does not, and content
+// types the storage would refuse, are downloaded as in the Node server.
+func TestCreateFromURLLenientInput(t *testing.T) {
+	e := newFromURLEnv(t)
+	srv := remote(t)
+	for path, want := range map[string]map[string]any{
+		"/bad%name.png": {"name": "bad%name.png", "contentType": "image/png"},
+		"/odd-type":     {"name": "odd-type", "contentType": "image/png"},
+	} {
+		res := e.post("/api/attachments.createFromUrl", map[string]any{"url": srv.URL + path, "documentId": e.doc.Id}, e.owner)
+		expectStatus(t, res, http.StatusOK, "")
+		data := res.json["data"].(map[string]any)
+		if data["name"] != want["name"] || data["contentType"] != want["contentType"] || data["size"] != float64(len(png)) {
+			t.Fatalf("unexpected attachment %v for %s", data, path)
+		}
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 	}
 }
 
@@ -108,6 +166,15 @@ func TestCreateFromURLRemovesAttachmentWhenDownloadFails(t *testing.T) {
 	blocked := newEnvWith(t, func(c *files.Config) {
 		c.FetchClient = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{}, Proxy: http.ProxyURL(nil)})
 	})
+<<<<<<< HEAD
+=======
+	// The server's own URL is refused even though its address is allowed and
+	// the file is there.
+	self := newEnvWith(t, func(c *files.Config) {
+		c.URL = srv.URL
+		c.FetchClient = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{"127.0.0.1"}, Proxy: http.ProxyURL(nil)})
+	})
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 	cases := []struct {
 		name string
 		e    *env
@@ -118,7 +185,12 @@ func TestCreateFromURLRemovesAttachmentWhenDownloadFails(t *testing.T) {
 		{"over the size limit", newFromURLEnv(t), srv.URL + "/large.bin"},
 		{"data URL over the size limit", newFromURLEnv(t), "data:text/plain;base64," + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2000))},
 		{"private address", blocked, srv.URL + "/image.png"},
+<<<<<<< HEAD
 		{"this server", newFromURLEnv(t), "https://outline.test/api/files.get?key=x"},
+=======
+		{"this server", self, srv.URL + "/image.png"},
+		{"this server with a stray percent", self, srv.URL + "/bad%name.png"},
+>>>>>>> claude/project-thread-h0tkf1-webhooks
 		{"relative path", newFromURLEnv(t), "/api/files.get?key=x"},
 		{"not a URL", newFromURLEnv(t), "nope"},
 	}
