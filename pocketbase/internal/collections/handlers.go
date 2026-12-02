@@ -55,7 +55,10 @@ const (
 
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
-// Pins are left out: repo.RegisterHooks audits them.
+// Pins are left out: repo.RegisterHooks audits them. So are the file
+// operations collections.export and collections.export_all save: pass
+// fileoperations.Audited too, or their fileOperations.create event, which
+// runs the export task, is never published.
 var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports"}
 
 // Register binds the collections.* endpoints and the Collection model's
