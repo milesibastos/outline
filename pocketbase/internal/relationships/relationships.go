@@ -4,6 +4,9 @@
 package relationships
 
 import (
+	"database/sql"
+	"errors"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
@@ -43,8 +46,11 @@ func info(r *service.Request, b api.Body) error {
 		return err
 	}
 	rel, err := r.E.App.FindRecordById(collection, id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return api.NotFoundError()
+	}
+	if err != nil {
+		return err
 	}
 	doc, err := readable(r.E.App, r.Actor, rel.GetString("documentId"))
 	if err != nil {
@@ -114,7 +120,7 @@ func listRelationships(r *service.Request, b api.Body) error {
 	}
 	var rels []*core.Record
 	err = r.E.App.RecordQuery(collection).AndWhere(where).
-		OrderBy("createdAt DESC").
+		OrderBy("createdAt DESC", "id DESC").
 		Offset(int64(p.Offset)).Limit(int64(p.Limit)).
 		All(&rels)
 	if err != nil {
@@ -138,8 +144,17 @@ func listRelationships(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if docs, err = policy.LoadDocuments(r.E.App, r.Actor, recs, false); err != nil {
+		loaded, err := policy.LoadDocuments(r.E.App, r.Actor, recs, false)
+		if err != nil {
 			return err
+		}
+
+		// The access filter shares documents through their collection, which
+		// drafts are not: keep only the documents the read policy allows.
+		for _, d := range loaded {
+			if policy.CanDocument(r.Actor, "read", d) {
+				docs = append(docs, d)
+			}
 		}
 	}
 	readableIDs := make(map[string]bool, len(docs))
@@ -152,6 +167,7 @@ func listRelationships(r *service.Request, b api.Body) error {
 	for _, rel := range rels {
 		if readableIDs[rel.GetString(relatedKey)] {
 			data = append(data, present.Relationship(rel))
+
 			// No policy covers relationships, so their abilities are empty.
 			policies = append(policies, policy.Policy{ID: rel.Id, Abilities: map[string]policy.Ability{}})
 		}
