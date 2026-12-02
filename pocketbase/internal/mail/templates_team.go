@@ -10,8 +10,8 @@ func init() {
 	)
 }
 
-// invite is the props of the invitation emails.
-type invite struct {
+// Invite is the props of the invitation emails.
+type Invite struct {
 	Recipient
 	Name       string `json:"name"`
 	ActorName  string `json:"actorName"`
@@ -21,7 +21,7 @@ type invite struct {
 }
 
 // InviteEmail is sent to someone an admin invites to the workspace.
-type InviteEmail struct{ invite }
+type InviteEmail struct{ Invite }
 
 func (*InviteEmail) Category() Category { return CategoryInvitation }
 
@@ -53,7 +53,7 @@ func (e *InviteEmail) Build(c *Context) (*Content, error) {
 
 // InviteReminderEmail is sent once to an invited user who has not signed in
 // a few days later.
-type InviteReminderEmail struct{ invite }
+type InviteReminderEmail struct{ Invite }
 
 func (*InviteReminderEmail) Category() Category { return CategoryInvitation }
 
@@ -113,8 +113,8 @@ func (e *InviteAcceptedEmail) Build(c *Context) (*Content, error) {
 	}, nil
 }
 
-// export is the props of the export emails.
-type export struct {
+// Export is the props of the export emails.
+type Export struct {
 	Recipient
 	UserID  string `json:"userId"`
 	TeamURL string `json:"teamUrl"`
@@ -126,7 +126,7 @@ const exportExpiryDays = 15
 
 // ExportSuccessEmail links to a finished data export.
 type ExportSuccessEmail struct {
-	export
+	Export
 	ID string `json:"id"`
 }
 
@@ -154,7 +154,7 @@ func (e *ExportSuccessEmail) Build(c *Context) (*Content, error) {
 }
 
 // ExportFailureEmail tells a user their data export failed.
-type ExportFailureEmail struct{ export }
+type ExportFailureEmail struct{ Export }
 
 func (*ExportFailureEmail) Category() Category { return CategoryNotification }
 

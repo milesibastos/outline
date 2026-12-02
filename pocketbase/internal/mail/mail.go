@@ -10,15 +10,11 @@
 package mail
 
 import (
-	"bytes"
-	"io"
-	"maps"
 	"net/mail"
 	"os"
 	"strconv"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/mailer"
 
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
@@ -27,7 +23,11 @@ import (
 // starts, and sends the emails scheduled with Schedule through the queue
 // as EmailTask jobs.
 func Register(app core.App, q *jobs.Queue) {
-	app.Store().Set(storeKey, New(ConfigFromEnv(), q))
+	cfg := ConfigFromEnv()
+	if cfg.LocalesDir == "" {
+		app.Logger().Warn("shared/i18n/locales not found from the working directory: emails will be in English")
+	}
+	app.Store().Set(storeKey, New(cfg, q))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := ConfigureFromEnv(se.App, os.Getenv); err != nil {
 			return err
@@ -94,50 +94,4 @@ func ConfigureFromEnv(app core.App, getenv func(string) string) error {
 // Enabled reports whether emails can be sent, Outline's EMAIL_ENABLED.
 func Enabled(app core.App) bool {
 	return app.Settings().SMTP.Enabled
-}
-
-// Message is an email to one person.
-type Message struct {
-	// From is the sender; the configured one when empty.
-	From    mail.Address
-	To      string
-	ReplyTo string
-	Subject string
-	HTML    string
-	Text    string
-	Headers map[string]string
-	// InlineAttachments are files the HTML shows, by Content-ID.
-	InlineAttachments map[string][]byte
-}
-
-// Send sends the message.
-func Send(app core.App, m Message) error {
-	from := m.From
-	if from.Address == "" {
-		meta := app.Settings().Meta
-		from = mail.Address{Name: meta.SenderName, Address: meta.SenderAddress}
-	}
-	headers := maps.Clone(m.Headers)
-	if m.ReplyTo != "" {
-		if headers == nil {
-			headers = map[string]string{}
-		}
-		headers["Reply-To"] = m.ReplyTo
-	}
-	var inline map[string]io.Reader
-	for name, data := range m.InlineAttachments {
-		if inline == nil {
-			inline = map[string]io.Reader{}
-		}
-		inline[name] = bytes.NewReader(data)
-	}
-	return app.NewMailClient().Send(&mailer.Message{
-		From:              from,
-		To:                []mail.Address{{Address: m.To}},
-		Subject:           m.Subject,
-		HTML:              m.HTML,
-		Text:              m.Text,
-		Headers:           headers,
-		InlineAttachments: inline,
-	})
 }

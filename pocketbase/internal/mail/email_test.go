@@ -223,8 +223,9 @@ func TestSenderReplyToAndLogo(t *testing.T) {
 	collection := testutil.Save(t, app, "collections", map[string]any{"name": "Handbook", "teamId": user.GetString("teamId"), "ownerIds": []string{user.Id}})
 
 	send(t, app, m, &mail.CollectionOwnerAddedEmail{}, "") // no address
-	email := &mail.CollectionOwnerAddedEmail{}
-	email.To, email.UserID, email.CollectionID, email.ActorName, email.TeamURL = user.GetString("email"), user.Id, collection.Id, "Ada", teamURL
+	email := &mail.CollectionOwnerAddedEmail{mail.CollectionAdded{
+		Recipient: mail.Recipient{To: user.GetString("email")}, UserID: user.Id, CollectionID: collection.Id, ActorName: "Ada", TeamURL: teamURL,
+	}}
 	send(t, app, m, email, "")
 
 	msg := box.only(t)
@@ -278,8 +279,9 @@ func TestDocumentSharedEmailUnsubscribe(t *testing.T) {
 	f := newFixture(t, "")
 	membership := testutil.Save(t, f.app, "user_permissions", map[string]any{"userId": f.user.Id, "documentId": f.doc.Id, "permission": "read", "createdById": f.user.Id})
 
-	email := &mail.DocumentSharedEmail{MembershipID: membership.Id}
-	email.To, email.UserID, email.DocumentID, email.ActorName, email.TeamURL = f.user.GetString("email"), f.user.Id, f.doc.Id, "Actor", teamURL
+	email := &mail.DocumentSharedEmail{MembershipID: membership.Id, DocumentAdded: mail.DocumentAdded{
+		Recipient: mail.Recipient{To: f.user.GetString("email")}, UserID: f.user.Id, DocumentID: f.doc.Id, ActorName: "Actor", TeamURL: teamURL,
+	}}
 	send(t, f.app, f.m, email, "")
 
 	msg := f.box.only(t)
@@ -294,8 +296,9 @@ func TestCollectionSharedEmailUnsubscribe(t *testing.T) {
 	collection := testutil.Save(t, f.app, "collections", map[string]any{"name": "Handbook", "urlId": "hb1234", "teamId": f.user.GetString("teamId")})
 	testutil.Save(t, f.app, "user_permissions", map[string]any{"userId": f.user.Id, "outlineCollectionId": collection.Id, "permission": "read", "createdById": f.user.Id})
 
-	email := &mail.CollectionSharedEmail{}
-	email.To, email.UserID, email.CollectionID, email.ActorName, email.TeamURL = f.user.GetString("email"), f.user.Id, collection.Id, "Actor", teamURL
+	email := &mail.CollectionSharedEmail{mail.CollectionAdded{
+		Recipient: mail.Recipient{To: f.user.GetString("email")}, UserID: f.user.Id, CollectionID: collection.Id, ActorName: "Actor", TeamURL: teamURL,
+	}}
 	send(t, f.app, f.m, email, "")
 
 	expectUnsubscribe(t, f.box.only(t), "collections.add_user", f.user.Id)
@@ -316,8 +319,7 @@ func TestDocumentAccessRequestEmailUnsubscribe(t *testing.T) {
 
 func TestInviteAcceptedEmail(t *testing.T) {
 	f := newFixture(t, "")
-	email := &mail.InviteAcceptedEmail{InviterID: f.user.Id, InvitedName: "Invited", TeamURL: teamURL}
-	email.To = f.user.GetString("email")
+	email := &mail.InviteAcceptedEmail{Recipient: mail.Recipient{To: f.user.GetString("email")}, InviterID: f.user.Id, InvitedName: "Invited", TeamURL: teamURL}
 	send(t, f.app, f.m, email, "")
 	expectUnsubscribe(t, f.box.only(t), "emails.invite_accepted", f.user.Id)
 
@@ -380,6 +382,9 @@ func accessRequest(f fixture, actor *core.Record) *mail.DocumentAccessRequestEma
 
 func TestScheduledEmailIsSentByTheQueue(t *testing.T) {
 	app, _, box := setup(t)
+	if err := mail.Schedule(app, &mail.WelcomeEmail{}); err == nil {
+		t.Fatal("expected an error before the mailer is registered")
+	}
 	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
 	mail.Use(app, mail.New(testConfig, q))
 	if err := q.Start(); err != nil {
@@ -409,6 +414,7 @@ func TestScheduledEmailIsSentByTheQueue(t *testing.T) {
 // The templates that need no records render their subject, text and body.
 func TestTemplatesRender(t *testing.T) {
 	to := mail.Recipient{To: "user@example.com"}
+	export := mail.Export{Recipient: to, UserID: "u1", TeamURL: teamURL}
 	for _, tc := range []struct {
 		email          mail.Template
 		subject, text  string
@@ -424,17 +430,11 @@ func TestTemplatesRender(t *testing.T) {
 		{&mail.ShareSubscriptionConfirmEmail{Recipient: to, DocumentTitle: "<Doc>", ConfirmURL: teamURL + "/confirm"}, "Confirm your subscription", "Confirm Subscription: " + teamURL + "/confirm", "“&lt;Doc&gt;”", ""},
 		{&mail.PasskeyCreatedEmail{Recipient: to, PasskeyName: "Laptop", TeamURL: teamURL}, "New passkey added to your Outline account", teamURL + "/settings/passkeys", "<strong>Laptop</strong>", ""},
 		{&mail.WebhookDisabledEmail{Recipient: to, TeamURL: teamURL, WebhookName: "Hook"}, "Warning: Webhook disabled", "Webhook settings: " + teamURL + "/settings/webhooks", "Your webhook (Hook)", ""},
-		{&mail.ExportSuccessEmail{ID: "op1"}, "Your requested export", "available to download for 15 days", "/api/fileOperations.redirect?id=op1", "emails.export_completed"},
-		{&mail.ExportFailureEmail{}, "Your requested export", "Sorry, your requested data export has failed.", "/settings/export", "emails.export_completed"},
+		{&mail.ExportSuccessEmail{ID: "op1", Export: export}, "Your requested export", "available to download for 15 days", "/api/fileOperations.redirect?id=op1", "emails.export_completed"},
+		{&mail.ExportFailureEmail{export}, "Your requested export", "Sorry, your requested data export has failed.", "/settings/export", "emails.export_completed"},
 	} {
 		t.Run(fmt.Sprintf("%T", tc.email), func(t *testing.T) {
 			app, m, box := setup(t)
-			switch e := tc.email.(type) {
-			case *mail.ExportSuccessEmail:
-				e.To, e.UserID, e.TeamURL = to.To, "u1", teamURL
-			case *mail.ExportFailureEmail:
-				e.To, e.UserID, e.TeamURL = to.To, "u1", teamURL
-			}
 			send(t, app, m, tc.email, "")
 			msg := box.only(t)
 			if msg.Subject != tc.subject {
@@ -462,12 +462,10 @@ func TestTemplatesRender(t *testing.T) {
 
 func TestInviteEmails(t *testing.T) {
 	app, m, box := setup(t)
-	invite := &mail.InviteEmail{}
-	invite.To, invite.ActorName, invite.ActorEmail, invite.TeamName, invite.TeamURL = "new@example.com", "Ada", "ada@example.com", "Acme", teamURL
-	send(t, app, m, invite, "")
-	reminder := &mail.InviteReminderEmail{}
-	reminder.To, reminder.ActorName, reminder.TeamName, reminder.TeamURL = "new@example.com", "Ada", "Acme", teamURL
-	send(t, app, m, reminder, "")
+	invite := mail.Invite{Recipient: mail.Recipient{To: "new@example.com"}, ActorName: "Ada", ActorEmail: "ada@example.com", TeamName: "Acme", TeamURL: teamURL}
+	send(t, app, m, &mail.InviteEmail{invite}, "")
+	invite.ActorEmail = ""
+	send(t, app, m, &mail.InviteReminderEmail{invite}, "")
 
 	sent := box.all()
 	if sent[0].Subject != "Ada invited you to join Acme’s workspace" || !strings.Contains(sent[0].Text, "Ada (ada@example.com) has invited you") {

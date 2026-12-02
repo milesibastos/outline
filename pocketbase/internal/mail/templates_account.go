@@ -1,5 +1,12 @@
 package mail
 
+import (
+	"cmp"
+	"net/url"
+
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+)
+
 // Emails about signing in and the recipient's own account, ports of
 // server/emails/templates and plugins/passkeys/server/email/templates.
 
@@ -31,7 +38,7 @@ func (e *SigninEmail) Build(c *Context) (*Content, error) {
 		return c.T("If the " + kind + " expired, you can request a new one from your workspace’s sign-in page at")
 	}
 	if e.Token != "" {
-		link := e.TeamURL + "/auth/email.callback?token=" + e.Token + "&client=" + e.Client
+		link := e.TeamURL + "/auth/email.callback?token=" + url.QueryEscape(e.Token) + "&client=" + url.QueryEscape(e.Client)
 		out.Subject = c.T("Magic Sign-in Link")
 		out.GoTo = &Action{URL: link, Name: c.T("Sign In")}
 		out.Text = "\n" + c.T("Use the link below to sign in") + ":\n\n" + link + "\n\n" + expired("link") + ": " + e.TeamURL + "\n"
@@ -193,7 +200,7 @@ func (*WelcomeEmail) Category() Category { return CategoryNotification }
 const guideURL = "https://docs.getoutline.com/s/guide"
 
 func (e *WelcomeEmail) Build(c *Context) (*Content, error) {
-	if e.Role == "guest" {
+	if e.Role == policy.RoleGuest {
 		return nil, nil
 	}
 	app := c.Config.AppName
@@ -228,10 +235,7 @@ type ShareSubscriptionConfirmEmail struct {
 func (*ShareSubscriptionConfirmEmail) Category() Category { return CategoryAuthentication }
 
 func (e *ShareSubscriptionConfirmEmail) Build(c *Context) (*Content, error) {
-	app := e.TeamName
-	if app == "" {
-		app = c.Config.AppName
-	}
+	app := cmp.Or(e.TeamName, c.Config.AppName)
 	title := c.T("Confirm your subscription")
 	button := c.T("Confirm Subscription")
 	expires := c.T("This link will expire in 24 hours.")

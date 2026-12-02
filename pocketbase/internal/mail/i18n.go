@@ -16,32 +16,30 @@ import (
 // back to the default language and then to the key itself, and values are
 // interpolated without escaping.
 type translations struct {
-	dir string
-
-	mu    sync.Mutex
-	files map[string]map[string]string
+	dir   string
+	files sync.Map // CLDR locale -> func() map[string]string
 }
 
 func newTranslations(dir string) *translations {
-	return &translations{dir: dir, files: map[string]map[string]string{}}
+	return &translations{dir: dir}
 }
 
 // load returns the strings of a CLDR locale such as "pt_BR", or nil when
-// there are none. Each file is read once.
+// there are none. Each file is read once, without blocking other locales.
 func (tr *translations) load(locale string) map[string]string {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if strs, ok := tr.files[locale]; ok {
-		return strs
+	if loader, ok := tr.files.Load(locale); ok {
+		return loader.(func() map[string]string)()
 	}
-	var strs map[string]string
-	if tr.dir != "" && !strings.ContainsAny(locale, `/\.`) {
-		if data, err := os.ReadFile(filepath.Join(tr.dir, locale, "translation.json")); err == nil {
-			_ = json.Unmarshal(data, &strs)
+	loader, _ := tr.files.LoadOrStore(locale, sync.OnceValue(func() map[string]string {
+		var strs map[string]string
+		if tr.dir != "" && !strings.ContainsAny(locale, `/\.`) {
+			if data, err := os.ReadFile(filepath.Join(tr.dir, locale, "translation.json")); err == nil {
+				_ = json.Unmarshal(data, &strs)
+			}
 		}
-	}
-	tr.files[locale] = strs
-	return strs
+		return strs
+	}))
+	return loader.(func() map[string]string)()
 }
 
 // T translates key for a CLDR locale, falling back to fallback's strings.
@@ -49,16 +47,13 @@ func (tr *translations) load(locale string) map[string]string {
 // var picks the key_plural string when it is not 1 (i18next's v3 JSON
 // format; languages with more than two plural forms get the same two).
 func (tr *translations) T(locale, fallback, key string, vars ...any) string {
-	values := make(map[string]string, len(vars)/2)
 	plural := false
 	for i := 0; i+1 < len(vars); i += 2 {
-		name := fmt.Sprint(vars[i])
-		values[name] = fmt.Sprint(vars[i+1])
-		if name == "count" {
-			plural = values[name] != "1"
+		if vars[i] == "count" {
+			plural = fmt.Sprint(vars[i+1]) != "1"
 		}
 	}
-	return interpolate(tr.lookup(locale, fallback, key, plural), values)
+	return interpolate(tr.lookup(locale, fallback, key, plural), vars)
 }
 
 func (tr *translations) lookup(locale, fallback, key string, plural bool) string {
@@ -78,15 +73,18 @@ func (tr *translations) lookup(locale, fallback, key string, plural bool) string
 
 var placeholder = regexp.MustCompile(`\{\{\s*([\w.]+)\s*\}\}`)
 
-// interpolate fills {{ name }} placeholders. One without a value is left as
-// it is, as i18next does.
-func interpolate(s string, values map[string]string) string {
-	if !strings.Contains(s, "{{") {
+// interpolate fills {{ name }} placeholders from vars, name, value pairs.
+// One without a value is left as it is, as i18next does.
+func interpolate(s string, vars []any) string {
+	if len(vars) == 0 || !strings.Contains(s, "{{") {
 		return s
 	}
 	return placeholder.ReplaceAllStringFunc(s, func(m string) string {
-		if v, ok := values[placeholder.FindStringSubmatch(m)[1]]; ok {
-			return v
+		name := strings.TrimSpace(m[2 : len(m)-2])
+		for i := 0; i+1 < len(vars); i += 2 {
+			if vars[i] == name {
+				return fmt.Sprint(vars[i+1])
+			}
 		}
 		return m
 	})
@@ -110,11 +108,6 @@ func findLocalesDir() string {
 // cldrToBCP47 is unicodeCLDRtoBCP47 in shared/utils/date.ts.
 func cldrToBCP47(locale string) string {
 	return strings.Replace(strings.Replace(locale, "_", "-", 1), "root", "und", 1)
-}
-
-// bcp47ToCLDR is unicodeBCP47toCLDR in shared/utils/date.ts.
-func bcp47ToCLDR(locale string) string {
-	return strings.Replace(strings.Replace(locale, "-", "_", 1), "und", "root", 1)
 }
 
 var rtlLanguages = map[string]bool{"ar": true, "fa": true, "he": true, "ps": true, "ur": true, "yi": true}

@@ -78,14 +78,6 @@ func CopyableCode(code string) HTML {
 	}, Text(code))
 }
 
-// Diff is components/Diff.tsx, the box around document content.
-func Diff(children ...HTML) HTML {
-	return element("div", []string{
-		"style", "border:1.5px solid hsl(212 31% 95% / 1);border-radius:4px;padding:.75em 1em;color:#111319;display:block;text-decoration:none;width:100%",
-		"class", "content-diff",
-	}, children...)
-}
-
 // table is components/Table.tsx: a layout table without the spacing email
 // clients add.
 func table(attrs []string, children ...HTML) HTML {
@@ -107,7 +99,11 @@ func EmptySpace(height int) HTML {
 	}, "&nbsp;"))
 }
 
-const slate = "#66778F"
+const (
+	slate = "#66778F"
+	// bg is the email's background color.
+	bg = "#FFFFFF"
+)
 
 // body is components/Body.tsx, with the notice shown above the content.
 func body(notice string, children ...HTML) HTML {
@@ -144,15 +140,12 @@ func footerLink(dir, href string, children ...HTML) HTML {
 const twitterURL = "https://twitter.com/getoutline"
 
 // footer is components/Footer.tsx.
-func footer(cfg Config, dir string, unsubscribeURL, unsubscribeText string, children HTML) HTML {
+func footer(cfg Config, dir string, unsubscribeURL, unsubscribeText string) HTML {
 	const linkStyle = "padding:0;color:" + slate + ";font-size:14px"
 	rows := []HTML{element("tr", nil, element("td", []string{"style", "padding:20px 0;border-top:1px solid #E8EBED;color:" + slate + ";font-size:14px"},
 		footerLink(dir, cfg.URL, Text(cfg.AppName)),
 		element("a", []string{"href", twitterURL, "style", "color:" + slate + ";text-decoration:none;margin:0 10px"}, "Twitter"),
 	))}
-	if children != "" {
-		rows = append(rows, element("tr", nil, element("td", []string{"style", linkStyle}, children)))
-	}
 	if unsubscribeURL != "" {
 		rows = append(rows, element("tr", nil, element("td", []string{"style", linkStyle}, footerLink(dir, unsubscribeURL, Text(unsubscribeText)))))
 	}
@@ -168,7 +161,6 @@ type Action struct {
 
 // layout is components/EmailLayout.tsx.
 func layout(dir, previewText string, goTo *Action, children ...HTML) HTML {
-	const bg = "#FFFFFF"
 	var markup HTML
 	if goTo != nil {
 		// encoding/json escapes <, > and &, so the markup cannot end the
@@ -201,8 +193,7 @@ const baseStyles = "#__bodyTable__{font-family:-apple-system,BlinkMacSystemFont,
 
 // document is Mailer.template in server/emails/mailer.tsx, a slightly
 // modified form of https://github.com/revivek/oy/blob/master/src/utils/HTML4.js.
-func document(title, lang, dir, headCSS string, bodyContent HTML) string {
-	const bg = "#FFFFFF"
+func document(title, lang, dir string, bodyContent HTML) string {
 	langAttr := ""
 	if lang != "" {
 		langAttr = `lang="` + html.EscapeString(lang) + `"`
@@ -223,7 +214,7 @@ func document(title, lang, dir, headCSS string, bodyContent HTML) string {
         <title>` + html.EscapeString(title) + `</title>
 
         <style type="text/css">
-          ` + headCSS + `
+          ` + baseStyles + `
 
           #__bodyTable__ {
             margin: 0;

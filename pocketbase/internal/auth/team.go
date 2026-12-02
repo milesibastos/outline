@@ -26,7 +26,7 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	if !cfg.CloudHosted {
 		q = q.OrderBy("createdAt DESC")
 	} else {
-		base := baseDomain(cfg)
+		base := urls.BaseDomain(cfg.URL)
 		switch {
 		case host == "" || host == base:
 			return nil, nil
@@ -48,11 +48,6 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	return team, nil
 }
 
-// baseDomain is getBaseDomain in shared/utils/domains.ts: the host of the
-// URL setting without a reserved first label, so "app.example.com" gives
-// "example.com" and workspaces live at "<subdomain>.example.com".
-func baseDomain(cfg Config) string { return urls.BaseDomain(cfg.URL) }
-
 // cookieDomain is getCookieDomain in shared/utils/domains.ts. When cloud
 // hosted, cookies set on the base domain or on a workspace subdomain are
 // shared by all of them, since sign-in finishes on the URL setting's host
@@ -61,7 +56,7 @@ func cookieDomain(cfg Config, host string) string {
 	if !cfg.CloudHosted {
 		return ""
 	}
-	base := baseDomain(cfg)
+	base := urls.BaseDomain(cfg.URL)
 	if base == "" || (host != base && !strings.HasSuffix(host, "."+base)) {
 		return ""
 	}
@@ -73,7 +68,7 @@ func cookieDomain(cfg Config, host string) string {
 // served from the URL setting's host.
 func teamURL(cfg Config, team *core.Record) string {
 	subdomain := team.GetString("subdomain")
-	base := baseDomain(cfg)
+	base := urls.BaseDomain(cfg.URL)
 	if !cfg.CloudHosted || subdomain == "" || base == "" {
 		return ""
 	}

@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -42,9 +44,7 @@ func displayTitle(document *core.Record) string {
 
 // isOwner reports whether userID is in record's ownerIds.
 func isOwner(record *core.Record, userID string) bool {
-	var owners []string
-	_ = record.UnmarshalJSONField("ownerIds", &owners)
-	return slices.Contains(owners, userID)
+	return slices.Contains(record.GetStringSlice("ownerIds"), userID)
 }
 
 // CollectionCreatedEmail tells a user who asked for it that a collection was
@@ -91,9 +91,9 @@ func (e *CollectionCreatedEmail) Build(c *Context) (*Content, error) {
 	}, nil
 }
 
-// collectionAdded is the props of the emails about being added to a
+// CollectionAdded is the props of the emails about being added to a
 // collection.
-type collectionAdded struct {
+type CollectionAdded struct {
 	Recipient
 	UserID       string `json:"userId"`
 	CollectionID string `json:"collectionId"`
@@ -101,30 +101,29 @@ type collectionAdded struct {
 	TeamURL      string `json:"teamUrl"`
 }
 
-// build renders an email about being added to collection; intro is the
-// sentence before the collection's link.
-func (e *collectionAdded) build(c *Context, collection *core.Record, eventType, subject, preview, text, intro string) *Content {
+// build completes out, which has the subject and preview, with the link to
+// collection: text is the plain-text sentence, intro the one before the
+// collection's link in the body.
+func (e *CollectionAdded) build(c *Context, collection *core.Record, eventType, text, intro string, out *Content) *Content {
 	name := collection.GetString("name")
-	link := e.TeamURL + collectionPath(collection) + "?ref=notification-email"
+	url := e.TeamURL + collectionPath(collection)
+	link := url + "?ref=notification-email"
 	view := c.T("View Collection")
-	return &Content{
-		Subject:        subject,
-		Preview:        preview,
-		FromName:       e.ActorName,
-		GoTo:           &Action{URL: link, Name: view},
-		UnsubscribeURL: c.UnsubscribeURL(e.UserID, eventType),
-		Text:           "\n" + text + "\n\n" + view + ": " + e.TeamURL + collectionPath(collection) + "\n",
-		Body: Join(
-			Heading(Text(name)),
-			P(Text(intro), " ", A(link, Text(name)), " ", Text(c.T("collection")), "."),
-			P(Button(link, Text(view))),
-		),
-	}
+	out.FromName = e.ActorName
+	out.GoTo = &Action{URL: link, Name: view}
+	out.UnsubscribeURL = c.UnsubscribeURL(e.UserID, eventType)
+	out.Text = "\n" + text + "\n\n" + view + ": " + url + "\n"
+	out.Body = Join(
+		Heading(Text(name)),
+		P(Text(intro), " ", A(link, Text(name)), " ", Text(c.T("collection")), "."),
+		P(Button(link, Text(view))),
+	)
+	return out
 }
 
 // CollectionOwnerAddedEmail tells a user they were made an owner of a
 // collection.
-type CollectionOwnerAddedEmail struct{ collectionAdded }
+type CollectionOwnerAddedEmail struct{ CollectionAdded }
 
 func (*CollectionOwnerAddedEmail) Category() Category { return CategoryNotification }
 
@@ -135,15 +134,16 @@ func (e *CollectionOwnerAddedEmail) Build(c *Context) (*Content, error) {
 	}
 	name := collection.GetString("name")
 	return e.build(c, collection, EventAddOwnerToCollection,
-		c.T("{{ actorName }} made you an owner of the “{{ collectionName }}” collection", "actorName", e.ActorName, "collectionName", name),
-		c.T("{{ actorName }} made you an owner of a collection", "actorName", e.ActorName),
 		c.T("{{ actorName }} made you an owner of the “{{ collectionName }}” collection.", "actorName", e.ActorName, "collectionName", name),
 		c.T("{{ actorName }} made you an owner of the", "actorName", e.ActorName),
-	), nil
+		&Content{
+			Subject: c.T("{{ actorName }} made you an owner of the “{{ collectionName }}” collection", "actorName", e.ActorName, "collectionName", name),
+			Preview: c.T("{{ actorName }} made you an owner of a collection", "actorName", e.ActorName),
+		}), nil
 }
 
 // CollectionSharedEmail tells a user they were added to a collection.
-type CollectionSharedEmail struct{ collectionAdded }
+type CollectionSharedEmail struct{ CollectionAdded }
 
 func (*CollectionSharedEmail) Category() Category { return CategoryNotification }
 
@@ -163,27 +163,32 @@ func (e *CollectionSharedEmail) Build(c *Context) (*Content, error) {
 	}
 	var permission string
 	switch membership.GetString("permission") {
-	case "read_write":
+	case policy.PermissionReadWrite:
 		permission = c.T("view and edit")
-	case "admin":
+	case policy.PermissionAdmin:
 		permission = c.T("manage")
 	default:
 		permission = c.T("view")
 	}
 	name := collection.GetString("name")
 	return e.build(c, collection, EventAddUserToCollection,
-		c.T("{{ actorName }} invited you to the “{{ collectionName }}” collection", "actorName", e.ActorName, "collectionName", name),
-		c.T("{{ actorName }} invited you to a collection", "actorName", e.ActorName),
 		c.T("{{ actorName }} invited you to the “{{ collectionName }}” collection.", "actorName", e.ActorName, "collectionName", name),
 		c.T("{{ actorName }} invited you to {{ permission }} documents in the", "actorName", e.ActorName, "permission", permission),
-	), nil
+		&Content{
+			Subject: c.T("{{ actorName }} invited you to the “{{ collectionName }}” collection", "actorName", e.ActorName, "collectionName", name),
+			Preview: c.T("{{ actorName }} invited you to a collection", "actorName", e.ActorName),
+		}), nil
 }
 
-// documentEmail renders an email about a document; intro is the sentence
-// before the document's link, and more follows the link's paragraph.
-func documentEmail(c *Context, document *core.Record, teamURL, query, fromName, unsubscribeURL, subject, preview, text, textLink, intro string, more ...HTML) *Content {
+// documentEmail completes out, which has the subject, preview, sender
+// name and unsubscribe link, with the link to document: query is added to
+// the link, text is the plain-text sentence and textLink names the link in
+// it ("View Document" when empty); intro is the sentence before the
+// document's link in the body, and more follows its paragraph.
+func documentEmail(c *Context, document *core.Record, teamURL, query, text, textLink, intro string, out *Content, more ...HTML) *Content {
 	title := displayTitle(document)
-	link := teamURL + documentPath(document) + query
+	url := teamURL + documentPath(document)
+	link := url + query
 	view := c.T("View Document")
 	body := []HTML{
 		Heading(Text(title)),
@@ -191,20 +196,15 @@ func documentEmail(c *Context, document *core.Record, teamURL, query, fromName, 
 	}
 	body = append(body, more...)
 	body = append(body, P(Button(link, Text(view))))
-	return &Content{
-		Subject:        subject,
-		Preview:        preview,
-		FromName:       fromName,
-		GoTo:           &Action{URL: link, Name: view},
-		UnsubscribeURL: unsubscribeURL,
-		Text:           "\n" + text + "\n\n" + textLink + ": " + teamURL + documentPath(document) + "\n",
-		Body:           Join(body...),
-	}
+	out.GoTo = &Action{URL: link, Name: view}
+	out.Text = "\n" + text + "\n\n" + cmp.Or(textLink, view) + ": " + url + "\n"
+	out.Body = Join(body...)
+	return out
 }
 
-// documentAdded is the props of the emails about being added to a
+// DocumentAdded is the props of the emails about being added to a
 // document.
-type documentAdded struct {
+type DocumentAdded struct {
 	Recipient
 	UserID     string `json:"userId"`
 	DocumentID string `json:"documentId"`
@@ -236,20 +236,23 @@ func (e *DocumentAccessRequestEmail) Build(c *Context) (*Content, error) {
 	actorName := actor.GetString("name")
 	title := displayTitle(document)
 	open := c.T("Open the document to share it with them")
-	return documentEmail(c, document, e.TeamURL, "?ref=notification-email&notifications=true", actorName,
-		c.UnsubscribeURL(e.UserID, EventRequestDocumentAccess),
-		c.T("{{ actorName }} is requesting access to “{{ documentTitle }}”", "actorName", actorName, "documentTitle", title),
-		c.T("{{ actorName }} is requesting access to a document", "actorName", actorName),
+	return documentEmail(c, document, e.TeamURL, "?ref=notification-email&notifications=true",
 		c.T("{{ actorName }} is requesting access to “{{ documentTitle }}”.", "actorName", actorName, "documentTitle", title),
 		open,
 		c.T("{{ actorName }} is requesting access to the", "actorName", actorName),
+		&Content{
+			Subject:        c.T("{{ actorName }} is requesting access to “{{ documentTitle }}”", "actorName", actorName, "documentTitle", title),
+			Preview:        c.T("{{ actorName }} is requesting access to a document", "actorName", actorName),
+			FromName:       actorName,
+			UnsubscribeURL: c.UnsubscribeURL(e.UserID, EventRequestDocumentAccess),
+		},
 		P(Text(open), "."),
 	), nil
 }
 
 // DocumentOwnerAddedEmail tells a user they were made an owner of a
 // document.
-type DocumentOwnerAddedEmail struct{ documentAdded }
+type DocumentOwnerAddedEmail struct{ DocumentAdded }
 
 func (*DocumentOwnerAddedEmail) Category() Category { return CategoryNotification }
 
@@ -259,20 +262,21 @@ func (e *DocumentOwnerAddedEmail) Build(c *Context) (*Content, error) {
 		return nil, err
 	}
 	title := displayTitle(document)
-	return documentEmail(c, document, e.TeamURL, "?ref=notification-email", e.ActorName,
-		c.UnsubscribeURL(e.UserID, EventAddOwnerToDocument),
-		c.T("{{ actorName }} made you an owner of “{{ documentTitle }}”", "actorName", e.ActorName, "documentTitle", title),
-		c.T("{{ actorName }} made you an owner of a document", "actorName", e.ActorName),
-		c.T("{{ actorName }} made you an owner of “{{ documentTitle }}”.", "actorName", e.ActorName, "documentTitle", title),
-		c.T("View Document"),
+	return documentEmail(c, document, e.TeamURL, "?ref=notification-email",
+		c.T("{{ actorName }} made you an owner of “{{ documentTitle }}”.", "actorName", e.ActorName, "documentTitle", title), "",
 		c.T("{{ actorName }} made you an owner of the", "actorName", e.ActorName),
-	), nil
+		&Content{
+			Subject:        c.T("{{ actorName }} made you an owner of “{{ documentTitle }}”", "actorName", e.ActorName, "documentTitle", title),
+			Preview:        c.T("{{ actorName }} made you an owner of a document", "actorName", e.ActorName),
+			FromName:       e.ActorName,
+			UnsubscribeURL: c.UnsubscribeURL(e.UserID, EventAddOwnerToDocument),
+		}), nil
 }
 
 // DocumentSharedEmail tells a user they, or a group they are in, were
 // added to a document.
 type DocumentSharedEmail struct {
-	documentAdded
+	DocumentAdded
 	MembershipID string `json:"membershipId,omitempty"`
 }
 
@@ -294,16 +298,17 @@ func (e *DocumentSharedEmail) Build(c *Context) (*Content, error) {
 		return nil, err
 	}
 	permission := c.T("edit")
-	if membership.GetString("permission") == "read" {
+	if membership.GetString("permission") == policy.PermissionRead {
 		permission = c.T("view")
 	}
 	title := displayTitle(document)
-	return documentEmail(c, document, e.TeamURL, "?ref=notification-email", e.ActorName,
-		c.UnsubscribeURL(e.UserID, EventAddUserToDocument),
-		c.T("{{ actorName }} shared “{{ documentTitle }}” with you", "actorName", e.ActorName, "documentTitle", title),
-		c.T("{{ actorName }} shared a document", "actorName", e.ActorName),
-		c.T("{{ actorName }} shared “{{ documentTitle }}” with you.", "actorName", e.ActorName, "documentTitle", title),
-		c.T("View Document"),
+	return documentEmail(c, document, e.TeamURL, "?ref=notification-email",
+		c.T("{{ actorName }} shared “{{ documentTitle }}” with you.", "actorName", e.ActorName, "documentTitle", title), "",
 		c.T("{{ actorName }} invited you to {{ permission }} the", "actorName", e.ActorName, "permission", permission),
-	), nil
+		&Content{
+			Subject:        c.T("{{ actorName }} shared “{{ documentTitle }}” with you", "actorName", e.ActorName, "documentTitle", title),
+			Preview:        c.T("{{ actorName }} shared a document", "actorName", e.ActorName),
+			FromName:       e.ActorName,
+			UnsubscribeURL: c.UnsubscribeURL(e.UserID, EventAddUserToDocument),
+		}), nil
 }

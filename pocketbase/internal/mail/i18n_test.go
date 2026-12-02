@@ -25,7 +25,7 @@ func TestTranslations(t *testing.T) {
 }
 
 func TestLocales(t *testing.T) {
-	if cldrToBCP47("en_US") != "en-US" || bcp47ToCLDR("pt-BR") != "pt_BR" {
+	if cldrToBCP47("en_US") != "en-US" {
 		t.Fatal("unexpected locale conversion")
 	}
 	if !isRTL("he-IL") || !isRTL("fa_IR") || isRTL("en-US") || isRTL("") {
@@ -48,7 +48,7 @@ func TestTemplatesAreRegistered(t *testing.T) {
 		}
 	}
 	m := New(Config{}, nil)
-	if err := m.perform(t.Context(), nil, taskProps{TemplateName: "NoSuchEmail"}); err == nil {
+	if err := m.perform(nil, taskProps{TemplateName: "NoSuchEmail"}); err == nil {
 		t.Fatal("expected an error for an unknown template")
 	}
 }

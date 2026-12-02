@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -11,8 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
+	"maps"
 	netmail "net/mail"
-	"net/url"
 	"os"
 	"reflect"
 	"regexp"
@@ -20,7 +22,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/routine"
+	"github.com/pocketbase/pocketbase/tools/mailer"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -82,8 +84,6 @@ const (
 	CategoryAuthentication Category = "authentication"
 	CategoryInvitation     Category = "invitation"
 	CategoryNotification   Category = "notification"
-	CategoryMarketing      Category = "marketing"
-	CategoryInternal       Category = "internal"
 )
 
 // Recipient is EmailProps, the props every template has. Templates embed
@@ -128,8 +128,6 @@ type Content struct {
 	// UnsubscribeURL is linked in the footer and sent as a one-click
 	// List-Unsubscribe header.
 	UnsubscribeURL string
-	// FooterLinks are more links in the footer.
-	FooterLinks HTML
 }
 
 // Context is what a template builds an email with.
@@ -166,24 +164,14 @@ func (c *Context) find(collection, id string, includeDeleted bool) (*core.Record
 // UnsubscribeURL is NotificationSettingsHelper.unsubscribeUrl: a link that
 // unsubscribes the user from an event's emails without signing in.
 func (c *Context) UnsubscribeURL(userID, eventType string) string {
-	return c.Config.URL + "/api/notifications.unsubscribe?token=" + c.token(userID, eventType) +
-		"&userId=" + userID + "&eventType=" + eventType
+	token := sha256Hex(userID + "-" + c.Config.SecretKey + "-" + eventType)
+	return c.Config.URL + "/api/notifications.unsubscribe?token=" + token + "&userId=" + userID + "&eventType=" + eventType
 }
 
-// DocumentUnsubscribeURL is SubscriptionHelper.unsubscribeUrl: a link that
-// unsubscribes the user from a document without signing in.
-func (c *Context) DocumentUnsubscribeURL(userID, documentID string) string {
-	return c.Config.URL + "/api/subscriptions.delete?" + url.Values{
-		"documentId": {documentID},
-		"token":      {c.token(userID, documentID)},
-		"userId":     {userID},
-	}.Encode()
-}
-
-// token is sha256("<id>-<SECRET_KEY>-<suffix>") in hex, the unsubscribe
-// tokens of NotificationSettingsHelper and SubscriptionHelper.
-func (c *Context) token(id, suffix string) string {
-	sum := sha256.Sum256([]byte(id + "-" + c.Config.SecretKey + "-" + suffix))
+// sha256Hex is the hex SHA-256 of s, as the Node server signs its
+// unsubscribe and tracking links.
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -203,26 +191,25 @@ func (c *Context) ActorReplyTo() (string, error) {
 	if err != nil || actor == nil || actor.GetString("email") == "" {
 		return "", err
 	}
-	team, err := c.find("teams", user.GetString("teamId"), true)
+	viewer, err := policy.ActorFor(c.App, user)
 	if err != nil {
 		return "", err
 	}
-	if !policy.CanReadEmail(policy.NewActor(user, team), actor) {
+	if !policy.CanReadEmail(viewer, actor) {
 		return "", nil
 	}
 	return actor.GetString("email"), nil
 }
 
-// Mailer renders templates and sends them, through the job queue when
-// there is one.
+// Mailer renders templates and sends them through the job queue.
 type Mailer struct {
 	cfg  Config
 	tr   *translations
 	task *jobs.Task[taskProps]
 }
 
-// New returns a Mailer. Without a queue, scheduled emails are sent in the
-// background right away.
+// New returns a Mailer that queues emails on q. Without a queue it only
+// sends them right away (SendNow, in tests).
 func New(cfg Config, q *jobs.Queue) *Mailer {
 	m := &Mailer{cfg: cfg.withDefaults()}
 	m.tr = newTranslations(m.cfg.LocalesDir)
@@ -230,7 +217,7 @@ func New(cfg Config, q *jobs.Queue) *Mailer {
 		// EmailTask, with BaseEmail.schedule's options: 5 attempts from a
 		// minute apart.
 		task := jobs.Define(q, "EmailTask", jobs.TaskOptions{MaxAttempts: 5, Backoff: time.Minute},
-			func(ctx context.Context, app core.App, p taskProps) error { return m.perform(ctx, app, p) })
+			func(_ context.Context, app core.App, p taskProps) error { return m.perform(app, p) })
 		m.task = &task
 	}
 	return m
@@ -238,10 +225,13 @@ func New(cfg Config, q *jobs.Queue) *Mailer {
 
 const storeKey = "outline.mailer"
 
-// mailerOf is the app's Mailer, set by Register, or one from the
-// environment without a queue.
-func mailerOf(app core.App) *Mailer {
-	return app.Store().GetOrSet(storeKey, func() any { return New(ConfigFromEnv(), nil) }).(*Mailer)
+// mailerOf is the app's Mailer, set by Register.
+func mailerOf(app core.App) (*Mailer, error) {
+	m, _ := app.Store().Get(storeKey).(*Mailer)
+	if m == nil || m.task == nil {
+		return nil, errors.New("mail: Register the mailer with a job queue before scheduling emails")
+	}
+	return m, nil
 }
 
 // taskProps is EmailTask's payload: the template's name and props, and the
@@ -268,29 +258,25 @@ func templateName(t Template) string { return reflect.TypeOf(t).Elem().Name() }
 // when email is not configured. Pass the transaction's app so the email
 // is only sent if it commits.
 func Schedule(app core.App, t Template) error {
-	return mailerOf(app).schedule(app, t, "")
+	return schedule(app, t, "")
 }
 
 // ScheduleNotification queues an email about a notification: it is not
 // sent once the notification was seen, threads with the emails about the
 // same document, and marks the notification emailed.
 func ScheduleNotification(app core.App, t Template, notificationID string) error {
-	return mailerOf(app).schedule(app, t, notificationID)
+	return schedule(app, t, notificationID)
 }
 
-func (m *Mailer) schedule(app core.App, t Template, notificationID string) error {
+func schedule(app core.App, t Template, notificationID string) error {
 	name := templateName(t)
 	if !Enabled(app) {
 		app.Logger().Info("Email not sent: SMTP is not configured", "template", name)
 		return nil
 	}
-	if m.task == nil {
-		routine.FireAndForget(func() {
-			if err := m.send(context.Background(), app, t, notificationID); err != nil {
-				app.Logger().Error("Could not send an email", "template", name, "error", err)
-			}
-		})
-		return nil
+	m, err := mailerOf(app)
+	if err != nil {
+		return err
 	}
 	props, err := json.Marshal(t)
 	if err != nil {
@@ -300,7 +286,7 @@ func (m *Mailer) schedule(app core.App, t Template, notificationID string) error
 }
 
 // perform is EmailTask.perform.
-func (m *Mailer) perform(ctx context.Context, app core.App, p taskProps) error {
+func (m *Mailer) perform(app core.App, p taskProps) error {
 	typ, ok := templates[p.TemplateName]
 	if !ok {
 		return fmt.Errorf("email template %q does not exist", p.TemplateName)
@@ -309,7 +295,7 @@ func (m *Mailer) perform(ctx context.Context, app core.App, p taskProps) error {
 	if err := json.Unmarshal(p.Props, t); err != nil {
 		return fmt.Errorf("decode %s props: %w", p.TemplateName, err)
 	}
-	return m.send(ctx, app, t, p.NotificationID)
+	return m.send(app, t, p.NotificationID)
 }
 
 // delayedAfter is how old a notification is when its email says it may be
@@ -317,7 +303,7 @@ func (m *Mailer) perform(ctx context.Context, app core.App, p taskProps) error {
 const delayedAfter = 30 * time.Minute
 
 // send is BaseEmail.send.
-func (m *Mailer) send(_ context.Context, app core.App, t Template, notificationID string) error {
+func (m *Mailer) send(app core.App, t Template, notificationID string) error {
 	name := templateName(t)
 	log := app.Logger().With("template", name)
 	r := t.recipient()
@@ -352,12 +338,12 @@ func (m *Mailer) send(_ context.Context, app core.App, t Template, notificationI
 		return nil
 	}
 
-	msg, err := m.message(c, t, content)
+	msg, err := m.message(c, name, t.Category(), r.To, content)
 	if err != nil {
 		return err
 	}
-	log.Info("Sending email", "subject", msg.Subject, "to", msg.To)
-	if err := Send(app, msg); err != nil {
+	log.Info("Sending email", "subject", msg.Subject, "to", r.To)
+	if err := app.NewMailClient().Send(msg); err != nil {
 		return fmt.Errorf("send %s to %s: %w", name, r.To, err) // the queue retries
 	}
 
@@ -377,7 +363,7 @@ var logo []byte
 const logoContentID = "header-image"
 
 // message renders content into the message mailer.sendMail sends.
-func (m *Mailer) message(c *Context, t Template, content *Content) (Message, error) {
+func (m *Mailer) message(c *Context, name string, category Category, to string, content *Content) (*mailer.Message, error) {
 	cfg := m.cfg
 	lang := cldrToBCP47(c.locale)
 	dir := "ltr"
@@ -395,7 +381,7 @@ func (m *Mailer) message(c *Context, t Template, content *Content) (Message, err
 	markup := layout(dir, content.Preview, content.GoTo,
 		header(cfg),
 		body(notice, content.Body),
-		footer(cfg, dir, content.UnsubscribeURL, c.T("Unsubscribe from these emails"), content.FooterLinks),
+		footer(cfg, dir, content.UnsubscribeURL, c.T("Unsubscribe from these emails")),
 	)
 	if n := c.Notification; n != nil {
 		markup = Join(markup, HTML(`<img src="`+html.EscapeString(m.pixelURL(n.Id))+`" alt="" width="1" height="1"/>`))
@@ -406,27 +392,27 @@ func (m *Mailer) message(c *Context, t Template, content *Content) (Message, err
 		text = notice + "\n\n" + text
 	}
 
-	from, err := m.from(c.App, t.Category(), content.FromName)
+	sender := senderAddress(c.App)
+	from, err := m.from(sender, category, content.FromName)
 	if err != nil {
-		return Message{}, err
+		return nil, err
 	}
-	msg := Message{
+	msg := &mailer.Message{
 		From:    from,
-		To:      t.recipient().To,
-		ReplyTo: cmp.Or(content.ReplyTo, cfg.ReplyTo, senderAddress(c.App).String()),
+		To:      []netmail.Address{{Address: to}},
 		Subject: content.Subject,
-		HTML:    document(content.Subject, lang, dir, baseStyles, markup),
+		HTML:    document(content.Subject, lang, dir, markup),
 		Text:    text,
-		Headers: map[string]string{},
+		Headers: map[string]string{"Reply-To": cmp.Or(content.ReplyTo, cfg.ReplyTo, sender.String())},
 	}
 	if !cfg.CloudHosted {
-		msg.InlineAttachments = map[string][]byte{logoContentID: logo}
+		msg.InlineAttachments = map[string]io.Reader{logoContentID: bytes.NewReader(logo)}
 	}
 	if n := c.Notification; n != nil {
 		msg.Headers["Message-ID"] = m.messageID(n.Id)
 		refs, err := m.references(c, n)
 		if err != nil {
-			return Message{}, err
+			return nil, err
 		}
 		if refs != "" {
 			msg.Headers["References"] = refs
@@ -437,9 +423,7 @@ func (m *Mailer) message(c *Context, t Template, content *Content) (Message, err
 		msg.Headers["List-Unsubscribe"] = "<" + u + ">"
 		msg.Headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 	}
-	for k, v := range tagHeaders(c.App.Settings().SMTP.Host, t.Category(), templateName(t)) {
-		msg.Headers[k] = v
-	}
+	maps.Copy(msg.Headers, tagHeaders(c.App.Settings().SMTP.Host, category, name))
 	return msg, nil
 }
 
@@ -452,26 +436,25 @@ func senderAddress(app core.App) *netmail.Address {
 // from is BaseEmail.from: the configured sender, named after the person
 // who caused the email when there is one. Authentication emails come from
 // a random noreply address when cloud hosted.
-func (m *Mailer) from(app core.App, category Category, fromName string) (netmail.Address, error) {
-	sender := *senderAddress(app)
-	_, domain, ok := strings.Cut(sender.Address, "@")
+func (m *Mailer) from(sender *netmail.Address, category Category, fromName string) (netmail.Address, error) {
+	from := *sender
+	_, domain, ok := strings.Cut(from.Address, "@")
 	if !ok {
-		return sender, fmt.Errorf("SMTP_FROM_EMAIL is not a valid email address: %q", sender.Address)
+		return from, fmt.Errorf("SMTP_FROM_EMAIL is not a valid email address: %q", from.Address)
 	}
 	if fromName != "" {
-		sender.Name = fromName + " via " + m.cfg.AppName
+		from.Name = fromName + " via " + m.cfg.AppName
 	}
 	if m.cfg.CloudHosted && category == CategoryAuthentication {
-		sender.Address = "noreply-" + security.RandomString(24) + "@" + domain
+		from.Address = "noreply-" + security.RandomString(24) + "@" + domain
 	}
-	return sender, nil
+	return from, nil
 }
 
 // pixelURL is Notification.pixelUrl: an image that marks the notification
 // read when the email is opened.
 func (m *Mailer) pixelURL(notificationID string) string {
-	sum := sha256.Sum256([]byte(notificationID + "-" + m.cfg.SecretKey))
-	return m.cfg.URL + "/api/notifications.pixel?token=" + hex.EncodeToString(sum[:]) + "&id=" + notificationID
+	return m.cfg.URL + "/api/notifications.pixel?token=" + sha256Hex(notificationID+"-"+m.cfg.SecretKey) + "&id=" + notificationID
 }
 
 // messageID is Notification.emailMessageId.
