@@ -56,15 +56,19 @@ var pruneTasks = []pruneTask{
 	// Events and search queries are kept for a year, 100,000 per run.
 	{"CleanupOldEventsTask", jobs.Hourly, 100_000, []prune{{table: "events", column: "createdAt", cutoff: ago(-1, 0, 0)}}},
 	{"CleanupOldSearchQueriesTask", jobs.Hourly, 100_000, []prune{{table: "search_queries", column: "createdAt", cutoff: ago(-1, 0, 0)}}},
+
 	// OAuth authorization codes, a month after they expire.
 	{"CleanupOAuthAuthorizationCodeTask", jobs.Daily, 0, []prune{{table: "oauth_authorization_codes", column: "expiresAt", cutoff: ago(0, -1, 0)}}},
+
 	// Notifications after a year, or six months once viewed.
 	{"CleanupOldNotificationsTask", jobs.Hourly, 0, []prune{
 		{table: "notifications", column: "createdAt", cutoff: ago(-1, 0, 0)},
 		{table: "notifications", column: "createdAt", where: "[[viewedAt]] != ''", cutoff: ago(0, -6, 0)},
 	}},
+
 	// Webhook deliveries after a week.
 	{"CleanupWebhookDeliveriesTask", jobs.Daily, 0, []prune{{table: "webhook_deliveries", column: "createdAt", cutoff: ago(0, 0, -7)}}},
+
 	// Daily and weekly document insights after 365 days, counted from the
 	// start of today in UTC as `date` is a UTC day.
 	{"CleanupDocumentInsightsTask", jobs.Daily, 0, []prune{{table: "document_insights", column: "date", cutoff: func(now time.Time) time.Time {
@@ -81,6 +85,15 @@ func ago(years, months, days int) func(time.Time) time.Time {
 func dateTime(t time.Time) string {
 	d, _ := types.ParseDateTime(t)
 	return d.String()
+}
+
+// sqlLimit converts a task's limit for a LIMIT clause: no limit when 0 or
+// less, as the prune tasks treat it.
+func sqlLimit(limit int) int64 {
+	if limit <= 0 {
+		return -1
+	}
+	return int64(limit)
 }
 
 // cronTask is a cron task that reports how many items it handled.
@@ -170,6 +183,7 @@ func deleteOlderThan(ctx context.Context, app core.App, p prune, cutoff string, 
 	if p.where != "" {
 		where += " AND (" + p.where + ")"
 	}
+
 	// Without a limit every match goes, so skip sorting, which needs an index
 	// on column to be cheap.
 	if limit > 0 {
