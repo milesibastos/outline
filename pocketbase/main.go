@@ -17,6 +17,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
@@ -25,6 +26,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -67,10 +69,12 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, integrations.Audited, webhooks.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, groups.Audited, integrations.Audited, webhooks.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
+	users.Register(app, deps)
+	groups.Register(app, deps)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	stars.Register(app, deps)
