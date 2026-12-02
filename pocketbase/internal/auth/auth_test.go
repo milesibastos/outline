@@ -771,6 +771,21 @@ func TestCloudHostedSignIn(t *testing.T) {
 		t.Fatalf("expected the workspace's home, got %q", loc)
 	}
 
+	// A workspace with a custom domain is sent to its subdomain, which the
+	// session cookie reaches, when the sign-in finishes on another host.
+	acme, err := e.app.FindFirstRecordByData("teams", "subdomain", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme.Set("domain", "docs.acme.test")
+	if err := e.app.Save(acme); err != nil {
+		t.Fatal(err)
+	}
+	b = e.cloudBrowser()
+	if loc := b.signInAt("http://acme.outline.test", ada); loc != "http://acme.outline.test/home" {
+		t.Fatalf("expected the workspace's subdomain, got %q", loc)
+	}
+
 	// A workspace without the provider does not get it connected.
 	teams, _ := e.app.FindCollectionByNameOrId("teams")
 	two := core.NewRecord(teams)

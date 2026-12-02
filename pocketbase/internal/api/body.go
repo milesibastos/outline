@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
+	"mime"
 	"strconv"
 	"strings"
 
@@ -30,22 +30,25 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		}
 		return b, nil
 	}
+
+	// The media type is matched without case, as koa-body and ParseForm do.
+	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
+		// ParseForm keeps the form, so a form the CSRF check already read is
+		// still there.
+		if err := e.Request.ParseForm(); err != nil {
+			return nil, InvalidRequestError("invalid form body")
+		}
+		for k, v := range e.Request.PostForm {
+			enc, _ := json.Marshal(v[0])
+			b[k] = enc
+		}
+		return b, nil
+	}
 	raw, err := io.ReadAll(e.Request.Body)
 	if err != nil {
 		return nil, InvalidRequestError("could not read the request body")
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return b, nil
-	}
-	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-		values, err := url.ParseQuery(string(raw))
-		if err != nil {
-			return nil, InvalidRequestError("invalid form body")
-		}
-		for k, v := range values {
-			enc, _ := json.Marshal(v[0])
-			b[k] = enc
-		}
 		return b, nil
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -107,12 +110,10 @@ func (b Body) Required(key string) (string, error) {
 	return v, nil
 }
 
-// ID returns a key that must be a uuid or a urlId slug (zodIdType).
+// ID returns a key that must be a uuid or a urlId slug (zodIdType). Like
+// the union's error, one message covers a missing, null or invalid id.
 func (b Body) ID(key string) (string, error) {
-	id, err := b.Required(key)
-	if err != nil {
-		return "", err
-	}
+	id, _, _ := Get[string](b, key)
 	if u, s := urls.ParseID(id); u == "" && s == "" {
 		return "", ValidationError("%s: Must be a valid UUID or slug", key)
 	}

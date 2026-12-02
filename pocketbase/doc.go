@@ -16,8 +16,10 @@ storage, search and collaboration follow.
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
-    lookups by storage key, and 1764720500_jobs_kv.go the _jobs and _kv
-    system collections.
+    lookups by storage key, 1764720500_jobs_kv.go the _jobs and _kv
+    system collections, 1764740000_cleanup_indexes.go the indexes the
+    cleanup cron tasks query by, and 1764740100_insights_indexes.go the
+    indexes the document insights rollups query by.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -37,8 +39,10 @@ storage, search and collaboration follow.
   - internal/cache/: in-memory cache with expiry, in place of CacheHelper.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
-  - internal/cleanup/: cron tasks that prune old events, search queries
-    and OAuth authorization codes.
+  - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
+    stuck imports and exports, emptying the trash after 30 days, destroying
+    deleted workspaces, document insights and popularity scores, and invite
+    reminders.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
@@ -55,6 +59,11 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
+    clients; see the package doc.
+  - internal/integrations/: the integrations.* endpoints.
+  - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
@@ -63,9 +72,21 @@ storage, search and collaboration follow.
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/notifications/: the notifications.* and subscriptions.*
+    endpoints, the unsubscribe and tracking links in emails, and the
+    processors that create notifications and subscriptions from events.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
+  - internal/teams/: the teams.*, installation.* and
+    authenticationProviders.* endpoints; see the package doc.
+  - internal/accessrequests/: the accessRequests.* endpoints.
+  - internal/comments/: the comments.* and reactions.* endpoints.
+  - internal/suggestions/: suggestions.mention.
+  - internal/batch/: the batch endpoint, which runs several allowlisted API
+    calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
+  - internal/realtime/: live updates over PocketBase realtime (SSE), in place
+    of socket.io and WebsocketsProcessor.
   - internal/testutil/: a migrated app, record helpers and an API client
     for tests.
   - internal/pgimport/: the import-postgres command, which copies an
@@ -274,7 +295,10 @@ file routes and the collaboration server.
 Each ported endpoint group binds its routes under /api with the same
 middleware as the Node server: the response envelope, a signed-in user,
 CSRF for cookie sessions and Outline's rate limits. Request bodies are
-read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+read like Koa's: JSON, a form, or the query string of a GET. Links in
+emails (notifications.unsubscribe, notifications.pixel, the GET form of
+subscriptions.delete) are the exception: a token signed with SECRET_KEY
+(internal/urls) replaces the session and CSRF check. Responses keep
 the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
@@ -391,10 +415,11 @@ the details.
     kept in memory for five minutes and consumed before verification.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
-  - auth.info also returns a collaborationToken: the same token with a
-    "collaboration" scope and a 24 hour lifetime, which the web app hands to
-    the collaboration server. The API refuses scoped tokens, as the Node
-    server refuses collaboration JWTs.
+  - auth.info returns the user, workspace, groups, available workspaces and
+    their policies. For a session (not an API key) it also returns a
+    collaborationToken: the same token with a "collaboration" scope and a 24
+    hour lifetime, which the web app hands to the collaboration server. The
+    API refuses scoped tokens, as the Node server refuses collaboration JWTs.
 
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
@@ -404,7 +429,7 @@ POST /auth/passkeys.{generateRegistrationOptions,verifyRegistration,
 generateAuthenticationOptions,verifyAuthentication} with GET /auth/passkey,
 POST /api/passkeys.{list,update,delete}, POST /api/apiKeys.{create,list,delete},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
-(minimal for now) and POST /api/auth.delete.
+and POST /api/auth.delete.
 
 # Email
 
@@ -412,7 +437,7 @@ internal/mail sends emails through PocketBase's mailer. The Node server's
 SMTP_* variables (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 SMTP_SECURE, SMTP_FROM_EMAIL) are saved on PocketBase's mail settings at
 startup, and email is enabled when SMTP is (Outline's EMAIL_ENABLED). Emails
-are sent during the request for now; they move to the job queue later.
+are templates queued as EmailTask jobs; see the package doc.
 
 # Importing from Postgres
 

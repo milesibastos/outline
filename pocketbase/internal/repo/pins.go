@@ -122,7 +122,7 @@ func (r *pinRepo) Get(ctx context.Context, id string) (*Pin, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toPin(rec), nil
+	return ToPin(rec), nil
 }
 
 func (r *pinRepo) List(ctx context.Context, teamID, collectionID string, page Page) ([]*Pin, error) {
@@ -135,7 +135,7 @@ func (r *pinRepo) List(ctx context.Context, teamID, collectionID string, page Pa
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	return mapRecords(recs, toPin), nil
+	return mapRecords(recs, ToPin), nil
 }
 
 func (r *pinRepo) Count(ctx context.Context, teamID, collectionID string) (int, error) {
@@ -160,7 +160,7 @@ func (r *pinRepo) FindOrCreate(ctx context.Context, p Pin, index func() (string,
 	if err != nil {
 		return nil, err
 	}
-	return toPin(rec), nil
+	return ToPin(rec), nil
 }
 
 func (r *pinRepo) Update(ctx context.Context, p *Pin) error {
@@ -172,7 +172,7 @@ func (r *pinRepo) Update(ctx context.Context, p *Pin) error {
 	if err := r.app.SaveWithContext(ctx, rec); err != nil {
 		return err
 	}
-	*p = *toPin(rec)
+	*p = *ToPin(rec)
 	return nil
 }
 
@@ -184,7 +184,8 @@ func (r *pinRepo) Delete(ctx context.Context, p *Pin) error {
 	return r.app.DeleteWithContext(ctx, rec)
 }
 
-func toPin(rec *core.Record) *Pin {
+// ToPin reads a pin from its record.
+func ToPin(rec *core.Record) *Pin {
 	return &Pin{
 		ID:           rec.Id,
 		DocumentID:   rec.GetString("documentId"),
