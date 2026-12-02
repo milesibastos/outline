@@ -130,7 +130,7 @@ func TestAccessRequestsCreate(t *testing.T) {
 
 	// should require id
 	res := requester.Post("/api/accessRequests.create", nil).Expect(t, http.StatusBadRequest)
-	if res.JSON["message"] != "documentId: Required" {
+	if res.JSON["message"] != "documentId: Must be a valid UUID or slug" {
 		t.Fatalf("unexpected message: %v", res.JSON["message"])
 	}
 
