@@ -60,7 +60,9 @@ storage, search and collaboration follow.
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
   - internal/views/, internal/searches/, internal/relationships/: the
-    views.*, searches.* and relationships.* endpoints.
+    views.*, searches.* and relationships.* endpoints, and
+    BacklinksProcessor, which stores a published document's links and
+    mentions of other documents of its team as backlinks.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and

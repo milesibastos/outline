@@ -73,3 +73,34 @@ func TestReplaceDocumentReferences(t *testing.T) {
 		t.Fatalf("unexpected link texts %s", out)
 	}
 }
+
+// TestDocumentIDs ports parseDocumentSlug.test.ts through the links of a
+// document, with ProsemirrorHelper.parseDocumentIds' mentions.
+func TestDocumentIDs(t *testing.T) {
+	const slug = "my-doc-y4j4tR4UuV"
+	hrefs := []string{
+		"http://example.com/doc/" + slug,                      // should work with fully qualified url
+		"http://mywiki.getoutline.com/doc/" + slug + "/edit",  // should work with paths after document slug
+		"http://mywiki.getoutline.com/doc/" + slug + "#state", // should work with hash
+		"/doc/" + slug,                       // should work with path
+		"/doc/" + slug + "#my-heading-hash",  // should work with path and hash
+		"https://example.com/collection/abc", // not a document
+		"/doc/",                              // no slug
+		"not a url",                          // not a URL
+	}
+	var nodes []string
+	for _, href := range hrefs {
+		nodes = append(nodes, `{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"`+href+`"}}]}`)
+	}
+	nodes = append(nodes,
+		`{"type":"mention","attrs":{"type":"document","modelId":"7f3a5c1e-0000-4000-8000-000000000001"}}`,
+		`{"type":"mention","attrs":{"type":"user","modelId":"7f3a5c1e-0000-4000-8000-000000000002"}}`,
+		`{"type":"text","text":"y","marks":[{"type":"link","attrs":{"href":"/doc/other-a1b2c3d4e5"}}]}`,
+	)
+	doc := content.Data(`{"type":"doc","content":[{"type":"paragraph","content":[` + strings.Join(nodes, ",") + `]}]}`)
+	got := content.DocumentIDs(doc)
+	want := []string{slug, "7f3a5c1e-0000-4000-8000-000000000001", "other-a1b2c3d4e5"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+}

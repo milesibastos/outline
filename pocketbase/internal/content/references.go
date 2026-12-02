@@ -137,3 +137,78 @@ func Apply(data Data, rewrites ...Rewrite) (Data, error) {
 	walk(doc)
 	return json.Marshal(doc)
 }
+
+// DocumentIDs is ProsemirrorHelper.parseDocumentIds: the documents that
+// document mentions and links point at, each once, in document order. A
+// mention gives an id, a link the segment after /doc/, an id or a slug.
+func DocumentIDs(data Data) []string {
+	var doc referenceNode
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	var walk func(n referenceNode)
+	walk = func(n referenceNode) {
+		if n.Type == "mention" && n.Attrs.Type == "document" {
+			add(n.Attrs.ModelID)
+		}
+		if n.Type == "text" {
+			for _, m := range n.Marks {
+				if m.Type == "link" {
+					add(documentSlug(m.Attrs.Href))
+				}
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return ids
+}
+
+type referenceNode struct {
+	Type  string `json:"type"`
+	Attrs struct {
+		Type    string `json:"type"`
+		ModelID string `json:"modelId"`
+	} `json:"attrs"`
+	Marks []struct {
+		Type  string `json:"type"`
+		Attrs struct {
+			Href string `json:"href"`
+		} `json:"attrs"`
+	} `json:"marks"`
+	Content []referenceNode `json:"content"`
+}
+
+// documentSlug is parseDocumentSlug: the path segment after "doc" in a URL
+// on any host, or a path on this one. Without a "doc" segment it is the
+// first segment, which is empty for a hierarchical path, and it is empty
+// when href is not a URL.
+func documentSlug(href string) string {
+	if strings.HasPrefix(href, "/") {
+		href = "http://localhost" + href
+	}
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	path := u.Opaque
+	if path == "" {
+		path = u.EscapedPath()
+	}
+	split := strings.Split(path, "/")
+	i := slices.Index(split, "doc") + 1
+	if i >= len(split) {
+		return ""
+	}
+	return split[i]
+}
