@@ -13,18 +13,21 @@ const AuthenticationsCollection = "authentications"
 
 // SaveAuthentication stores an IntegrationAuthentication with its token
 // encrypted, as the model's @Encrypted token column. data holds the other
-// columns (service, userId, teamId, scopes...).
+// columns (service, userId, teamId, scopes...). An empty token, of an
+// app installation that keeps none, stays empty.
 func SaveAuthentication(tx core.App, secretKey, token string, data map[string]any) (*core.Record, error) {
-	enc, err := vault.Encrypt(secretKey, token)
-	if err != nil {
-		return nil, err
-	}
 	rec, err := records.NewIn(tx, AuthenticationsCollection)
 	if err != nil {
 		return nil, err
 	}
 	rec.Load(data)
-	rec.Set("token", enc)
+	if token != "" {
+		enc, err := vault.Encrypt(secretKey, token)
+		if err != nil {
+			return nil, err
+		}
+		rec.Set("token", enc)
+	}
 	return rec, tx.Save(rec)
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/github"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -93,8 +94,12 @@ func main() {
 	notifications.Register(app, deps)
 	notifications.RegisterTasks(queue)
 	integrations.Register(app, deps)
-	integrations.RegisterTasks(queue)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
+	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
+	if err != nil {
+		log.Fatal(err)
+	}
+	integrations.RegisterTasks(queue, githubPlugin)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))
