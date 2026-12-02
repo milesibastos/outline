@@ -38,6 +38,7 @@ partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notific
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
+partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
@@ -116,18 +117,20 @@ ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/document
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
 todo    server/queues/tasks/{Export*,DocumentImportTask,*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
 todo    server/queues/processors/*ImportsProcessor.ts # F2.11
-todo    server/queues/processors/{RevisionsProcessor,DocumentStateProcessor}.ts # F4.2
-todo    server/queues/tasks/{FlattenDocumentStateTask,DocumentUpdateTextTask}.ts # F4.2
+todo    server/queues/processors/RevisionsProcessor.ts # F4.2
+todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
+ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
+ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/processors/NotificationsRevokeProcessor.ts # F4.5
 todo    server/queues/tasks/*NotificationsTask.ts     # F4.5: revisions and shares
 partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # revisions and shares come with their ports
 ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{CommentCreated,CommentUpdated,GroupMentionedInComment,ReactionCreated,ReactionRemoved}NotificationsTask.ts pocketbase/internal/notifications/comments.go
 ported  server/queues/tasks/DocumentAccessRequestNotification{s,}Task.ts pocketbase/internal/notifications/access.go # its Node test is named DocumentAccessRequestNotificationTask.test.ts
+ported  server/queues/{processors/NotificationsRevokeProcessor,tasks/RevokeUserNotificationsTask}.ts pocketbase/internal/notifications/revoke.go
 ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscriptionRemoveUserTask,DocumentSubscriptionAddOwnerTask,DocumentSubscriptionRemoveUserTask}.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
@@ -162,7 +165,7 @@ ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
 todo    server/commands/documentImporter.ts         # F2.11
-todo    server/commands/documentStateFlattener.ts   # F4.2
+ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
@@ -174,6 +177,7 @@ ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifica
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
+ported  server/policies/revision.ts                 pocketbase/internal/policy/revision.go
 ported  server/policies/{user,userMembership}.ts    pocketbase/internal/policy/user.go pocketbase/internal/policy/users.go
 ported  server/policies/group.ts                    pocketbase/internal/policy/group.go
 ported  server/policies/webhookSubscription.ts      pocketbase/internal/policy/webhooksubscription.go
@@ -196,6 +200,7 @@ ported  server/presenters/{collection,document,user,membership,groupMembership,g
 ported  server/presenters/externalGroup.ts          pocketbase/internal/present/group.go
 ported  server/presenters/{comment,reaction}.ts     pocketbase/internal/present/comment.go
 ported  server/presenters/policy.ts                 pocketbase/internal/policy
+ported  server/presenters/revision.ts               pocketbase/internal/present/revision.go
 ported  server/presenters/{star,pin}.ts             pocketbase/internal/present/star.go
 ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
@@ -232,10 +237,10 @@ todo    server/routes/api/urls/**                   # F3.8
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
 ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
-todo    server/routes/api/revisions/**              # F2.13
+partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
-todo    server/routes/api/developer/**            # F3.12
+ported  server/routes/api/developer/**            pocketbase/internal/developer # registered only when NODE_ENV=development
 ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
 ported  server/routes/api/cron/**                   pocketbase/internal/jobs # app.Cron() runs the cron tasks; no HTTP trigger needed
 
@@ -266,6 +271,7 @@ todo    server/onboarding/**                        # F3.7 onboarding documents 
 fork    server/sidecar/**                           # the collaboration sidecar; not in upstream
 kept    server/collaboration/**                     server/sidecar # the sidecar imports these extensions
 ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server
+ported  server/collaboration/{sessions,SessionExtension}.ts pocketbase/internal/collab/sessions.go # the /collaboration proxy counts open connections in memory, in place of Redis records
 kept    server/editor/**                            server/sidecar # ProseMirror schema used by the conversions
 kept    shared/editor/**                            server/sidecar app # editor schema and helpers; the sidecar converts with it
 
