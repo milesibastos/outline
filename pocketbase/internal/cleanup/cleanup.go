@@ -1,15 +1,34 @@
-// Package cleanup ports the cron tasks that only prune old rows:
-// CleanupOldEventsTask, CleanupOldSearchQueriesTask,
-// CleanupOAuthAuthorizationCodeTask and CleanupWebhookDeliveriesTask.
+// Package cleanup ports Outline's housekeeping cron tasks (server/queues/tasks
+// and plugins/webhooks/server/tasks) and the background tasks they schedule:
+//
+//   - pruning old rows: CleanupOldEventsTask, CleanupOldSearchQueriesTask,
+//     CleanupOAuthAuthorizationCodeTask, CleanupOldNotificationsTask,
+//     CleanupWebhookDeliveriesTask, CleanupDocumentInsightsTask and
+//     CleanupOldImportsTask;
+//   - expiring or failing stuck work: CleanupExpiredFileOperationsTask,
+//     ErrorTimedOutFileOperationsTask and ErrorTimedOutImportsTask;
+//   - CleanupDeletedDocumentsTask, CleanupDynamicOAuthClientsTask and
+//     CleanupDemotedUserTask;
+//   - CleanupDeletedTeamsTask with CleanupDeletedTeamTask, which permanently
+//     delete teams 30 days after they were deleted (teamPermanentDeleter);
+//   - document insights: RollupDocumentInsightsTask,
+//     RollupWeeklyDocumentInsightsTask and UpdateDocumentsPopularityScoreTask.
+//
+// Outline splits some of these runs into partitions spread over a window so
+// that several workers share them. One process owns the SQLite database here,
+// so each run does its whole share at once.
 package cleanup
 
 import (
 	"context"
+	"maps"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
@@ -17,60 +36,188 @@ import (
 // lock briefly.
 const batchSize = 1000
 
-// task is a cron task that deletes the rows of table whose column is older
-// than its cutoff, at most limit per run (0 for no limit).
-type task struct {
+// prune deletes the rows of table whose column is set and older than the
+// cutoff, and that match where (an SQL condition, or empty).
+type prune struct {
+	table  string
+	column string
+	where  string
+	cutoff func(now time.Time) time.Time
+}
+
+// pruneTask is a cron task that runs its prunes in order, each deleting at
+// most limit rows per run (no limit when 0).
+type pruneTask struct {
 	name   string
 	every  jobs.Interval
 	limit  int
-	table  string
-	column string
-	cutoff func(now types.DateTime) types.DateTime
+	prunes []prune
 }
 
-var tasks = []task{
+var pruneTasks = []pruneTask{
 	// Events and search queries are kept for a year, 100,000 per run.
-	{"CleanupOldEventsTask", jobs.Hourly, 100_000, "events", "createdAt", yearAgo},
-	{"CleanupOldSearchQueriesTask", jobs.Hourly, 100_000, "search_queries", "createdAt", yearAgo},
-	// OAuth authorization codes, a month after they expire.
-	{"CleanupOAuthAuthorizationCodeTask", jobs.Daily, 0, "oauth_authorization_codes", "expiresAt",
-		func(now types.DateTime) types.DateTime { return now.AddDate(0, -1, 0) }},
+	{"CleanupOldEventsTask", jobs.Hourly, 100_000, []prune{{table: "events", column: "createdAt", cutoff: ago(-1, 0, 0)}}},
+	{"CleanupOldSearchQueriesTask", jobs.Hourly, 100_000, []prune{{table: "search_queries", column: "createdAt", cutoff: ago(-1, 0, 0)}}},
 
-	// Webhook deliveries, a week after they were made.
-	{"CleanupWebhookDeliveriesTask", jobs.Daily, 0, "webhook_deliveries", "createdAt",
-		func(now types.DateTime) types.DateTime { return now.AddDate(0, 0, -7) }},
+	// OAuth authorization codes, a month after they expire.
+	{"CleanupOAuthAuthorizationCodeTask", jobs.Daily, 0, []prune{{table: "oauth_authorization_codes", column: "expiresAt", cutoff: ago(0, -1, 0)}}},
+
+	// Notifications after a year, or six months once viewed.
+	{"CleanupOldNotificationsTask", jobs.Hourly, 0, []prune{
+		{table: "notifications", column: "createdAt", cutoff: ago(-1, 0, 0)},
+		{table: "notifications", column: "createdAt", where: "[[viewedAt]] != ''", cutoff: ago(0, -6, 0)},
+	}},
+
+	// Webhook deliveries after a week.
+	{"CleanupWebhookDeliveriesTask", jobs.Daily, 0, []prune{{table: "webhook_deliveries", column: "createdAt", cutoff: ago(0, 0, -7)}}},
+
+	// Daily and weekly document insights after 365 days, counted from the
+	// start of today in UTC as `date` is a UTC day.
+	{"CleanupDocumentInsightsTask", jobs.Daily, 0, []prune{{table: "document_insights", column: "date", cutoff: func(now time.Time) time.Time {
+		return utcDay(now).AddDate(0, 0, -365)
+	}}}},
 }
 
-func yearAgo(now types.DateTime) types.DateTime { return now.AddDate(-1, 0, 0) }
+// ago returns a cutoff that moves now by the given years, months and days.
+func ago(years, months, days int) func(time.Time) time.Time {
+	return func(now time.Time) time.Time { return now.AddDate(years, months, days) }
+}
 
-// Register registers the cleanup cron tasks on q.
-func Register(q *jobs.Queue) {
-	for _, t := range tasks {
+// dateTime converts t for comparison with PocketBase date fields.
+func dateTime(t time.Time) string {
+	d, _ := types.ParseDateTime(t)
+	return d.String()
+}
+
+// utcDay is the start of t's day in UTC.
+func utcDay(t time.Time) time.Time {
+	return t.UTC().Truncate(24 * time.Hour)
+}
+
+// sqlLimit converts a task's limit for a LIMIT clause: no limit when 0 or
+// less, as the prune tasks treat it.
+func sqlLimit(limit int) int64 {
+	if limit <= 0 {
+		return -1
+	}
+	return int64(limit)
+}
+
+// cronTask is a cron task that reports how many items it handled.
+type cronTask struct {
+	name  string
+	every jobs.Interval
+	// msg is logged with the count when it is positive.
+	msg string
+	run func(ctx context.Context, app core.App, now time.Time, limit int) (int, error)
+}
+
+// Register registers the cleanup tasks on q. storage holds the files that
+// expired file operations and deleted OAuth clients leave behind.
+func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig) {
+	for _, t := range pruneTasks {
 		q.Cron(t.name, t.every, t.limit, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 			limit := 0
 			if t.limit > 0 {
 				limit = props.Limit
 			}
-			n, err := DeleteOlderThan(ctx, app, t.table, t.column, t.cutoff(types.NowDateTime()), limit)
+			return t.run(ctx, app, time.Now(), limit)
+		})
+	}
+
+	tasks := []cronTask{
+		{"CleanupOldImportsTask", jobs.Daily, "Deleted old import tasks",
+			func(ctx context.Context, app core.App, now time.Time, _ int) (int, error) {
+				return DeleteOldImportTasks(ctx, app, now)
+			}},
+		{"ErrorTimedOutImportsTask", jobs.Hourly, "Errored timed out imports",
+			func(_ context.Context, app core.App, now time.Time, limit int) (int, error) {
+				return ErrorTimedOutImports(app, now, limit)
+			}},
+		{"ErrorTimedOutFileOperationsTask", jobs.Hourly, "Errored timed out file operations",
+			func(_ context.Context, app core.App, now time.Time, limit int) (int, error) {
+				return ErrorTimedOutFileOperations(app, now, limit)
+			}},
+		{"CleanupExpiredFileOperationsTask", jobs.Hourly, "Expired file operations",
+			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
+				return ExpireFileOperations(ctx, app, storage, now, limit)
+			}},
+		{"CleanupDeletedDocumentsTask", jobs.Hourly, "Destroyed deleted documents",
+			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
+				return DeleteTrashedDocuments(ctx, app, q, now, limit)
+			}},
+		{"CleanupDynamicOAuthClientsTask", jobs.Daily, "Deleted dynamic OAuth clients",
+			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
+				return DeleteDynamicOAuthClients(ctx, app, storage, now, limit)
+			}},
+		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
+		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
+	}
+	for _, t := range tasks {
+		q.Cron(t.name, t.every, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
+			n, err := t.run(ctx, app, time.Now(), props.Limit)
 			if n > 0 {
-				app.Logger().Info("Deleted old rows", "table", t.table, "deleted", n)
+				app.Logger().Info(t.msg, "count", n)
 			}
 			return err
 		})
 	}
+
+	registerTeams(q)
+	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
+		now := time.Now()
+		if !popularity.due(props.ScheduledAt, now) {
+			return nil
+		}
+		n, err := UpdatePopularityScores(ctx, app, popularity, now)
+		if n > 0 {
+			app.Logger().Info("Updated document popularity scores", "count", n)
+		}
+		return err
+	})
+	jobs.Define(q, CleanupDemotedUserTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
+		func(ctx context.Context, app core.App, props CleanupDemotedUserProps) error {
+			return CleanupDemotedUser(ctx, app, props.UserID)
+		})
 }
 
-// DeleteOlderThan deletes up to limit rows of table (no limit when 0) whose
-// date column is set and before cutoff, oldest first, in batches, and
-// returns how many it deleted. It deletes with SQL, so record hooks do not
-// run: use it only for tables without any.
-func DeleteOlderThan(ctx context.Context, app core.App, table, column string, cutoff types.DateTime, limit int) (int, error) {
-	// Without a limit every match goes, so skip sorting, which needs an
-	// index on column to be cheap.
-	order := ""
-	if limit > 0 {
-		order = " ORDER BY [[" + column + "]]"
+// run runs the task's prunes, each deleting at most limit rows (no limit
+// when 0).
+func (t pruneTask) run(ctx context.Context, app core.App, now time.Time, limit int) error {
+	for _, p := range t.prunes {
+		n, err := deleteOlderThan(ctx, app, p, dateTime(p.cutoff(now)), limit)
+		if n > 0 {
+			app.Logger().Info("Deleted old rows", "table", p.table, "deleted", n)
+		}
+		if err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// deleteOlderThan deletes up to limit rows (no limit when 0) that p selects
+// with cutoff, oldest first, and returns how many it deleted.
+func deleteOlderThan(ctx context.Context, app core.App, p prune, cutoff string, limit int) (int, error) {
+	where := "[[" + p.column + "]] != '' AND [[" + p.column + "]] < {:cutoff}"
+	if p.where != "" {
+		where += " AND (" + p.where + ")"
+	}
+
+	// Without a limit every match goes, so skip sorting, which needs an index
+	// on column to be cheap.
+	if limit > 0 {
+		where += " ORDER BY [[" + p.column + "]]"
+	}
+	return deleteInBatches(ctx, app, p.table, where, dbx.Params{"cutoff": cutoff}, limit)
+}
+
+// deleteInBatches deletes up to limit rows of table (no limit when 0) that
+// match where (an SQL condition, optionally followed by an ORDER BY), in
+// batches of batchSize, and returns how many it deleted. It deletes with
+// SQL, so record hooks and cascades do not run: use it only for rows that
+// have none.
+func deleteInBatches(ctx context.Context, app core.App, table, where string, params dbx.Params, limit int) (int, error) {
 	total := 0
 	for limit == 0 || total < limit {
 		if err := ctx.Err(); err != nil {
@@ -80,10 +227,11 @@ func DeleteOlderThan(ctx context.Context, app core.App, table, column string, cu
 		if limit > 0 {
 			batch = min(batch, limit-total)
 		}
+		p := dbx.Params{"batch": batch}
+		maps.Copy(p, params)
 		res, err := app.NonconcurrentDB().NewQuery(
-			"DELETE FROM {{" + table + "}} WHERE [[id]] IN (SELECT [[id]] FROM {{" + table + "}} " +
-				"WHERE [[" + column + "]] != '' AND [[" + column + "]] < {:cutoff}" + order + " LIMIT {:batch})",
-		).Bind(dbx.Params{"cutoff": cutoff, "batch": batch}).Execute()
+			"DELETE FROM {{" + table + "}} WHERE [[id]] IN (SELECT [[id]] FROM {{" + table + "}} WHERE " + where + " LIMIT {:batch})",
+		).Bind(p).Execute()
 		if err != nil {
 			return total, err
 		}

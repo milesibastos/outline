@@ -201,7 +201,8 @@ todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
 todo    server/routes/api/{oauthClients,oauthAuthentications}/** # F3.10
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
-todo    server/routes/api/{developer,batch}/**      # F3.12
+todo    server/routes/api/developer/**            # F3.12
+ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
 ported  server/routes/api/cron/**                   pocketbase/internal/jobs # app.Cron() runs the cron tasks; no HTTP trigger needed
 
 # --- Other routes and services ----------------------------------------------
