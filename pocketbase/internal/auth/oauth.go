@@ -153,7 +153,3 @@ func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
-
-// RequestHost is the hostname a request came to, lowercased and without
-// its port.
-func RequestHost(e *core.RequestEvent) string { return requestHost(e) }

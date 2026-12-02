@@ -389,7 +389,7 @@ func TestCreateWithoutSecretKeepsNoRecord(t *testing.T) {
 	e := newEnvWith(t, func(c *files.Config) { c.SecretKey = "" })
 	res := e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner)
 	expectStatus(t, res, http.StatusInternalServerError, "internal_server_error")
-	if n, _ := e.app.CountRecords("attachments"); n != 0 {
+	if n := e.countAttachments(); n != 0 {
 		t.Fatalf("%d attachments left without a signed upload", n)
 	}
 }
