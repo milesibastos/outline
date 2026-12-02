@@ -10,7 +10,7 @@ import {
 } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { safeEqual } from "@server/utils/crypto";
-import type { HTMLOptions, MarkdownUpdate } from "./content";
+import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
   convertImport,
@@ -20,6 +20,7 @@ import {
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
+  restoreRevision,
   serializeImport,
   stateToProsemirror,
 } from "./content";
@@ -47,6 +48,10 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   passes the group's members as userIds, and groupId is refused.
  *   collectionId matches the collection the document was in when the
  *   connection was authorized.
+ * - documents.restoreRevision is Document.restoreFromRevision: the revision
+ *   (content, or text for old revisions) applied to the document's state as
+ *   one change, which the Go server saves and then calls
+ *   collaboration.reload for.
  * - documents.convertImport and documents.serializeImport are the two halves
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
@@ -90,6 +95,11 @@ export class Api {
         ),
       }),
       "documents.applyUpdate": (body) => applyMarkdownUpdate(update(body)),
+      "documents.restoreRevision": (body) =>
+        restoreRevision({
+          state: optionalString(body, "state"),
+          revision: revision(body),
+        }),
       "documents.convertImport": (body) =>
         convertImport(
           Buffer.from(string(body, "data"), "base64"),
@@ -246,6 +256,18 @@ function htmlOptions(body: Body): HTMLOptions {
     headingPrefix: optionalString(body, "headingPrefix") as
       | HTMLOptions["headingPrefix"]
       | undefined,
+  };
+}
+
+function revision(body: Body): DocumentSource {
+  const value = body.revision;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw ValidationError("revision must be an object");
+  }
+  const source = value as Body;
+  return {
+    content: source.content ? content(source, "content") : undefined,
+    text: optionalString(source, "text"),
   };
 }
 

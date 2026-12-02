@@ -2,6 +2,7 @@ import { Node } from "prosemirror-model";
 import * as Y from "yjs";
 import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
+import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
 import {
@@ -202,6 +203,46 @@ export function applyMarkdownUpdate(update: MarkdownUpdate): {
       ).toString("base64")
     : undefined;
   return { content: doc.toJSON() as ProsemirrorData, text, state };
+}
+
+/** A document restored to a revision, for documents.restore. */
+export interface RevisionRestore {
+  /** The document's collaborative state, base64 encoded, if it has any. */
+  state?: string | null;
+  /** The revision. */
+  revision: DocumentSource;
+}
+
+/**
+ * Restores a document to a revision, like Document.restoreFromRevision: the
+ * revision's content in the editor's normalized form, its Markdown, and the
+ * document's state changed to it with a single change, so open editors
+ * receive it.
+ *
+ * @param restore the document's state and the revision.
+ * @returns the new content and Markdown text, and state if the document had state.
+ */
+export function restoreRevision(restore: RevisionRestore): {
+  content: ProsemirrorData;
+  text: string;
+  state?: string;
+} {
+  const revision = toNode(restore.revision);
+  // match the editor's normalized form so open editors do not repair it
+  const doc = withTrailingNode(revision);
+  const state = restore.state
+    ? Buffer.from(
+        MarkdownEditHelper.applyToState(
+          Buffer.from(restore.state, "base64"),
+          doc
+        )
+      ).toString("base64")
+    : undefined;
+  return {
+    content: doc.toJSON() as ProsemirrorData,
+    text: ProsemirrorHelper.toMarkdown(revision),
+    state,
+  };
 }
 
 /**
