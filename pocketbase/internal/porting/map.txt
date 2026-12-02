@@ -26,6 +26,7 @@ dropped server/scripts/{bootstrap,checkMigrations,install-local-ssl,release,rese
 dropped server/config/**                            # Sequelize config; PocketBase owns the database
 partial server/models/**                            pocketbase/migrations pocketbase/records pocketbase/checks # columns come from server/migrations; hooks, scopes and validations live with the Go package that ports the model
 dropped server/models/decorators/**                 # Sequelize decorators
+ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook secrets; other encrypted columns still store plain values
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
@@ -151,10 +152,12 @@ todo    server/commands/subscriptionCreator.ts      # F3.6
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
+ported  server/policies/webhookSubscription.ts      pocketbase/internal/policy/webhooksubscription.go
 partial server/policies/user.ts                     pocketbase/internal/policy/user.go # users.list visibility; the rest is F3.1
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
+ported  server/policies/integration.ts              pocketbase/internal/policy/integration.go
 ported  server/policies/{star,pins}.ts              pocketbase/internal/policy/star.go pocketbase/internal/repo # the store enforces isOwner on stars.update and stars.delete (ownStar)
 ported  server/policies/comment.ts                  pocketbase/internal/policy/comment.go
 ported  server/policies/reaction.ts                 pocketbase/internal/repo pocketbase/internal/comments # the store checks ownership; reactions.list checks the comment
@@ -171,6 +174,7 @@ ported  server/presenters/policy.ts                 pocketbase/internal/policy
 ported  server/presenters/{star,pin}.ts             pocketbase/internal/present/star.go
 ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
+ported  server/presenters/integration.ts            pocketbase/internal/present/integration.go
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
@@ -205,7 +209,7 @@ ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
 todo    server/routes/api/{oauthClients,oauthAuthentications}/** # F3.10
-todo    server/routes/api/integrations/**           # F3.11
+ported  server/routes/api/integrations/**           pocketbase/internal/integrations
 todo    server/routes/api/developer/**            # F3.12
 ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
 ported  server/routes/api/cron/**                   pocketbase/internal/jobs # app.Cron() runs the cron tasks; no HTTP trigger needed
@@ -262,7 +266,8 @@ ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/aut
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
 todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
-todo    plugins/webhooks/server/**                  # F3.11, F7.2
+ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
+ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
