@@ -43,6 +43,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
+partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode and getEmailUpdateToken; deletePreviousAvatar is not ported
@@ -85,6 +86,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls poc
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -169,7 +171,7 @@ ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/f
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-todo    server/commands/shareLoader.ts              # F3.3, F8.2
+partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect and urls.unfurl; the rest is F3.3, F8.2
 ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
 
 # --- Policies and presenters -------------------------------------------------
@@ -193,6 +195,8 @@ partial server/policies/fileOperation.ts            pocketbase/internal/collecti
 ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
+ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
+ported  server/policies/searchQuery.ts              pocketbase/internal/searches # owner checks in the queries
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -211,6 +215,7 @@ partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
 ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
+ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts pocketbase/internal/present
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -230,7 +235,12 @@ ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/n
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
+ported  server/routes/api/views/**                  pocketbase/internal/views
+ported  server/routes/api/events/**                 pocketbase/internal/activity
+ported  server/routes/api/searches/**               pocketbase/internal/searches
+ported  server/routes/api/urls/**                   pocketbase/internal/links # plugins pass their unfurl providers to links.Register
+ported  server/routes/api/relationships/**          pocketbase/internal/relationships
+ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
@@ -296,6 +306,7 @@ todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
-todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
+todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

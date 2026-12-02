@@ -59,6 +59,17 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/views/, internal/searches/, internal/relationships/: the
+    views.*, searches.* and relationships.* endpoints.
+  - internal/emojis/: the emojis.* endpoints (custom emojis), and
+    internal/shares/ what they need of public shares.
+  - internal/activity/: the events.list endpoint (activity stream and
+    audit log).
+  - internal/links/: the urls.* endpoints (embed checks, custom domain
+    validation, link unfurls). Plugins unfurl external URLs through
+    links.UnfurlProvider.
+  - internal/iframely/: the Iframely plugin, which unfurls any other
+    external URL.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
