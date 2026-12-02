@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"fmt"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -9,8 +11,11 @@ import (
 // Collection.membershipUserIds: the users with a membership of the record
 // with the permission, directly or through a group, each once. key is the
 // membership column that points at the record (outlineCollectionId or
-// documentId).
+// documentId); any other key is an error, as it is written into the query.
 func MemberUserIDs(app core.App, key, id, permission string) ([]string, error) {
+	if key != "outlineCollectionId" && key != "documentId" {
+		return nil, fmt.Errorf("policy: no membership column %q", key)
+	}
 	var ids []string
 	err := app.DB().NewQuery(`
 		SELECT m.userId FROM user_permissions m

@@ -2,7 +2,9 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 
@@ -267,10 +269,12 @@ func commentContext(app core.App, ev events.Event) (*readers, *core.Record, erro
 	return r, c, nil
 }
 
-// notifyMentions notifies the users mentioned in a comment who may read the
-// document, and schedules GroupMentionedInCommentNotificationsTask for each
-// mentioned group. It returns the ids of the users notified.
-func (t *tasks) notifyMentions(ctx context.Context, app core.App, ev events.Event, r *readers, c *core.Record, mentions []mention) (map[string]bool, error) {
+// mentionNotifications returns the notifications of the users mentioned in
+// a comment who may read the document, the
+// GroupMentionedInCommentNotificationsTask events of the groups mentioned,
+// and the ids of the users notified. It writes nothing, so that a task can
+// read everything it needs before it writes.
+func mentionNotifications(app core.App, ev events.Event, r *readers, c *core.Record, mentions []mention) ([]notification, []events.Event, map[string]bool, error) {
 	notified := map[string]bool{}
 	var ns []notification
 	for _, m := range mentions {
@@ -279,44 +283,61 @@ func (t *tasks) notifyMentions(ctx context.Context, app core.App, ev events.Even
 		}
 		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		recipient, err := findUser(app, m.ModelID)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if recipient == nil || recipient.Id == actorID || !subscribedTo(recipient, "comments.mentioned") {
 			continue
 		}
 		if ok, err := r.can(recipient); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		} else if ok {
 			ns = append(ns, r.commentNotification("comments.mentioned", recipient.Id, actorID, c.Id))
 			notified[recipient.Id] = true
 		}
 	}
-	if err := createNotifications(ctx, app, t.pub, ns...); err != nil {
-		return nil, err
-	}
 
 	// Each mentioned group's members are notified by a task of its own.
+	var groups []events.Event
 	for _, m := range mentionsOf(mentions, "group") {
 		if ok, err := mentionable(app, m.ModelID); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		} else if !ok {
 			continue
 		}
 		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		e := ev
 		e.Data = map[string]any{"groupId": m.ModelID, "actorId": actorID}
-		if err := t.jobs.Enqueue(app, groupMentionedTask, e); err != nil {
-			return nil, err
-		}
+		groups = append(groups, e)
 	}
-	return notified, nil
+	return ns, groups, notified, nil
+}
+
+// notifyAll creates the notifications and schedules
+// GroupMentionedInCommentNotificationsTask for each of groups in one
+// transaction, so that a task retried after a failed read does not notify
+// anyone twice.
+func (t *tasks) notifyAll(ctx context.Context, app core.App, ns []notification, groups []events.Event) error {
+	if len(ns) == 0 && len(groups) == 0 {
+		return nil
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := createNotifications(ctx, tx, t.pub, ns...); err != nil {
+			return err
+		}
+		for _, e := range groups {
+			if err := t.jobs.Enqueue(tx, groupMentionedTask, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // commentCreated is CommentCreatedNotificationsTask: it subscribes the
@@ -337,21 +358,24 @@ func (t *tasks) commentCreated(ctx context.Context, app core.App, ev events.Even
 			return err
 		}
 	}
-	mentioned, err := t.notifyMentions(ctx, app, ev, r, c, commentMentions(c))
+	ns, groups, mentioned, err := mentionNotifications(app, ev, r, c, commentMentions(c))
 	if err != nil {
 		return err
 	}
+
+	// The mention notifications are not saved yet, so the thread's
+	// unsubscribed users are worked out without them. That leaves the
+	// recipients unchanged: the users they notify are left out below anyway.
 	recipients, err := commentRecipients(app, r, c, author)
 	if err != nil {
 		return err
 	}
-	var ns []notification
 	for _, u := range recipients {
 		if !mentioned[u.Id] {
 			ns = append(ns, r.commentNotification("comments.create", u.Id, author, c.Id))
 		}
 	}
-	return createNotifications(ctx, app, t.pub, ns...)
+	return t.notifyAll(ctx, app, ns, groups)
 }
 
 // commentUpdated is CommentUpdatedNotificationsTask: a resolved thread
@@ -373,8 +397,11 @@ func (t *tasks) commentUpdated(ctx context.Context, app core.App, ev events.Even
 		return err
 	}
 	mentions := slices.DeleteFunc(commentMentions(c), func(m mention) bool { return !slices.Contains(newIDs, any(m.ID)) })
-	_, err = t.notifyMentions(ctx, app, ev, r, c, mentions)
-	return err
+	ns, groups, _, err := mentionNotifications(app, ev, r, c, mentions)
+	if err != nil {
+		return err
+	}
+	return t.notifyAll(ctx, app, ns, groups)
 }
 
 // commentResolved notifies the authors of a resolved thread and the users
@@ -460,15 +487,23 @@ func (t *tasks) reactionCreated(ctx context.Context, app core.App, ev events.Eve
 		return err
 	}
 	data := map[string]any{"emoji": ev.Data["emoji"]}
-	existing, err := app.FindFirstRecordByFilter(notificationsName, "event = 'reactions.create' && userId = {:u} && commentId = {:c}",
-		dbx.Params{"u": recipient.Id, "c": c.Id})
-	if err == nil {
+
+	// The lookup and the write share a transaction, so that reactions from
+	// two users at once do not each create a notification.
+	return app.RunInTransaction(func(tx core.App) error {
+		existing, err := tx.FindFirstRecordByFilter(notificationsName, "event = 'reactions.create' && userId = {:u} && commentId = {:c}",
+			dbx.Params{"u": recipient.Id, "c": c.Id})
+		if errors.Is(err, sql.ErrNoRows) {
+			n := r.commentNotification("reactions.create", recipient.Id, actor.Id, c.Id)
+			n.Data = data
+			return createNotifications(ctx, tx, t.pub, n)
+		}
+		if err != nil {
+			return err
+		}
 		existing.Load(map[string]any{"viewedAt": "", "archivedAt": "", "actorId": actor.Id, "data": data})
-		return app.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), existing)
-	}
-	n := r.commentNotification("reactions.create", recipient.Id, actor.Id, c.Id)
-	n.Data = data
-	return createNotifications(ctx, app, t.pub, n)
+		return tx.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), existing)
+	})
 }
 
 // reactionRemoved is ReactionRemovedNotificationsTask: it archives the
