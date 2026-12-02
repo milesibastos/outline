@@ -117,9 +117,14 @@ type Client struct {
 	Header http.Header
 }
 
-// NewClient returns a client that calls handler as user.
+// NewClient returns a client that calls handler as user, or signed out
+// when user is nil.
 func NewClient(t testing.TB, app core.App, handler http.Handler, user *core.Record) *Client {
-	return &Client{t: t, handler: handler, token: Session(t, app, user), Header: http.Header{}}
+	c := &Client{t: t, handler: handler, Header: http.Header{}}
+	if user != nil {
+		c.token = Session(t, app, user)
+	}
+	return c
 }
 
 // Response is a recorded response with its decoded JSON body.

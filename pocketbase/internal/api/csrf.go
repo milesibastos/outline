@@ -103,9 +103,10 @@ func isSafeMethod(e *core.RequestEvent) bool {
 
 // VerifyCSRFToken checks the double-submit CSRF token of a request that is
 // authenticated by the sessionCookie cookie, like verifyCSRFToken in
-// server/middlewares/csrf.ts. Safe methods (GET, HEAD, OPTIONS), and
-// requests with an Authorization header or without a session cookie, are
-// not exposed to CSRF and pass.
+// server/middlewares/csrf.ts. Safe methods, API routes that a read-only API
+// key may call (the web client sends no token to them, though some still
+// write, such as collections.export), requests with an Authorization header
+// and requests without a session cookie pass.
 //
 // @param e the request.
 // @param secret the key tokens are signed with (SECRET_KEY).
@@ -115,10 +116,20 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 	if isSafeMethod(e) {
 		return nil
 	}
+
+	// As shouldProtectRequest, an API route that a read-only API key may call
+	// is not checked: the web client sends no token to it. Some of these
+	// routes still write, such as collections.export and documents.search.
+	if path := e.Request.URL.Path; strings.HasPrefix(path, "/api/") && CanAccess(path, []string{"read"}) {
+		return nil
+	}
 	if e.Request.Header.Get("Authorization") != "" {
 		return nil
 	}
-	if _, err := e.Request.Cookie(sessionCookie); err != nil {
+
+	// An empty session cookie authenticates nothing, as in Node, where it is
+	// not a cookie transport.
+	if c, err := e.Request.Cookie(sessionCookie); err != nil || c.Value == "" {
 		return nil
 	}
 	c, err := e.Request.Cookie(csrfCookieName(e))
