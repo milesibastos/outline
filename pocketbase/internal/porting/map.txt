@@ -51,7 +51,7 @@ partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode and getEmailUpdateToken; deletePreviousAvatar is not ported
 partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/users pocketbase/internal/web/workspace.go # sign-in, provisioning and session rules in auth; isDomainAllowed and isTeamDomain also in users (invites, email changes, guests); url and publicAvatarUrl for the app shell
-partial server/models/Integration.ts                pocketbase/internal/web/workspace.go # findAnalyticsIntegrationsForTeam; the rest is F3.11
+partial server/models/Integration.ts                pocketbase/internal/web/workspace.go pocketbase/internal/integrations/processor.go # findAnalyticsIntegrationsForTeam, destoryIntegrationAuthentications; the rest is F3.11
 ported  server/models/helpers/IntegrationHelper.ts  pocketbase/internal/web/workspace.go
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents pocketbase/internal/users # memberships that grant access; users lists them and lowers them on demotion
 partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events pocketbase/internal/present # validation, filterByMember (groups.list userId), memberCount (present.Groups), touching updatedAt, namespace and modelId of member events
@@ -71,8 +71,10 @@ ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketba
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
-todo    server/middlewares/{apexAuthRedirect,apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+todo    server/middlewares/{apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
 ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
+partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # verifyOAuthStateNonce; OAuthClient is the sign-in providers
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy and allowFraming; allowStyleSrc waits for embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
@@ -145,7 +147,8 @@ ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscr
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
-todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
+todo    server/queues/processors/IntegrationCreatedProcessor.ts # F7.3: issue sources and the unfurl cache of embed integrations
+partial server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass uninstall hooks to RegisterTasks; clearing the unfurl cache of embeds is F7.3
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 todo    server/queues/tasks/CacheIssueSourcesTask.ts # F4.6
 todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
@@ -318,12 +321,14 @@ partial shared/types/**                             pocketbase/internal/policy p
 # --- Plugins -----------------------------------------------------------------
 
 partial plugins/{google,oidc,azure,discord,slack,email}/server/** pocketbase/internal/auth # env and errors used by sign-in
-ported  plugins/{google,oidc,azure,discord,slack,email}/server/auth/** pocketbase/internal/auth
+ported  plugins/{google,oidc,azure,discord,email}/server/auth/** pocketbase/internal/auth
+ported  plugins/slack/server/auth/**                pocketbase/internal/auth pocketbase/internal/slack # sign-in in internal/auth, slack.post in internal/slack
 partial plugins/{oidc,slack}/server/env.ts          pocketbase/internal/auth pocketbase/internal/web/env.go # env used by sign-in; @Public ones go in window.env
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
 todo    plugins/passkeys/server/processors/**       # F6.2
-todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
+ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
+ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3

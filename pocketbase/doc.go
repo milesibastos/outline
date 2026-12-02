@@ -79,6 +79,8 @@ storage, search and collaboration follow.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.
+  - internal/slack/: the Slack plugin (slack.post, the hooks and
+    SlackProcessor); sign-in with Slack is in internal/auth.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.

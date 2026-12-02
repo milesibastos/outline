@@ -1,0 +1,87 @@
+package auth
+
+import (
+	"crypto/subtle"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+)
+
+// What the plugins that connect a service through OAuth share
+// (server/utils/oauth.ts and server/middlewares/apexAuthRedirect.ts): the
+// Slack, GitHub, GitLab, Linear, Figma and Notion callbacks.
+
+// AuthTypeSlack is a request from Slack, made as the user whose Slack
+// account is linked (the hooks of the Slack plugin).
+const AuthTypeSlack = "slack"
+
+// VerifyOAuthStateNonce is verifyOAuthStateNonce: the nonce in an OAuth
+// state must match the one-time cookie the web app set when it started the
+// flow. The cookie is cleared whatever the outcome.
+func VerifyOAuthStateNonce(e *core.RequestEvent, cfg Config, cookieName, stateNonce string) error {
+	cookie, _ := e.Request.Cookie(cookieName)
+	e.SetCookie(&http.Cookie{
+		Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Domain: cookieDomain(cfg, requestHost(e)),
+	})
+	switch {
+	case cookie == nil || cookie.Value == "":
+		return errOAuthStateMismatch("OAuth state cookie was missing")
+	case stateNonce == "":
+		return errOAuthStateMismatch("State returned in OAuth flow was missing")
+	case subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(stateNonce)) != 1:
+		return errOAuthStateMismatch("State returned in OAuth flow did not match")
+	}
+	return nil
+}
+
+// ApexAuthRedirect is the apexAuthRedirect middleware, for the callbacks of
+// external flows that return to the URL setting's host. A request with a
+// session goes through. Without one, the user is sent on to their
+// workspace's host, where their session cookie is, to finish there:
+// teamID reads the workspace from the request (its OAuth state), and
+// redirectPath gives the URL to finish on. When there is no such workspace
+// the user lands on errorPath.
+func ApexAuthRedirect(cfg Config, teamID func(e *core.RequestEvent) string, redirectPath func(e *core.RequestEvent, team *core.Record) string, errorPath string) *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id: "outlineApexAuthRedirect",
+		Func: func(e *core.RequestEvent) error {
+			if user, _ := CurrentUser(e); user != nil {
+				return e.Next()
+			}
+			id := teamID(e)
+			if id == "" {
+				return e.Redirect(http.StatusFound, errorPath)
+			}
+			team, err := LiveRecord(e.App, "teams", id)
+			if err != nil {
+				e.App.Logger().Error("Error fetching team", "error", err)
+			}
+			if team == nil {
+				return e.Redirect(http.StatusFound, errorPath)
+			}
+			base := BaseDomain(cfg)
+			if sub, ok := strings.CutSuffix(requestHost(e), "."+base); ok && base != "" && sub == team.GetString("subdomain") {
+				return e.Redirect(http.StatusFound, "/")
+			}
+
+			// The workspace may be served from this very host (self-hosted,
+			// or a custom domain), where there is no session either: sending
+			// the browser there again would loop, so it signs in instead.
+			target := redirectPath(e, team)
+			if u, err := url.Parse(target); err == nil && (u.Host == "" || strings.EqualFold(u.Hostname(), requestHost(e))) {
+				return e.Redirect(http.StatusFound, "/")
+			}
+			return api.RedirectOnClient(e, target)
+		},
+	}
+}
+
+func errOAuthStateMismatch(message string) *Error {
+	return newError("state_mismatch", http.StatusBadRequest, message)
+}
