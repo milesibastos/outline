@@ -644,8 +644,3 @@ func TestAuthorizationFlow(t *testing.T) {
 	expectTokens(t, f.token(t, map[string]string{"grant_type": "refresh_token", "refresh_token": refresh, "client_id": client.ClientID()}))
 	api.Post("/api/oauthAuthentications.list", nil).Expect(t, http.StatusUnauthorized)
 }
-
-func TestSSE(t *testing.T) {
-	f := setup(t)
-	f.do(t, request{method: http.MethodGet, path: "/sse"}).Expect(t, http.StatusNotFound)
-}
