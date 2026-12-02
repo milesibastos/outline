@@ -1,8 +1,6 @@
 package integrations
 
 import (
-	"net/url"
-
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
@@ -122,12 +120,7 @@ func isString(v any) bool { _, ok := v.(string); return ok }
 
 func isNumber(v any) bool { _, ok := v.(float64); return ok }
 
-// isURL is z.url(): an absolute url with a scheme and a host.
 func isURL(v any) bool {
 	s, ok := v.(string)
-	if !ok {
-		return false
-	}
-	u, err := url.Parse(s)
-	return err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "")
+	return ok && api.IsURL(s)
 }

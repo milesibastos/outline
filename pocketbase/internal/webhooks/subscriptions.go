@@ -1,6 +1,6 @@
 // Package webhooks ports Outline's webhooks plugin (plugins/webhooks): the
-// webhookSubscriptions.* endpoints, the deliveries of events to the
-// subscribed urls, and the cron task that prunes old deliveries.
+// webhookSubscriptions.* endpoints and the deliveries of events to the
+// subscribed urls. CleanupWebhookDeliveriesTask is in internal/cleanup.
 //
 // A subscription's signing secret is encrypted with SECRET_KEY as the Node
 // server's @Encrypted columns are (see internal/vault), so subscriptions
@@ -88,32 +88,18 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	direction, err := b.String("direction")
+	sort, direction, err := api.ReadSort(b, "createdAt", sortColumns)
 	if err != nil {
 		return err
-	}
-	if direction != "ASC" {
-		direction = "DESC"
-	}
-	sort, err := b.String("sort")
-	if err != nil {
-		return err
-	}
-	if sort == "" {
-		sort = "createdAt"
-	}
-	if !slices.Contains(sortColumns, sort) {
-		return api.ValidationError("sort: Invalid sort parameter")
 	}
 	query, err := b.String("query")
 	if err != nil {
 		return err
 	}
-	cond := dbx.And(dbx.HashExp{"teamId": r.Actor.TeamID(), "deletedAt": ""})
+	cond := teamScope(r.Actor.TeamID())
 	if query != "" {
-		// SQLite's LIKE ignores ASCII case, as LOWER() does in Postgres.
 		// unaccent has no SQLite equivalent.
-		cond = dbx.And(cond, dbx.Like("name", query))
+		cond = dbx.And(cond, dbx.NewExp("instr(lower([[name]]), lower({:query})) > 0", dbx.Params{"query": query}))
 	}
 	find := func(offset, limit int) ([]*core.Record, error) {
 		var rows []*core.Record
@@ -122,15 +108,14 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		return rows, err
 	}
 	count := func() (int, error) {
-		var n int
-		err := r.E.App.RecordQuery(Subscriptions).Select("count(*)").AndWhere(cond).Row(&n)
-		return n, err
+		n, err := r.E.App.CountRecords(Subscriptions, cond)
+		return int(n), err
 	}
 	rows, page, err := api.PageQuery(r.E, p, find, count)
 	if err != nil {
 		return err
 	}
-	data, err := presentSubscriptions(r.E.App, h.deps.SecretKey, rows)
+	data, err := presentSubscriptions(r.E.App, h.deps.SecretKey, rows, r.Actor.User)
 	if err != nil {
 		return err
 	}
@@ -166,12 +151,7 @@ func (h *handlers) readInput(b api.Body) (input, error) {
 		return in, api.ValidationError("events: Required")
 	}
 	// compact() drops empty names.
-	in.events = []string{}
-	for _, e := range events {
-		if e != "" {
-			in.events = append(in.events, e)
-		}
-	}
+	in.events = slices.DeleteFunc(append([]string{}, events...), func(e string) bool { return e == "" })
 	if b.Has("secret") {
 		s, err := b.String("secret")
 		if err != nil {
@@ -196,7 +176,7 @@ func (h *handlers) checkURL(raw string) error {
 		return api.ValidationError("url: Webhook url must be %d characters or less", maxURLLength)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || !api.IsURL(raw) || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return api.ValidationError("url: Invalid URL")
 	}
 	if h.deps.Auth.CloudHosted {
@@ -230,7 +210,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		"createdById": r.Actor.ID(),
 		"teamId":      r.Actor.TeamID(),
 	})
-	if in.secret != nil && *in.secret != "" {
+	if in.secret != nil {
 		if err := h.setSecret(rec, *in.secret); err != nil {
 			return err
 		}
@@ -238,9 +218,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		// checkLimit. The count and the insert share SQLite's single write
 		// transaction, so concurrent creations cannot both pass.
-		var n int
-		err := tx.RecordQuery(Subscriptions).Select("count(*)").
-			AndWhere(dbx.HashExp{"teamId": r.Actor.TeamID(), "deletedAt": ""}).Row(&n)
+		n, err := tx.CountRecords(Subscriptions, teamScope(r.Actor.TeamID()))
 		if err != nil {
 			return err
 		}
@@ -307,6 +285,11 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"success": true})
 }
 
+// teamScope is a team's subscriptions that are not deleted.
+func teamScope(teamID string) dbx.Expression {
+	return dbx.HashExp{"teamId": teamID, "deletedAt": ""}
+}
+
 // load finds a subscription that is not deleted and that the actor may
 // change.
 func load(r *service.Request, app core.App, id string) (*core.Record, error) {
@@ -338,7 +321,7 @@ func (h *handlers) setSecret(rec *core.Record, secret string) error {
 }
 
 func (h *handlers) respond(r *service.Request, rec *core.Record) error {
-	data, err := presentSubscriptions(r.E.App, h.deps.SecretKey, []*core.Record{rec})
+	data, err := presentSubscriptions(r.E.App, h.deps.SecretKey, []*core.Record{rec}, r.Actor.User)
 	if err != nil {
 		return err
 	}
@@ -346,15 +329,23 @@ func (h *handlers) respond(r *service.Request, rec *core.Record) error {
 }
 
 // presentSubscriptions is presentWebhookSubscription, with each
-// subscription's creator.
-func presentSubscriptions(app core.App, secretKey string, subs []*core.Record) ([]map[string]any, error) {
-	ids := make([]string, len(subs))
-	for i, s := range subs {
-		ids[i] = s.GetString("createdById")
+// subscription's creator. known are users already loaded, such as the
+// actor, which need no query.
+func presentSubscriptions(app core.App, secretKey string, subs []*core.Record, known ...*core.Record) ([]map[string]any, error) {
+	var ids []string
+	for _, s := range subs {
+		if !slices.ContainsFunc(known, func(u *core.Record) bool { return u != nil && u.Id == s.GetString("createdById") }) {
+			ids = append(ids, s.GetString("createdById"))
+		}
 	}
 	creators, err := present.ByID(app, "users", ids)
 	if err != nil {
 		return nil, err
+	}
+	for _, u := range known {
+		if u != nil {
+			creators[u.Id] = u
+		}
 	}
 	out := make([]map[string]any, len(subs))
 	for i, s := range subs {

@@ -41,13 +41,11 @@ var (
 	creatableServices = []string{"diagrams", "grist", "google-analytics", "matomo", "umami", "gitlab"}
 )
 
-// sortColumns are the Integration model's attributes, which integrations.list
-// sorts by, mapped to their columns.
-var sortColumns = map[string]string{
-	"id": "id", "type": "type", "userId": "userId", "teamId": "teamId", "service": "service",
-	"collectionId": "outlineCollectionId", "authenticationId": "authenticationId",
-	"events": "events", "settings": "settings", "issueSources": "issueSources",
-	"createdAt": "createdAt", "updatedAt": "updatedAt", "deletedAt": "deletedAt",
+// sortColumns are the Integration model's attributes, which
+// integrations.list sorts by.
+var sortColumns = []string{
+	"id", "type", "userId", "teamId", "service", "collectionId", "authenticationId",
+	"events", "settings", "issueSources", "createdAt", "updatedAt", "deletedAt",
 }
 
 // Register binds the integrations.* endpoints. deps must already have its
@@ -71,23 +69,14 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	direction, err := b.String("direction")
+	sort, direction, err := api.ReadSort(b, "updatedAt", sortColumns)
 	if err != nil {
 		return err
 	}
-	if direction != "ASC" {
-		direction = "DESC"
-	}
-	sort, err := b.String("sort")
-	if err != nil {
-		return err
-	}
-	if sort == "" {
-		sort = "updatedAt"
-	}
-	column, ok := sortColumns[sort]
-	if !ok {
-		return api.ValidationError("sort: Invalid sort parameter")
+	// collectionId is renamed in PocketBase (see doc.go).
+	column := sort
+	if column == "collectionId" {
+		column = "outlineCollectionId"
 	}
 	where := dbx.HashExp{"teamId": r.Actor.TeamID(), "deletedAt": ""}
 	if typ, ok, err := b.OneOf("type", Types...); err != nil {
