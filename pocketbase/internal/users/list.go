@@ -38,9 +38,6 @@ var statusFilters = []string{"invited", "viewers", "admins", "members", "active"
 // roleByStatus are the statuses that are shorthand for a role.
 var roleByStatus = map[string]string{"viewers": policy.RoleViewer, "admins": policy.RoleAdmin, "members": policy.RoleMember}
 
-// likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 // legacyFilter is legacyUserParamsToFilter: the deprecated top-level
 // parameters as one filter expression, or nil.
 func legacyFilter(ids, emails []string, role, status string, isAdmin bool) *filter.Node {
@@ -203,10 +200,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 	if q.query != "" {
 		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		params := dbx.Params{"query": "%" + likeEscaper.Replace(q.query) + "%"}
-		search := []dbx.Expression{dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`, params)}
+		search := []dbx.Expression{api.LikeContains("name", q.query)}
 		if canReadEmails {
-			search = append(search, dbx.NewExp(`[[email]] LIKE {:query} ESCAPE '\'`, params))
+			search = append(search, api.LikeContains("email", q.query))
 		}
 		conds = append(conds, dbx.Or(search...))
 	}
@@ -243,7 +239,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		data[i] = present.UserWith(u, present.UserOptions{
 			IncludeEmail:    policy.CanUser(actor, "readEmail", u),
 			IncludeDetails:  policy.CanUser(actor, "readDetails", u),
-			DefaultLanguage: h.defaultLanguage(),
+			DefaultLanguage: h.deps.Auth.Language(),
 			InvitedBy:       inviters[u.GetString("invitedById")],
 		})
 	}

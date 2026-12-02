@@ -72,6 +72,14 @@ const (
 	stateMaxAge = 10 * time.Minute
 )
 
+// Language is DEFAULT_LANGUAGE: the configured default language, or en_US.
+func (cfg Config) Language() string {
+	if cfg.DefaultLanguage != "" {
+		return cfg.DefaultLanguage
+	}
+	return "en_US"
+}
+
 // Register adds the sign-in routes to the app. Provider settings found in
 // the environment (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, ...) are saved on the
 // accounts collection when the server starts.
@@ -79,9 +87,7 @@ func Register(app core.App, cfg Config) {
 	if cfg.AppName == "" {
 		cfg.AppName = "Outline"
 	}
-	if cfg.DefaultLanguage == "" {
-		cfg.DefaultLanguage = "en_US"
-	}
+	cfg.DefaultLanguage = cfg.Language()
 	h := &handlers{cfg: cfg}
 
 	// PocketBase's own OAuth2 sign-in would link identities and create

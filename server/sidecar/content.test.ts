@@ -8,6 +8,7 @@ import {
   prosemirrorToPlainText,
   prosemirrorToState,
   restoreRevision,
+  serializeProsemirror,
   stateToProsemirror,
 } from "./content";
 
@@ -21,6 +22,12 @@ describe("content", () => {
     expect(prosemirrorToMarkdown(content, { title: "Doc" })).toMatch(
       /^# Doc\n\nHello/
     );
+  });
+
+  it("serializes without normalizing", () => {
+    const spaced = markdownToProsemirror("One\n\n\\\n\nTwo");
+    expect(prosemirrorToMarkdown(spaced)).toEqual("One\n\n\nTwo");
+    expect(serializeProsemirror(spaced)).toEqual("One\n\n\\\nTwo");
   });
 
   it("returns plain text", () => {
