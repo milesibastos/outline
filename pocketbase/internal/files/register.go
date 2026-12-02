@@ -23,8 +23,9 @@ func Register(app core.App) *Storage {
 
 // RegisterWithConfig wires Outline's file storage into app:
 //
-//   - the attachments.list, attachments.create, attachments.delete,
-//     attachments.redirect, files.create and files.get endpoints;
+//   - the attachments.list, attachments.create, attachments.createFromUrl,
+//     attachments.delete, attachments.redirect, files.create and files.get
+//     endpoints;
 //   - removal of an attachment's file when its record is deleted.
 //
 // RegisterTasks adds its background tasks.
