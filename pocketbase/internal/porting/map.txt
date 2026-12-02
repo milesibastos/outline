@@ -32,12 +32,13 @@ ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
 ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/internal/oauth/tasks.go pocketbase/migrations # validators, credential generation, token lookups and copied logo cleanup
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
-partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold
+partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold; the toJSON options of public shares are content.Public
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
 partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
+partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
 partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
@@ -68,7 +69,8 @@ ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketba
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
-todo    server/middlewares/{apexAuthRedirect,apexRedirect,shareDomains,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+todo    server/middlewares/{apexAuthRedirect,apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+partial server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go # shares.RootShare for the shares.* API; the share pages (server/routes/shares.ts) wait for F8.2
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
@@ -97,7 +99,7 @@ ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # 
 ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
 ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
-todo    server/utils/sitemap.ts                     # F8.1
+ported  server/utils/sitemap.ts                     pocketbase/internal/shares/sitemap.go
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
 
@@ -175,7 +177,7 @@ ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/f
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect and urls.unfurl; the rest is F3.3, F8.2
+ported  server/commands/shareLoader.ts              pocketbase/internal/shares/info.go pocketbase/internal/shares/load.go
 ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
 
 # --- Policies and presenters -------------------------------------------------
@@ -199,6 +201,7 @@ ported  server/policies/fileOperation.ts            pocketbase/internal/policy/f
 ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
+ported  server/policies/share.ts                    pocketbase/internal/policy/share.go
 ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
 ported  server/policies/searchQuery.ts              pocketbase/internal/searches # owner checks in the queries
 
@@ -219,6 +222,7 @@ partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
 ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
+ported  server/presenters/share.ts                  pocketbase/internal/present/share.go
 ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts pocketbase/internal/present
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
@@ -231,7 +235,7 @@ partial server/routes/api/documents/**              pocketbase/internal/document
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
-todo    server/routes/api/shares/**                 # F3.3
+partial server/routes/api/shares/**                 pocketbase/internal/shares # F3.3: shares.subscribe, confirmSubscription and unsubscribe are not ported yet
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
 ported  server/routes/api/suggestions/**            pocketbase/internal/suggestions pocketbase/internal/documents/suggest.go # F3.4
 ported  server/routes/api/{stars,pins}/**           pocketbase/internal/stars pocketbase/internal/repo # the store reads and writes stars and pins
