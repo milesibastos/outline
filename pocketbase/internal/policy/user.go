@@ -39,16 +39,7 @@ func (a *Actor) canUser(action string, u *core.Record) bool {
 		if self {
 			return true
 		}
-		if !sameTeam {
-			return false
-		}
-		switch a.Preference("emailDisplay") {
-		case "none":
-			return a.IsAdmin()
-		case "members":
-			return a.IsAdmin() || a.role() == RoleMember
-		}
-		return true
+		return sameTeam && a.readsTeamEmails()
 	case "delete":
 		return teamAdmin || self && a.Preference("membersCanDeleteAccount") == true
 	case "activate", "suspend":

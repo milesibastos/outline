@@ -6,6 +6,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 )
 
@@ -14,9 +15,15 @@ import (
 type Tasks = tasks
 
 // NewTasks returns the processors and tasks, scheduling on jobs and
-// publishing to pub.
+// publishing to pub, with the content stub.
 func NewTasks(jobs queue, pub events.Publisher) *Tasks {
-	return &tasks{jobs: jobs, pub: pub}
+	return &tasks{jobs: jobs, pub: pub, content: &content.Stub{}}
+}
+
+// WithContent makes the tasks convert content with conv.
+func (t *tasks) WithContent(conv content.Converter) *Tasks {
+	t.content = conv
+	return t
 }
 
 // Run performs the processor or task called name with the event.

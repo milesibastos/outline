@@ -98,8 +98,41 @@ func TestConfigFromEnv(t *testing.T) {
 
 func TestHumanBytes(t *testing.T) {
 	for n, want := range map[int64]string{0: "0 Bytes", 1000: "1000 Bytes", 1024: "1 KB", 1536: "1.5 KB", 26214400: "25 MB"} {
-		if got := humanBytes(n); got != want {
-			t.Errorf("humanBytes(%d) = %q, want %q", n, got, want)
+		if got := HumanBytes(n); got != want {
+			t.Errorf("HumanBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// Extension gives mime-db's first extension for common types, whatever the
+// host's mime.types holds.
+func TestExtension(t *testing.T) {
+	for contentType, want := range map[string]string{
+		"image/png":                     ".png",
+		"IMAGE/PNG; charset=binary":     ".png",
+		"application/vnd.ms-excel":      ".xls",
+		"application/vnd.ms-powerpoint": ".ppt",
+		"application/x-tar":             ".tar",
+		"application/octet-stream":      ".bin",
+		"audio/mp4":                     ".m4a",
+		"":                              "",
+	} {
+		if got := Extension(contentType); got != want {
+			t.Errorf("Extension(%q) = %q, want %q", contentType, got, want)
+		}
+	}
+}
+
+func TestSerializeFilename(t *testing.T) {
+	for in, want := range map[string]string{
+		"notes.pdf":    "notes.pdf",
+		"a/b:c*d?.png": "a%2Fb%3Ac%2Ad%3F.png",
+		"100% done":    "100%25 done",
+		"trailing. . ": "trailing%2E%20%2E%20",
+		`q"<>|\.txt`:   "q%22%3C%3E%7C%5C.txt",
+	} {
+		if got := SerializeFilename(in); got != want {
+			t.Errorf("SerializeFilename(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

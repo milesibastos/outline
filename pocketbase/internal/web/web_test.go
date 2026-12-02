@@ -14,12 +14,14 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // Tests ported from server/routes/index.test.ts and workspace.test.ts. The
-// share, embed and OAuth discovery cases wait for those routes.
+// share page cases are in share_test.go; the embed and OAuth discovery
+// cases wait for those routes.
 
 // repoRoot is the Outline checkout holding this module.
 var repoRoot, _ = filepath.Abs(filepath.Join("..", "..", ".."))
@@ -83,7 +85,9 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 	app := testutil.App(t)
 	auth.Register(app, authCfg)
 	collab.Register(app, collab.Config{})
-	Register(app, configFromLookup(authCfg, files.Config{SecretKey: "secret", URL: env["URL"]}, getenv))
+	cfg := configFromLookup(authCfg, files.Config{SecretKey: "secret", URL: env["URL"]}, getenv)
+	cfg.Content = &content.Stub{}
+	Register(app, cfg)
 	return &fixture{t: t, app: app, handler: testutil.Handler(t, app)}
 }
 
@@ -341,7 +345,7 @@ func TestPolicyBooleans(t *testing.T) {
 	}
 	cfg := configFromLookup(auth.Config{URL: "https://outline.example.com"}, files.Config{},
 		func(k string) string { return env[k] })
-	csp := newServer(cfg).csp.header("outline.example.com", "abc", nil)
+	csp := newServer(cfg).csp.header("outline.example.com", "abc", nil, false)
 	if strings.Contains(csp, "'nonce-abc'") || !strings.Contains(csp, "outline.example.com/static/ 'unsafe-inline'") {
 		t.Errorf("policy %q should allow inline scripts", csp)
 	}

@@ -83,7 +83,11 @@ func TeamPolicy(a *Actor, cloudHosted bool) Policy {
 }
 
 // CanTeam reports whether the actor may take the action on their workspace.
+// Nobody (a nil actor) may take none.
 func (a *Actor) CanTeam(action string, cloudHosted bool) bool {
+	if a == nil {
+		return false
+	}
 	team := a.Team
 	inTeam := a.isTeam(team)
 	admin := inTeam && a.IsAdmin()

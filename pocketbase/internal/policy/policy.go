@@ -117,14 +117,14 @@ func (ev *evaluator) remember(target any, action string, compute func() any) Abi
 }
 
 func (ev *evaluator) collection(action string, c *Collection) Ability {
-	if c == nil {
+	if c == nil || ev.a == nil {
 		return false
 	}
 	return ev.remember(c, action, func() any { return ev.collectionCondition(action, c) })
 }
 
 func (ev *evaluator) document(action string, d *Document) Ability {
-	if d == nil {
+	if d == nil || ev.a == nil {
 		return false
 	}
 	return ev.remember(d, action, func() any { return ev.documentCondition(action, d) })
@@ -150,6 +150,9 @@ func (a *Actor) inTeam(rec *core.Record) bool {
 
 func (a *Actor) isTeamAdmin(rec *core.Record) bool { return a.inTeam(rec) && a.IsAdmin() }
 
+// isWorkspaceAdmin is isTeamAdmin on the actor's own team.
+func (a *Actor) isWorkspaceAdmin() bool { return a.isTeam(a.Team) && a.IsAdmin() }
+
 // CanCreateCollection is "createCollection" on the actor's team.
 func CanCreateCollection(a *Actor) bool {
 	return Allowed(and(!a.IsGuest(), !a.IsViewer(), a.isTeam(a.Team),
@@ -157,7 +160,7 @@ func CanCreateCollection(a *Actor) bool {
 }
 
 // CanImportCollection is "importCollection" on the actor's team.
-func CanImportCollection(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
+func CanImportCollection(a *Actor) bool { return a.isWorkspaceAdmin() }
 
 // CanCreatePersonalCollection is "createPersonalCollection" on the actor's
 // team.
