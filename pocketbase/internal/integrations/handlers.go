@@ -35,6 +35,7 @@ var (
 		"diagrams", "grist", "slack", "google-analytics", "matomo", "umami", "github",
 		"gitlab", "gitea", "linear", "figma", "notion", "markdown", "slab", "okf", "json",
 	}
+
 	// creatableServices is UserCreatableIntegrationService: the services
 	// integrations.create accepts. The rest are created by their plugins'
 	// OAuth flows.
@@ -47,6 +48,10 @@ var sortColumns = []string{
 	"id", "type", "userId", "teamId", "service", "collectionId", "authenticationId",
 	"events", "settings", "issueSources", "createdAt", "updatedAt", "deletedAt",
 }
+
+// nullableColumns are the sort columns that hold NULL, which PocketBase
+// stores as "".
+var nullableColumns = map[string]bool{"userId": true, "outlineCollectionId": true, "authenticationId": true}
 
 // Register binds the integrations.* endpoints. deps must already have its
 // defaults applied (service.Deps.WithDefaults).
@@ -73,10 +78,18 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// collectionId is renamed in PocketBase (see doc.go).
 	column := sort
 	if column == "collectionId" {
 		column = "outlineCollectionId"
+	}
+	col := "[[" + column + "]]"
+	order := []string{col + " " + direction}
+
+	// Postgres orders NULLs last ascending and first descending.
+	if nullableColumns[column] {
+		order = []string{col + " = '' " + direction, col + " " + direction}
 	}
 	where := dbx.HashExp{"teamId": r.Actor.TeamID(), "deletedAt": ""}
 	if typ, ok, err := b.OneOf("type", Types...); err != nil {
@@ -103,7 +116,7 @@ func list(r *service.Request, b api.Body) error {
 
 	var rows []*core.Record
 	err = r.E.App.RecordQuery(Collection).AndWhere(cond).
-		OrderBy("[[" + column + "]] " + direction).
+		OrderBy(order...).
 		Offset(int64(p.Offset)).Limit(int64(p.Limit)).All(&rows)
 	if err != nil {
 		return err
@@ -166,7 +179,11 @@ func create(r *service.Request, b api.Body) error {
 }
 
 func info(r *service.Request, b api.Body) error {
-	rec, err := load(r, r.E.App, b, "read")
+	id, err := b.UUID("id")
+	if err != nil {
+		return err
+	}
+	rec, err := load(r, r.E.App, id, "read")
 	if err != nil {
 		return err
 	}
@@ -174,7 +191,8 @@ func info(r *service.Request, b api.Body) error {
 }
 
 func update(r *service.Request, b api.Body) error {
-	events, hasEvents, err := api.Get[[]string](b, "events")
+	// Read in the schema's key order, so the first invalid key is reported.
+	id, err := b.UUID("id")
 	if err != nil {
 		return err
 	}
@@ -182,11 +200,16 @@ func update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	events, hasEvents, err := api.Get[[]string](b, "events")
+	if err != nil {
+		return err
+	}
 	var rec *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if rec, err = load(r, tx, b, "update"); err != nil {
+		if rec, err = load(r, tx, id, "update"); err != nil {
 			return err
 		}
+
 		// Only Slack posts choose their events, from these two.
 		if hasEvents && rec.GetString("type") == policy.IntegrationTypePost {
 			kept := []string{}
@@ -200,6 +223,12 @@ func update(r *service.Request, b api.Body) error {
 		if settings != nil {
 			rec.Set("settings", settings)
 		}
+
+		// Like Sequelize, an update that changes nothing is not saved and
+		// records no event.
+		if !records.Changed(rec) {
+			return nil
+		}
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
 	})
 	if err != nil {
@@ -210,8 +239,12 @@ func update(r *service.Request, b api.Body) error {
 
 // remove is integrations.delete, which soft-deletes the integration.
 func remove(r *service.Request, b api.Body) error {
-	err := r.E.App.RunInTransaction(func(tx core.App) error {
-		rec, err := load(r, tx, b, "delete")
+	id, err := b.UUID("id")
+	if err != nil {
+		return err
+	}
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		rec, err := load(r, tx, id, "delete")
 		if err != nil {
 			return err
 		}
@@ -224,13 +257,9 @@ func remove(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"success": true})
 }
 
-// load finds the integration named by the body's id, which must not be
-// deleted, and checks the actor may take the action on it.
-func load(r *service.Request, app core.App, b api.Body, action string) (*core.Record, error) {
-	id, err := b.UUID("id")
-	if err != nil {
-		return nil, err
-	}
+// load finds the integration with the id, which must not be deleted, and
+// checks the actor may take the action on it.
+func load(r *service.Request, app core.App, id, action string) (*core.Record, error) {
 	rec, err := records.FindByPk(app, Collection, id, false)
 	if err != nil {
 		return nil, err

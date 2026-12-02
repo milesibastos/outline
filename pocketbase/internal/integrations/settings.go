@@ -15,112 +15,181 @@ func readSettings(b api.Body) (map[string]any, error) {
 	if !ok {
 		return nil, err
 	}
-	if in == nil {
-		return nil, api.ValidationError("settings: Invalid input")
-	}
-	for _, shape := range coreShapes {
-		if out, ok := shape(in); ok {
-			return out, nil
+	res := settingsSchema(in)
+	if !res.ok() {
+		key := res.key
+		if key == "" {
+			key = "settings"
 		}
+		return nil, api.ValidationError("%s: %s", key, res.msg)
 	}
+	out, _ := res.value.(map[string]any)
+	return out, nil
+}
+
+// settingsSchema is the union, nested as schema.ts chains it with or():
+// an embed url, a Slack post, analytics, a service team id, then the
+// plugins' schemas. zod reports a failed union level by level.
+var settingsSchema = union(
+	union(
+		union(
+			union(
+				object(required("url", urlSchema)),
+				object(required("url", urlSchema), required("channel", stringSchema), required("channelId", stringSchema)),
+			),
+			object(required("measurementId", stringSchema), optional("instanceUrl", urlSchema), optional("scriptName", stringSchema)),
+		),
+		object(required("serviceTeamId", stringSchema)),
+	),
+	pluginSettings,
+)
+
+// pluginSchemas are the schemas plugins register with their
+// Hook.IntegrationSettings, by service: plugins/diagrams and
+// GitLabSettingsSchema.
+var pluginSchemas = map[string]schema{
+	"diagrams": object(required("diagrams", object(required("url", urlSchema)))),
+	"gitlab": object(required("gitlab", object(
+		optional("url", urlSchema),
+		optional("installation", object(
+			required("id", numberSchema),
+			required("account", object(
+				required("id", numberSchema),
+				required("name", stringSchema),
+				required("avatarUrl", stringSchema),
+			)),
+		)),
+	))),
+}
+
+// pluginSettings is the union of the plugins' schemas, tried in the order
+// the plugins load (present.IntegrationPlugins).
+func pluginSettings(v any) result {
+	var options []schema
 	for _, p := range present.IntegrationPlugins {
-		if p.Shape == nil {
-			continue
-		}
-		if out, ok := p.Shape(in); ok {
-			return out, nil
+		if s, ok := pluginSchemas[p.Service]; ok {
+			options = append(options, s)
 		}
 	}
-	if v, ok := in["url"]; ok && !isURL(v) {
-		return nil, api.ValidationError("url: Invalid URL")
+	if len(options) == 0 {
+		return invalidInput
 	}
-	return nil, api.ValidationError("settings: Invalid input")
+	return union(options...)(v)
 }
 
-// coreShapes are the union's own shapes, in order: an embed url, analytics,
-// a service team id. The plugins' schemas come after them.
-var coreShapes = []func(map[string]any) (map[string]any, bool){
-	func(in map[string]any) (map[string]any, bool) {
-		return map[string]any{"url": in["url"]}, isURL(in["url"])
-	},
-	func(in map[string]any) (map[string]any, bool) {
-		out := map[string]any{"measurementId": in["measurementId"]}
-		if !isString(in["measurementId"]) ||
-			!optional(in, out, "instanceUrl", isURL) || !optional(in, out, "scriptName", isString) {
-			return nil, false
+// result is what a schema makes of a value, as zod reports it: the value it
+// keeps, or its first issue, as the last key of the issue's path and a
+// message. A value that only failed a format check, such as an invalid url,
+// has not aborted: a union reports that issue when no option parsed and it
+// is the only option that did not abort.
+type result struct {
+	value   any
+	key     string
+	msg     string
+	aborted bool
+}
+
+func (r result) ok() bool { return r.msg == "" }
+
+// invalidInput is a missing key, a value of the wrong type, or a union that
+// no option parsed. It aborts.
+var invalidInput = result{msg: "Invalid input", aborted: true}
+
+// schema is a zod schema of a settings value.
+type schema func(v any) result
+
+// field is a key of a zod object.
+type field struct {
+	name     string
+	schema   schema
+	optional bool
+}
+
+// required is a key that must be set.
+func required(name string, s schema) field { return field{name: name, schema: s} }
+
+// optional is a key that may be missing, as zod's optional(): a missing key
+// passes, a null one fails.
+func optional(name string, s schema) field { return field{name: name, schema: s, optional: true} }
+
+// object is z.object: it checks its keys in order and keeps only those.
+func object(fields ...field) schema {
+	return func(v any) result {
+		in, ok := v.(map[string]any)
+		if !ok {
+			return invalidInput
 		}
-		return out, true
-	},
-	func(in map[string]any) (map[string]any, bool) {
-		return map[string]any{"serviceTeamId": in["serviceTeamId"]}, isString(in["serviceTeamId"])
-	},
-}
-
-// The plugins' schemas.
-func init() {
-	for _, p := range present.IntegrationPlugins {
-		switch p.Service {
-		case "diagrams":
-			p.Shape = diagramsShape
-		case "gitlab":
-			p.Shape = gitlabShape
+		out := map[string]any{}
+		var failed result
+		for _, f := range fields {
+			fv, set := in[f.name]
+			if !set && f.optional {
+				continue
+			}
+			r := f.schema(fv)
+			if r.ok() {
+				out[f.name] = r.value
+				continue
+			}
+			if r.key == "" {
+				r.key = f.name
+			}
+			if failed.ok() {
+				failed = r
+			}
+			failed.aborted = failed.aborted || r.aborted
 		}
+		if !failed.ok() {
+			return failed
+		}
+		return result{value: out}
 	}
 }
 
-// diagramsShape is plugins/diagrams: { diagrams: { url } }.
-func diagramsShape(in map[string]any) (map[string]any, bool) {
-	d, ok := in["diagrams"].(map[string]any)
-	if !ok || !isURL(d["url"]) {
-		return nil, false
+// union is z.union: the first option that parses wins. Otherwise it fails
+// with the issue of the only option that did not abort, or else as an
+// invalid input.
+func union(options ...schema) schema {
+	return func(v any) result {
+		var continued []result
+		for _, o := range options {
+			r := o(v)
+			if r.ok() {
+				return r
+			}
+			if !r.aborted {
+				continued = append(continued, r)
+			}
+		}
+		if len(continued) == 1 {
+			return continued[0]
+		}
+		return invalidInput
 	}
-	return map[string]any{"diagrams": map[string]any{"url": d["url"]}}, true
 }
 
-// gitlabShape is GitLabSettingsSchema: { gitlab: { url?, installation? } }.
-func gitlabShape(in map[string]any) (map[string]any, bool) {
-	g, ok := in["gitlab"].(map[string]any)
-	if !ok {
-		return nil, false
+func stringSchema(v any) result {
+	if _, ok := v.(string); !ok {
+		return invalidInput
 	}
-	out := map[string]any{}
-	if !optional(g, out, "url", isURL) || !optional(g, out, "installation", isGitLabInstallation) {
-		return nil, false
-	}
-	return map[string]any{"gitlab": out}, true
+	return result{value: v}
 }
 
-// optional copies key from in to out when it is set and valid, as zod's
-// optional(): a missing key passes, a null or invalid one fails.
-func optional(in, out map[string]any, key string, valid func(any) bool) bool {
-	v, ok := in[key]
-	if !ok {
-		return true
+func numberSchema(v any) result {
+	if _, ok := v.(float64); !ok {
+		return invalidInput
 	}
-	if !valid(v) {
-		return false
-	}
-	out[key] = v
-	return true
+	return result{value: v}
 }
 
-// isGitLabInstallation checks { id: number, account: { id: number, name,
-// avatarUrl } }.
-func isGitLabInstallation(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	account, ok := m["account"].(map[string]any)
-	return ok && isNumber(m["id"]) && isNumber(account["id"]) &&
-		isString(account["name"]) && isString(account["avatarUrl"])
-}
-
-func isString(v any) bool { _, ok := v.(string); return ok }
-
-func isNumber(v any) bool { _, ok := v.(float64); return ok }
-
-func isURL(v any) bool {
+// urlSchema is z.url(): a string whose format check does not abort.
+func urlSchema(v any) result {
 	s, ok := v.(string)
-	return ok && api.IsURL(s)
+	if !ok {
+		return invalidInput
+	}
+	if !api.IsURL(s) {
+		return result{msg: "Invalid URL"}
+	}
+	return result{value: s}
 }
