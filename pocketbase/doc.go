@@ -353,9 +353,13 @@ then serializes the content (SerializeImport) to its markdown and Y.js
 state, refusing state over maxStateLength. As in documentCreator, the
 content is rebuilt from that markdown and the imported state is kept. Any
 failure of the import is an invalid_request with its message, as Outline
-reports the task's error. Images and data: links are not copied to
-attachments yet (ProsemirrorHelper.replaceImagesWithAttachments), and the
-sidecar takes bodies up to 50MB, the file base64 encoded.
+reports the task's error, except failures that are not the import's own
+(the sidecar or storage unreachable, a database error), which are logged
+and answered without their details. The sidecar's import calls may take
+five minutes rather than the client's 30 seconds. Images and data: links
+are not copied to attachments yet
+(ProsemirrorHelper.replaceImagesWithAttachments), and the sidecar takes
+bodies up to 50MB, the file base64 encoded.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through

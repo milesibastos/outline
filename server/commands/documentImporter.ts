@@ -51,11 +51,11 @@ function convertToState(content: ProsemirrorData, title: string): Buffer {
  * images are copied: its content, and its title, from the file or else its
  * name without the extension, truncated.
  *
- * @param props The file.
- * @param props.content The content of the file.
- * @param props.fileName The name of the file, including extension.
- * @param props.mimeType The mime type of the file.
- * @returns The document, its title and its icon.
+ * @param props the file.
+ * @param props.content the content of the file.
+ * @param props.fileName the name of the file, including extension.
+ * @param props.mimeType the mime type of the file.
+ * @returns the document, its title and its icon.
  */
 export async function convertForImport({
   content,
@@ -107,9 +107,9 @@ export async function convertForImport({
  * images are copied: its Markdown text, and its state, which must fit
  * DocumentValidation.maxStateLength.
  *
- * @param doc The imported document.
- * @param title The document title (used in error messages).
- * @returns The text and the Y.Doc state buffer.
+ * @param doc the imported document.
+ * @param title the document title (used in error messages).
+ * @returns the text and the Y.Doc state buffer.
  */
 export function serializeForImport(
   doc: Node,
