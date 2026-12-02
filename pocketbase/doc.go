@@ -78,6 +78,8 @@ storage, search and collaboration follow.
     calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
+  - internal/realtime/: live updates over PocketBase realtime (SSE), in place
+    of socket.io and WebsocketsProcessor.
   - internal/testutil/: a migrated app, record helpers and an API client
     for tests.
   - internal/pgimport/: the import-postgres command, which copies an
