@@ -1,0 +1,130 @@
+package links
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
+)
+
+// Unfurl is what an unfurl provider makes of an external URL: the fields
+// of an issue, a pull request, a project or a URL (present.UnfurlType*).
+type Unfurl = map[string]any
+
+// UnfurlError is UnfurlError: a provider recognized the URL but could not
+// unfurl it. It is cached for CacheExpiry, or a minute when that is 0, so
+// that the provider is not asked again meanwhile.
+type UnfurlError struct {
+	Message     string
+	CacheExpiry time.Duration
+}
+
+func (e *UnfurlError) Error() string { return e.Message }
+
+// UnfurlProvider is a Hook.UnfurlProvider plugin, which unfurls the
+// external URLs of a service with the workspace's credentials.
+type UnfurlProvider struct {
+	// Name names the provider in logs.
+	Name string
+
+	// Unfurl returns the unfurl of url for the actor, or nil when the
+	// provider does not know url. An *UnfurlError is cached as one; any
+	// other error fails the request.
+	Unfurl func(ctx context.Context, app core.App, url string, actor *policy.Actor) (Unfurl, error)
+
+	// CacheExpiry is how long an unfurl is cached.
+	CacheExpiry time.Duration
+
+	// Fallback marks a provider that unfurls any URL, so it is asked after
+	// the others (PluginPriority.VeryLow).
+	Fallback bool
+}
+
+// sortProviders leaves out nil providers, of plugins that are off, and
+// puts fallbacks last.
+func sortProviders(providers []*UnfurlProvider) []UnfurlProvider {
+	var out []UnfurlProvider
+	for _, p := range providers {
+		if p != nil {
+			out = append(out, *p)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b UnfurlProvider) int {
+		switch {
+		case a.Fallback == b.Fallback:
+			return 0
+		case a.Fallback:
+			return 1
+		}
+		return -1
+	})
+	return out
+}
+
+// unfurlErrorExpiry is how long an UnfurlError is cached by default.
+const unfurlErrorExpiry = time.Minute
+
+// unfurlPrefix is RedisPrefixHelper.getUnfurlPrefix: the prefix of a
+// team's cached unfurls.
+func unfurlPrefix(teamID string) string { return "unfurl:" + teamID + ":" }
+
+// clearUnfurlsOnChange drops a team's cached unfurls, which may be stale,
+// when an embed integration is created or deleted, as
+// IntegrationCreatedProcessor and IntegrationDeletedProcessor do.
+func clearUnfurlsOnChange(app core.App) {
+	clear := func(e *core.RecordEvent) error {
+		if e.Record.GetString("type") == policy.IntegrationTypeEmbed {
+			cache.Default.Clear(unfurlPrefix(e.Record.GetString("teamId")))
+		}
+		return e.Next()
+	}
+	app.OnRecordAfterCreateSuccess(integrations.Collection).BindFunc(clear)
+	app.OnRecordAfterDeleteSuccess(integrations.Collection).BindFunc(clear)
+	app.OnRecordAfterUpdateSuccess(integrations.Collection).BindFunc(func(e *core.RecordEvent) error {
+		// integrations.delete marks the integration deleted.
+		if e.Record.GetString("deletedAt") != "" && e.Record.Original().GetString("deletedAt") == "" {
+			return clear(e)
+		}
+		return e.Next()
+	})
+}
+
+// external unfurls an external URL with the first provider that knows it,
+// presented and cached per user for the provider's expiry. It returns nil
+// when no provider unfurls the URL, or the provider failed to.
+func (u *unfurler) external(ctx context.Context, app core.App, actor *policy.Actor, url string) (Unfurl, error) {
+	// The key holds a hash of url, so that a long one is not kept in
+	// memory.
+	sum := sha256.Sum256([]byte(url))
+	key := unfurlPrefix(actor.TeamID()) + actor.ID() + ":" + hex.EncodeToString(sum[:])
+
+	// The result is shared and stored, so a provider's request is not
+	// canceled with the request that starts it.
+	ctx = context.WithoutCancel(ctx)
+	unfurl, _, err := cache.GetOrSetTTL(cache.Default, key, func() (Unfurl, time.Duration, bool, error) {
+		for _, p := range u.providers {
+			unfurl, err := p.Unfurl(ctx, app, url, actor)
+			var unfurlErr *UnfurlError
+			switch {
+			case errors.As(err, &unfurlErr):
+				return nil, cmp.Or(unfurlErr.CacheExpiry, unfurlErrorExpiry), true, nil
+			case err != nil:
+				return nil, 0, false, err
+			case unfurl != nil:
+				return present.UnfurlExternal(unfurl), p.CacheExpiry, true, nil
+			}
+		}
+		return nil, 0, false, nil
+	})
+	return unfurl, err
+}

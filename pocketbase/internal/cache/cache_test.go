@@ -70,3 +70,22 @@ func TestExpiryRemoveAndClear(t *testing.T) {
 		t.Fatal("Remove left the key")
 	}
 }
+
+func TestGetOrSetTTL(t *testing.T) {
+	c := cache.New()
+	v, ok, err := cache.GetOrSetTTL(c, "k", func() (string, time.Duration, bool, error) {
+		return "v", time.Millisecond, true, nil
+	})
+	if v != "v" || !ok || err != nil {
+		t.Fatalf("GetOrSetTTL: %q %v %v", v, ok, err)
+	}
+	if _, ok := c.Get("k"); !ok {
+		t.Fatal("the value was not stored")
+	}
+
+	// The value expires after the ttl fill chose.
+	time.Sleep(5 * time.Millisecond)
+	if _, ok := c.Get("k"); ok {
+		t.Error("the value outlived its ttl")
+	}
+}
