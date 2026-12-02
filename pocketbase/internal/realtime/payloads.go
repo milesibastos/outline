@@ -8,25 +8,31 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // The presenters below are the Node presenters the live updates need that
-// the present package has no Go port of yet. Each matches the file named in
+// the present package has no Go port of yet (stars and pins adapt the ported ones). Each matches the file named in
 // its comment; move it to the present package when that model's API is
 // ported, and call it from there.
 
-// presentStar is server/presenters/star.ts, and pin.ts, which has the same
-// shape.
+// presentStar is present.Star for a stars record.
 func presentStar(s *core.Record) map[string]any {
-	return map[string]any{
-		"id":           s.Id,
-		"documentId":   present.Nullable(s.GetString("documentId")),
-		"collectionId": present.Nullable(s.GetString("outlineCollectionId")),
-		"index":        present.Nullable(s.GetString("index")),
-		"createdAt":    present.Time(s.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(s.GetDateTime("updatedAt")),
-	}
+	return present.Star(&repo.Star{
+		ID: s.Id, UserID: s.GetString("userId"), DocumentID: s.GetString("documentId"),
+		CollectionID: s.GetString("outlineCollectionId"), Index: s.GetString("index"),
+		CreatedAt: s.GetDateTime("createdAt").Time(), UpdatedAt: s.GetDateTime("updatedAt").Time(),
+	})
+}
+
+// presentPin is present.Pin for a pins record.
+func presentPin(p *core.Record) map[string]any {
+	return present.Pin(&repo.Pin{
+		ID: p.Id, DocumentID: p.GetString("documentId"), CollectionID: p.GetString("outlineCollectionId"),
+		TeamID: p.GetString("teamId"), CreatedByID: p.GetString("createdById"), Index: p.GetString("index"),
+		CreatedAt: p.GetDateTime("createdAt").Time(), UpdatedAt: p.GetDateTime("updatedAt").Time(),
+	})
 }
 
 // presentSubscription is server/presenters/subscription.ts.

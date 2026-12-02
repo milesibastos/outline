@@ -429,7 +429,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentStar(pin))
+		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentPin(pin))
 
 	case "pins.delete":
 		return h.Emit([]string{pinRoom(ev.CollectionID, ev.TeamID)}, nil, ev.Name, map[string]any{"modelId": ev.ModelID})
