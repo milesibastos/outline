@@ -23,25 +23,6 @@ type CleanupDeletedTeamProps struct {
 	TeamID string `json:"teamId"`
 }
 
-// teamBatch is how many records one transaction deletes while a team is
-// destroyed, as findAllInBatches' batchLimit in teamPermanentDeleter.
-const teamBatch = 100
-
-// destroying is held while a team is destroyed: like the
-// "CleanupDeletedTeamTask" MutexLock, only one team is destroyed at a time.
-var destroying sync.Mutex
-
-// registerTeams registers CleanupDeletedTeamsTask and CleanupDeletedTeamTask.
-func registerTeams(q *jobs.Queue) {
-	q.Cron("CleanupDeletedTeamsTask", jobs.Hourly, 0, func(_ context.Context, app core.App, props jobs.CronProps) error {
-		return ScheduleDeletedTeams(app, q, time.Now(), props.Limit)
-	})
-	jobs.Define(q, CleanupDeletedTeamTask, jobs.TaskOptions{MaxAttempts: 1, Priority: jobs.PriorityBackground},
-		func(ctx context.Context, app core.App, props CleanupDeletedTeamProps) error {
-			return CleanupDeletedTeam(ctx, app, q, props.TeamID)
-		})
-}
-
 // CleanupDeletedTeam is CleanupDeletedTeamTask: it destroys the team with
 // DestroyTeam, unless another team is being destroyed, in which case the team
 // is skipped and the next CleanupDeletedTeamsTask run schedules it again.
@@ -55,13 +36,13 @@ func CleanupDeletedTeam(ctx context.Context, app core.App, pub events.Publisher,
 }
 
 // ScheduleDeletedTeams is CleanupDeletedTeamsTask: it schedules
-// CleanupDeletedTeamTask for up to limit teams deleted more than 30 days
-// before now, once per team at a time.
+// CleanupDeletedTeamTask for up to limit teams (no limit when 0) deleted more
+// than 30 days before now, once per team at a time.
 func ScheduleDeletedTeams(app core.App, q *jobs.Queue, now time.Time, limit int) error {
 	var ids []string
 	err := app.DB().Select("id").From("teams").
 		Where(dbx.NewExp("[[deletedAt]] != '' AND [[deletedAt]] < {:cutoff}", dbx.Params{"cutoff": dateTime(now.AddDate(0, 0, -30))})).
-		Limit(int64(limit)).
+		Limit(sqlLimit(limit)).
 		Column(&ids)
 	if err != nil {
 		return err
@@ -98,27 +79,31 @@ func DestroyTeam(ctx context.Context, app core.App, pub events.Publisher, teamID
 	params := dbx.Params{"team": teamID}
 	const teamUsers = "SELECT [[id]] FROM {{users}} WHERE [[teamId]] = {:team}"
 
-	// API keys, events and search queries reference users and teams by
-	// plain ids, and nothing references them.
+	// API keys, events, search queries and views reference users and teams
+	// by plain ids, and nothing references them.
 	for table, where := range map[string]string{
 		"apiKeys":        "[[userId]] IN (" + teamUsers + ")",
 		"events":         "[[teamId]] = {:team} OR [[actorId]] IN (" + teamUsers + ")",
 		"search_queries": "[[teamId]] = {:team}",
+		"views":          "[[userId]] IN (" + teamUsers + ")",
 	} {
 		if _, err := deleteInBatches(ctx, app, table, where, params, 0); err != nil {
 			return err
 		}
 	}
+
 	// Documents cascade to their revisions, comments, shares, stars and the
-	// rest. They go before their collections, so that a batch of
-	// collections does not cascade to every document in one transaction.
-	// Collections and authentications hold their team as a plain id, which
-	// the sweep below does not find.
+	// rest, but not to their children, which deleteRecords detaches first.
+	// They go before their collections, so that a batch of collections does
+	// not cascade to every document in one transaction. Collections and
+	// authentications hold their team as a plain id, which the sweep below
+	// does not find.
 	for _, c := range []string{"documents", "collections", "authentications"} {
 		if err := deleteRecords(ctx, app, c, byTeam); err != nil {
 			return err
 		}
 	}
+
 	// Every other collection with a relation to the team (attachments
 	// included, whose files go with them), before its users, as some of
 	// them reference users through required relations without a cascade.
@@ -151,17 +136,41 @@ func DestroyTeam(ctx context.Context, app core.App, pub events.Publisher, teamID
 	})
 }
 
+// teamBatch is how many records one transaction deletes while a team is
+// destroyed, as findAllInBatches' batchLimit in teamPermanentDeleter.
+const teamBatch = 100
+
+// destroying is held while a team is destroyed: like the
+// "CleanupDeletedTeamTask" MutexLock, only one team is destroyed at a time.
+var destroying sync.Mutex
+
+// registerTeams registers CleanupDeletedTeamsTask and CleanupDeletedTeamTask.
+func registerTeams(q *jobs.Queue) {
+	q.Cron("CleanupDeletedTeamsTask", jobs.Hourly, 0, func(_ context.Context, app core.App, props jobs.CronProps) error {
+		return ScheduleDeletedTeams(app, q, time.Now(), props.Limit)
+	})
+	jobs.Define(q, CleanupDeletedTeamTask, jobs.TaskOptions{MaxAttempts: 1, Priority: jobs.PriorityBackground},
+		func(ctx context.Context, app core.App, props CleanupDeletedTeamProps) error {
+			return CleanupDeletedTeam(ctx, app, q, props.TeamID)
+		})
+}
+
 // deleteRecords deletes the records of collection that match where, through
 // the app, a batch per transaction.
+//
+// A relation of the collection to itself that cascades, such as a document's
+// parent, would delete a record's whole subtree in its batch's transaction.
+// So the batch's records are first detached from the records that point to
+// them, which match where as well and go in a later batch.
 func deleteRecords(ctx context.Context, app core.App, collection string, where dbx.Expression) error {
 	c, err := app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
 		return err
 	}
-	selfCascade := false
+	var selfCascade []string
 	for _, f := range c.Fields {
-		if rel, ok := f.(*core.RelationField); ok && rel.CollectionId == c.Id && rel.CascadeDelete {
-			selfCascade = true
+		if rel, ok := f.(*core.RelationField); ok && rel.CollectionId == c.Id && rel.CascadeDelete && !rel.IsMultiple() {
+			selfCascade = append(selfCascade, rel.Name)
 		}
 	}
 	for {
@@ -172,16 +181,20 @@ func deleteRecords(ctx context.Context, app core.App, collection string, where d
 		if len(recs) == 0 {
 			return nil
 		}
+		ids := make([]any, len(recs))
+		for i, r := range recs {
+			ids[i] = r.Id
+		}
 		err := app.RunInTransaction(func(tx core.App) error {
+			for _, field := range selfCascade {
+				_, err := tx.DB().Update(c.Name, dbx.Params{field: ""}, dbx.In(field, ids...)).Execute()
+				if err != nil {
+					return err
+				}
+			}
 			for _, r := range recs {
 				if err := ctx.Err(); err != nil {
 					return err
-				}
-				// An earlier delete of the batch may have cascaded to r.
-				if selfCascade {
-					if n, _ := tx.CountRecords(collection, dbx.HashExp{"id": r.Id}); n == 0 {
-						continue
-					}
 				}
 				if err := tx.DeleteWithContext(ctx, r); err != nil {
 					return err
