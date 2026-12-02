@@ -157,7 +157,7 @@ func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite
 			"email":       inv.Email,
 			"role":        inviteRole(actor, inv.Role),
 			"invitedById": actor.ID(),
-			"language":    h.defaultLanguage(),
+			"language":    h.deps.Auth.Language(),
 		})
 		if !suppressEmail {
 			u.Set("flags", map[string]int{flagInviteSent: 1})

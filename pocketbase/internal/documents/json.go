@@ -110,7 +110,7 @@ func (j *jsonExport) addCollection(c *core.Record, name string) error {
 	// Outline does not load the collection's archiver for an export, so it
 	// presents none.
 	delete(presented, "archivedBy")
-	structure := structureOf(c)
+	structure := Structure(c)
 	if structure == nil {
 		structure = []Node{}
 	}

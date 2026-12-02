@@ -29,7 +29,7 @@ const publishedFilter = "documents.publishedAt != '' AND documents.template = 0"
 func writeDocument(r *service.Request, id, action string, withDeleted bool, write func(tx core.App, d *policy.Document) error) error {
 	var docID string
 	err := r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, action, withDeleted)
+		d, err := Load(r, tx, id, action, withDeleted)
 		if err != nil {
 			return err
 		}
@@ -164,7 +164,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		return api.OK(r.E, map[string]any{"success": true})
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "delete", false)
+		d, err := Load(r, tx, id, "delete", false)
 		if err != nil {
 			return err
 		}
@@ -356,7 +356,7 @@ type restoredRevision struct {
 // then restores its content and state in the sidecar. It returns nil when
 // the document is archived or deleted, which restores the document itself.
 func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*restoredRevision, error) {
-	d, err := load(r, r.E.App, id, "read", true)
+	d, err := Load(r, r.E.App, id, "read", true)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +438,7 @@ func restore(r *service.Request, tx core.App, d *policy.Document, collectionID s
 		if err := authorizeCollection(r, tx, src, "updateDocument"); err != nil {
 			return err
 		}
-		if nodes, removed, _ := removeNode(structureOf(src), d.Id); removed != nil {
+		if nodes, removed, _ := removeNode(Structure(src), d.Id); removed != nil {
 			if err := saveStructure(r.Ctx, tx, src, nodes); err != nil {
 				return err
 			}
@@ -461,7 +461,7 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 		}
 	}
 	if d.GetString("publishedAt") != "" {
-		nodes := structureOf(c)
+		nodes := Structure(c)
 		if findNode(nodes, d.Id) == nil {
 			node, err := navigationNode(tx, d, true)
 			if err != nil {
@@ -532,14 +532,14 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 		changed bool
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "move", false)
+		d, err := Load(r, tx, id, "move", false)
 		if err != nil {
 			return err
 		}
 		var target *core.Record
 		switch {
 		case parentID != "":
-			parent, err := load(r, tx, parentID, "update", false)
+			parent, err := Load(r, tx, parentID, "update", false)
 			if err != nil {
 				return err
 			}
@@ -615,13 +615,13 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 
 	if d.GetString("publishedAt") != "" {
 		var (
-			nodes   = structureOf(c)
+			nodes   = Structure(c)
 			removed *Node
 			from    int
 		)
 		if current != nil {
 			var currentNodes []Node
-			currentNodes, removed, from = removeNode(structureOf(current), d.Id)
+			currentNodes, removed, from = removeNode(Structure(current), d.Id)
 			if !changed {
 				nodes = currentNodes
 			} else if err := saveStructure(r.Ctx, tx, current, currentNodes); err != nil {
@@ -720,7 +720,7 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 			d.Set("parentDocumentId", "")
 		}
 	}
-	nodes := structureOf(c)
+	nodes := Structure(c)
 	if findNode(nodes, d.Id) == nil {
 		node, err := navigationNode(tx, d, false)
 		if err != nil {

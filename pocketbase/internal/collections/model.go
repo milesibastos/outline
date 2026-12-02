@@ -26,8 +26,8 @@ const (
 	usersMembers    = "user_permissions"
 	groupsMembers   = "group_permissions"
 
-	// maxOwners is CollectionValidation.maxOwners.
-	maxOwners = 5
+	// MaxOwners is CollectionValidation.maxOwners.
+	MaxOwners = 5
 )
 
 // defaultSort is the sort of a new collection, the model's default.
@@ -218,14 +218,14 @@ func lastCollectionCheck(app core.App, teamID string) error {
 	return nil
 }
 
-// ValidateOwners is validateOwnerIds: at most maxOwners unique owners, and
+// ValidateOwners is validateOwnerIds: at most MaxOwners unique owners, and
 // added owners must be active admins or members of the actor's workspace,
 // and not deleted (User.count is paranoid). It returns the de-duplicated
 // ids.
 func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
 	ids := list.ToUniqueStringSlice(ownerIDs)
-	if len(ids) > maxOwners {
-		return nil, api.ValidationError("There can be at most %d owners", maxOwners)
+	if len(ids) > MaxOwners {
+		return nil, api.ValidationError("There can be at most %d owners", MaxOwners)
 	}
 	added := list.SubtractSlice(ids, previous)
 	if len(added) == 0 {

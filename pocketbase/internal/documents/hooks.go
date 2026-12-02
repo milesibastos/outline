@@ -193,7 +193,7 @@ func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []N
 	if err != nil || c == nil {
 		return err
 	}
-	nodes, changed := edit(structureOf(c))
+	nodes, changed := edit(Structure(c))
 	if !changed {
 		return nil
 	}
