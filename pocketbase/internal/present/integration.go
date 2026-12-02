@@ -2,25 +2,34 @@ package present
 
 import (
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
-// IntegrationSettingKeys are the settings keys that plugins register for
-// their service with Hook.IntegrationSettings (plugins/*/server/index.ts),
-// which presentSettings exposes on embed and linked account integrations.
-var IntegrationSettingKeys = map[string]PluginSettings{
-	"diagrams": {Keys: []string{"diagrams"}, VisibleToGuests: true},
-	"figma":    {Keys: []string{"figma"}},
-	"gitea":    {Keys: []string{"gitea"}},
-	"github":   {Keys: []string{"github"}},
-	"gitlab":   {Keys: []string{"gitlab"}},
-	"linear":   {Keys: []string{"linear"}},
-}
-
-// PluginSettings are the settings keys a plugin registers for its service.
-type PluginSettings struct {
-	Keys []string
+// IntegrationPlugin is a plugin's Hook.IntegrationSettings registration
+// (plugins/*/server/index.ts): the settings keys it stores on its
+// service's integrations, which presentSettings exposes, and the schema
+// integrations.create and update accept for them.
+type IntegrationPlugin struct {
+	Service string
+	Keys    []string
 	// VisibleToGuests exposes the keys to guests too.
 	VisibleToGuests bool
+	// Shape validates settings sent for the plugin, keeping only the keys
+	// it names, like a zod object. nil when the plugin has no schema.
+	Shape func(in map[string]any) (map[string]any, bool)
+}
+
+// IntegrationPlugins are the registrations, in the order plugins load, which
+// is the order the request schema's union tries their shapes. The
+// integrations package fills in the shapes.
+var IntegrationPlugins = []*IntegrationPlugin{
+	{Service: "diagrams", Keys: []string{"diagrams"}, VisibleToGuests: true},
+	{Service: "figma", Keys: []string{"figma"}},
+	{Service: "gitea", Keys: []string{"gitea"}},
+	{Service: "github", Keys: []string{"github"}},
+	{Service: "gitlab", Keys: []string{"gitlab"}},
+	{Service: "linear", Keys: []string{"linear"}},
 }
 
 // Integration is server/presenters/integration.ts. viewer is the user the
@@ -56,25 +65,28 @@ func integrationSettings(i *core.Record, viewer *core.Record) any {
 		}
 		return out
 	}
+	// presentPluginSettings: the keys plugins registered for the service.
 	plugin := func(guest bool) map[string]any {
 		var keys []string
-		if p, ok := IntegrationSettingKeys[i.GetString("service")]; ok && (!guest || p.VisibleToGuests) {
-			keys = p.Keys
+		for _, p := range IntegrationPlugins {
+			if p.Service == i.GetString("service") && (!guest || p.VisibleToGuests) {
+				keys = append(keys, p.Keys...)
+			}
 		}
 		return pick(keys...)
 	}
 	switch i.GetString("type") {
-	case "embed":
-		out := plugin(viewer != nil && viewer.GetString("role") == "guest")
+	case policy.IntegrationTypeEmbed:
+		out := plugin(viewer != nil && viewer.GetString("role") == policy.RoleGuest)
 		if v, ok := settings["url"]; ok {
 			out["url"] = v
 		}
 		return out
-	case "analytics":
+	case policy.IntegrationTypeAnalytics:
 		return pick("measurementId", "instanceUrl", "scriptName")
-	case "post":
+	case policy.IntegrationTypePost:
 		return pick("channel")
-	case "linkedAccount":
+	case policy.IntegrationTypeLinkedAccount:
 		// Linked accounts hold personal details, only the owner sees them.
 		if viewer == nil || viewer.Id != i.GetString("userId") {
 			return nil

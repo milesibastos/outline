@@ -27,7 +27,10 @@ var Audited = []string{Collection}
 // Types and Services are IntegrationType and IntegrationService
 // (shared/types/integrations.ts).
 var (
-	Types    = []string{"post", "command", "embed", "analytics", "linkedAccount", "import"}
+	Types = []string{
+		policy.IntegrationTypePost, policy.IntegrationTypeCommand, policy.IntegrationTypeEmbed,
+		policy.IntegrationTypeAnalytics, policy.IntegrationTypeLinkedAccount, policy.IntegrationTypeImport,
+	}
 	Services = []string{
 		"diagrams", "grist", "slack", "google-analytics", "matomo", "umami", "github",
 		"gitlab", "gitea", "linear", "figma", "notion", "markdown", "slab", "okf", "json",
@@ -68,7 +71,10 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	direction, _ := b.String("direction")
+	direction, err := b.String("direction")
+	if err != nil {
+		return err
+	}
 	if direction != "ASC" {
 		direction = "DESC"
 	}
@@ -84,18 +90,15 @@ func list(r *service.Request, b api.Body) error {
 		return api.ValidationError("sort: Invalid sort parameter")
 	}
 	where := dbx.HashExp{"teamId": r.Actor.TeamID(), "deletedAt": ""}
-	for _, key := range []string{"type", "service"} {
-		values := Types
-		if key == "service" {
-			values = Services
-		}
-		v, ok, err := b.OneOf(key, values...)
-		if err != nil {
-			return err
-		}
-		if ok {
-			where[key] = v
-		}
+	if typ, ok, err := b.OneOf("type", Types...); err != nil {
+		return err
+	} else if ok {
+		where["type"] = typ
+	}
+	if svc, ok, err := b.OneOf("service", Services...); err != nil {
+		return err
+	} else if ok {
+		where["service"] = svc
 	}
 
 	// Linked accounts are the user's own, other integrations the
@@ -146,21 +149,18 @@ func create(r *service.Request, b api.Body) error {
 	if !ok {
 		return api.ValidationError("service: Required")
 	}
-	var settings map[string]any
-	if b.Set("settings") {
-		if settings, err = readSettings(b["settings"]); err != nil {
-			return err
-		}
+	settings, err := readSettings(b)
+	if err != nil {
+		return err
 	}
 	if !policy.CanCreateIntegration(r.Actor) {
 		return api.AuthorizationError()
 	}
 
-	c, err := r.E.App.FindCachedCollectionByNameOrId(Collection)
+	rec, err := records.NewIn(r.E.App, Collection)
 	if err != nil {
 		return err
 	}
-	rec := records.New(c)
 	rec.Load(map[string]any{
 		"userId":  r.Actor.ID(),
 		"teamId":  r.Actor.TeamID(),
@@ -189,11 +189,9 @@ func update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var settings map[string]any
-	if b.Set("settings") {
-		if settings, err = readSettings(b["settings"]); err != nil {
-			return err
-		}
+	settings, err := readSettings(b)
+	if err != nil {
+		return err
 	}
 	var rec *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
@@ -201,7 +199,7 @@ func update(r *service.Request, b api.Body) error {
 			return err
 		}
 		// Only Slack posts choose their events, from these two.
-		if hasEvents && rec.GetString("type") == "post" {
+		if hasEvents && rec.GetString("type") == policy.IntegrationTypePost {
 			kept := []string{}
 			for _, e := range events {
 				if e == "documents.update" || e == "documents.publish" {
@@ -244,8 +242,11 @@ func load(r *service.Request, app core.App, b api.Body, action string) (*core.Re
 	if err != nil {
 		return nil, err
 	}
-	rec, err := app.FindFirstRecordByFilter(Collection, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
+	rec, err := records.FindByPk(app, Collection, id, false)
 	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
 		return nil, api.NotFoundError()
 	}
 	if !policy.CanIntegration(r.Actor, action, rec) {
