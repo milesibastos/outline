@@ -18,9 +18,11 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/mailer"
 	"github.com/pocketbase/pocketbase/tools/security"
@@ -216,11 +218,38 @@ func New(cfg Config, q *jobs.Queue) *Mailer {
 	if q != nil {
 		// EmailTask, with BaseEmail.schedule's options: 5 attempts from a
 		// minute apart.
-		task := jobs.Define(q, "EmailTask", jobs.TaskOptions{MaxAttempts: 5, Backoff: time.Minute},
-			func(_ context.Context, app core.App, p taskProps) error { return m.perform(app, p) })
+		task := jobs.Define(q, "EmailTask", jobs.TaskOptions{MaxAttempts: 5, Backoff: time.Minute, Timeout: emailTimeout},
+			m.performWithin)
 		m.task = &task
 	}
 	return m
+}
+
+// emailTimeout bounds an attempt, as nodemailer's socket timeouts do.
+// PocketBase's SMTP client sets no deadlines, so a server that stops
+// answering would otherwise hold a task worker, and the queue's Stop, for
+// good.
+const emailTimeout = 5 * time.Minute
+
+// performWithin runs perform until ctx is done. The SMTP client cannot be
+// cancelled, so an abandoned attempt ends in the background; a panic in it
+// becomes the attempt's error, as the queue does for its handlers.
+func (m *Mailer) performWithin(ctx context.Context, app core.App, p taskProps) error {
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			}
+		}()
+		done <- m.perform(app, p)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("send %s: %w", p.TemplateName, ctx.Err())
+	}
 }
 
 const storeKey = "outline.mailer"
@@ -277,6 +306,12 @@ func schedule(app core.App, t Template, notificationID string) error {
 	m, err := mailerOf(app)
 	if err != nil {
 		return err
+	}
+
+	// EmailTask finds the template by name, so an unregistered one would
+	// only fail there, on every attempt.
+	if _, ok := templates[name]; !ok {
+		return fmt.Errorf("mail: %s is not a registered email template", name)
 	}
 	props, err := json.Marshal(t)
 	if err != nil {
@@ -347,9 +382,13 @@ func (m *Mailer) send(app core.App, t Template, notificationID string) error {
 		return fmt.Errorf("send %s to %s: %w", name, r.To, err) // the queue retries
 	}
 
+	// Only emailedAt is written, as Sequelize saves only changed fields:
+	// saving the record loaded before the send would undo a viewedAt or
+	// archivedAt set meanwhile.
 	if n := c.Notification; n != nil {
-		n.Set("emailedAt", types.NowDateTime())
-		if err := app.Save(n); err != nil {
+		_, err := app.NonconcurrentDB().Update("notifications",
+			dbx.Params{"emailedAt": types.NowDateTime().String()}, dbx.HashExp{"id": n.Id}).Execute()
+		if err != nil {
 			log.Error("Failed to update notification", "notificationId", n.Id, "error", err)
 		}
 	}
@@ -448,7 +487,20 @@ func (m *Mailer) from(sender *netmail.Address, category Category, fromName strin
 	if m.cfg.CloudHosted && category == CategoryAuthentication {
 		from.Address = "noreply-" + security.RandomString(24) + "@" + domain
 	}
+	from.Name = displayName(from.Name)
 	return from, nil
+}
+
+// displayName makes name safe to write as the From header's display name.
+// PocketBase's mailer writes it as it is, encoding only non-ASCII text, so
+// a name with a comma would break the header and one with an address in
+// angle brackets would show that address. Such a name is quoted, or
+// base64-encoded when it is not ASCII, as nodemailer does.
+func displayName(name string) string {
+	if !strings.ContainsAny(name, `"(),.:;<>@[\]`) {
+		return name
+	}
+	return strings.TrimSuffix((&netmail.Address{Name: name}).String(), " <@>")
 }
 
 // pixelURL is Notification.pixelUrl: an image that marks the notification

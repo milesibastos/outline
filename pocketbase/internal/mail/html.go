@@ -101,6 +101,7 @@ func EmptySpace(height int) HTML {
 
 const (
 	slate = "#66778F"
+
 	// bg is the email's background color.
 	bg = "#FFFFFF"
 )

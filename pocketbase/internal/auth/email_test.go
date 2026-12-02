@@ -65,6 +65,7 @@ func (e *env) enableEmail() *outbox {
 	if err := e.app.Save(settings); err != nil {
 		e.t.Fatal(err)
 	}
+
 	// Emails are queued, as the server does.
 	q := jobs.New(e.app, jobs.Config{PollInterval: 10 * time.Millisecond})
 	mail.Register(e.app, q)

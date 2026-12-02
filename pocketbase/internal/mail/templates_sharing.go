@@ -42,6 +42,18 @@ func displayTitle(document *core.Record) string {
 	return "Untitled"
 }
 
+// findDocument is Document.unscoped().findByPk: the document with id, or
+// nil when there is none. As there, a deleted document or a template
+// counts as none: the scope is dropped, but not the paranoid clause or the
+// template filter.
+func findDocument(c *Context, id string) (*core.Record, error) {
+	document, err := c.find("documents", id, false)
+	if err != nil || document == nil || document.GetBool("template") {
+		return nil, err
+	}
+	return document, nil
+}
+
 // isOwner reports whether userID is in record's ownerIds.
 func isOwner(record *core.Record, userID string) bool {
 	return slices.Contains(record.GetStringSlice("ownerIds"), userID)
@@ -225,7 +237,7 @@ type DocumentAccessRequestEmail struct {
 func (*DocumentAccessRequestEmail) Category() Category { return CategoryNotification }
 
 func (e *DocumentAccessRequestEmail) Build(c *Context) (*Content, error) {
-	document, err := c.find("documents", e.DocumentID, true)
+	document, err := findDocument(c, e.DocumentID)
 	if err != nil || document == nil {
 		return nil, err
 	}
@@ -257,7 +269,7 @@ type DocumentOwnerAddedEmail struct{ DocumentAdded }
 func (*DocumentOwnerAddedEmail) Category() Category { return CategoryNotification }
 
 func (e *DocumentOwnerAddedEmail) Build(c *Context) (*Content, error) {
-	document, err := c.find("documents", e.DocumentID, true)
+	document, err := findDocument(c, e.DocumentID)
 	if err != nil || document == nil || !isOwner(document, e.UserID) {
 		return nil, err
 	}
@@ -286,7 +298,7 @@ func (e *DocumentSharedEmail) Build(c *Context) (*Content, error) {
 	if e.MembershipID == "" {
 		return nil, nil
 	}
-	document, err := c.find("documents", e.DocumentID, true)
+	document, err := findDocument(c, e.DocumentID)
 	if err != nil || document == nil {
 		return nil, err
 	}

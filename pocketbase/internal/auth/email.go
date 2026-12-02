@@ -106,6 +106,7 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 		}
 		signin.Token = token
 	}
+
 	// Queued, so a slow mail server neither holds the request nor shows
 	// that the address exists.
 	if err := mail.Schedule(e.App, signin); err != nil {
