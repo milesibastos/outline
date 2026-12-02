@@ -94,8 +94,9 @@ func TestInfoWithShareID(t *testing.T) {
 		t.Fatalf("unexpected message %v", res.JSON["message"])
 	}
 
-	// An id alone still needs a session.
+	// An id alone still needs a session, once the body is valid.
 	anon.Post("/api/documents.info", map[string]any{"id": doc.Id}).Expect(t, http.StatusUnauthorized)
+	anon.Post("/api/documents.info", map[string]any{}).Expect(t, http.StatusBadRequest)
 }
 
 func TestInfoWithShareIDChildDocuments(t *testing.T) {
@@ -175,11 +176,11 @@ func TestSearchWithShareID(t *testing.T) {
 	f := setup(t)
 	anon := testutil.Anonymous(t, f.handler)
 	parent := f.doc(t, f.open, f.admin, "search term", map[string]any{"text": "parent"})
-	childA := f.doc(t, f.open, f.admin, "search term", map[string]any{"text": "childA", "parentDocumentId": parent.Id})
+	childA := f.doc(t, f.open, f.admin, "search term", map[string]any{"text": "childA", "parentDocumentId": parent.Id, "popularityScore": 100})
 	childB := f.doc(t, f.open, f.admin, "search term", map[string]any{"text": "childB", "parentDocumentId": parent.Id})
 	f.doc(t, f.open, f.admin, "search term", map[string]any{"text": "should not be found"})
 	f.nest(t, f.open, parent, childA, childB)
-	share := f.share(t, parent, map[string]any{"includeChildDocuments": true, "urlId": "abc123"})
+	share := f.share(t, parent, map[string]any{"includeChildDocuments": true, "urlId": "abc123", "showLastUpdated": true})
 
 	ids := func(res testutil.Response) []string {
 		t.Helper()
@@ -198,6 +199,20 @@ func TestSearchWithShareID(t *testing.T) {
 	}
 	if res.JSON["policies"] != nil {
 		t.Fatalf("expected null policies, got %v", res.JSON["policies"])
+	}
+
+	// Without the popularity boost, documents that match alike rank alike,
+	// and public results leave out updatedAt, whatever showLastUpdated.
+	var rankings []any
+	for _, item := range res.JSON["data"].([]any) {
+		result := item.(map[string]any)
+		rankings = append(rankings, result["ranking"])
+		if _, ok := result["document"].(map[string]any)["updatedAt"]; ok {
+			t.Fatalf("expected no updatedAt in public results, got %v", result["document"])
+		}
+	}
+	if rankings[0] != rankings[1] || rankings[1] != rankings[2] {
+		t.Fatalf("expected equal rankings without the popularity boost, got %v", rankings)
 	}
 
 	// A documentId filter, or the legacy parameter, keeps to its subtree.

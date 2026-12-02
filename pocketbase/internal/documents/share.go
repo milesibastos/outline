@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/pocketbase/dbx"
@@ -144,12 +145,17 @@ func (s *searchRequest) scopeToShare(r *service.Request, subtrees map[string][]s
 }
 
 // shareScope is searchForTeam's scope for a share: the published,
-// unarchived documents of the shared tree, in the share's team.
+// unarchived documents of the shared tree, in the share's team. The tree's
+// ids are bound as one JSON array, as a large collection has more of them
+// than SQLite allows parameters.
 func (s *searchRequest) shareScope() query {
 	ids := s.share.TreeIDs()
 	if ids == nil {
 		ids = []string{s.share.Share.GetString("documentId")}
 	}
+
+	// A list of strings always marshals.
+	treeIDs, _ := json.Marshal(ids)
 	return query{
 		includeDrafts: true,
 		access:        dbx.HashExp{"documents.teamId": s.teamID},
@@ -157,7 +163,7 @@ func (s *searchRequest) shareScope() query {
 			listable,
 			isPublished,
 			notArchived,
-			dbx.In("documents.id", list.ToInterfaceSlice(ids)...),
+			dbx.NewExp("[[documents.id]] IN (SELECT [[value]] FROM json_each({:shareTreeIds}))", dbx.Params{"shareTreeIds": string(treeIDs)}),
 		},
 	}
 }
