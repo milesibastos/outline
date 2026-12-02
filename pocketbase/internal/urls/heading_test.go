@@ -10,6 +10,14 @@ func TestHeadingSlug(t *testing.T) {
 		"Über uns":              "h-uber-uns",
 		"日本語":                   "h-日本語",
 		"a - b":                 "h-a-b",
+
+		// slugify's table, not the slug library's, and NFC first.
+		"Q&A":         "h-qanda",
+		"Pros & Cons": "h-pros-and-cons",
+		"100% uptime": "h-100percent-uptime",
+		"Cafe\u0301":  "h-cafe",
+		"שׁלום":       "h-שׁלום",
+		"Объявления":  "h-obuyavleniya",
 	} {
 		if got := HeadingSlug(text); got != want {
 			t.Errorf("%q: got %q, want %q", text, got, want)

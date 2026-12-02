@@ -33,6 +33,7 @@ func Register(app core.App, deps service.Deps, files files.Config) {
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
+
 		// urls.unfurl also serves anonymous requests, for public shares.
 		se.Router.POST("/api/urls.unfurl", u.serve).Bind(
 			api.Envelope(),

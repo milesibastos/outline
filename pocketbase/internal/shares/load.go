@@ -120,6 +120,16 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 	return p, nil
 }
 
+// CanonicalURL is Share.canonicalUrl: the share's custom domain, or its
+// path on the team's URL.
+func CanonicalURL(cfg auth.Config, share, team *core.Record) string {
+	if domain := share.GetString("domain"); domain != "" {
+		return auth.HostURL(cfg, domain)
+	}
+	id := cmp.Or(share.GetString("urlId"), share.Id)
+	return auth.TeamURL(cfg, team) + "/s/" + id
+}
+
 // isDocument reports whether id (a uuid or urlId slug) names doc.
 func isDocument(doc *core.Record, id string) bool {
 	if doc == nil {
@@ -168,16 +178,6 @@ func findNode(nodes []node, id string) *node {
 		}
 	}
 	return nil
-}
-
-// CanonicalURL is Share.canonicalUrl: the share's custom domain, or its
-// path on the team's URL.
-func CanonicalURL(cfg auth.Config, share, team *core.Record) string {
-	if domain := share.GetString("domain"); domain != "" {
-		return auth.HostURL(cfg, domain)
-	}
-	id := cmp.Or(share.GetString("urlId"), share.Id)
-	return auth.TeamURL(cfg, team) + "/s/" + id
 }
 
 // slug is UrlHelper.SHARE_URL_SLUG_REGEX, a share's custom urlId.

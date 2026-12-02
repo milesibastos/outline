@@ -96,6 +96,9 @@ func readUnfurl(b api.Body) (raw, documentID string, err error) {
 	if raw, err = b.Required("url"); err != nil {
 		return "", "", err
 	}
+
+	// z.url() trims the url before checking it, and passes on the trimmed one.
+	raw = strings.TrimSpace(raw)
 	if u, err := url.Parse(raw); err != nil || u.Scheme == "" {
 		return "", "", api.ValidationError("url: Invalid URL")
 	}
@@ -109,11 +112,11 @@ func readUnfurl(b api.Body) (raw, documentID string, err error) {
 	if uuid, slug := urls.ParseID(documentID); documentID != "" && uuid == "" && slug == "" {
 		return "", "", api.ValidationError("documentId: must be uuid or url slug")
 	}
-	if mention && documentID == "" {
-		if !b.Set("documentId") {
-			return "", "", api.ValidationError("body: documentId required")
-		}
-		return "", "", api.ValidationError("Document ID is required to unfurl a mention")
+
+	// The schema refuses a mention without a documentId; an empty one is
+	// refused by the route, after the authentication check.
+	if mention && !b.Set("documentId") {
+		return "", "", api.ValidationError("body: documentId required")
 	}
 	return raw, documentID, nil
 }
@@ -138,6 +141,7 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 	if user, team := auth.CurrentUser(e); user != nil {
 		actor = policy.NewActor(user, team)
 	}
+
 	// A url may point at this installation without matching the URL
 	// setting when the team is on a custom domain or hosted subdomain.
 	isTeamURL := urls.IsInternal(u.cfg.URL, raw) || actor != nil && auth.IsTeamURL(u.cfg, actor.Team, raw)
@@ -153,6 +157,9 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 		return api.AuthenticationError("Authentication required")
 	}
 	if parsed.Scheme == "mention" {
+		if documentID == "" {
+			return api.ValidationError("Document ID is required to unfurl a mention")
+		}
 		return u.mention(e, actor, raw, documentID)
 	}
 
@@ -198,6 +205,7 @@ func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw
 	if p.Document == nil {
 		return e.NoContent(http.StatusNoContent)
 	}
+
 	// The share page signs this document's attachments, so this adds no
 	// access.
 	summary, thumbnail, err := u.preview(e.Request.Context(), e.App, p.Document, anchor, true)
@@ -285,7 +293,12 @@ func (u *unfurler) mention(e *core.RequestEvent, actor *policy.Actor, raw, docum
 }
 
 func (u *unfurler) group(e *core.RequestEvent, group *core.Record) error {
-	memberCount, err := e.App.CountRecords("group_users", dbx.HashExp{"groupId": group.Id})
+	// Group.memberCount counts members who are neither suspended nor
+	// deleted, as present.Groups does.
+	var memberCount int
+	err := e.App.DB().Select("count(*)").From("group_users gu").
+		InnerJoin("users u", dbx.NewExp("u.id = gu.userId AND u.suspendedAt = '' AND u.deletedAt = ''")).
+		Where(dbx.HashExp{"gu.groupId": group.Id}).Row(&memberCount)
 	if err != nil {
 		return err
 	}
@@ -297,7 +310,7 @@ func (u *unfurler) group(e *core.RequestEvent, group *core.Record) error {
 	if err != nil {
 		return err
 	}
-	return api.OK(e, present.UnfurlGroup(group, int(memberCount), users))
+	return api.OK(e, present.UnfurlGroup(group, memberCount, users))
 }
 
 // since describes a moment as presentLastOnlineInfoFor and

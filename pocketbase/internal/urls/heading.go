@@ -1,56 +1,32 @@
 package urls
 
 import (
+	_ "embed"
+	"encoding/json"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
-// headingRemoved are the characters safeSlugify removes from a heading.
-const headingRemoved = "!\"#$%&'.()*+,/:;<=>?@[]\\^_`{|}~"
-
-// htmlEscaper is es-toolkit's escape.
-var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
-
 // HeadingSlug is headingToSlug in shared/editor/lib/headingToSlug.ts: the
-// anchor of a heading with this text, before numbering duplicates. Unlike
-// Slugify it keeps characters outside the slug library's map, such as
-// letters of other scripts.
+// anchor of a heading with this text, before numbering duplicates. It maps
+// characters with the slugify library's table, which headingToSlug uses and
+// which differs from the slug library's table of Slugify (eg. "&" is "and"),
+// and keeps characters outside it, such as letters of other scripts.
 func HeadingSlug(text string) string {
-	runes := []rune(strings.ToValidUTF8(text, "�"))
 	var b strings.Builder
-next:
-	for i := 0; i < len(runes); i++ {
-		for _, n := range multicharLengths {
-			if i+n <= len(runes) {
-				if v, ok := multicharmap[string(runes[i:i+n])]; ok {
-					writeHeadingChars(&b, v)
-					i += n - 1
-					continue next
-				}
-			}
-		}
-		v, ok := charmap[runes[i]]
+
+	// slugify normalizes the text to NFC first.
+	for _, r := range norm.NFC.String(strings.ToValidUTF8(text, "�")) {
+		v, ok := slugifyCharmap[r]
 		if !ok {
-			v = string(runes[i])
+			v = string(r)
 		}
 		writeHeadingChars(&b, v)
 	}
 	slug := strings.ToLower(strings.Join(strings.FieldsFunc(b.String(), isJSSpace), "-"))
 	return "h-" + htmlEscaper.Replace(slug)
-}
-
-// writeHeadingChars appends a mapped character as slugify does: the
-// replacement "-" becomes a space, and removed characters are dropped.
-func writeHeadingChars(b *strings.Builder, s string) {
-	if s == "-" {
-		b.WriteByte(' ')
-		return
-	}
-	for _, r := range s {
-		if !strings.ContainsRune(headingRemoved, r) {
-			b.WriteRune(r)
-		}
-	}
 }
 
 // HeadingSlugger is HeadingSlugger: it numbers the slugs of headings with
@@ -71,6 +47,7 @@ func (s *HeadingSlugger) Slug(text string) string {
 	if index > 0 {
 		id = base + "-" + strconv.Itoa(index)
 	}
+
 	// A heading whose text ends in a number can match a suffixed duplicate.
 	for s.used[id] {
 		index++
@@ -79,4 +56,41 @@ func (s *HeadingSlugger) Slug(text string) string {
 	s.counts[base] = index + 1
 	s.used[id] = true
 	return id
+}
+
+// headingRemoved are the characters safeSlugify removes from a heading.
+const headingRemoved = "!\"#$%&'.()*+,/:;<=>?@[]\\^_`{|}~"
+
+// htmlEscaper is es-toolkit's escape.
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+
+//go:embed slugify_charmap.json
+var slugifyCharmapJSON []byte
+
+// slugifyCharmap is the slugify library's (slugify@1.6) charMap, exported
+// from Node into slugify_charmap.json. A character mapped to "" is dropped.
+var slugifyCharmap = func() map[rune]string {
+	var parsed map[string]string
+	if err := json.Unmarshal(slugifyCharmapJSON, &parsed); err != nil {
+		panic(err)
+	}
+	out := make(map[rune]string, len(parsed))
+	for k, v := range parsed {
+		out[[]rune(k)[0]] = v
+	}
+	return out
+}()
+
+// writeHeadingChars appends a mapped character as slugify does: the
+// replacement "-" becomes a space, and removed characters are dropped.
+func writeHeadingChars(b *strings.Builder, s string) {
+	if s == "-" {
+		b.WriteByte(' ')
+		return
+	}
+	for _, r := range s {
+		if !strings.ContainsRune(headingRemoved, r) {
+			b.WriteRune(r)
+		}
+	}
 }

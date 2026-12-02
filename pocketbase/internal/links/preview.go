@@ -14,6 +14,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // The document previews of urls.unfurl: DocumentHelper.getAnchorContent,
@@ -24,11 +25,13 @@ import (
 // section under the anchor's heading or the document's summary, and its
 // first large image, signed for readers of a public share.
 func (u *unfurler) preview(ctx context.Context, app core.App, doc *core.Record, anchor string, signed bool) (summary, thumbnail string, err error) {
+	data, err := u.documentData(ctx, doc)
+	if err != nil {
+		return "", "", err
+	}
 	var root pmNode
-	if raw := doc.GetString("content"); raw != "" && raw != "null" {
-		if err := json.Unmarshal([]byte(raw), &root); err != nil {
-			return "", "", err
-		}
+	if err := json.Unmarshal(data, &root); err != nil {
+		return "", "", err
 	}
 	if anchor != "" {
 		if summary, err = u.sectionMarkdown(ctx, root, anchor); err != nil {
@@ -36,7 +39,7 @@ func (u *unfurler) preview(ctx context.Context, app core.App, doc *core.Record, 
 		}
 	}
 	if summary == "" {
-		if summary, err = u.summary(ctx, doc); err != nil {
+		if summary, err = u.summary(ctx, doc, data); err != nil {
 			return "", "", err
 		}
 	}
@@ -47,13 +50,23 @@ func (u *unfurler) preview(ctx context.Context, app core.App, doc *core.Record, 
 	return summary, thumbnail, err
 }
 
+// documentData is DocumentHelper.toProsemirror: the document's stored
+// content or, for a document without, its Y.js state or markdown text.
+func (u *unfurler) documentData(ctx context.Context, doc *core.Record) (content.Data, error) {
+	var stored content.Data
+	if !records.IsNull(doc, "content") {
+		stored = content.Data(doc.GetString("content"))
+	}
+	return content.DocumentData(ctx, u.content, stored, doc.GetString("state"), doc.GetString("text"))
+}
+
 // summary is Document.getSummary: the stored summary, or a line of the
-// document's plain text.
-func (u *unfurler) summary(ctx context.Context, doc *core.Record) (string, error) {
+// plain text of the document's data.
+func (u *unfurler) summary(ctx context.Context, doc *core.Record, data content.Data) (string, error) {
 	if s := doc.GetString("summary"); s != "" {
 		return s, nil
 	}
-	text, err := u.content.ProsemirrorToPlainText(ctx, content.Data(doc.GetString("content")))
+	text, err := u.content.ProsemirrorToPlainText(ctx, data)
 	if err != nil {
 		return "", err
 	}
@@ -99,29 +112,48 @@ func (u *unfurler) sectionMarkdown(ctx context.Context, root pmNode, anchor stri
 	if id == "" {
 		return "", nil
 	}
+
 	// Nested headings (eg. in tables) affect the numbering of duplicates,
 	// so every heading is visited, but a section can only start at a
 	// top-level one.
 	var slugger urls.HeadingSlugger
+	slug := func(n pmNode) (string, error) {
+		text, err := u.headingText(ctx, n)
+		if err != nil {
+			return "", err
+		}
+		return slugger.Slug(text), nil
+	}
 	start := -1
-	var walk func(n pmNode)
-	walk = func(n pmNode) {
+	var walk func(n pmNode) error
+	walk = func(n pmNode) error {
 		for _, c := range n.Content {
 			if c.Type == "heading" {
-				slugger.Slug(c.textContent())
+				if _, err := slug(c); err != nil {
+					return err
+				}
 			}
-			walk(c)
+			if err := walk(c); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
 	for i, child := range root.Content {
 		if child.Type == "heading" {
-			if slugger.Slug(child.textContent()) == id {
+			s, err := slug(child)
+			if err != nil {
+				return "", err
+			}
+			if s == id {
 				start = i
 				break
 			}
 			continue
 		}
-		walk(child)
+		if err := walk(child); err != nil {
+			return "", err
+		}
 	}
 	if start < 0 {
 		return "", nil
@@ -139,6 +171,21 @@ func (u *unfurler) sectionMarkdown(ctx context.Context, root pmNode, anchor stri
 		return "", err
 	}
 	return u.content.ProsemirrorToMarkdown(ctx, data, "")
+}
+
+// headingText is a heading's textContent. Inline leaf nodes, such as
+// emoji, mentions and hard breaks, add their leafText to it, which the
+// sidecar renders with the editor's schema; a heading of text alone needs
+// no sidecar call.
+func (u *unfurler) headingText(ctx context.Context, n pmNode) (string, error) {
+	if !slices.ContainsFunc(n.Content, func(c pmNode) bool { return c.Type != "text" }) {
+		return n.textContent(), nil
+	}
+	data, err := json.Marshal(pmNode{Type: "doc", Content: []pmNode{n}})
+	if err != nil {
+		return "", err
+	}
+	return u.content.ProsemirrorToPlainText(ctx, data)
 }
 
 func headingLevel(n pmNode) float64 {

@@ -92,6 +92,7 @@ func TestLoadPublicDocument(t *testing.T) {
 	if p, err := shares.LoadPublic(app, share.Id, "", doc.GetString("urlId")); err != nil || p.Document.Id != doc.Id {
 		t.Fatalf("unexpected share %v, %v", p, err)
 	}
+
 	// A child is only shared with includeChildDocuments.
 	if _, err := shares.LoadPublic(app, share.Id, "", child.Id); status(err) != http.StatusForbidden {
 		t.Fatalf("expected a child refused, got %v", err)

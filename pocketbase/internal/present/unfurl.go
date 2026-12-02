@@ -31,14 +31,6 @@ func UnfurlDocument(doc *core.Record, url, summary, thumbnailURL, lastActivity s
 	return out
 }
 
-// displayTitle is Document.displayTitle.
-func displayTitle(doc *core.Record) string {
-	if title := doc.GetString("title"); title != "" {
-		return title
-	}
-	return "Untitled"
-}
-
 // UnfurlMention is presentMention: email is nil unless the viewer may read
 // it.
 func UnfurlMention(user *core.Record, email any, lastActive string) map[string]any {
@@ -104,4 +96,12 @@ func TimeAgo(t, now time.Time) string {
 		return fmt.Sprintf("in %d %s", count, unit)
 	}
 	return fmt.Sprintf("%d %s ago", count, unit)
+}
+
+// displayTitle is Document.displayTitle.
+func displayTitle(doc *core.Record) string {
+	if title := doc.GetString("title"); title != "" {
+		return title
+	}
+	return "Untitled"
 }
