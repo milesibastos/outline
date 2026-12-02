@@ -5,6 +5,11 @@
 // A subscription's signing secret is encrypted with SECRET_KEY as the Node
 // server's @Encrypted columns are (see internal/vault), so subscriptions
 // imported from Postgres keep their secrets.
+//
+// Deliveries run on the job queue: WebhookProcessor gets every audit event
+// of a team with a matching subscription and queues a DeliverWebhookTask
+// for each one, which posts the payload, records a webhook_deliveries row
+// and disables subscriptions that keep failing (see delivery.go).
 package webhooks
 
 import (

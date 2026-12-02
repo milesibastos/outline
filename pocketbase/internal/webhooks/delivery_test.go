@@ -1,0 +1,623 @@
+package webhooks_test
+
+// Mirrors plugins/webhooks/server/processors/WebhookProcessor.test.ts and
+// plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts.
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
+)
+
+// receiver is a webhook endpoint that records what it is sent.
+type receiver struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []received
+}
+
+type received struct {
+	header http.Header
+	body   []byte
+}
+
+// receive starts an endpoint that answers every delivery with respond.
+func receive(t *testing.T, respond func(w http.ResponseWriter)) *receiver {
+	t.Helper()
+	r := &receiver{}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		r.mu.Lock()
+		r.requests = append(r.requests, received{req.Header.Clone(), body})
+		r.mu.Unlock()
+		if respond == nil {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		respond(w)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *receiver) got() []received {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]received(nil), r.requests...)
+}
+
+// body decodes the only delivery received.
+func (r *receiver) body(t *testing.T) map[string]any {
+	t.Helper()
+	got := r.got()
+	if len(got) != 1 {
+		t.Fatalf("%d deliveries, want 1", len(got))
+	}
+	var out map[string]any
+	if err := json.Unmarshal(got[0].body, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func respond(status int, body string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+type deliveryFixture struct {
+	*fixture
+	queue *jobs.Queue
+	jobs  *testutil.Jobs
+	d     webhooks.Deliverer
+}
+
+// setupDelivery registers the tasks on a queue that is never started, so
+// the tests run them directly. client is nil for the default client.
+func setupDelivery(t *testing.T, client *http.Client) *deliveryFixture {
+	t.Helper()
+	f := &deliveryFixture{fixture: setup(t, false), jobs: &testutil.Jobs{}}
+	f.queue = jobs.New(f.app, jobs.Config{})
+	deps := service.Deps{SecretKey: secretKey, Content: &content.Stub{}, Jobs: f.jobs}.WithDefaults(f.app)
+	f.d = webhooks.NewDeliverer(f.queue, deps, webhooks.DeliveryConfig{
+		FailureWindow: 24 * time.Hour, FailureRate: 80, Client: client,
+	})
+	return f
+}
+
+// scheduled returns the props of the DeliverWebhookTask jobs queued.
+func (f *deliveryFixture) scheduled(t *testing.T) []map[string]any {
+	t.Helper()
+	var rows []struct {
+		Payload string `db:"payload"`
+	}
+	err := f.app.DB().Select("payload").From(jobs.Collection).
+		Where(dbx.HashExp{"name": "DeliverWebhookTask"}).OrderBy("created").All(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		if err := json.Unmarshal([]byte(r.Payload), &out[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func (f *deliveryFixture) deliveries(t *testing.T, sub *core.Record) []*core.Record {
+	t.Helper()
+	recs, err := f.app.FindRecordsByFilter(webhooks.Deliveries, "webhookSubscriptionId = {:id}", "-createdAt,-id", 0, 0,
+		dbx.Params{"id": sub.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
+
+func (f *deliveryFixture) collection(t *testing.T, owner *core.Record, personal bool) *core.Record {
+	t.Helper()
+	data := map[string]any{
+		"name": "Collection", "urlId": core.GenerateDefaultRandomId()[:10], "teamId": f.team.Id,
+		"createdById": owner.Id, "permission": "read_write",
+	}
+	if personal {
+		data["ownerId"], data["permission"] = owner.Id, ""
+	}
+	return testutil.Save(t, f.app, "collections", data)
+}
+
+func (f *deliveryFixture) document(t *testing.T, owner, collection *core.Record) *core.Record {
+	t.Helper()
+	return testutil.Save(t, f.app, "documents", map[string]any{
+		"title": "Doc", "urlId": core.GenerateDefaultRandomId()[:10], "teamId": f.team.Id,
+		"createdById": owner.Id, "lastModifiedById": owner.Id, "outlineCollectionId": collection.Id,
+		"publishedAt": types.NowDateTime(), "content": content.EmptyDoc,
+	})
+}
+
+func (f *deliveryFixture) signin(user *core.Record) events.Event {
+	return events.Event{Name: "users.signin", UserID: user.Id, TeamID: f.team.Id, ActorID: user.Id, IP: "127.0.0.1"}
+}
+
+func TestProcessorSchedulesADelivery(t *testing.T) {
+	f := setupDelivery(t, nil)
+	sub := f.subscription(t, map[string]any{"url": "http://example.com", "events": []string{"*"}})
+	ev := f.signin(f.member)
+	if err := f.d.Process(f.app, ev); err != nil {
+		t.Fatal(err)
+	}
+	got := f.scheduled(t)
+	if len(got) != 1 || got[0]["subscriptionId"] != sub.Id {
+		t.Fatalf("scheduled %v", got)
+	}
+	if e, _ := got[0]["event"].(map[string]any); e["name"] != "users.signin" || e["userId"] != f.member.Id {
+		t.Fatalf("event %v", got[0]["event"])
+	}
+}
+
+func TestProcessorSkipsEventsNotSubscribedTo(t *testing.T) {
+	f := setupDelivery(t, nil)
+	f.subscription(t, map[string]any{"events": []string{"users.create"}})
+	if err := f.d.Process(f.app, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scheduled(t); len(got) != 0 {
+		t.Fatalf("scheduled %v", got)
+	}
+}
+
+func TestProcessorSchedulesOneDeliveryPerSubscription(t *testing.T) {
+	f := setupDelivery(t, nil)
+	one := f.subscription(t, nil)
+	two := f.subscription(t, nil)
+	// Disabled, deleted and other teams' subscriptions get nothing.
+	f.subscription(t, map[string]any{"enabled": false})
+	f.subscription(t, map[string]any{"deletedAt": types.NowDateTime()})
+	other := testutil.Team(t, f.app, "Other")
+	f.subscription(t, map[string]any{"teamId": other.Id})
+
+	if err := f.d.Process(f.app, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	got := f.scheduled(t)
+	ids := map[any]bool{}
+	for _, p := range got {
+		ids[p["subscriptionId"]] = true
+	}
+	if len(got) != 2 || !ids[one.Id] || !ids[two.Id] {
+		t.Fatalf("scheduled %v", got)
+	}
+}
+
+func TestShouldQueue(t *testing.T) {
+	f := setupDelivery(t, nil)
+	ev := f.signin(f.member)
+	if webhooks.ShouldQueue(f.app, ev) {
+		t.Fatal("queued for a team with no subscriptions")
+	}
+	f.subscription(t, map[string]any{"events": []string{"documents.create"}})
+	if webhooks.ShouldQueue(f.app, ev) {
+		t.Fatal("queued with no matching subscription")
+	}
+	f.subscription(t, map[string]any{"events": []string{"users"}})
+	if !webhooks.ShouldQueue(f.app, ev) {
+		t.Fatal("not queued with a matching subscription")
+	}
+}
+
+// An event matching no subscription does not even get a WebhookProcessor job.
+func TestPublishSkipsTeamsWithoutSubscriptions(t *testing.T) {
+	f := setupDelivery(t, nil)
+	count := func() int64 {
+		n, _ := f.app.CountRecords(jobs.Collection, dbx.HashExp{"name": "WebhookProcessor"})
+		return n
+	}
+	if err := f.queue.Publish(f.app, f.signin(f.member)); err != nil || count() != 0 {
+		t.Fatalf("queued %d, %v", count(), err)
+	}
+	f.subscription(t, nil)
+	if err := f.queue.Publish(f.app, f.signin(f.member)); err != nil || count() != 1 {
+		t.Fatalf("queued %d, %v", count(), err)
+	}
+}
+
+func TestProcessorSkipsPersonalCollections(t *testing.T) {
+	f := setupDelivery(t, nil)
+	personal := f.collection(t, f.member, true)
+	doc := f.document(t, f.member, personal)
+	for _, by := range []*core.Record{f.admin, f.member} {
+		f.subscription(t, map[string]any{"createdById": by.Id})
+	}
+	attachment := testutil.Save(t, f.app, "attachments", map[string]any{
+		"teamId": f.team.Id, "userId": f.member.Id, "documentId": doc.Id, "key": "uploads/a.png",
+		"contentType": "image/png", "size": 1, "acl": "private",
+	})
+	for _, ev := range []events.Event{
+		{Name: "documents.update", DocumentID: doc.Id, CollectionID: personal.Id, TeamID: f.team.Id, ActorID: f.member.Id},
+		{Name: "attachments.create", ModelID: attachment.Id, TeamID: f.team.Id, ActorID: f.member.Id},
+		{Name: "collections.update", ModelID: personal.Id, CollectionID: personal.Id, TeamID: f.team.Id, ActorID: f.member.Id},
+	} {
+		if err := f.d.Process(f.app, ev); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.scheduled(t); len(got) != 0 {
+			t.Fatalf("%s scheduled %v", ev.Name, got)
+		}
+	}
+}
+
+func TestDeliverySkipsDocumentsMovedToAPersonalCollection(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	previous := f.collection(t, f.member, false)
+	doc := f.document(t, f.member, f.collection(t, f.member, true))
+
+	// The event was queued before the document moved to the personal collection.
+	ev := events.Event{Name: "documents.update", DocumentID: doc.Id, CollectionID: previous.Id, TeamID: f.team.Id, ActorID: f.member.Id}
+	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got()) != 0 || len(f.deliveries(t, sub)) != 0 {
+		t.Fatalf("delivered %d, recorded %d", len(r.got()), len(f.deliveries(t, sub)))
+	}
+}
+
+func TestDeliveryHitsTheURLAndRecordsIt(t *testing.T) {
+	r := receive(t, respond(http.StatusOK, "SUCCESS"))
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+
+	body := r.body(t)
+	payload, _ := body["payload"].(map[string]any)
+	model, _ := payload["model"].(map[string]any)
+	if body["webhookSubscriptionId"] != sub.Id || body["event"] != "users.signin" || payload["id"] != f.member.Id || model["id"] != f.member.Id {
+		t.Fatalf("body %v", body)
+	}
+	if body["actorId"] != f.member.Id || body["id"] == "" || body["createdAt"] == "" {
+		t.Fatalf("body %v", body)
+	}
+	if h := r.got()[0].header; h.Get("Content-Type") != "application/json" || h.Get("Outline-Signature") != "" {
+		t.Fatalf("headers %v", h)
+	}
+
+	deliveries := f.deliveries(t, sub)
+	if len(deliveries) != 1 {
+		t.Fatalf("%d deliveries", len(deliveries))
+	}
+	d := deliveries[0]
+	if d.Id != body["id"] || d.GetString("status") != "success" || d.GetInt("statusCode") != 200 || d.GetString("responseBody") != "SUCCESS" {
+		t.Fatalf("delivery %v", d.PublicExport())
+	}
+	var headers map[string]string
+	_ = d.UnmarshalJSONField("responseHeaders", &headers)
+	if headers["content-length"] != "7" {
+		t.Fatalf("response headers %v", headers)
+	}
+	var sent map[string]any
+	_ = d.UnmarshalJSONField("requestBody", &sent)
+	if sent["event"] != "users.signin" {
+		t.Fatalf("request body %v", sent)
+	}
+}
+
+func TestDeliveryTruncatesStoredResponses(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		size       int
+		wantStored string
+	}{
+		{"truncated", 5000, strings.Repeat("a", 1024)},
+		// Over the read limit, nothing is kept, as node-fetch's size limit.
+		{"over the size limit", 128 * 1024, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := receive(t, respond(http.StatusOK, strings.Repeat("a", c.size)))
+			f := setupDelivery(t, r.Client())
+			sub := f.subscription(t, map[string]any{"url": r.URL})
+			if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+				t.Fatal(err)
+			}
+			d := f.deliveries(t, sub)[0]
+			if d.GetString("status") != "success" || d.GetInt("statusCode") != 200 || d.GetString("responseBody") != c.wantStored {
+				t.Fatalf("delivery %s, %d, %d bytes", d.GetString("status"), d.GetInt("statusCode"), len(d.GetString("responseBody")))
+			}
+		})
+	}
+}
+
+func TestDeliverySignsWithTheSecret(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL, "secret": "secret"})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	got := r.got()
+	if len(got) != 1 {
+		t.Fatalf("%d deliveries", len(got))
+	}
+	sig := got[0].header.Get("Outline-Signature")
+	m := regexp.MustCompile(`^t=([0-9]+),s=([a-z0-9]+)$`).FindStringSubmatch(sig)
+	if m == nil {
+		t.Fatalf("signature %q", sig)
+	}
+	// Receivers check s against an HMAC of "<t>.<body>".
+	mac := hmac.New(sha256.New, []byte("secret"))
+	mac.Write([]byte(m[1] + "."))
+	mac.Write(got[0].body)
+	if want := hex.EncodeToString(mac.Sum(nil)); m[2] != want {
+		t.Fatalf("signature %s, want %s", m[2], want)
+	}
+}
+
+func TestSignature(t *testing.T) {
+	// Computed with WebhookSubscription.signature in Node.
+	got := webhooks.Signature("secret", []byte(`{"a":1}`), time.UnixMilli(1700000000000))
+	mac := hmac.New(sha256.New, []byte("secret"))
+	mac.Write([]byte(`1700000000000.{"a":1}`))
+	if want := "t=1700000000000,s=" + hex.EncodeToString(mac.Sum(nil)); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestDeliveryIncludesTheDocumentCollection(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	c := f.collection(t, f.member, false)
+	doc := f.document(t, f.member, c)
+	comment := testutil.Save(t, f.app, "comments", map[string]any{
+		"documentId": doc.Id, "createdById": f.member.Id,
+		"data": map[string]any{"type": "doc", "content": []any{}},
+	})
+	revision := testutil.Save(t, f.app, "revisions", map[string]any{
+		"documentId": doc.Id, "userId": f.member.Id, "title": "Doc", "content": content.EmptyDoc,
+	})
+
+	for _, c2 := range []struct {
+		name string
+		id   string
+	}{{"comments.create", comment.Id}, {"revisions.create", revision.Id}} {
+		t.Run(c2.name, func(t *testing.T) {
+			r.mu.Lock()
+			r.requests = nil
+			r.mu.Unlock()
+			ev := events.Event{Name: c2.name, ModelID: c2.id, DocumentID: doc.Id, TeamID: f.team.Id, ActorID: f.member.Id}
+			if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+				t.Fatal(err)
+			}
+			payload, _ := r.body(t)["payload"].(map[string]any)
+			model, _ := payload["model"].(map[string]any)
+			if payload["id"] != c2.id || model["collectionId"] != c.Id || model["documentId"] != doc.Id {
+				t.Fatalf("payload %v", payload)
+			}
+		})
+	}
+}
+
+func TestDeliveryOfAMissingModel(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	ev := events.Event{Name: "users.delete", UserID: "deleteduser0001", TeamID: f.team.Id, ActorID: f.member.Id}
+	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+		t.Fatal(err)
+	}
+	body := r.body(t)
+	payload, _ := body["payload"].(map[string]any)
+	if body["event"] != "users.delete" || payload["id"] != "deleteduser0001" || payload["model"] != nil {
+		t.Fatalf("body %v", body)
+	}
+	if d := f.deliveries(t, sub); len(d) != 1 || d[0].GetString("status") != "success" {
+		t.Fatalf("deliveries %v", d)
+	}
+}
+
+func TestDeliverySkipsIgnoredEvents(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	ev := events.Event{Name: "api_keys.create", ModelID: "key", TeamID: f.team.Id, ActorID: f.member.Id}
+	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got()) != 0 || len(f.deliveries(t, sub)) != 0 {
+		t.Fatal("an ignored event was delivered")
+	}
+}
+
+func TestDeliveryToADisabledSubscription(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL, "enabled": false})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got()) != 0 {
+		t.Fatal("delivered to a disabled subscription")
+	}
+}
+
+func TestFailedDeliveryIsRecorded(t *testing.T) {
+	r := receive(t, respond(http.StatusInternalServerError, "FAILED"))
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.app.FindRecordById(webhooks.Subscriptions, sub.Id); !got.GetBool("enabled") {
+		t.Fatal("one failure disabled the subscription")
+	}
+	d := f.deliveries(t, sub)
+	if len(d) != 1 || d[0].GetString("status") != "failed" || d[0].GetInt("statusCode") != 500 || d[0].GetString("responseBody") != "FAILED" {
+		t.Fatalf("deliveries %v", d)
+	}
+}
+
+// The default client refuses private addresses, as the Node server's
+// fetch, and the delivery is recorded as failed with no status code.
+func TestDefaultClientRefusesPrivateAddresses(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, nil)
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got()) != 0 {
+		t.Fatal("delivered to a private address")
+	}
+	d := f.deliveries(t, sub)
+	if len(d) != 1 || d[0].GetString("status") != "failed" || d[0].GetInt("statusCode") != 0 {
+		t.Fatalf("deliveries %v", d)
+	}
+}
+
+func TestRepeatedFailuresDisableTheSubscription(t *testing.T) {
+	r := receive(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"message":"Failure"}`)
+	})
+	f := setupDelivery(t, r.Client())
+	f.app.Settings().SMTP.Enabled = true
+	sub := f.subscription(t, map[string]any{"url": r.URL, "name": "Alerts"})
+	for range 25 {
+		testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": sub.Id, "status": "failed"})
+	}
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.app.FindRecordById(webhooks.Subscriptions, sub.Id); got.GetBool("enabled") {
+		t.Fatal("the subscription is still enabled")
+	}
+	d := f.deliveries(t, sub)
+	if len(d) != 26 {
+		t.Fatalf("%d deliveries", len(d))
+	}
+	var latest *core.Record
+	for _, rec := range d {
+		if rec.GetInt("statusCode") == 500 {
+			latest = rec
+		}
+	}
+	if latest == nil || latest.GetString("status") != "failed" || latest.GetString("responseBody") != `{"message":"Failure"}` {
+		t.Fatalf("latest delivery %v", latest)
+	}
+
+	// The creator is told.
+	emails := f.jobs.Named("EmailTask")
+	if len(emails) != 1 {
+		t.Fatalf("%d emails", len(emails))
+	}
+	e, _ := emails[0].(map[string]any)
+	props, _ := e["props"].(map[string]any)
+	if e["templateName"] != "WebhookDisabledEmail" || props["to"] != f.admin.GetString("email") || props["webhookName"] != "Alerts" {
+		t.Fatalf("email %v", e)
+	}
+}
+
+// Too few recent deliveries are not enough to disable a subscription.
+func TestFewFailuresKeepTheSubscription(t *testing.T) {
+	r := receive(t, respond(http.StatusInternalServerError, ""))
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	for range 8 {
+		testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": sub.Id, "status": "failed"})
+	}
+	if err := f.d.Perform(f.app, sub.Id, f.signin(f.member)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.app.FindRecordById(webhooks.Subscriptions, sub.Id); !got.GetBool("enabled") {
+		t.Fatal("9 failed deliveries disabled the subscription")
+	}
+}
+
+func TestMatchEvent(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		event string
+		want  bool
+	}{
+		{[]string{"*"}, "documents.create", true},
+		{[]string{"documents"}, "documents.create", true},
+		{[]string{"documents.create"}, "documents.create", true},
+		{[]string{"documents.create"}, "documents.update", false},
+		{[]string{"document"}, "documents.create", false},
+		{[]string{"users", "documents"}, "documents.update", true},
+		{nil, "documents.create", false},
+	} {
+		if got := webhooks.MatchEvent(c.names, c.event); got != c.want {
+			t.Errorf("MatchEvent(%v, %s) = %v", c.names, c.event, got)
+		}
+	}
+}
+
+// A change made through the API reaches the subscriber through the job
+// queue: the audit event queues WebhookProcessor, which queues the delivery.
+func TestDeliveryThroughTheQueue(t *testing.T) {
+	r := receive(t, nil)
+	app := testutil.App(t)
+	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
+	t.Cleanup(q.Stop)
+	deps := service.Deps{SecretKey: secretKey, Content: &content.Stub{}, Events: q, Jobs: q}.WithDefaults(app)
+	events.Register(app, q, webhooks.Audited...)
+	webhooks.Register(app, deps)
+	webhooks.RegisterTasks(q, deps, webhooks.DeliveryConfig{FailureWindow: time.Hour, FailureRate: 80, Client: r.Client()})
+	if err := q.Start(); err != nil {
+		t.Fatal(err)
+	}
+	team := testutil.Team(t, app, "Acme")
+	admin := testutil.User(t, app, team, "admin@acme.test", "admin")
+	client := testutil.NewClient(t, app, testutil.Handler(t, app), admin)
+
+	// The new subscription is told of its own creation.
+	res := client.Post("/api/webhookSubscriptions.create", map[string]any{
+		"name": "Hook", "url": r.URL, "events": []string{"webhookSubscriptions"}, "secret": "shh",
+	}).Expect(t, http.StatusOK)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.got()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no delivery")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	body := r.body(t)
+	payload, _ := body["payload"].(map[string]any)
+	model, _ := payload["model"].(map[string]any)
+	if body["event"] != "webhookSubscriptions.create" || payload["id"] != res.Data()["id"] || model["name"] != "Hook" {
+		t.Fatalf("body %v", body)
+	}
+	if _, ok := model["secret"]; ok {
+		t.Fatal("the payload has the secret")
+	}
+	if r.got()[0].header.Get("Outline-Signature") == "" {
+		t.Fatal("the delivery is not signed")
+	}
+}

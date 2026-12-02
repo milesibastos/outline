@@ -47,6 +47,8 @@ func (t Task[T]) ScheduleWith(app core.App, props T, opts Options) error {
 type processor struct {
 	name   string
 	events []string
+	// shouldQueue, when set, decides whether an event is queued at all.
+	shouldQueue func(app core.App, ev events.Event) bool
 }
 
 // Processor registers an event processor, like a BaseProcessor subclass:
@@ -54,10 +56,18 @@ type processor struct {
 // "*") is queued as its own job on QueueEvents, retried 5 times from 10
 // seconds as processorEventQueue does.
 func (q *Queue) Processor(name string, eventNames []string, perform func(ctx context.Context, app core.App, ev events.Event) error) {
+	q.ProcessorIf(name, eventNames, nil, perform)
+}
+
+// ProcessorIf is Processor for a processor with a static shouldQueue: an
+// event it matches is only queued when shouldQueue returns true, so
+// processors that ignore most events do not create a job for each.
+// shouldQueue runs in the publishing transaction, with its app.
+func (q *Queue) ProcessorIf(name string, eventNames []string, shouldQueue func(app core.App, ev events.Event) bool, perform func(ctx context.Context, app core.App, ev events.Event) error) {
 	Define(q, name, TaskOptions{Queue: QueueEvents, Backoff: 10 * time.Second}, perform)
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.processors = append(q.processors, &processor{name: name, events: eventNames})
+	q.processors = append(q.processors, &processor{name: name, events: eventNames, shouldQueue: shouldQueue})
 }
 
 // Publish queues ev for every processor that handles it, with app, so
@@ -65,13 +75,19 @@ func (q *Queue) Processor(name string, eventNames []string, perform func(ctx con
 // events.Publisher.
 func (q *Queue) Publish(app core.App, ev events.Event) error {
 	q.mu.RLock()
-	var names []string
+	var matched []*processor
 	for _, p := range q.processors {
 		if slices.Contains(p.events, ev.Name) || slices.Contains(p.events, "*") {
-			names = append(names, p.name)
+			matched = append(matched, p)
 		}
 	}
 	q.mu.RUnlock()
+	var names []string
+	for _, p := range matched {
+		if p.shouldQueue == nil || p.shouldQueue(app, ev) {
+			names = append(names, p.name)
+		}
+	}
 	for _, name := range names {
 		if err := q.Enqueue(app, name, ev); err != nil {
 			return fmt.Errorf("queue %s for %s: %w", ev.Name, name, err)

@@ -72,6 +72,7 @@ func main() {
 	documents.RegisterTasks(queue)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
+	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
