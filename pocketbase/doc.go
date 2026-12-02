@@ -58,6 +58,8 @@ storage, search and collaboration follow.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
+  - internal/fetch/: HTTP client for user supplied URLs that blocks private
+    addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
     robots.txt) with window.env and the Content Security Policy.
   - internal/users/: the users.* and userMemberships.* endpoints and the
