@@ -158,9 +158,9 @@ func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	return teamForHost(app, cfg, host)
 }
 
-// TeamURL is Team.url: the workspace's subdomain URL when cloud hosted,
-// otherwise the URL setting, or else the request's origin.
-func TeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
+// RequestTeamURL is TeamURL, falling back to the request's origin when the
+// URL setting is empty.
+func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
 
