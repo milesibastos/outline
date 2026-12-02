@@ -64,6 +64,7 @@ func TestUpdateTeamAttachmentsSize(t *testing.T) {
 	if got := get(team.Id).GetInt("approximateTotalAttachmentsSize"); got != 150 {
 		t.Fatalf("size %d, want 150", got)
 	}
+
 	// A team without attachments keeps its size.
 	empty := testutil.Team(t, app, "Empty")
 	if _, err := app.DB().Update("teams", dbx.Params{"approximateTotalAttachmentsSize": 9}, dbx.HashExp{"id": empty.Id}).Execute(); err != nil {

@@ -16,8 +16,10 @@ storage, search and collaboration follow.
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
     for sign-in, 1764710000_attachments_key_index.go an index for file
-    lookups by storage key, and 1764720500_jobs_kv.go the _jobs and _kv
-    system collections.
+    lookups by storage key, 1764720500_jobs_kv.go the _jobs and _kv
+    system collections, 1764740000_cleanup_indexes.go the indexes the
+    cleanup cron tasks query by, and 1764740100_insights_indexes.go the
+    indexes the document insights rollups query by.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.

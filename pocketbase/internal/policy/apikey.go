@@ -8,4 +8,7 @@ func CanCreateAPIKey(a *Actor) bool {
 		(a.IsAdmin() || a.Preference("membersCanCreateApiKey") != false)
 }
 
-func (a *Actor) isSuspended() bool { return !a.User.GetDateTime("suspendedAt").IsZero() }
+// isSuspended is User.isSuspended: the user or their workspace is suspended.
+func (a *Actor) isSuspended() bool {
+	return !a.User.GetDateTime("suspendedAt").IsZero() || (a.Team != nil && !a.Team.GetDateTime("suspendedAt").IsZero())
+}
