@@ -66,7 +66,7 @@ func (s *Store) CreatePin(ctx context.Context, documentID, collectionID, index s
 			CreatedByID: actor.UserID, Index: index,
 		}, func() (string, error) {
 			// after the last pin: the highest index, and the oldest among equals
-			last, err := edgeIndex(tx.app, "pins", destination(actor.TeamID, collectionID),
+			last, err := EdgeIndex(tx.app, "pins", destination(actor.TeamID, collectionID),
 				"[[index]] DESC", "[[updatedAt]] ASC")
 			if err != nil {
 				return "", err

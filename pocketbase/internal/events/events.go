@@ -1,5 +1,5 @@
 // Package events writes Outline's audit events for record changes and
-// publishes them once the change has committed.
+// publishes them in the change's transaction.
 //
 // In Outline, Model.insertEvent (server/models/base/Model.ts) runs in the
 // AfterCreate/AfterUpdate/AfterDestroy hooks, inside the caller's
@@ -9,9 +9,11 @@
 //  1. OnRecordCreate/Update/Delete wrap the write. After the write succeeds
 //     the event row is inserted with e.App, which is the transaction's app,
 //     so the change and its event commit or roll back together.
-//  2. Publishing is registered with the transaction's OnComplete callback
-//     and only runs when the transaction committed, like Sequelize's
-//     afterCommit.
+//  2. The event is published with the same transaction's app. The job
+//     queue (internal/jobs) queues it in the same database, so it commits or
+//     rolls back with the change and a crash right after the commit cannot
+//     lose it, a gap Outline has between Postgres and Bull. A publisher
+//     that delivers elsewhere defers the delivery with AfterCommit.
 //
 // Register also makes sure every write to the audited collections runs in a
 // transaction, as the two steps above depend on it.
@@ -21,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,18 +70,30 @@ type Event struct {
 	CreatedAt    time.Time      `json:"createdAt"`
 }
 
-// Publisher receives events after their transaction commits. It stands in
-// for Outline's Bull queue (globalEventQueue). Publish must not fail the
-// request: PocketBase joins errors from post-commit callbacks into the
-// transaction's result even though the data is already committed, so
-// implementations should log and retry on their own.
+// Publisher receives events. It stands in for Outline's Bull queue
+// (globalEventQueue). Publish is called inside the change's transaction,
+// with its app, and an error fails the change. Work that must wait for the
+// commit goes through AfterCommit: errors from post-commit callbacks are
+// joined into the transaction's result even though the data is committed.
 type Publisher interface {
-	Publish(ctx context.Context, e Event)
+	Publish(app core.App, e Event) error
+}
+
+// namespaces are the models whose eventNamespace is not their table name.
+var namespaces = map[string]string{
+	"apiKeys":                   "api_keys",
+	"file_operations":           "fileOperations",
+	"group_users":               "groups",
+	"oauth_authentications":     "oauthAuthentications",
+	"oauth_authorization_codes": "oauthAuthorizationCodes",
+	"oauth_clients":             "oauthClients",
+	"user_passkeys":             "passkeys",
+	"webhook_subscriptions":     "webhookSubscriptions",
 }
 
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options.
+// event options. Register each collection once.
 func Register(app core.App, pub Publisher, collections ...string) {
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
@@ -127,6 +142,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 	actor, _ := reqctx.ActorFrom(ctx)
 	namespace := rec.Collection().Name
+	if ns, ok := namespaces[namespace]; ok {
+		namespace = ns
+	}
+	if opts.Namespace != "" {
+		namespace = opts.Namespace
+	}
 
 	ev := Event{
 		Name:         namespace + "." + name,
@@ -144,7 +165,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 
 	// Like insertEvent, a document, collection or team is its own parent.
-	switch namespace {
+	// This depends on the model, not on the event's namespace: a membership
+	// event is named collections.add_user but its parent is its collection.
+	switch rec.Collection().Name {
 	case "documents":
 		ev.DocumentID = rec.Id
 	case "collections":
@@ -196,9 +219,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CreatedAt = row.GetDateTime("createdAt").Time()
 	}
 
-	publishCtx := context.WithoutCancel(ctx)
-	afterCommit(app, func() { pub.Publish(publishCtx, ev) })
-	return nil
+	return pub.Publish(app, ev)
 }
 
 // ensureTx runs the rest of the hook chain, and the write, in a transaction
@@ -214,10 +235,10 @@ func ensureTx(e *core.RecordEvent) error {
 	})
 }
 
-// afterCommit runs fn once the app's transaction commits, or at once when the
+// AfterCommit runs fn once the app's transaction commits, or at once when the
 // app is not in a transaction. Nested RunInTransaction calls reuse the outer
 // transaction, so fn always waits for the outermost commit.
-func afterCommit(app core.App, fn func()) {
+func AfterCommit(app core.App, fn func()) {
 	if !app.IsTransactional() {
 		fn()
 		return
@@ -251,7 +272,7 @@ func parentTeam(app core.App, documentID, collectionID string) string {
 func createChanges(rec, _ *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) || f.GetName() == core.FieldNameId {
+		if skipField(rec, f) || f.GetName() == core.FieldNameId {
 			continue
 		}
 		if v := rec.Get(f.GetName()); !isZero(v) {
@@ -265,7 +286,7 @@ func createChanges(rec, _ *core.Record) *Changes {
 func updateChanges(rec, orig *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) {
+		if skipField(rec, f) {
 			continue
 		}
 		name := f.GetName()
@@ -278,10 +299,18 @@ func updateChanges(rec, orig *core.Record) *Changes {
 	return orNil(c)
 }
 
-func skipField(f core.Field) bool {
+// skippedChanges are the fields Outline marks @SkipChangeset, by
+// collection: a document's content, its derived text and Y.js state are
+// large and change with every edit, so events leave them out.
+var skippedChanges = map[string][]string{
+	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+}
+
+func skipField(rec *core.Record, f core.Field) bool {
 	// autodate fields change on every write and Outline leaves them out of
 	// changesets in practice; password-like hidden fields must never be logged.
-	return f.Type() == core.FieldTypeAutodate || f.GetHidden()
+	return f.Type() == core.FieldTypeAutodate || f.GetHidden() ||
+		slices.Contains(skippedChanges[rec.Collection().Name], f.GetName())
 }
 
 func orNil(c *Changes) *Changes {

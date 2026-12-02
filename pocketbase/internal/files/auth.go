@@ -4,6 +4,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
 // Actor is the Outline user making a request.
@@ -11,6 +12,10 @@ type Actor struct {
 	ID      string
 	TeamID  string
 	IsAdmin bool
+
+	// User and Team are the records behind the actor, when the resolver
+	// has them, so policy checks do not load them again.
+	User, Team *core.Record
 }
 
 // ActorResolver returns the user making a request, or nil when the request
@@ -31,36 +36,44 @@ func DefaultActorResolver(e *core.RequestEvent) (*Actor, error) {
 		ID:      user.Id,
 		TeamID:  team.Id,
 		IsAdmin: user.GetString("role") == "admin",
+		User:    user,
+		Team:    team,
 	}, nil
 }
 
-// DefaultCanUpdateDocument allows changes to any live document in the actor's
-// workspace.
-//
-// This is narrower than Outline's document policy only in what it does not
-// check yet: collection memberships, per-document permissions and archived or
-// read-only states. Replace it once document policies are ported.
+// DefaultCanUpdateDocument checks Outline's "update" document policy.
 func DefaultCanUpdateDocument(app core.App, actor *Actor, documentID string) (bool, error) {
-	doc, err := app.FindRecordById("documents", documentID)
-	if err != nil {
-		return false, nil
-	}
-	return doc.GetString("teamId") == actor.TeamID &&
-		doc.GetDateTime("deletedAt").IsZero() &&
-		doc.GetDateTime("archivedAt").IsZero(), nil
+	return checkDocument(app, actor, documentID, "update")
 }
 
-// DefaultCanReadDocument allows reading any document in the actor's workspace
-// that is not deleted, archived ones included.
-//
-// Like DefaultCanUpdateDocument, it does not check collection memberships or
-// per-document permissions yet.
+// DefaultCanReadDocument checks Outline's "read" document policy.
 func DefaultCanReadDocument(app core.App, actor *Actor, documentID string) (bool, error) {
+	return checkDocument(app, actor, documentID, "read")
+}
+
+func checkDocument(app core.App, actor *Actor, documentID, action string) (bool, error) {
 	doc, err := app.FindRecordById("documents", documentID)
 	if err != nil {
 		return false, nil
 	}
-	return doc.GetString("teamId") == actor.TeamID && doc.GetDateTime("deletedAt").IsZero(), nil
+	pa, err := policyActor(app, actor)
+	if err != nil {
+		return false, nil
+	}
+	return policy.CanDocumentRecord(app, pa, doc, action)
+}
+
+// policyActor returns the actor for the policies, loading the user and
+// team when the resolver only gave ids.
+func policyActor(app core.App, actor *Actor) (*policy.Actor, error) {
+	if actor.User != nil && actor.Team != nil {
+		return policy.NewActor(actor.User, actor.Team), nil
+	}
+	user, err := app.FindRecordById("users", actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	return policy.ActorFor(app, user)
 }
 
 // canManageAttachment mirrors server/policies/attachment.ts: members of the

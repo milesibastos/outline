@@ -60,5 +60,7 @@ need the Go tests, not this script.
 
 - An upload larger than the declared size deletes the attachment record (as in
   Node), so create a fresh attachment before the next probe.
-- `repo.RegisterHooks` (stars/pins/reactions hooks, audit events) is not
-  called from `main.go`, so only their unique indexes are reachable at runtime.
+- Background jobs and cron runs are rows in `_jobs` (deleted when they
+  succeed; failed ones keep `lastError` for a week), and short-lived keys
+  (verification codes, logout tokens) rows in `_kv`. Read them like the FTS5
+  tables, or in the dashboard as a superuser.

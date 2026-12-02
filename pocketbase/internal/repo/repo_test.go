@@ -23,10 +23,13 @@ type published struct {
 	events []events.Event
 }
 
-func (p *published) Publish(_ context.Context, e events.Event) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.events = append(p.events, e)
+func (p *published) Publish(app core.App, e events.Event) error {
+	events.AfterCommit(app, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.events = append(p.events, e)
+	})
+	return nil
 }
 
 func (p *published) names() map[string]int {

@@ -50,6 +50,9 @@ type Config struct {
 	// DefaultLanguage is a new user's language when the provider gives none.
 	// Defaults to "en_US".
 	DefaultLanguage string
+	// SecretKey signs CSRF tokens (SECRET_KEY), which auth.delete requires
+	// when it is called with the session cookie.
+	SecretKey string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -59,6 +62,7 @@ func ConfigFromEnv() Config {
 		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
 		AppName:         os.Getenv("APP_NAME"),
 		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
+		SecretKey:       os.Getenv("SECRET_KEY"),
 	}
 }
 
@@ -93,6 +97,9 @@ func Register(app core.App, cfg Config) {
 		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
 			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
+		if cfg.SecretKey == "" {
+			se.App.Logger().Warn("SECRET_KEY is not set: signing out with a session cookie will fail the CSRF check")
+		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
 
@@ -104,7 +111,12 @@ func Register(app core.App, cfg Config) {
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
-		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg))
+		// Signing out changes data, so a cookie request needs the CSRF token
+		// like every other mutation under /api in the Node server.
+		api.BindCSRFToken(se.Router, cfg.SecretKey)
+		se.Router.POST("/api/auth.delete", h.signOut).Bind(
+			api.Envelope(), RequireUser(cfg), api.RequireCSRFToken(cfg.SecretKey, SessionCookie),
+		)
 
 		return se.Next()
 	})
@@ -365,6 +377,10 @@ func (h *handlers) config(e *core.RequestEvent) error {
 // signed in. The full presenters belong to the API port.
 func (h *handlers) info(e *core.RequestEvent) error {
 	user, team := CurrentUser(e)
+	collaborationToken, err := NewCollaborationToken(e.Auth, team.Id)
+	if err != nil {
+		return err
+	}
 	return e.JSON(http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"user": map[string]any{
@@ -381,6 +397,7 @@ func (h *handlers) info(e *core.RequestEvent) error {
 				"subdomain": team.GetString("subdomain"),
 				"avatarUrl": team.GetString("avatarUrl"),
 			},
+			"collaborationToken": collaborationToken,
 		},
 	})
 }
