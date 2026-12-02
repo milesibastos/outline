@@ -184,7 +184,7 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 		if p.Domain == "" {
 			return nil, nil, false, errInvalidAuthentication("")
 		}
-		domains, err := allowedDomains(tx, team.Id)
+		domains, err := AllowedDomains(tx, team.Id)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -340,7 +340,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 	if err != nil {
 		return nil, err
 	}
-	domains, err := allowedDomains(tx, team.Id)
+	domains, err := AllowedDomains(tx, team.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -605,26 +605,17 @@ func findUserByEmail(tx core.App, teamID, email string) (*core.Record, error) {
 	return user, err
 }
 
-func allowedDomains(tx core.App, teamID string) ([]string, error) {
-	records, err := tx.FindAllRecords("team_domains", dbx.HashExp{"teamId": teamID})
-	if err != nil {
-		return nil, err
-	}
-	domains := make([]string, 0, len(records))
-	for _, r := range records {
-		domains = append(domains, strings.ToLower(r.GetString("name")))
-	}
-	return domains, nil
-}
-
 // domainAllowedIn is Team.isDomainAllowed: true when the workspace has no
 // allowed domains, or the domain (or email's domain) is one of them.
 func domainAllowedIn(domains []string, domainOrEmail string) bool {
 	if len(domains) == 0 {
 		return true
 	}
-	domain := domainOrEmail[strings.LastIndex(domainOrEmail, "@")+1:]
-	return slices.Contains(domains, strings.ToLower(domain))
+
+	// Lowercase both sides rather than strings.EqualFold, whose Unicode case
+	// folding would also let "ſ" match an allowed "s".
+	domain := strings.ToLower(domainOrEmail[strings.LastIndex(domainOrEmail, "@")+1:])
+	return slices.ContainsFunc(domains, func(d string) bool { return strings.ToLower(d) == domain })
 }
 
 // availableSubdomain is Team.findAvailableSubdomain: the requested subdomain
