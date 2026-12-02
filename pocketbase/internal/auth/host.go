@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // TeamForRequest is getTeamFromContext in server/utils/passport.ts, for
@@ -23,7 +25,7 @@ func RequestHost(e *core.RequestEvent) string {
 // host without a reserved first label, under which workspaces have their
 // subdomains when cloud hosted.
 func BaseDomain(cfg Config) string {
-	return baseDomain(cfg)
+	return urls.BaseDomain(cfg.URL)
 }
 
 // IsCustomDomain is parseDomain(host).custom in shared/utils/domains.ts:
@@ -31,6 +33,6 @@ func BaseDomain(cfg Config) string {
 // without a reserved first label such as "app".
 func IsCustomDomain(cfg Config, host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	base := baseDomain(cfg)
+	base := urls.BaseDomain(cfg.URL)
 	return host != base && !strings.HasSuffix(host, "."+base)
 }

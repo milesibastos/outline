@@ -21,14 +21,12 @@ package teams
 import (
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
-	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -68,15 +66,6 @@ func Register(app core.App, deps service.Deps) {
 	})
 }
 
-// AllowedDomains returns the names of the workspace's allowed domains, oldest
-// first.
-func AllowedDomains(app core.App, teamID string) ([]string, error) {
-	names := []string{}
-	err := app.DB().Select("name").From("team_domains").
-		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
-	return names, err
-}
-
 // audited are the collections these endpoints write with audit events that
 // no other group audits. Teams are audited with collections.Audited.
 var audited = []string{"team_domains", "authentication_providers"}
@@ -84,14 +73,4 @@ var audited = []string{"team_domains", "authentication_providers"}
 type handlers struct {
 	deps service.Deps
 	cfg  auth.Config
-}
-
-// presentTeam is presentTeam for a response. domains are the workspace's
-// allowed domains, or nil to leave them out.
-func (h *handlers) presentTeam(e *core.RequestEvent, team *core.Record, domains []string) map[string]any {
-	return present.Team(team, present.TeamInfo{
-		URL:                auth.TeamBaseURL(e, h.cfg, team),
-		EmailSigninEnabled: auth.EmailSigninEnabled(e.App, team),
-		AllowedDomains:     domains,
-	})
 }
