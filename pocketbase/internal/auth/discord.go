@@ -40,8 +40,21 @@ const (
 )
 
 func discordServer(provider pbauth.Provider) string {
-	id, _ := provider.Extra()[extraDiscordServer].(string)
-	return id
+	return discordSetting(provider, extraDiscordServer)
+}
+
+// discordSetting reads one of the discord provider's Extra settings. A value
+// that is not a string, eg a number set in the dashboard, still counts as
+// set, so it refuses sign-in rather than skipping the server checks.
+func discordSetting(provider pbauth.Provider, key string) string {
+	switch v := provider.Extra()[key].(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	default:
+		return fmt.Sprint(v)
+	}
 }
 
 // fetchDiscordExtra checks the person is in the configured server, with a
@@ -51,6 +64,7 @@ func fetchDiscordExtra(provider pbauth.Provider, token *oauth2.Token, user *pbau
 	if server == "" {
 		return nil
 	}
+
 	// The server endpoints are under the user endpoint, /users/@me.
 	me := provider.UserInfoURL()
 
@@ -71,7 +85,7 @@ func fetchDiscordExtra(provider pbauth.Provider, token *oauth2.Token, user *pbau
 	if err := getJSON(provider, token, me+"/guilds/"+url.PathEscape(server)+"/member", &member); err != nil {
 		return err
 	}
-	if roles, _ := provider.Extra()[extraDiscordRoles].(string); roles != "" {
+	if roles := discordSetting(provider, extraDiscordRoles); roles != "" {
 		var allowed []string
 		for role := range strings.SplitSeq(roles, ",") {
 			allowed = append(allowed, strings.TrimSpace(role))
@@ -81,6 +95,9 @@ func fetchDiscordExtra(provider pbauth.Provider, token *oauth2.Token, user *pbau
 		}
 	}
 
+	if user.RawUser == nil {
+		user.RawUser = map[string]any{}
+	}
 	user.RawUser[discordGuild] = guilds[i]
 	user.RawUser[discordMember] = map[string]any{"nick": member.Nick, "avatar": member.Avatar}
 	return nil
@@ -95,6 +112,7 @@ func shapeDiscord(p *Profile, provider pbauth.Provider, raw map[string]any, _ st
 	if p.Domain == "" {
 		return errTeamDomainRequired()
 	}
+
 	// As in the Node server, the name is the username rather than the
 	// display name, unless the server gives a nickname.
 	if username, _ := raw["username"].(string); username != "" {
@@ -111,6 +129,7 @@ func shapeDiscord(p *Profile, provider pbauth.Provider, raw map[string]any, _ st
 	name, _ := guild["name"].(string)
 	p.TeamName = name
 	p.Subdomain = name
+
 	// A workspace name cannot be a URL, so such a server name is replaced
 	// by its slug.
 	if strings.Contains(name, ".") && !strings.Contains(name, " ") {

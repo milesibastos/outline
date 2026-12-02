@@ -95,6 +95,7 @@ var providers = map[string]providerSpec{
 // Node server uses, so an existing deployment keeps its configuration.
 func ProvidersFromEnv(getenv func(string) string) []core.OAuth2ProviderConfig {
 	var configs []core.OAuth2ProviderConfig
+
 	// add adds a provider whose client id and secret are both set, with
 	// settings for its other variables.
 	add := func(name, id, secret string, settings func(*core.OAuth2ProviderConfig)) {
@@ -109,6 +110,7 @@ func ProvidersFromEnv(getenv func(string) string) []core.OAuth2ProviderConfig {
 	}
 
 	add("google", getenv("GOOGLE_CLIENT_ID"), getenv("GOOGLE_CLIENT_SECRET"), nil)
+
 	// SLACK_KEY and SLACK_SECRET are the older names of Slack's settings.
 	add("slack", cmp.Or(getenv("SLACK_CLIENT_ID"), getenv("SLACK_KEY")), cmp.Or(getenv("SLACK_CLIENT_SECRET"), getenv("SLACK_SECRET")), nil)
 	add("azure", getenv("AZURE_CLIENT_ID"), getenv("AZURE_CLIENT_SECRET"), func(c *core.OAuth2ProviderConfig) {
