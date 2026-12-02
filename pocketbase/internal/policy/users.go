@@ -31,9 +31,12 @@ func CanUpdateTeam(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
 // CanReadTeamEmails is "readEmail" on the actor's team: whether the actor
 // may read the emails of the team's users, by its emailDisplay preference.
 func CanReadTeamEmails(a *Actor) bool {
-	if !a.isTeam(a.Team) {
-		return false
-	}
+	return a.isTeam(a.Team) && a.readsTeamEmails()
+}
+
+// readsTeamEmails is the emailDisplay half of "readEmail": whether the
+// team's preference shows its users' emails to the actor's role.
+func (a *Actor) readsTeamEmails() bool {
 	switch a.Preference("emailDisplay") {
 	case "none":
 		return a.IsAdmin()
