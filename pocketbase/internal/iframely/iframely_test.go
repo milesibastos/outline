@@ -120,6 +120,23 @@ func TestUnfurlErrors(t *testing.T) {
 	if _, err := Provider(config(&fakeIframely{body: "not json"})).Unfurl(context.Background(), app, "https://example.com", nil); err == nil {
 		t.Error("a failed request unfurled")
 	}
+
+	// The error of a request that fails, which is logged, leaves out the
+	// API key.
+	cfg := config(failingTransport{})
+	cfg.APIKey = "s3cret"
+	_, err := Provider(cfg).Unfurl(context.Background(), app, "https://example.com", nil)
+	var unfurlErr *links.UnfurlError
+	if !errors.As(err, &unfurlErr) || strings.Contains(unfurlErr.Message, "s3cret") || unfurlErr.CacheExpiry != 0 {
+		t.Errorf("error %v, want an UnfurlError without the API key", err)
+	}
+}
+
+// failingTransport fails every request.
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
 }
 
 func TestConfig(t *testing.T) {
@@ -130,7 +147,10 @@ func TestConfig(t *testing.T) {
 		{Config{}, false},
 		{Config{APIKey: "key"}, true},
 		{Config{URL: DefaultURL}, false},
+		{Config{URL: DefaultURL + "/"}, false},
+		{Config{URL: DefaultURL + "/", APIKey: "key"}, true},
 		{Config{URL: "https://iframely.internal"}, true},
+		{Config{URL: "iframely.internal"}, false},
 	} {
 		if got := tc.cfg.Enabled(); got != tc.enabled {
 			t.Errorf("%+v: enabled %v, want %v", tc.cfg, got, tc.enabled)
@@ -147,5 +167,23 @@ func TestConfig(t *testing.T) {
 	}
 	if !strings.HasPrefix(fake.requests[0], "https://iframely.internal/iframely?") {
 		t.Errorf("requested %s", fake.requests[0])
+	}
+
+	// The cloud service with a trailing slash still has the /api path.
+	fake = &fakeIframely{body: flickr}
+	cfg = Config{URL: DefaultURL + "/", APIKey: "key", Client: &http.Client{Transport: fake}}
+	if _, err := Provider(cfg).Unfurl(context.Background(), testutil.App(t), "https://www.flickr.com", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(fake.requests[0], DefaultURL+"/api/iframely?") {
+		t.Errorf("requested %s", fake.requests[0])
+	}
+
+	// Ungrouped links have no thumbnail or icon, but the page unfurls.
+	fake = &fakeIframely{body: `{"url": "https://example.com", "meta": {"title": "Example"}, "links": [{"href": "https://example.com/a.png", "rel": ["thumbnail"]}]}`}
+	cfg = Config{URL: "https://iframely.internal", Client: &http.Client{Transport: fake}}
+	unfurl, err = Provider(cfg).Unfurl(context.Background(), testutil.App(t), "https://example.com", nil)
+	if err != nil || unfurl["title"] != "Example" || unfurl["thumbnailUrl"] != "" {
+		t.Errorf("ungrouped links: unfurl %v, %v", unfurl, err)
 	}
 }

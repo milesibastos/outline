@@ -74,7 +74,7 @@ func TestExpiryRemoveAndClear(t *testing.T) {
 func TestGetOrSetTTL(t *testing.T) {
 	c := cache.New()
 	v, ok, err := cache.GetOrSetTTL(c, "k", func() (string, time.Duration, bool, error) {
-		return "v", time.Millisecond, true, nil
+		return "v", time.Hour, true, nil
 	})
 	if v != "v" || !ok || err != nil {
 		t.Fatalf("GetOrSetTTL: %q %v %v", v, ok, err)
@@ -84,8 +84,11 @@ func TestGetOrSetTTL(t *testing.T) {
 	}
 
 	// The value expires after the ttl fill chose.
+	cache.GetOrSetTTL(c, "short", func() (string, time.Duration, bool, error) {
+		return "v", time.Millisecond, true, nil
+	})
 	time.Sleep(5 * time.Millisecond)
-	if _, ok := c.Get("k"); ok {
+	if _, ok := c.Get("short"); ok {
 		t.Error("the value outlived its ttl")
 	}
 }

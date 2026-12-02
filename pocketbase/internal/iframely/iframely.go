@@ -7,11 +7,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -52,9 +55,21 @@ func ConfigFromEnv(cdnURL string) Config {
 }
 
 // Enabled reports whether the plugin is configured: the cloud service
-// with an API key, or a self-hosted Iframely, which needs none.
+// with an API key, or a self-hosted Iframely, which needs none. A
+// self-hosted URL must be an http(s) URL, as IFRAMELY_URL's IsUrl check
+// requires.
 func (c Config) Enabled() bool {
-	return c.APIKey != "" || cmp.Or(c.URL, DefaultURL) != DefaultURL
+	base := c.baseURL()
+	if base == DefaultURL {
+		return c.APIKey != ""
+	}
+	u, err := url.Parse(base)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// baseURL is URL without a trailing slash, or DefaultURL when it is unset.
+func (c Config) baseURL() string {
+	return strings.TrimSuffix(cmp.Or(c.URL, DefaultURL), "/")
 }
 
 // provider unfurls URLs with Iframely's API at apiURL.
@@ -73,8 +88,8 @@ func Provider(cfg Config) *links.UnfurlProvider {
 	}
 
 	// The cloud service needs the /api path, a self-hosted one does not.
-	p := &provider{cfg: cfg, apiURL: cfg.URL}
-	if cfg.URL == "" || cfg.URL == DefaultURL {
+	p := &provider{cfg: cfg, apiURL: cfg.baseURL()}
+	if p.apiURL == DefaultURL {
 		p.apiURL = DefaultURL + "/api"
 	}
 	return &links.UnfurlProvider{Name: "Iframely", Unfurl: p.unfurl, CacheExpiry: 24 * time.Hour, Fallback: true}
@@ -88,30 +103,42 @@ type resource struct {
 		Description string `json:"description"`
 		Site        string `json:"site"`
 	} `json:"meta"`
-	Links struct {
-		Thumbnail []struct {
-			Href string `json:"href"`
-		} `json:"thumbnail"`
-		Icon []struct {
-			Href string `json:"href"`
-		} `json:"icon"`
-	} `json:"links"`
+
+	// Links are grouped by rel, unless a self-hosted Iframely is set not
+	// to group them; they are read with groupedLinks.
+	Links json.RawMessage `json:"links"`
 
 	// Error and Status are set when Iframely could not fetch the URL.
 	Error  string `json:"error"`
 	Status int    `json:"status"`
 }
 
+// groupedLinks are the grouped links of a resource that unfurls read.
+type groupedLinks struct {
+	Thumbnail []struct {
+		Href string `json:"href"`
+	} `json:"thumbnail"`
+	Icon []struct {
+		Href string `json:"href"`
+	} `json:"icon"`
+}
+
 // requestResource is Iframely.requestResource.
 func (p *provider) requestResource(ctx context.Context, raw string) (resource, error) {
 	var out resource
-	endpoint := p.apiURL + "/iframely?url=" + url.QueryEscape(raw) + "&api_key=" + p.cfg.APIKey
+	endpoint := p.apiURL + "/iframely?url=" + url.QueryEscape(raw) + "&api_key=" + url.QueryEscape(p.cfg.APIKey)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return out, err
 	}
 	res, err := p.cfg.Client.Do(req)
 	if err != nil {
+		// The request URL holds the API key, so it is left out of the
+		// error, which is logged.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return out, fmt.Errorf("%s %s: %w", urlErr.Op, p.apiURL, urlErr.Err)
+		}
 		return out, err
 	}
 	defer res.Body.Close()
@@ -139,14 +166,18 @@ func (p *provider) unfurl(ctx context.Context, app core.App, raw string, _ *poli
 		return nil, &links.UnfurlError{Message: data.Error, CacheExpiry: expiry}
 	}
 
+	// Ungrouped links, a list, have no thumbnail or icon to read, as in
+	// Node, so the resource still unfurls without them.
+	var l groupedLinks
+	_ = json.Unmarshal(data.Links, &l)
 	thumbnail, favicon := "", ""
-	if len(data.Links.Thumbnail) > 0 {
-		thumbnail = data.Links.Thumbnail[0].Href
+	if len(l.Thumbnail) > 0 {
+		thumbnail = l.Thumbnail[0].Href
 	}
 	if data.Meta.Site == "Figma" {
 		favicon = p.cfg.CDNURL + "/images/figma.png"
-	} else if len(data.Links.Icon) > 0 {
-		favicon = data.Links.Icon[0].Href
+	} else if len(l.Icon) > 0 {
+		favicon = l.Icon[0].Href
 	}
 	return links.Unfurl{
 		"type":         present.UnfurlTypeURL,
