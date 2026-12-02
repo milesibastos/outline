@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"slices"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
@@ -33,10 +35,6 @@ func RoleAtLeast(role, min string) bool {
 	return roleRanks[role] >= roleRanks[min]
 }
 
-// communityFeatures are the features of the Community plan, the plan every
-// team is on in a self-hosted Outline (Team.plan, PlanHelper.features).
-var communityFeatures = map[string]bool{FeatureDocumentOwners: true}
-
 // Actor is the user a policy is checked for, with their workspace.
 type Actor struct {
 	User *core.Record
@@ -65,14 +63,13 @@ func (a *Actor) Preference(key string) any {
 			_ = a.Team.UnmarshalJSONField("preferences", &a.prefs)
 		}
 	}
-	if v := a.prefs[key]; v != nil {
-		return v
-	}
-	return TeamPreferenceDefaults[key]
+	return preference(a.prefs, key)
 }
 
 // Entitled is teamHasEntitlement for the actor's team.
-func (a *Actor) Entitled(feature string) bool { return a.Team != nil && communityFeatures[feature] }
+func (a *Actor) Entitled(feature string) bool {
+	return a.Team != nil && slices.Contains(Entitlements, feature)
+}
 
 // Membership is a user or group membership of the actor that grants a
 // permission on a collection or document.

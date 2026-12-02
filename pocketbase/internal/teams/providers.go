@@ -11,11 +11,11 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
-	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // maxGroupSyncScopes, and the length of a claim or scope, are
@@ -91,9 +91,6 @@ func readSettings(b api.Body) (*providerSettings, error) {
 // providerUpdate is authenticationProviders.update: it turns a provider on
 // or off, and merges its settings.
 func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
-	if err := requireApp(r); err != nil {
-		return err
-	}
 	enabled, enabledSet, err := api.Get[bool](b, "isEnabled")
 	if err != nil {
 		return err
@@ -115,19 +112,13 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 			return api.InvalidRequestError("Group sync is not available for this provider")
 		}
 
-		ctx := r.Audited(reqctx.EventOptions{})
 		if enabledSet {
 			if !enabled {
 				if err := checkCanBeDisabled(tx, p); err != nil {
 					return err
 				}
 			}
-			if enabled != p.GetBool("enabled") {
-				p.Set("enabled", enabled)
-				if err := tx.SaveWithContext(ctx, p); err != nil {
-					return err
-				}
-			}
+			p.Set("enabled", enabled)
 		}
 		if settings != nil {
 			merged := map[string]any{}
@@ -135,9 +126,11 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 			raw, _ := json.Marshal(settings)
 			_ = json.Unmarshal(raw, &merged)
 			p.Set("settings", merged)
-			return tx.SaveWithContext(ctx, p)
 		}
-		return nil
+		if !records.Changed(p) {
+			return nil
+		}
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), p)
 	})
 	if err != nil {
 		return err
@@ -158,7 +151,7 @@ func checkCanBeDisabled(tx core.App, p *core.Record) error {
 	if err != nil {
 		return err
 	}
-	if team.GetBool("guestSignin") && mail.Enabled(tx) {
+	if auth.EmailSigninEnabled(tx, team) {
 		return nil
 	}
 	others, err := tx.CountRecords("authentication_providers",
@@ -193,9 +186,6 @@ func (h *handlers) providerStartGroupSync(r *service.Request, b api.Body) error 
 // back to the login screen; when cloud hosted it is deleted, so the admin
 // can connect another workspace of the provider.
 func (h *handlers) providerDelete(r *service.Request, b api.Body) error {
-	if err := requireApp(r); err != nil {
-		return err
-	}
 	err := r.E.App.RunInTransaction(func(tx core.App) error {
 		p, err := findProvider(r, tx, b, "delete")
 		if err != nil {

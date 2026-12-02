@@ -76,28 +76,32 @@ func cookieDomain(cfg Config, host string) string {
 	return base
 }
 
-// teamURL is Team.url for a workspace on a subdomain when cloud hosted, eg
-// "https://acme.example.com". It returns "" otherwise, where the workspace is
-// served from the URL setting's host.
+// teamURL is Team.url for a workspace on its custom domain, or on a
+// subdomain when cloud hosted, eg "https://acme.example.com". It returns ""
+// otherwise, where the workspace is served from the URL setting's host.
 func teamURL(cfg Config, team *core.Record) string {
-	subdomain := team.GetString("subdomain")
-	base := baseDomain(cfg)
-	if !cfg.CloudHosted || subdomain == "" || base == "" {
-		return ""
-	}
 	u, err := url.Parse(cfg.URL)
-	if err != nil {
+	if err != nil || cfg.URL == "" {
 		return ""
 	}
-	host := subdomain + "." + base
+	var host string
+	subdomain, base := team.GetString("subdomain"), baseDomain(cfg)
+	switch {
+	case team.GetString("domain") != "":
+		host = team.GetString("domain")
+	case cfg.CloudHosted && subdomain != "" && base != "":
+		host = subdomain + "." + base
+	default:
+		return ""
+	}
 	if port := u.Port(); port != "" {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
 }
 
-// teamBaseURL is Team.url: the workspace's own URL when cloud hosted,
-// otherwise the URL setting.
+// teamBaseURL is Team.url: the workspace's own URL, otherwise the URL
+// setting.
 func (h *handlers) teamBaseURL(e *core.RequestEvent, team *core.Record) string {
 	if u := teamURL(h.cfg, team); u != "" {
 		return u

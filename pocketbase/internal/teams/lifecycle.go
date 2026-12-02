@@ -37,9 +37,6 @@ const (
 // sign-in providers of the current one, and a transfer URL that signs them
 // in to it.
 func (h *handlers) create(r *service.Request, b api.Body) error {
-	if err := requireApp(r); err != nil {
-		return err
-	}
 	name, err := b.Required("name")
 	if err != nil {
 		return err

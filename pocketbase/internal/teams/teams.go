@@ -27,7 +27,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -51,11 +50,11 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "teams.update", Fn: h.update, Limit: perMinute(25)},
 		{Name: "teams.requestDelete", Fn: h.requestDelete, Limit: perHour(5)},
 		{Name: "teams.delete", Fn: h.delete, Limit: perHour(10)},
-		{Name: "teams.create", Fn: h.create, Limit: perHour(5)},
+		{Name: "teams.create", Fn: h.create, Limit: perHour(5), AppOnly: true},
 		{Name: "authenticationProviders.info", Fn: h.providerInfo, Role: policy.RoleAdmin},
-		{Name: "authenticationProviders.update", Fn: h.providerUpdate, Role: policy.RoleAdmin},
+		{Name: "authenticationProviders.update", Fn: h.providerUpdate, Role: policy.RoleAdmin, AppOnly: true},
 		{Name: "authenticationProviders.startGroupSync", Fn: h.providerStartGroupSync, Role: policy.RoleAdmin},
-		{Name: "authenticationProviders.delete", Fn: h.providerDelete, Role: policy.RoleAdmin},
+		{Name: "authenticationProviders.delete", Fn: h.providerDelete, Role: policy.RoleAdmin, AppOnly: true},
 		{Name: "authenticationProviders.list", Fn: h.providerList, Role: policy.RoleAdmin},
 	}
 	// installation.* is only mounted in a self-hosted deployment.
@@ -77,15 +76,6 @@ type handlers struct {
 	cfg  auth.Config
 }
 
-// requireApp refuses a request made with an API key, as auth({ type:
-// AuthenticationType.APP }) does for routes that change how people sign in.
-func requireApp(r *service.Request) error {
-	if auth.CurrentAuthType(r.E) != auth.AuthTypeApp {
-		return &api.Error{Status: 403, ID: "authorization_error", Message: "Invalid authentication type"}
-	}
-	return nil
-}
-
 // teamDomains returns the names of the workspace's allowed domains, oldest
 // first.
 func teamDomains(app core.App, teamID string) ([]string, error) {
@@ -99,8 +89,8 @@ func teamDomains(app core.App, teamID string) ([]string, error) {
 // allowed domains, or nil to leave them out.
 func (h *handlers) presentTeam(e *core.RequestEvent, team *core.Record, domains []string) map[string]any {
 	return present.Team(team, present.TeamInfo{
-		URL:            auth.TeamURL(e, h.cfg, team),
-		EmailEnabled:   mail.Enabled(e.App),
-		AllowedDomains: domains,
+		URL:                auth.TeamURL(e, h.cfg, team),
+		EmailSigninEnabled: auth.EmailSigninEnabled(e.App, team),
+		AllowedDomains:     domains,
 	})
 }

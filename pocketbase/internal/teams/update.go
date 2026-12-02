@@ -11,7 +11,6 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
-	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -22,10 +21,10 @@ import (
 const maxDomains = 10
 
 // teamFields are the team settings teams.update takes as they are, by the
-// kind of value: strings that may be null, and booleans.
+// kind of value: strings (null clears the optional ones), and booleans.
 var (
-	nullableStrings = []string{"description", "avatarUrl", "guidanceMCP"}
-	booleans        = []string{
+	strs     = []string{"name", "description", "avatarUrl", "guidanceMCP", "defaultUserRole"}
+	booleans = []string{
 		"sharing", "guestSignin", "passkeysEnabled", "documentEmbeds",
 		"memberCollectionCreate", "memberTeamCreate", "inviteRequired",
 	}
@@ -37,15 +36,15 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err := validateUpdate(b); err != nil {
 		return err
 	}
+	if !r.Actor.CanTeam("update", h.cfg.CloudHosted) {
+		return api.AuthorizationError()
+	}
 	var team *core.Record
 	var domains []string
 	err := r.E.App.RunInTransaction(func(tx core.App) error {
 		var err error
 		if team, err = tx.FindRecordById("teams", r.Actor.TeamID()); err != nil {
 			return err
-		}
-		if !policy.NewActor(r.Actor.User, team).CanTeam("update", h.cfg.CloudHosted) {
-			return api.AuthorizationError()
 		}
 		if domains, err = h.updateTeam(r, tx, team, b); err != nil {
 			return err
@@ -58,10 +57,9 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	actor := policy.NewActor(r.Actor.User, team)
 	return api.OK(r.E, map[string]any{
 		"data":     h.presentTeam(r.E, team, domains),
-		"policies": []policy.Policy{policy.TeamPolicy(actor, h.cfg.CloudHosted)},
+		"policies": []policy.Policy{policy.TeamPolicy(policy.NewActor(r.Actor.User, team), h.cfg.CloudHosted)},
 	})
 }
 
@@ -69,11 +67,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 // it, and saves the allowed domains. It returns the workspace's domains.
 func (h *handlers) updateTeam(r *service.Request, tx core.App, team *core.Record, b api.Body) ([]string, error) {
 	// team.fill(attributes)
-	if b.Has("name") {
-		name, _ := b.String("name")
-		team.Set("name", name)
-	}
-	for _, key := range nullableStrings {
+	for _, key := range strs {
 		if b.Has(key) {
 			v, _ := b.String(key)
 			team.Set(key, v)
@@ -84,10 +78,6 @@ func (h *handlers) updateTeam(r *service.Request, tx core.App, team *core.Record
 			v, _ := b.Bool(key, false)
 			team.Set(key, v)
 		}
-	}
-	if b.Has("defaultUserRole") {
-		role, _ := b.String("defaultUserRole")
-		team.Set("defaultUserRole", role)
 	}
 	if b.Has("defaultCollectionId") {
 		id, _ := b.OptionalUUID("defaultCollectionId")
@@ -149,19 +139,14 @@ func (h *handlers) updateTeam(r *service.Request, tx core.App, team *core.Record
 // new ones and deletes the others. Without allowedDomains in the body it
 // returns the workspace's domains unchanged.
 func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Record, b api.Body) ([]string, error) {
-	existing, err := tx.FindAllRecords("team_domains", dbx.HashExp{"teamId": team.Id})
+	if !b.Set("allowedDomains") {
+		return teamDomains(tx, team.Id)
+	}
+	var existing []*core.Record
+	err := tx.RecordQuery("team_domains").Where(dbx.HashExp{"teamId": team.Id}).
+		OrderBy("createdAt ASC", "id ASC").All(&existing)
 	if err != nil {
 		return nil, err
-	}
-	slices.SortStableFunc(existing, func(a, b *core.Record) int {
-		return a.GetDateTime("createdAt").Compare(b.GetDateTime("createdAt"))
-	})
-	names := make([]string, len(existing))
-	for i, d := range existing {
-		names[i] = d.GetString("name")
-	}
-	if !b.Set("allowedDomains") {
-		return names, nil
 	}
 
 	requested, _, _ := api.Get[[]string](b, "allowedDomains")
@@ -184,7 +169,6 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 		}
 	}
 
-	count := len(kept)
 	for _, name := range allowed {
 		if slices.Contains(kept, name) {
 			continue
@@ -192,7 +176,7 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 		if err := validateDomain(name); err != nil {
 			return nil, err
 		}
-		if h.cfg.CloudHosted && count >= maxDomains {
+		if h.cfg.CloudHosted && len(kept) >= maxDomains {
 			return nil, api.ValidationError("You have reached the limit of %d domains", maxDomains)
 		}
 		d, err := records.NewIn(tx, "team_domains")
@@ -204,7 +188,6 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 			return nil, err
 		}
 		kept = append(kept, name)
-		count++
 	}
 	return kept, nil
 }
@@ -212,29 +195,22 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 // updatePreferences sets each preference in the body that differs from the
 // team's, keeping preferences it does not recognize.
 func (h *handlers) updatePreferences(r *service.Request, team *core.Record, b api.Body) error {
-	var prefs map[string]json.RawMessage
+	var prefs map[string]any
 	_ = json.Unmarshal(b["preferences"], &prefs)
-
-	// Removing the default stays possible after losing the entitlement.
-	if raw, ok := prefs["defaultShareExpiryDays"]; ok {
-		var days float64
-		_ = json.Unmarshal(raw, &days)
-		if days != 0 && !samePreference(raw, present.TeamPreference(team, "defaultShareExpiryDays")) &&
-			!policy.NewActor(r.Actor.User, team).CanTeam("setDefaultShareExpiry", h.cfg.CloudHosted) {
-			return api.AuthorizationError()
-		}
-	}
 
 	stored := map[string]any{}
 	_ = team.UnmarshalJSONField("preferences", &stored)
 	changed := false
 	for _, key := range policy.TeamPreferences {
-		raw, ok := prefs[key]
-		if !ok || samePreference(raw, present.TeamPreference(team, key)) {
+		v, ok := prefs[key]
+		if !ok || samePreference(v, policy.TeamPreference(team, key)) {
 			continue
 		}
-		var v any
-		_ = json.Unmarshal(raw, &v)
+		// Removing the default stays possible after losing the entitlement.
+		if key == "defaultShareExpiryDays" && v != float64(0) &&
+			!r.Actor.CanTeam("setDefaultShareExpiry", h.cfg.CloudHosted) {
+			return api.AuthorizationError()
+		}
 		stored[key] = v
 		changed = true
 	}
@@ -244,10 +220,10 @@ func (h *handlers) updatePreferences(r *service.Request, team *core.Record, b ap
 	return nil
 }
 
-// samePreference is isEqual between a sent preference and the team's.
-func samePreference(raw json.RawMessage, current any) bool {
-	var sent, have any
-	_ = json.Unmarshal(raw, &sent)
+// samePreference is isEqual between a sent preference, decoded from JSON,
+// and the team's.
+func samePreference(sent, current any) bool {
+	var have any
 	enc, _ := json.Marshal(current)
 	_ = json.Unmarshal(enc, &have)
 	return reflect.DeepEqual(sent, have)

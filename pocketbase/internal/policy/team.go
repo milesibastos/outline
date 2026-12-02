@@ -7,10 +7,11 @@ import "github.com/pocketbase/pocketbase/core"
 // policy files), which the web app reads from the team's policy.
 
 // Plan is the plan every workspace is on (Team.plan), as in a self-hosted
-// Outline, and Entitlements its features (Team.entitlements).
+// Outline.
 const Plan = "community"
 
-// Entitlements are the features of the Community plan (PlanHelper.features).
+// Entitlements are the features of the Community plan (Team.entitlements,
+// PlanHelper.features).
 var Entitlements = []string{FeatureDocumentOwners}
 
 // Plan features the policies check (PlanFeature in shared/types).
@@ -47,6 +48,24 @@ var TeamPreferenceDefaults = map[string]any{
 	"disabledEmbeds":           []any{},
 	"personalDocs":             true,
 	"defaultShareExpiryDays":   0,
+}
+
+// TeamPreference is Team.getPreference: the team's value, else the
+// default, else false.
+func TeamPreference(team *core.Record, key string) any {
+	var prefs map[string]any
+	_ = team.UnmarshalJSONField("preferences", &prefs)
+	return preference(prefs, key)
+}
+
+func preference(prefs map[string]any, key string) any {
+	if v := prefs[key]; v != nil {
+		return v
+	}
+	if v, ok := TeamPreferenceDefaults[key]; ok {
+		return v
+	}
+	return false
 }
 
 // TeamActions are the abilities serialized for a team, in the order

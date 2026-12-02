@@ -2,6 +2,7 @@ package teams
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -17,17 +18,15 @@ import (
 
 // TeamValidation in shared/validations.ts.
 const (
-	maxNameLength         = 255
-	maxDescriptionLength  = 1000
-	minSubdomainLength    = 2
-	maxSubdomainLength    = 32
-	maxSelfHostedLength   = 255
-	maxDomainLength       = 255
-	maxGuidanceMCPLength  = 10000
-	maxAvatarURLLength    = 4096
-	maxCustomThemeLength  = 7
-	minCustomThemeLength  = 4
-	defaultShareExpiryMsg = "must be one of the available expiry periods"
+	maxNameLength        = 255
+	maxDescriptionLength = 1000
+	minSubdomainLength   = 2
+	maxSubdomainLength   = 32
+	maxSelfHostedLength  = 255
+	maxDomainLength      = 255
+	maxGuidanceMCPLength = 10000
+	maxAvatarURLLength   = 4096
+	maxCustomThemeLength = 7
 )
 
 var defaultShareExpiryDays = []float64{0, 7, 30, 60, 90}
@@ -65,7 +64,7 @@ func validateUpdate(b api.Body) error {
 			return api.ValidationError("name: Invalid input: expected string")
 		}
 	}
-	for _, key := range append(slices.Clone(nullableStrings), "subdomain") {
+	for _, key := range []string{"description", "avatarUrl", "guidanceMCP", "subdomain"} {
 		if _, err := b.String(key); err != nil {
 			return err
 		}
@@ -141,7 +140,7 @@ func validatePreference(kind any, raw json.RawMessage) error {
 			}
 		case "shareExpiry":
 			if n, ok := v.(float64); !ok || !slices.Contains(defaultShareExpiryDays, n) {
-				return fmt.Errorf(defaultShareExpiryMsg)
+				return errors.New("must be one of the available expiry periods")
 			}
 		case "customTheme":
 			theme, ok := v.(map[string]any)
@@ -153,7 +152,7 @@ func validatePreference(kind any, raw json.RawMessage) error {
 					return fmt.Errorf("Unrecognized key: %q", key)
 				}
 				s, ok := color.(string)
-				if !ok || len(s) < minCustomThemeLength || len(s) > maxCustomThemeLength || !colorHex.MatchString(s) {
+				if !ok || len(s) > maxCustomThemeLength || !colorHex.MatchString(s) {
 					return fmt.Errorf("%s: Invalid color", key)
 				}
 			}
