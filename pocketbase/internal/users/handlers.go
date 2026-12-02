@@ -64,20 +64,12 @@ type handlers struct {
 	deps service.Deps
 }
 
-// defaultLanguage is DEFAULT_LANGUAGE.
-func (h *handlers) defaultLanguage() string {
-	if l := h.deps.Auth.DefaultLanguage; l != "" {
-		return l
-	}
-	return "en_US"
-}
-
 // present is presentUser for the actor: details when the actor may read
 // them.
 func (h *handlers) present(r *service.Request, u *core.Record) map[string]any {
 	return present.UserWith(u, present.UserOptions{
 		IncludeDetails:  policy.CanUser(r.Actor, "readDetails", u),
-		DefaultLanguage: h.defaultLanguage(),
+		DefaultLanguage: h.deps.Auth.Language(),
 	})
 }
 
