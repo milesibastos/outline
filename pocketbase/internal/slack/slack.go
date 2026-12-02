@@ -1,0 +1,200 @@
+// Package slack ports the Slack plugin (plugins/slack/server) apart from
+// sign-in with Slack, which is in internal/auth:
+//
+//   - GET /auth/slack.post finishes the OAuth flows that connect Slack: a
+//     channel that collection updates are posted to (post), the /outline
+//     command and link unfurls for the workspace (command), and a user's own
+//     Slack account (linkedAccount).
+//   - POST /api/hooks.slack, hooks.interactive and hooks.unfurl answer the
+//     /outline command, the "Post to Channel" button and links to documents
+//     shared in Slack. Slack signs them with SLACK_VERIFICATION_TOKEN.
+//   - SlackProcessor posts published and updated documents to the channels
+//     connected to their collection.
+//
+// The plugin is on only when SLACK_CLIENT_ID and SLACK_CLIENT_SECRET are
+// set, as in the Node server.
+package slack
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+)
+
+// Service is the integrations' service (IntegrationService.Slack).
+const Service = "slack"
+
+// Config configures the plugin (plugins/slack/server/env.ts).
+type Config struct {
+	// ClientID and ClientSecret are the Slack app's OAuth credentials
+	// (SLACK_CLIENT_ID and SLACK_CLIENT_SECRET, or the older SLACK_KEY and
+	// SLACK_SECRET). The plugin is off without them.
+	ClientID, ClientSecret string
+
+	// VerificationToken checks that hooks come from Slack
+	// (SLACK_VERIFICATION_TOKEN).
+	VerificationToken string
+
+	// MessageActions adds a "Post to Channel" button to search results
+	// (SLACK_MESSAGE_ACTIONS).
+	MessageActions bool
+
+	// AppName names the app in replies (APP_NAME), "Outline" by default.
+	AppName string
+
+	// APIURL is Slack's Web API, https://slack.com/api by default.
+	APIURL string
+
+	// Client calls Slack's API and its incoming webhooks. By default it is
+	// a fetch client that refuses private addresses.
+	Client *http.Client
+
+	// SummaryDelay is how long SlackProcessor waits before posting a
+	// document, so its summary can be generated first: 5 seconds.
+	SummaryDelay time.Duration
+
+	// Translator translates replies into the user's language.
+	Translator *mail.Translator
+}
+
+// ConfigFromEnv reads the Node server's environment variables.
+func ConfigFromEnv() Config {
+	return Config{
+		ClientID:          cmp.Or(os.Getenv("SLACK_CLIENT_ID"), os.Getenv("SLACK_KEY")),
+		ClientSecret:      cmp.Or(os.Getenv("SLACK_CLIENT_SECRET"), os.Getenv("SLACK_SECRET")),
+		VerificationToken: os.Getenv("SLACK_VERIFICATION_TOKEN"),
+		MessageActions:    os.Getenv("SLACK_MESSAGE_ACTIONS") == "true",
+		AppName:           os.Getenv("APP_NAME"),
+		SummaryDelay:      5 * time.Second,
+		Translator:        mail.TranslatorFromEnv(),
+	}
+}
+
+// Enabled reports whether the plugin is configured.
+func (c Config) Enabled() bool { return c.ClientID != "" && c.ClientSecret != "" }
+
+// fetchTimeout is SlackProcessor.fetchTimeout, also used for API calls.
+const fetchTimeout = 10 * time.Second
+
+func (c Config) withDefaults() Config {
+	c.AppName = cmp.Or(c.AppName, "Outline")
+	c.APIURL = strings.TrimRight(cmp.Or(c.APIURL, "https://slack.com/api"), "/")
+	if c.Client == nil {
+		c.Client = fetch.NewClient(fetch.Options{Timeout: fetchTimeout})
+	}
+	if c.Translator == nil {
+		c.Translator = mail.NewTranslator("", "")
+	}
+	return c
+}
+
+// plugin holds what the routes and the processor share.
+type plugin struct {
+	cfg  Config
+	deps service.Deps
+}
+
+// Register binds the routes and the processor when the plugin is
+// configured. deps must already have its defaults applied.
+func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) {
+	if !cfg.Enabled() {
+		return
+	}
+	p := &plugin{cfg: cfg.withDefaults(), deps: deps}
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		p.bindRoutes(se)
+		return se.Next()
+	})
+	q.ProcessorIf("SlackProcessor", processorEvents, p.shouldQueue, p.process)
+}
+
+// --- Slack's Web API (plugins/slack/server/slack.ts) -----------------------
+
+// apiResponse is the envelope of Slack's API responses.
+type apiResponse struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+}
+
+// post calls a Slack API method with a JSON body and the bearer token.
+func (p *plugin) post(ctx context.Context, method, token string, body any) error {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.APIURL+"/"+method, strings.NewReader(string(raw)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	return p.call(req, &apiResponse{})
+}
+
+// oauthAccess is the response of oauth.access.
+type oauthAccess struct {
+	apiResponse
+	AccessToken     string `json:"access_token"`
+	Scope           string `json:"scope"`
+	TeamID          string `json:"team_id"`
+	UserID          string `json:"user_id"`
+	IncomingWebhook struct {
+		URL       string `json:"url"`
+		Channel   string `json:"channel"`
+		ChannelID string `json:"channel_id"`
+	} `json:"incoming_webhook"`
+}
+
+// oauthAccess exchanges an OAuth code for an access token. The client
+// credentials go in a Basic authorization header, never in the body.
+func (p *plugin) oauthAccess(ctx context.Context, code, redirectURI string) (*oauthAccess, error) {
+	form := url.Values{"redirect_uri": {redirectURI}, "code": {code}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.APIURL+"/oauth.access", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(p.cfg.ClientID, p.cfg.ClientSecret)
+	out := &oauthAccess{}
+	if err := p.call(req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// call sends a Slack API request and decodes its response into out, whose
+// apiResponse fails the call when not ok. Every failure is an invalid
+// request error, as in the plugin.
+func (p *plugin) call(req *http.Request, out interface{ result() apiResponse }) error {
+	res, err := p.cfg.Client.Do(req)
+	if err != nil {
+		return api.InvalidRequestError(err.Error())
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+		return api.InvalidRequestError(err.Error())
+	}
+	if r := out.result(); !r.OK {
+		return api.InvalidRequestError(r.Error)
+	}
+	return nil
+}
+
+func (r *apiResponse) result() apiResponse { return *r }
+
+// teamURL is Team.url.
+func (p *plugin) teamURL(team *core.Record) string { return auth.TeamURL(p.deps.Auth, team) }

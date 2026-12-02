@@ -61,6 +61,8 @@ storage, search and collaboration follow.
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/slack/: the Slack plugin (slack.post, the hooks and
+    SlackProcessor); sign-in with Slack is in internal/auth.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.

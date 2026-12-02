@@ -31,6 +31,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/slack"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
@@ -87,6 +88,8 @@ func main() {
 	notifications.Register(app, deps)
 	notifications.RegisterTasks(queue)
 	integrations.Register(app, deps)
+	integrations.RegisterTasks(queue)
+	slack.Register(app, deps, queue, slack.ConfigFromEnv())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	stars.Register(app, deps)

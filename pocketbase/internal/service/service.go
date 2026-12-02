@@ -117,9 +117,16 @@ type Request struct {
 // NewRequest builds the Request of a route behind auth.RequireUser.
 func NewRequest(e *core.RequestEvent, d Deps) *Request {
 	user, team := auth.CurrentUser(e)
+	return NewRequestAs(e, d, user, team, auth.CurrentAuthType(e))
+}
+
+// NewRequestAs builds the Request of a route that finds its user by other
+// means than a session, such as Slack's hooks, which name a Slack user.
+// authType is recorded on audit events and search queries.
+func NewRequestAs(e *core.RequestEvent, d Deps, user, team *core.Record, authType string) *Request {
 	actor := policy.NewActor(user, team)
 	ctx := reqctx.WithActor(e.Request.Context(), reqctx.Actor{
-		UserID: user.Id, TeamID: team.Id, AuthType: auth.CurrentAuthType(e), IP: e.RealIP(),
+		UserID: user.Id, TeamID: team.Id, AuthType: authType, IP: e.RealIP(),
 	})
 	return &Request{
 		E:     e,
