@@ -1,0 +1,27 @@
+package auth
+
+import (
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+)
+
+// TeamForRequest is getTeamFromContext in server/utils/passport.ts, for
+// routes outside this package: the newest workspace when self-hosted,
+// otherwise the one whose custom domain or subdomain the request came from.
+// It returns nil when there is none.
+func TeamForRequest(e *core.RequestEvent, cfg Config) (*core.Record, error) {
+	return teamForHost(e.App, cfg, RequestHost(e))
+}
+
+// RequestHost is the request's hostname, lowercased and without the port.
+func RequestHost(e *core.RequestEvent) string {
+	return requestHost(e)
+}
+
+// BaseDomain is getBaseDomain in shared/utils/domains.ts: the URL setting's
+// host without a reserved first label, under which workspaces have their
+// subdomains when cloud hosted.
+func BaseDomain(cfg Config) string {
+	return urls.BaseDomain(cfg.URL)
+}
