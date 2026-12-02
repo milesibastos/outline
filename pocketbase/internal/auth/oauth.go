@@ -158,7 +158,3 @@ func IsCustomDomain(cfg Config, host string) bool { return isCustomDomain(baseDo
 func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
-
-// RequestHost is the hostname a request came to, lowercased and without
-// its port.
-func RequestHost(e *core.RequestEvent) string { return requestHost(e) }
