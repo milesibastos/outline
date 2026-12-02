@@ -6,8 +6,11 @@ package jsyaml
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -21,15 +24,15 @@ type Pair struct {
 // Mapping is a mapping, in order.
 type Mapping []Pair
 
-// indent is js-yaml's default indent per level.
-const indent = 2
-
 // Dump is yaml.dump(m, { lineWidth: -1 }).
 func Dump(m Mapping) string {
 	var b strings.Builder
 	writeMapping(&b, m, 0)
 	return b.String()
 }
+
+// indent is js-yaml's default indent per level.
+const indent = 2
 
 func writeMapping(b *strings.Builder, m Mapping, level int) {
 	pad := strings.Repeat(" ", indent*level)
@@ -138,10 +141,11 @@ func plainSafeFirst(c rune) bool {
 }
 
 var (
-	floatPattern = regexp.MustCompile(`^(?:[-+]?(?:[0-9]+)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9]+(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
-	intPattern   = regexp.MustCompile(`^[-+]?(?:0b[01]+|0x[0-9a-fA-F]+|0o[0-7]+|[0-9]+)$`)
-	datePattern  = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
-	timePattern  = regexp.MustCompile(`^[0-9]{4}-[0-9][0-9]?-[0-9][0-9]?(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9]{2})?))?$`)
+	floatPattern        = regexp.MustCompile(`^(?:[-+]?(?:[0-9]+)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9]+(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
+	floatSpecialPattern = regexp.MustCompile(`^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
+	intPattern          = regexp.MustCompile(`^[-+]?(?:0b[01]+|0x[0-9a-fA-F]+|0o[0-7]+|[0-9]+)$`)
+	datePattern         = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	timePattern         = regexp.MustCompile(`^[0-9]{4}-[0-9][0-9]?-[0-9][0-9]?(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9]{2})?))?$`)
 )
 
 // ambiguous is testImplicitResolving with the default schema: whether s
@@ -151,7 +155,45 @@ func ambiguous(s string) bool {
 	case "~", "null", "Null", "NULL", "true", "True", "TRUE", "false", "False", "FALSE", "<<":
 		return true
 	}
-	return intPattern.MatchString(s) || floatPattern.MatchString(s) || datePattern.MatchString(s) || timePattern.MatchString(s)
+	return isInt(s) || isFloat(s) || datePattern.MatchString(s) || timePattern.MatchString(s)
+}
+
+// isInt is resolveYamlInteger: an integer whose value is finite as a
+// double, so that one too large for it is written plain.
+func isInt(s string) bool {
+	if !intPattern.MatchString(s) {
+		return false
+	}
+	digits, base := strings.TrimLeft(s, "+-"), 10
+	if len(digits) > 2 && digits[0] == '0' {
+		switch digits[1] {
+		case 'b':
+			digits, base = digits[2:], 2
+		case 'o':
+			digits, base = digits[2:], 8
+		case 'x':
+			digits, base = digits[2:], 16
+		}
+	}
+	n, ok := new(big.Int).SetString(digits, base)
+	if !ok {
+		return false
+	}
+	f, _ := new(big.Float).SetInt(n).Float64()
+	return !math.IsInf(f, 0)
+}
+
+// isFloat is resolveYamlFloat: a float whose value is finite as a double,
+// or .inf or .nan.
+func isFloat(s string) bool {
+	if !floatPattern.MatchString(s) {
+		return false
+	}
+	if floatSpecialPattern.MatchString(s) {
+		return true
+	}
+	f, _ := strconv.ParseFloat(s, 64)
+	return !math.IsInf(f, 0)
 }
 
 // escapes are ESCAPE_SEQUENCES.

@@ -736,3 +736,34 @@ func TestExportJSONContents(t *testing.T) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
+
+func TestExportJSONArchivedCollectionAndMissingEmail(t *testing.T) {
+	f := newExportFixture(t)
+	c := f.collection(t, "Docs")
+	c.Set("archivedById", f.user.Id)
+	f.set(t, c, "archivedAt", types.NowDateTime())
+	d := f.doc(t, c, "Page")
+	f.structure(t, c, node(d))
+	f.set(t, f.user, "email", "")
+
+	// Outline presents no archiver for an exported collection, and a user
+	// without an email has null.
+	collections, metadata, _ := f.exportJSONOf(t, f.collectionOp(t, c, "json"), f.user)
+	out := collections["Docs.json"]
+	if _, ok := out.Collection["archivedBy"]; ok {
+		t.Fatalf("unexpected archivedBy %v", out.Collection["archivedBy"])
+	}
+	if email, ok := out.Documents[d.Id]["createdByEmail"]; !ok || email != nil {
+		t.Fatalf("unexpected document email %v", email)
+	}
+	if email, ok := metadata["createdByEmail"]; !ok || email != nil {
+		t.Fatalf("unexpected metadata email %v", email)
+	}
+}
+
+func TestOKFSingleLine(t *testing.T) {
+	// JavaScript's \s takes U+FEFF as a space but not U+0085.
+	if got := singleLine(" a\u00a0\tb\ufeff c\u0085d \n"); got != "a b c\u0085d" {
+		t.Fatalf("unexpected line %q", got)
+	}
+}

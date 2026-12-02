@@ -38,7 +38,7 @@ func exportJSON(ctx context.Context, app core.App, deps service.Deps, op, user *
 	j := &jsonExport{
 		ctx: ctx, app: app, deps: deps,
 		includeAttachments: opts.includeAttachments(),
-		includeEmails:      policy.CanReadEmails(policy.NewActor(user, team)),
+		includeEmails:      policy.CanReadTeamEmails(policy.NewActor(user, team)),
 		users:              newExportUsers(app),
 		zip:                files.NewArchive(ctx, w, deps.Storage, app.Logger()),
 	}
@@ -51,14 +51,15 @@ func exportJSON(ctx context.Context, app core.App, deps service.Deps, op, user *
 		}
 	}
 
-	// The operation's user, deleted ones included.
+	// The operation's user, deleted ones included. A user without an email
+	// has none, null, as in Outline.
 	u, err := j.users.find(op.GetString("userId"))
 	if err != nil {
 		return err
 	}
 	var email any
 	if u != nil {
-		email = u.GetString("email")
+		email = present.Nullable(u.GetString("email"))
 	}
 	metadata, err := json.Marshal(struct {
 		ExportVersion  int    `json:"exportVersion"`
@@ -105,6 +106,10 @@ func (j *jsonExport) addCollection(c *core.Record, name string) error {
 	}
 	delete(presented, "url")
 	delete(presented, "description")
+
+	// Outline does not load the collection's archiver for an export, so it
+	// presents none.
+	delete(presented, "archivedBy")
 	structure := structureOf(c)
 	if structure == nil {
 		structure = []Node{}
@@ -179,7 +184,7 @@ func (j *jsonExport) addTree(out collectionJSON, nodes []Node) error {
 		if createdBy != nil {
 			createdByName = createdBy.GetString("name")
 			if j.includeEmails {
-				createdByEmail = createdBy.GetString("email")
+				createdByEmail = present.Nullable(createdBy.GetString("email"))
 			}
 		}
 		out.Documents[d.Id] = map[string]any{
