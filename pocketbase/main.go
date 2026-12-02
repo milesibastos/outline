@@ -90,7 +90,7 @@ func main() {
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
-	notifications.RegisterTasks(queue)
+	notifications.RegisterTasks(queue, deps.Content)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
