@@ -46,49 +46,52 @@ type FlattenProps struct {
 }
 
 // RegisterTasks registers DocumentStateProcessor and
-// FlattenDocumentStateTask on the queue.
-func RegisterTasks(q *jobs.Queue, deps service.Deps) {
-	f := flattener{deps: deps, queue: q}
-	jobs.Define(q, flattenDocumentStateTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, props FlattenProps) error {
+// FlattenDocumentStateTask on the queue, and schedules the task when the
+// last collaboration connection to a document closes.
+func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps) {
+	f := flattener{deps: deps}
+	task := jobs.Define(q, flattenDocumentStateTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, props FlattenProps) error {
 		_, err := f.flatten(ctx, app, props.DocumentID, time.Now())
 		return err
 	})
-	q.Processor(documentStateProcessor, []string{"documents.update", "documents.update.debounced"}, f.process)
+	f.schedule = task.ScheduleWith
+	q.Processor(documentStateProcessor, []string{"documents.update.debounced"}, f.process)
+	sessionsOf(app).onClosed(f.closed)
 }
 
-// flattener flattens collaborative state, and queues FlattenDocumentStateTask
-// on queue.
+// flattener flattens collaborative state, and schedules
+// FlattenDocumentStateTask with schedule.
 type flattener struct {
-	deps  service.Deps
-	queue interface {
-		EnqueueWith(app core.App, name string, props any, opts jobs.Options) error
-	}
+	deps     service.Deps
+	schedule func(app core.App, props FlattenProps, opts jobs.Options) error
 }
 
 // process is DocumentStateProcessor: it flattens the state of a document
-// once nobody has edited it for some time (documents.update.debounced), so
-// that users are unlikely to see the reset.
-//
-// It also schedules FlattenDocumentStateTask when the last connection to a
-// changed room leaves, which Outline does in
-// PersistenceExtension.onDisconnect: the sidecar reports that as a
-// collaborative save with done set. One job is queued per document, and it
-// checks the conditions when it runs.
+// once nobody has edited it for some time, so that users are unlikely to
+// see the reset.
 func (f flattener) process(ctx context.Context, app core.App, ev events.Event) error {
-	switch ev.Name {
-	case "documents.update.debounced":
-		_, err := f.flatten(ctx, app, ev.DocumentID, ev.CreatedAt)
-		return err
-	case "documents.update":
-		if ev.Data["multiplayer"] != true || ev.Data["done"] != true {
-			return nil
-		}
-		return f.queue.EnqueueWith(app, flattenDocumentStateTask, FlattenProps{DocumentID: ev.DocumentID}, jobs.Options{
+	_, err := f.flatten(ctx, app, ev.DocumentID, ev.CreatedAt)
+	return err
+}
+
+// closed schedules FlattenDocumentStateTask after the last collaboration
+// connection to a document closed, as PersistenceExtension.onDisconnect.
+// Outline does so for rooms that changed, which the proxy cannot tell, so
+// it does so for state large enough to flatten. One job is queued per
+// document, and it checks the conditions when it runs.
+func (f flattener) closed(app core.App, documentID string) {
+	var length int
+	err := app.DB().Select("COALESCE(octet_length(state), 0)").From("documents").
+		Where(dbx.HashExp{"id": documentID}).Row(&length)
+	if err == nil && largeState(length) {
+		err = f.schedule(app, FlattenProps{DocumentID: documentID}, jobs.Options{
 			Delay: time.Minute,
-			Key:   "flatten-document-state:" + ev.DocumentID,
+			Key:   "flatten-document-state:" + documentID,
 		})
 	}
-	return nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		app.Logger().Error("Unable to schedule FlattenDocumentStateTask", "documentId", documentID, "error", err)
+	}
 }
 
 // flatten is documentStateFlattener: it replaces the collaborative state of
@@ -98,44 +101,39 @@ func (f flattener) process(ctx context.Context, app core.App, ev events.Event) e
 // generation increments, so that editors of the earlier generation connect
 // again. It reports whether the state was replaced.
 func (f flattener) flatten(ctx context.Context, app core.App, documentID string, since time.Time) (bool, error) {
-	// Read only the length first, most documents are far below the threshold.
-	var length int
-	err := app.DB().Select("COALESCE(length(state), 0)").From("documents").
-		Where(dbx.HashExp{"id": documentID}).Row(&length)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && length*3/4 <= flattenStateLength {
+	// Read the length first, most documents are far below the threshold.
+	var doc struct {
+		Length     int            `db:"length"`
+		Generation int            `db:"stateGeneration"`
+		UpdatedAt  types.DateTime `db:"updatedAt"`
+	}
+	err := app.DB().Select("COALESCE(octet_length(state), 0) AS length", "stateGeneration", "updatedAt").
+		From("documents").Where(dbx.HashExp{"id": documentID}).One(&doc)
+	// A change after the given time means that the document is not idle, and
+	// users with the document open would see their editor reset.
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!largeState(doc.Length) ||
+		doc.UpdatedAt.Time().After(since) || SessionExists(app, documentID)) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
 
-	var doc struct {
-		State      string         `db:"state"`
-		Generation int            `db:"stateGeneration"`
-		UpdatedAt  types.DateTime `db:"updatedAt"`
-	}
-	err = app.DB().Select("state", "stateGeneration", "updatedAt").From("documents").
-		Where(dbx.HashExp{"id": documentID}).One(&doc)
+	// Every write of the state changes updatedAt or stateGeneration, so the
+	// row matches unchanged only while it has the state read here.
+	unchanged := dbx.HashExp{"id": documentID, "stateGeneration": doc.Generation, "updatedAt": doc.UpdatedAt}
+	var old string
+	err = app.DB().Select("state").From("documents").Where(unchanged).Row(&old)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	// A change after the given time means that the document is not idle, and
-	// users with the document open would see their editor reset.
-	if !idle(app, documentID, doc.UpdatedAt, since) {
-		return false, nil
-	}
-	oldLen := stateBytes(doc.State)
-	if oldLen <= flattenStateLength {
-		return false, nil
-	}
 
-	// The conversion runs outside the transaction, which would hold the only
-	// write connection while the sidecar works; the update below applies
-	// only if the state is still the one converted.
-	data, err := f.deps.Content.StateToProsemirror(ctx, doc.State)
+	// The conversion runs outside any transaction, which would hold the only
+	// write connection while the sidecar works.
+	data, err := f.deps.Content.StateToProsemirror(ctx, old)
 	if err != nil {
 		return false, err
 	}
@@ -143,35 +141,20 @@ func (f flattener) flatten(ctx context.Context, app core.App, documentID string,
 	if err != nil {
 		return false, err
 	}
-	newLen := stateBytes(state)
+	oldLen, newLen := stateBytes(old), stateBytes(state)
 	minSaved := max(float64(oldLen)*flattenMinFractionSaved, flattenMinBytesSaved)
-	if float64(newLen)+minSaved >= float64(oldLen) {
+	if float64(newLen)+minSaved >= float64(oldLen) || SessionExists(app, documentID) {
 		return false, nil
 	}
 
-	flattened := false
-	err = app.RunInTransaction(func(tx core.App) error {
-		var updatedAt types.DateTime
-		err := tx.DB().Select("updatedAt").From("documents").
-			Where(dbx.HashExp{"id": documentID, "state": doc.State}).Row(&updatedAt)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !idle(tx, documentID, updatedAt, since) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// Like document.update with silent and hooks off: updatedAt stays and
-		// no record hooks or events run.
-		if _, err := tx.DB().Update("documents",
-			dbx.Params{"state": state, "stateGeneration": doc.Generation + 1},
-			dbx.HashExp{"id": documentID},
-		).Execute(); err != nil {
-			return err
-		}
-		flattened = true
-		return nil
-	})
-	if err != nil || !flattened {
+	// Like document.update with silent and hooks off: updatedAt stays and no
+	// record hooks or events run.
+	res, err := app.DB().Update("documents",
+		dbx.Params{"state": state, "stateGeneration": doc.Generation + 1}, unchanged).Execute()
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return false, err
 	}
 	app.Logger().Info("Flattened collaborative state",
@@ -186,11 +169,9 @@ func (f flattener) flatten(ctx context.Context, app core.App, documentID string,
 	return true, nil
 }
 
-// idle reports whether the document was not updated after since and has no
-// collaboration session open.
-func idle(app core.App, documentID string, updatedAt types.DateTime, since time.Time) bool {
-	return !updatedAt.Time().After(since) && !SessionExists(app, documentID)
-}
+// largeState reports whether base64 state of the length is, decoded, above
+// flattenStateLength.
+func largeState(length int) bool { return length*3/4 > flattenStateLength }
 
 // stateBytes is the length of base64 state once decoded.
 func stateBytes(state string) int {

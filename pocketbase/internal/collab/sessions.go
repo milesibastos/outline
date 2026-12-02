@@ -22,8 +22,9 @@ const sessionsKey = "outlineCollaborationSessions"
 
 // sessions counts open collaboration connections per document.
 type sessions struct {
-	mu    sync.Mutex
-	count map[string]int
+	mu     sync.Mutex
+	count  map[string]int
+	closed func(app core.App, documentID string)
 }
 
 func sessionsOf(app core.App) *sessions {
@@ -38,12 +39,28 @@ func (s *sessions) open(documentID string) {
 	s.count[documentID]++
 }
 
-func (s *sessions) close(documentID string) {
+// close ends a connection, and calls the onClosed function when it was the
+// last one to the document.
+func (s *sessions) close(app core.App, documentID string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.count[documentID]--; s.count[documentID] <= 0 {
+	s.count[documentID]--
+	last := s.count[documentID] <= 0
+	if last {
 		delete(s.count, documentID)
 	}
+	closed := s.closed
+	s.mu.Unlock()
+	if last && closed != nil {
+		closed(app, documentID)
+	}
+}
+
+// onClosed sets the function called after the last connection to a document
+// closes.
+func (s *sessions) onClosed(fn func(app core.App, documentID string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = fn
 }
 
 // SessionExists is collaborationSessionExists: whether a collaboration
@@ -65,7 +82,7 @@ func trackSession(app core.App, r *http.Request, serve func()) {
 	}
 	s := sessionsOf(app)
 	s.open(documentID)
-	defer s.close(documentID)
+	defer s.close(app, documentID)
 	serve()
 }
 

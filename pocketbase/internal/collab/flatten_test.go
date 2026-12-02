@@ -23,9 +23,16 @@ import (
 // historyConverter is content.Stub, whose state is base64 of the content
 // JSON, reading state as compact JSON: whitespace in the state stands for
 // edit history that the content does not keep.
-type historyConverter struct{ content.Stub }
+// converting, when set, runs while the state converts.
+type historyConverter struct {
+	content.Stub
+	converting func()
+}
 
 func (c *historyConverter) StateToProsemirror(ctx context.Context, state string) (content.Data, error) {
+	if c.converting != nil {
+		c.converting()
+	}
 	raw, err := c.Stub.StateToProsemirror(ctx, state)
 	if err != nil {
 		return nil, err
@@ -135,14 +142,33 @@ func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced while a session is open")
 	}
-	s.close(e.doc.Id)
+	s.close(e.app, e.doc.Id)
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced while a session is open")
 	}
 	// Once the last session closes.
-	s.close(e.doc.Id)
+	s.close(e.app, e.doc.Id)
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
+	}
+}
+
+func TestFlattenKeepsStateChangedDuringConversion(t *testing.T) {
+	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
+	changed := buildState("Hello again", 1_100_000)
+	e.conv.converting = func() {
+		doc := e.reload()
+		doc.Set("state", changed)
+		if err := e.app.SaveNoValidate(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if e.flatten(time.Now().Add(time.Hour)) {
+		t.Fatal("state was replaced")
+	}
+	if got := e.reload().GetString("state"); got != changed {
+		t.Error("the new state was overwritten")
 	}
 }
 
@@ -165,57 +191,48 @@ func TestFlattenKeepsSmallState(t *testing.T) {
 	}
 }
 
-type enqueued struct {
-	name  string
-	props any
+type scheduled struct {
+	props FlattenProps
 	opts  jobs.Options
-}
-
-type fakeQueue struct{ jobs []enqueued }
-
-func (q *fakeQueue) EnqueueWith(_ core.App, name string, props any, opts jobs.Options) error {
-	q.jobs = append(q.jobs, enqueued{name, props, opts})
-	return nil
 }
 
 func TestDocumentStateProcessor(t *testing.T) {
 	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
-	q := &fakeQueue{}
-	e.f.queue = q
-	ctx := context.Background()
-	update := func(data map[string]any) events.Event {
-		return events.Event{Name: "documents.update", DocumentID: e.doc.Id, CreatedAt: time.Now(), Data: data}
-	}
-
-	// API updates and saves while editors stay connected schedule nothing.
-	for _, ev := range []events.Event{
-		update(nil),
-		update(map[string]any{"multiplayer": true, "done": false}),
-	} {
-		if err := e.f.process(ctx, e.app, ev); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(q.jobs) != 0 {
-		t.Fatalf("queued %v", q.jobs)
-	}
-
-	// The save after the last connection left schedules the task.
-	if err := e.f.process(ctx, e.app, update(map[string]any{"multiplayer": true, "done": true})); err != nil {
-		t.Fatal(err)
-	}
-	want := enqueued{flattenDocumentStateTask, FlattenProps{DocumentID: e.doc.Id},
-		jobs.Options{Delay: time.Minute, Key: "flatten-document-state:" + e.doc.Id}}
-	if len(q.jobs) != 1 || q.jobs[0] != want {
-		t.Fatalf("queued %v, want %v", q.jobs, want)
-	}
 
 	// The debounced update flattens state that has not changed since.
 	debounced := events.Event{Name: "documents.update.debounced", DocumentID: e.doc.Id, CreatedAt: time.Now()}
-	if err := e.f.process(ctx, e.app, debounced); err != nil {
+	if err := e.f.process(context.Background(), e.app, debounced); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.reload().GetInt("stateGeneration"); got != 1 {
 		t.Errorf("stateGeneration = %d, want 1", got)
+	}
+}
+
+func TestLastSessionSchedulesFlattening(t *testing.T) {
+	small := newFlattenEnv(t, buildState("Hello", 10))
+	large := newFlattenEnv(t, buildState("Hello", 1_100_000))
+	var queued []scheduled
+	for _, e := range []*flattenEnv{small, large} {
+		e.f.schedule = func(_ core.App, props FlattenProps, opts jobs.Options) error {
+			queued = append(queued, scheduled{props, opts})
+			return nil
+		}
+		s := sessionsOf(e.app)
+		s.onClosed(e.f.closed)
+		s.open(e.doc.Id)
+		s.open(e.doc.Id)
+		s.close(e.app, e.doc.Id)
+		if len(queued) != 0 {
+			t.Fatalf("scheduled %v while a session is open", queued)
+		}
+		s.close(e.app, e.doc.Id)
+	}
+
+	// Small state is not worth a job.
+	want := scheduled{FlattenProps{DocumentID: large.doc.Id},
+		jobs.Options{Delay: time.Minute, Key: "flatten-document-state:" + large.doc.Id}}
+	if len(queued) != 1 || queued[0] != want {
+		t.Fatalf("scheduled %v, want %v", queued, want)
 	}
 }
