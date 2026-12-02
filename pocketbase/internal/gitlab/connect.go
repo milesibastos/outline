@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"database/sql"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/pocketbase/dbx"
@@ -22,7 +21,7 @@ import (
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	service.Bind(se.Router, p.deps, []service.Route{{Name: "gitlab.connect", Fn: p.connect}})
-	se.Router.GET(callbackPath, p.callback).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, validateCallback)...)
+	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, "Gitlab", settingsPath, nonceCookie, p.install)).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
 	se.Router.POST("/api/gitlab.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
 		integrations.ValidateWebhook(integrations.WebhookCheck{
@@ -31,23 +30,6 @@ func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 			Plain:     true,
 		}),
 	)
-}
-
-// pending matches the user's IntegrationAuthentications that gitlab.connect
-// left for a self-hosted instance, with the instance's OAuth app and no
-// token yet.
-func pending(userID, teamID string) dbx.HashExp {
-	return dbx.HashExp{"service": Service, "userId": userID, "teamId": teamID, "token": ""}
-}
-
-// pendingAuthentication is the first of them, or nil.
-func pendingAuthentication(app core.App, userID, teamID string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(integrations.AuthenticationsCollection).AndWhere(pending(userID, teamID)).Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
 }
 
 // connect is gitlab.connect: it starts the OAuth flow, on gitlab.com or on
@@ -93,7 +75,7 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 		// flow too, where the callback would otherwise take one left by an
 		// abandoned self-hosted flow and exchange the code with its
 		// instance.
-		if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, pending(user.Id, teamID)).Execute(); err != nil {
+		if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, integrations.Pending(Service, user.Id, teamID)).Execute(); err != nil {
 			return err
 		}
 		if !all {
@@ -144,53 +126,12 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"data": map[string]any{"redirectUrl": redirect}})
 }
 
-// validateCallback is GitLabCallbackSchema, which unlike the other
-// callbacks' (auth.CheckCodeOrError) takes a code and an error together.
-func validateCallback(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	switch {
-	case !q.Has("state"):
-		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
-	case q.Get("code") == "" && q.Get("error") == "":
-		return api.ValidationError("query: one of code or error is required")
-	}
-	return e.Next()
-}
-
-// callback is where GitLab sends the admin back: it stores the token and
-// the GitLab account as an embed integration, completing the one
-// gitlab.connect made for a self-hosted instance, and returns to the
-// GitLab settings page. Failures past the checks land there with
-// error=unauthenticated.
-func (p *Plugin) callback(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	if errParam := q.Get("error"); errParam != "" {
-		return e.Redirect(http.StatusFound, errorURL(errParam))
-	}
-	state := auth.ParseOAuthState[oauthState](q.Get("state"))
-	if state == nil {
-		return api.ValidationError("Invalid state")
-	}
-	if err := auth.VerifyOAuthStateNonce(e, p.deps.Auth, nonceCookie, state.Nonce); err != nil {
-		return err
-	}
-	r := service.NewRequest(e, p.deps)
-	if !policy.CanCreateIntegration(r.Actor) {
-		return api.AuthorizationError()
-	}
-	to, err := p.install(r, q.Get("code"))
-	if err != nil {
-		e.App.Logger().Error("Encountered error during Gitlab OAuth callback", "error", err)
-		to = errorURL("unauthenticated")
-	}
-	return e.Redirect(http.StatusFound, to)
-}
-
-// install exchanges the code and saves the integration, returning where to
-// send the user.
+// install is the end of gitlab.callback: it stores the token and the
+// GitLab account as an embed integration, completing the one gitlab.connect
+// made for a self-hosted instance, and returns to the GitLab settings page.
 func (p *Plugin) install(r *service.Request, code string) (string, error) {
 	app, user, teamID := r.E.App, r.Actor.User, r.Actor.TeamID()
-	pendingAuthn, err := pendingAuthentication(app, user.Id, teamID)
+	pendingAuthn, err := integrations.PendingAuthentication(app, Service, user.Id, teamID)
 	if err != nil {
 		return "", err
 	}

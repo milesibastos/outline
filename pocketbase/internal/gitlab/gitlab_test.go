@@ -3,12 +3,10 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -34,69 +32,10 @@ const (
 	selfHost  = "https://git.example.com"
 )
 
-// fakeGitLab answers GitLab's API from routes keyed by "METHOD host/path",
-// the path as sent, and records the requests.
-type fakeGitLab struct {
-	mu       sync.Mutex
-	routes   map[string]fakeResponse
-	requests []*http.Request
-	bodies   []string
-}
-
-type fakeResponse struct {
-	status int
-	body   string
-	header http.Header
-}
-
-func (g *fakeGitLab) RoundTrip(req *http.Request) (*http.Response, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	body := ""
-	if req.Body != nil {
-		raw, _ := io.ReadAll(req.Body)
-		body = string(raw)
-	}
-	g.requests = append(g.requests, req)
-	g.bodies = append(g.bodies, body)
-	key := req.Method + " " + req.URL.Host + req.URL.EscapedPath()
-	if page := req.URL.Query().Get("page"); page != "" {
-		key += "?page=" + page
-	}
-	res, ok := g.routes[key]
-	if !ok {
-		res = fakeResponse{status: http.StatusNotFound, body: `{"message":"404 Not Found"}`}
-	}
-	header := res.header
-	if header == nil {
-		header = http.Header{}
-	}
-	return &http.Response{StatusCode: res.status, Header: header, Body: io.NopCloser(strings.NewReader(res.body)), Request: req}, nil
-}
-
-func (g *fakeGitLab) set(key string, status int, body string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.routes[key] = fakeResponse{status: status, body: body}
-}
-
-// last is the last request to the key, with its body, or nil.
-func (g *fakeGitLab) last(key string) (*http.Request, string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for i := len(g.requests) - 1; i >= 0; i-- {
-		r := g.requests[i]
-		if r.Method+" "+r.URL.Host+r.URL.EscapedPath() == key {
-			return r, g.bodies[i]
-		}
-	}
-	return nil, ""
-}
-
 type fixture struct {
 	app     core.App
 	handler http.Handler
-	gl      *fakeGitLab
+	gl      *testutil.FakeHTTP
 	p       *Plugin
 	events  *testutil.Events
 	team    *core.Record
@@ -106,7 +45,7 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
-	f := &fixture{app: app, gl: &fakeGitLab{routes: map[string]fakeResponse{}}, events: &testutil.Events{}}
+	f := &fixture{app: app, gl: &testutil.FakeHTTP{}, events: &testutil.Events{}}
 	deps := service.Deps{
 		Auth:      auth.Config{URL: baseURL, SecretKey: secretKey},
 		SecretKey: secretKey,
@@ -115,7 +54,7 @@ func setup(t *testing.T) *fixture {
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, integrations.Audited...)
 	q := jobs.New(app, jobs.Config{})
-	f.p = Register(app, deps, q, Config{ClientID: "env-id", ClientSecret: "env-secret", Client: &http.Client{Transport: f.gl}})
+	f.p = Register(app, deps, q, Config{ClientID: "env-id", ClientSecret: "env-secret", Client: f.gl.Client()})
 	links.Register(app, deps, files.Config{SecretKey: "secret"}, f.p.UnfurlProvider())
 	f.handler = testutil.Handler(t, app)
 	f.team = testutil.Team(t, app, "Acme")
@@ -166,18 +105,18 @@ func count(t *testing.T, app core.App, collection string, where dbx.Expression) 
 // Mirrors plugins/gitlab/server/gitlab.test.ts (getIssue).
 func TestGetIssue(t *testing.T) {
 	f := setup(t)
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[{"iid":12,"title":"Fix it","description":"Details","web_url":"x","state":"opened","labels":[{"name":"bug","color":"#ff0000"}],"created_at":"2026-01-01T00:00:00Z"}]`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[{"iid":12,"title":"Fix it","description":"Details","web_url":"x","state":"opened","labels":[{"name":"bug","color":"#ff0000"}],"created_at":"2026-01-01T00:00:00Z"}]`)
 	got, err := f.p.gl.issue(context.Background(), selfHost, "token", "group/repo", 12)
 	if err != nil || got.Title != "Fix it" {
 		t.Fatalf("issue %+v %v", got, err)
 	}
-	req, _ := f.gl.last("GET git.example.com/api/v4/projects/group%2Frepo/issues")
+	req, _ := f.gl.Last("GET git.example.com/api/v4/projects/group%2Frepo/issues")
 	if req.URL.Query().Get("iids[]") != "12" || req.Header.Get("Authorization") != "Bearer token" {
 		t.Errorf("request %s %v", req.URL, req.Header)
 	}
 
 	// An issue that is not there fails.
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[]`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[]`)
 	if _, err := f.p.gl.issue(context.Background(), selfHost, "token", "group/repo", 12); err == nil || err.Error() != "Issue 12 not found in project group/repo" {
 		t.Errorf("missing issue: %v", err)
 	}
@@ -186,21 +125,21 @@ func TestGetIssue(t *testing.T) {
 // Mirrors gitlab.test.ts (getProjects), through fetchSources.
 func TestFetchSources(t *testing.T) {
 	f := setup(t)
-	f.gl.routes["GET gitlab.com/api/v4/projects?page=1"] = fakeResponse{status: 200, header: http.Header{"X-Next-Page": {"2"}},
-		body: `[{"id":1,"name":"project-1","namespace":{"id":1,"full_path":"group"}}]`}
-	f.gl.set("GET gitlab.com/api/v4/projects?page=2", 200, `[{"id":2,"name":"project-2","namespace":{"id":1,"full_path":"group"}}]`)
+	f.gl.SetRoute("GET gitlab.com/api/v4/projects?page=1", testutil.FakeRoute{Status: 200, Header: http.Header{"X-Next-Page": {"2"}},
+		Body: `[{"id":1,"name":"project-1","namespace":{"id":1,"full_path":"group"}}]`})
+	f.gl.Set("GET gitlab.com/api/v4/projects?page=2", 200, `[{"id":2,"name":"project-2","namespace":{"id":1,"full_path":"group"}}]`)
 	i, _ := f.integration(t, "", time.Now().Add(time.Hour), nil)
 	sources, err := f.p.Integrations().FetchSources(context.Background(), f.app, i)
 	if err != nil || len(sources) != 2 || sources[1].Name != "project-2" || sources[0].Owner != (integrations.Owner{ID: "1", Name: "group"}) || sources[0].Service != Service {
 		t.Fatalf("sources %+v %v", sources, err)
 	}
-	req, _ := f.gl.last("GET gitlab.com/api/v4/projects")
+	req, _ := f.gl.Last("GET gitlab.com/api/v4/projects")
 	if q := req.URL.Query(); q.Get("min_access_level") != "40" || q.Get("per_page") != "100" || req.Header.Get("Authorization") != "Bearer token" {
 		t.Errorf("request %s", req.URL)
 	}
 
 	// A failure leaves no sources.
-	f.gl.set("GET gitlab.com/api/v4/projects?page=1", 500, `{}`)
+	f.gl.Set("GET gitlab.com/api/v4/projects?page=1", 500, `{}`)
 	if sources, err := f.p.Integrations().FetchSources(context.Background(), f.app, i); err != nil || len(sources) != 0 {
 		t.Errorf("failed sources %+v %v", sources, err)
 	}
@@ -220,8 +159,8 @@ func TestUnfurl(t *testing.T) {
 
 	// should refresh an expired token and use the new token
 	_, authn := f.integration(t, selfHost, time.Now().Add(-time.Hour), nil)
-	f.gl.set("POST git.example.com/oauth/token", 200, `{"access_token":"new-token","token_type":"Bearer","expires_in":7200,"refresh_token":"new-refresh","scope":"read_api read_user","created_at":0}`)
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 200, `{"iid":5,"title":"Change","web_url":"`+selfHost+`/group/repo/-/merge_requests/5","state":"opened","author":{"id":7,"username":"octo","avatar_url":"https://a.test/a.png"},"draft":true,"created_at":"2026-01-01T00:00:00Z"}`)
+	f.gl.Set("POST git.example.com/oauth/token", 200, `{"access_token":"new-token","token_type":"Bearer","expires_in":7200,"refresh_token":"new-refresh","scope":"read_api read_user","created_at":0}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 200, `{"iid":5,"title":"Change","web_url":"`+selfHost+`/group/repo/-/merge_requests/5","state":"opened","author":{"id":7,"username":"octo","avatar_url":"https://a.test/a.png"},"draft":true,"created_at":"2026-01-01T00:00:00Z"}`)
 	u, err := unfurl(selfHost + "/group/repo/-/merge_requests/5")
 	if err != nil || u["title"] != "Change" || u["id"] != "!5" || u["description"] != "" {
 		t.Fatalf("merge request %v %v", u, err)
@@ -229,13 +168,13 @@ func TestUnfurl(t *testing.T) {
 	if state := u["state"].(map[string]any); state["name"] != "opened" || state["color"] != "#848d97" || state["draft"] != true {
 		t.Errorf("draft state %v", state)
 	}
-	_, body := f.gl.last("POST git.example.com/oauth/token")
+	_, body := f.gl.Last("POST git.example.com/oauth/token")
 	var tokenReq map[string]string
 	_ = json.Unmarshal([]byte(body), &tokenReq)
 	if tokenReq["grant_type"] != "refresh_token" || tokenReq["refresh_token"] != "refresh" || tokenReq["client_id"] != "client-id" || tokenReq["client_secret"] != "client-secret" || tokenReq["redirect_uri"] != baseURL+"/api/gitlab.callback" {
 		t.Errorf("token request %v", tokenReq)
 	}
-	req, _ := f.gl.last("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5")
+	req, _ := f.gl.Last("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5")
 	if got := req.Header.Get("Authorization"); got != "Bearer new-token" {
 		t.Errorf("authorization %q", got)
 	}
@@ -246,20 +185,20 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// A token that does not expire soon is not refreshed.
-	f.gl.set("POST git.example.com/oauth/token", 500, `{}`)
+	f.gl.Set("POST git.example.com/oauth/token", 500, `{}`)
 	if _, err := unfurl(selfHost + "/group/repo/-/merge_requests/5"); err != nil {
 		t.Fatal(err)
 	}
 
 	// A merged merge request.
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 200, `{"iid":5,"title":"Change","description":"<!-- x -->Done","web_url":"w","state":"merged","merged_at":"2026-01-02T00:00:00Z","author":{"id":7,"username":"octo"},"created_at":"2026-01-01T00:00:00Z"}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 200, `{"iid":5,"title":"Change","description":"<!-- x -->Done","web_url":"w","state":"merged","merged_at":"2026-01-02T00:00:00Z","author":{"id":7,"username":"octo"},"created_at":"2026-01-01T00:00:00Z"}`)
 	u, _ = unfurl(selfHost + "/group/repo/-/merge_requests/5")
 	if state := u["state"].(map[string]any); state["name"] != "merged" || state["color"] != "#8250df" || u["description"] != "Done" {
 		t.Errorf("merged %v", u)
 	}
 
 	// An issue, with its labels.
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[{"iid":12,"title":"Bug","description":"It breaks","web_url":"w","state":"closed","author":{"id":7,"username":"octo","avatar_url":"a"},"labels":[{"name":"bug","color":"#ff0000"}],"created_at":"c"}]`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/issues", 200, `[{"iid":12,"title":"Bug","description":"It breaks","web_url":"w","state":"closed","author":{"id":7,"username":"octo","avatar_url":"a"},"labels":[{"name":"bug","color":"#ff0000"}],"created_at":"c"}]`)
 	u, err = unfurl(selfHost + "/group/repo/-/issues/12")
 	if err != nil || u["type"] != "issue" || u["id"] != "#12" || *(u["description"].(*string)) != "It breaks" {
 		t.Fatalf("issue %v %v", u, err)
@@ -272,7 +211,7 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// An epic of a group, whose labels have no color.
-	f.gl.set("GET git.example.com/api/v4/groups/org%2Fsub/epics/3", 200, `{"iid":3,"title":"Epic","web_url":"w","state":"opened","labels":["roadmap"],"created_at":"c"}`)
+	f.gl.Set("GET git.example.com/api/v4/groups/org%2Fsub/epics/3", 200, `{"iid":3,"title":"Epic","web_url":"w","state":"opened","labels":["roadmap"],"created_at":"c"}`)
 	u, err = unfurl(selfHost + "/groups/org/sub/-/epics/3")
 	if err != nil || u["title"] != "Epic" || u["labels"].([]map[string]any)[0]["color"] != defaultLabelColor {
 		t.Fatalf("epic %v %v", u, err)
@@ -282,8 +221,8 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// should unfurl a project without progress when statistics fail
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo", 200, `{"id":1,"name":"repo","web_url":"`+selfHost+`/group/repo","visibility":"public","created_at":"2026-01-01T00:00:00Z"}`)
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/issues_statistics", 500, `{}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo", 200, `{"id":1,"name":"repo","web_url":"`+selfHost+`/group/repo","visibility":"public","created_at":"2026-01-01T00:00:00Z"}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/issues_statistics", 500, `{}`)
 	u, err = unfurl(selfHost + "/group/repo")
 	if err != nil || u["name"] != "repo" || u["color"] != "#a972cc" || u["lead"] != nil {
 		t.Fatalf("project %v %v", u, err)
@@ -296,15 +235,15 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// With statistics, the share of closed issues.
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/issues_statistics", 200, `{"statistics":{"counts":{"opened":1,"closed":3}}}`)
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo", 200, `{"id":1,"name":"repo","web_url":"w","owner":{"name":"Ana"},"topics":["go"],"created_at":"c"}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/issues_statistics", 200, `{"statistics":{"counts":{"opened":1,"closed":3}}}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo", 200, `{"id":1,"name":"repo","web_url":"w","owner":{"name":"Ana"},"topics":["go"],"created_at":"c"}`)
 	u, _ = unfurl(selfHost + "/group/repo")
 	if u["progress"] != 0.75 || u["lead"].(map[string]any)["name"] != "Ana" || u["state"].(map[string]any)["name"] != "Private" || len(u["labels"].([]map[string]any)) != 1 {
 		t.Errorf("project with statistics %v", u)
 	}
 
 	// should not return the response body of a failed request
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 500, `{"message":"secret"}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/5", 500, `{"message":"secret"}`)
 	_, err = unfurl(selfHost + "/group/repo/-/merge_requests/5")
 	var unfurlErr *links.UnfurlError
 	if !asUnfurlError(err, &unfurlErr) || unfurlErr.Message != "Error while requesting /projects/group%2Frepo/merge_requests/5 from GitLab; status: 500" {
@@ -319,7 +258,7 @@ func TestUnfurl(t *testing.T) {
 	}
 
 	// Through urls.unfurl.
-	f.gl.set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/6", 200, `{"iid":6,"title":"Six","web_url":"w","state":"opened","author":{"id":7,"username":"octo"},"created_at":"c"}`)
+	f.gl.Set("GET git.example.com/api/v4/projects/group%2Frepo/merge_requests/6", 200, `{"iid":6,"title":"Six","web_url":"w","state":"opened","author":{"id":7,"username":"octo"},"created_at":"c"}`)
 	req = httptest.NewRequest(http.MethodPost, "/api/urls.unfurl", strings.NewReader(`{"url":"`+selfHost+`/group/repo/-/merge_requests/6"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+testutil.Session(t, f.app, f.admin))
@@ -416,14 +355,14 @@ func (f *fixture) gitlabIntegrations(t *testing.T) []*core.Record {
 func TestCallbackInstallsGitLabCom(t *testing.T) {
 	f := setup(t)
 	state := map[string]any{"teamId": f.team.Id, "nonce": "nonce"}
-	f.gl.set("POST gitlab.com/oauth/token", 200, `{"access_token":"user-token","token_type":"Bearer","expires_in":7200,"refresh_token":"user-refresh","scope":"read_api read_user","created_at":0}`)
-	f.gl.set("GET gitlab.com/api/v4/user", 200, `{"id":42,"username":"ana","avatar_url":"https://a.test/ana.png"}`)
+	f.gl.Set("POST gitlab.com/oauth/token", 200, `{"access_token":"user-token","token_type":"Bearer","expires_in":7200,"refresh_token":"user-refresh","scope":"read_api read_user","created_at":0}`)
+	f.gl.Set("GET gitlab.com/api/v4/user", 200, `{"id":42,"username":"ana","avatar_url":"https://a.test/ana.png"}`)
 
 	res := f.callback(t, f.admin, callbackQuery(state), "nonce").Expect(t, http.StatusFound)
 	if loc := res.Header().Get("Location"); loc != settingsPath {
 		t.Fatalf("redirected to %s", loc)
 	}
-	_, body := f.gl.last("POST gitlab.com/oauth/token")
+	_, body := f.gl.Last("POST gitlab.com/oauth/token")
 	var tokenReq map[string]string
 	_ = json.Unmarshal([]byte(body), &tokenReq)
 	if tokenReq["code"] != "123" || tokenReq["client_id"] != "env-id" || tokenReq["client_secret"] != "env-secret" || tokenReq["grant_type"] != "authorization_code" {
@@ -465,8 +404,11 @@ func TestCallbackInstallsGitLabCom(t *testing.T) {
 
 	// A failure with GitLab lands on the settings page, as does an answer
 	// without a token.
-	for _, answer := range []fakeResponse{{status: 401, body: `{}`}, {status: 200, body: `{"token_type":"Bearer"}`}} {
-		f.gl.set("POST gitlab.com/oauth/token", answer.status, answer.body)
+	for _, answer := range []struct {
+		status int
+		body   string
+	}{{401, `{}`}, {200, `{"token_type":"Bearer"}`}} {
+		f.gl.Set("POST gitlab.com/oauth/token", answer.status, answer.body)
 		res = f.callback(t, f.admin, callbackQuery(state), "nonce").Expect(t, http.StatusFound)
 		if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unauthenticated" {
 			t.Errorf("%d %s redirected to %s", answer.status, answer.body, loc)
@@ -535,7 +477,7 @@ func TestConnect(t *testing.T) {
 	if len(list) != 1 || f.installed(t, list[0].Id).URL != instance {
 		t.Fatalf("integrations %v", list)
 	}
-	pending, _ := pendingAuthentication(f.app, f.admin.Id, f.team.Id)
+	pending, _ := integrations.PendingAuthentication(f.app, Service, f.admin.Id, f.team.Id)
 	if pending == nil || pending.Id != list[0].GetString("authenticationId") || pending.GetString("clientId") != "self-id" {
 		t.Fatalf("pending %v", pending)
 	}
@@ -549,13 +491,13 @@ func TestConnect(t *testing.T) {
 	if f.events.Has("integrations.create") {
 		t.Fatal("integrations.create before the callback")
 	}
-	f.gl.set("POST 93.184.215.14/oauth/token", 200, `{"access_token":"self-token","token_type":"Bearer","expires_in":0,"refresh_token":"r","scope":"read_api","created_at":0}`)
-	f.gl.set("GET 93.184.215.14/api/v4/user", 200, `{"id":7,"username":"bo"}`)
+	f.gl.Set("POST 93.184.215.14/oauth/token", 200, `{"access_token":"self-token","token_type":"Bearer","expires_in":0,"refresh_token":"r","scope":"read_api","created_at":0}`)
+	f.gl.Set("GET 93.184.215.14/api/v4/user", 200, `{"id":7,"username":"bo"}`)
 	cb := f.callback(t, f.admin, callbackQuery(map[string]any{"teamId": f.team.Id, "nonce": "nonce"}), "nonce").Expect(t, http.StatusFound)
 	if loc := cb.Header().Get("Location"); loc != settingsPath {
 		t.Fatalf("callback redirected to %s", loc)
 	}
-	_, body := f.gl.last("POST 93.184.215.14/oauth/token")
+	_, body := f.gl.Last("POST 93.184.215.14/oauth/token")
 	if !strings.Contains(body, `"client_secret":"self-secret"`) {
 		t.Errorf("token request %s", body)
 	}
@@ -568,13 +510,13 @@ func TestConnect(t *testing.T) {
 	if !f.events.Has("integrations.create") {
 		t.Error("no integrations.create event")
 	}
-	if p, _ := pendingAuthentication(f.app, f.admin.Id, f.team.Id); p != nil {
+	if p, _ := integrations.PendingAuthentication(f.app, Service, f.admin.Id, f.team.Id); p != nil {
 		t.Error("the authentication is still pending")
 	}
 
 	// Connecting the instance again resets the same authentication.
 	f.connect(t, f.admin, `{"url":"`+instance+`","clientId":"new-id","clientSecret":"new-secret"}`).Expect(t, http.StatusOK)
-	again, _ := pendingAuthentication(f.app, f.admin.Id, f.team.Id)
+	again, _ := integrations.PendingAuthentication(f.app, Service, f.admin.Id, f.team.Id)
 	if again == nil || again.Id != pending.Id || again.GetString("clientId") != "new-id" || again.GetString("refreshToken") != "" {
 		t.Errorf("reconnected %v", again)
 	}
@@ -583,14 +525,14 @@ func TestConnect(t *testing.T) {
 	// authentication as theirs.
 	admin2 := testutil.User(t, f.app, f.team, "admin2@acme.test", "admin")
 	f.connect(t, admin2, `{"url":"`+instance+`","clientId":"id-2","clientSecret":"secret-2"}`).Expect(t, http.StatusOK)
-	if p, _ := pendingAuthentication(f.app, admin2.Id, f.team.Id); p == nil || p.Id != pending.Id || p.GetString("clientId") != "id-2" {
+	if p, _ := integrations.PendingAuthentication(f.app, Service, admin2.Id, f.team.Id); p == nil || p.Id != pending.Id || p.GetString("clientId") != "id-2" {
 		t.Errorf("reconnected by another admin %v", p)
 	}
 
 	// A gitlab.com flow drops the pending authentication of an abandoned
 	// one, which its callback would otherwise take.
 	f.connect(t, admin2, `{}`).Expect(t, http.StatusOK)
-	if p, _ := pendingAuthentication(f.app, admin2.Id, f.team.Id); p != nil {
+	if p, _ := integrations.PendingAuthentication(f.app, Service, admin2.Id, f.team.Id); p != nil {
 		t.Errorf("still pending %v", p)
 	}
 }

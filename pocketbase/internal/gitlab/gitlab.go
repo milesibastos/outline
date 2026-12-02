@@ -11,8 +11,6 @@ package gitlab
 import (
 	"cmp"
 	"context"
-	"database/sql"
-	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -71,7 +69,7 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) *Plugi
 		httpClient = fetch.NewClient(fetch.Options{Timeout: 10 * time.Second})
 	}
 	p := &Plugin{cfg: cfg, deps: deps, gl: &client{
-		http:       httpClient,
+		api:        integrations.APIClient{HTTP: httpClient, Service: "GitLab"},
 		defaultURL: strings.TrimRight(cmp.Or(cfg.DefaultURL, defaultURL), "/"),
 	}}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
@@ -121,23 +119,6 @@ func instanceURL(integration *core.Record) string {
 	return s.GitLab.URL
 }
 
-// authentication reads the integration's decrypted authentication, or nil
-// when it has none.
-func (p *Plugin) authentication(app core.App, integration *core.Record) (*integrations.Authentication, error) {
-	id := integration.GetString("authenticationId")
-	if id == "" {
-		return nil, nil
-	}
-	rec, err := app.FindRecordById(integrations.AuthenticationsCollection, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return integrations.LoadAuthentication(rec, p.deps.SecretKey)
-}
-
 // fetchSources is GitLabIssueProvider.fetchSources: the projects the user
 // who connected the integration maintains. A failure is logged and leaves
 // no sources, as in Node.
@@ -145,7 +126,7 @@ func (p *Plugin) authentication(app core.App, integration *core.Record) (*integr
 // The projects are read from the integration's own instance, where Node
 // reads them from the first GitLab integration of the team.
 func (p *Plugin) fetchSources(ctx context.Context, app core.App, integration *core.Record) ([]integrations.IssueSource, error) {
-	authn, err := p.authentication(app, integration)
+	authn, err := integrations.IntegrationAuthentication(app, p.deps.SecretKey, integration)
 	if err != nil {
 		return nil, err
 	}
@@ -170,31 +151,15 @@ func (p *Plugin) fetchSources(ctx context.Context, app core.App, integration *co
 	return sources, nil
 }
 
-// query selects the GitLab integrations of the team, or of every team
-// when it is empty, that are not deleted.
-func query(app core.App, teamID string) *dbx.SelectQuery {
-	q := app.RecordQuery(integrations.Collection).AndWhere(dbx.HashExp{"service": Service, "deletedAt": ""})
-	if teamID != "" {
-		q.AndWhere(dbx.HashExp{"teamId": teamID})
-	}
-	return q
-}
-
 // find is the GitLab integrations of the team, or of every team when it is
 // empty, that match where.
 func find(app core.App, teamID string, where dbx.Expression) ([]*core.Record, error) {
-	var list []*core.Record
-	return list, query(app, teamID).AndWhere(where).All(&list)
+	return integrations.Find(app, Service, teamID, where)
 }
 
 // findOne is the first of them, or nil.
 func findOne(app core.App, teamID string, where dbx.Expression) (*core.Record, error) {
-	rec := &core.Record{}
-	err := query(app, teamID).AndWhere(where).Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
+	return integrations.FindOne(app, Service, teamID, where)
 }
 
 // onInstance matches integrations with the self-hosted instance.
@@ -212,9 +177,6 @@ func ofInstance(instance string) dbx.Expression {
 	return dbx.NewExp("COALESCE(json_extract([[settings]], '$.gitlab.url'), '') IN ('', {:gitlabCom})", dbx.Params{"gitlabCom": defaultURL})
 }
 
-// authenticated matches integrations whose authentication exists.
-var authenticated = dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")
-
 // unfurl is GitLab.unfurl: a resource of the instance of the first of the
 // team's integrations whose URL it is on, read with that integration's
 // token, refreshed when it is about to expire.
@@ -222,7 +184,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if actor == nil {
 		return nil, nil
 	}
-	list, err := find(app, actor.TeamID(), authenticated)
+	list, err := find(app, actor.TeamID(), integrations.Authenticated)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +203,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if r == nil {
 		return nil, nil
 	}
-	authn, err := p.authentication(app, integration)
+	authn, err := integrations.IntegrationAuthentication(app, p.deps.SecretKey, integration)
 	if err != nil || authn == nil {
 		return nil, err
 	}

@@ -89,6 +89,10 @@ storage, search and collaboration follow.
   - internal/gitlab/: the GitLab plugin (connecting gitlab.com or a
     self-hosted instance, its system hooks, the projects it reaches and
     unfurling issues, epics, merge requests and projects).
+  - internal/gitea/: the Gitea plugin (connecting an instance, the
+    repositories it reaches and unfurling issues, pull requests and
+    repositories). integrations.OAuthCallback, APIClient and
+    PendingAuthentication are what the self-hosted plugins share.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.
