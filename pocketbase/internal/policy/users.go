@@ -2,10 +2,6 @@ package policy
 
 import "github.com/pocketbase/pocketbase/core"
 
-// FeatureGuests is PlanFeature.Guests, which the Community plan does not
-// include, so self-hosted teams cannot add guests (teamHasEntitlement).
-const FeatureGuests = "guests"
-
 // CanUser reports whether the actor may take the action on a user
 // (server/policies/user.ts).
 func CanUser(a *Actor, action string, u *core.Record) bool {
