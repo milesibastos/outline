@@ -32,6 +32,9 @@ func (p *Presenter) asData() bool { return p.APIVersion >= 3 }
 type CollectionOptions struct {
 	// IncludeText always includes the markdown description.
 	IncludeText bool
+
+	// OmitData leaves the data out (includeData: false).
+	OmitData bool
 }
 
 // Collection is presentCollection for a member of the workspace.
@@ -81,7 +84,7 @@ func (p *Presenter) Collections(ctx context.Context, cs []*core.Record, opts Col
 		if by := users[c.GetString("archivedById")]; by != nil {
 			res["archivedBy"] = User(by)
 		}
-		if p.asData() {
+		if p.asData() && !opts.OmitData {
 			data, err := p.collectionData(ctx, c)
 			if err != nil {
 				return nil, err
