@@ -139,7 +139,8 @@ ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
 todo    server/commands/documentImporter.ts         # F2.11
 todo    server/commands/documentStateFlattener.ts   # F4.2
 ported  server/commands/userInviter.ts              pocketbase/internal/users/invite.go
-todo    server/commands/{teamUpdater,teamCreator,teamPermanentDeleter,groupsSyncer}.ts # F3.7, F4.4
+todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
+ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
 todo    server/commands/shareLoader.ts              # F3.3, F8.2
 todo    server/commands/subscriptionCreator.ts      # F3.6
 
@@ -154,6 +155,8 @@ ported  server/policies/apiKey.ts                   pocketbase/internal/auth/api
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
 partial server/policies/{star,pins,reaction}.ts     pocketbase/internal/repo # the store checks ownership; endpoint policies are F3.4, F3.5
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
+ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go
+ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -163,6 +166,8 @@ ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/api
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
+ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
+ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -178,8 +183,9 @@ todo    server/routes/api/shares/**                 # F3.3
 todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
 todo    server/routes/api/{stars,pins}/**           # F3.5; the store is in internal/repo
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
-todo    server/routes/api/{teams,installation,accessRequests}/** # F3.7
-todo    server/routes/api/authenticationProviders/** # F1.7
+ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
+ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
+ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
