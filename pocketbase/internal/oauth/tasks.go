@@ -76,7 +76,7 @@ func (h *handlers) uploadLogo(ctx context.Context, app core.App, props logoProps
 		app.Logger().Info("OAuth client logo could not be fetched", "oauthClientId", c.Id, "status", res.StatusCode)
 		return nil
 	}
-	contentType, extension := detectImageType(body)
+	contentType, extension := files.DetectImageType(body)
 	if contentType == "" {
 		app.Logger().Info("OAuth client logo is not a supported image", "oauthClientId", c.Id)
 		return nil
@@ -117,22 +117,6 @@ func (h *handlers) uploadLogo(ctx context.Context, app core.App, props logoProps
 		}
 	}
 	return err
-}
-
-// detectImageType is ImageHelper.detectType: the content type and file
-// extension of a PNG, JPEG, GIF or WebP image, or empty strings.
-func detectImageType(body []byte) (contentType, extension string) {
-	switch {
-	case bytes.HasPrefix(body, []byte("\x89PNG\r\n\x1a\n")):
-		return "image/png", "png"
-	case bytes.HasPrefix(body, []byte{0xff, 0xd8, 0xff}):
-		return "image/jpeg", "jpg"
-	case bytes.HasPrefix(body, []byte("GIF87a")), bytes.HasPrefix(body, []byte("GIF89a")):
-		return "image/gif", "gif"
-	case len(body) >= 12 && string(body[:4]) == "RIFF" && string(body[8:12]) == "WEBP":
-		return "image/webp", "webp"
-	}
-	return "", ""
 }
 
 // logoKeyPrefix is OAuthClient.logoKeyPrefix: where a client's copied

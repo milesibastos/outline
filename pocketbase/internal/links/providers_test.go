@@ -107,10 +107,23 @@ func TestUnfurlProviders(t *testing.T) {
 	})
 	calls = first.calls
 	post("https://git.test/acme/issues/1", http.StatusOK)
+	testutil.Set(t, app, integration, "settings", map[string]any{"gitea": map[string]any{"url": "https://git.test"}})
+	post("https://git.test/acme/issues/1", http.StatusOK)
 	testutil.Set(t, app, integration, "deletedAt", time.Now().UTC().Format(time.RFC3339))
 	post("https://git.test/acme/issues/1", http.StatusOK)
-	if first.calls != calls+2 {
-		t.Errorf("calls = %d, want %d: integration changes did not clear the unfurls", first.calls, calls+2)
+	if first.calls != calls+3 {
+		t.Errorf("calls = %d, want %d: integration changes did not clear the unfurls", first.calls, calls+3)
+	}
+
+	// Other updates keep them.
+	integration, err := app.FindRecordById("integrations", integration.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Set(t, app, integration, "events", []string{"issues"})
+	post("https://git.test/acme/issues/1", http.StatusOK)
+	if first.calls != calls+3 {
+		t.Errorf("calls = %d, want %d: an unrelated update cleared the unfurls", first.calls, calls+3)
 	}
 }
 
