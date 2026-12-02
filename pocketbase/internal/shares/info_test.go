@@ -236,6 +236,33 @@ func TestInfoByDocument(t *testing.T) {
 	}
 }
 
+// Slugs and uppercase uuids name the same shares, collections and documents
+// as their ids.
+func TestInfoResolvesSlugsAndUppercaseIDs(t *testing.T) {
+	f := setup(t)
+	d := f.doc(t, f.open, f.member, nil)
+	s := f.share(t, f.member, map[string]any{"documentId": d.Id})
+	c := f.as(t, f.member)
+	for _, documentID := range []string{strings.ToUpper(d.Id), "doc-" + d.GetString("urlId")} {
+		res := c.Post("/api/shares.info", map[string]any{"documentId": documentID}).Expect(t, http.StatusOK)
+		if got := ids(shareList(res)); len(got) != 1 || got[0] != s.Id {
+			t.Fatalf("%s: shares = %v", documentID, got)
+		}
+	}
+	res := f.as(t, nil).Post("/api/shares.info", map[string]any{"id": strings.ToUpper(s.Id)}).Expect(t, http.StatusOK)
+	if got := ids(shareList(res)); len(got) != 1 || got[0] != s.Id {
+		t.Fatalf("shares = %v", got)
+	}
+
+	cs := f.share(t, f.member, map[string]any{"outlineCollectionId": f.open.Id, "includeChildDocuments": true})
+	slug := "open-" + f.open.GetString("urlId")
+	f.as(t, nil).Post("/api/shares.info", map[string]any{"id": cs.Id, "collectionId": slug}).Expect(t, http.StatusOK)
+	res = c.Post("/api/shares.info", map[string]any{"collectionId": slug}).Expect(t, http.StatusOK)
+	if got := ids(shareList(res)); len(got) != 1 || got[0] != cs.Id {
+		t.Fatalf("shares = %v", got)
+	}
+}
+
 func TestInfoReturnsTheParentShare(t *testing.T) {
 	f := setup(t)
 	parent := f.doc(t, f.open, f.member, nil)
