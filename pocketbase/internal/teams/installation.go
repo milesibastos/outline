@@ -2,6 +2,8 @@ package teams
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -39,13 +41,20 @@ func (h *handlers) installationInfo(r *service.Request, _ api.Body) error {
 	})
 }
 
+// maxTagPages bounds how many pages of tags versionInfo reads looking for
+// the current version, and maxTagPageSize the size of each.
+const (
+	maxTagPages    = 10
+	maxTagPageSize = 1 << 20
+)
+
 // versionInfo is getVersionInfo: the latest release on Docker Hub and how
 // many releases the current one is behind it, or the current version and -1
 // when that is unknown.
 func versionInfo(r *service.Request, current string) (latest string, behind int) {
 	var versions []string
 	next := dockerHubTags
-	for next != "" {
+	for pages := 0; next != "" && pages < maxTagPages; pages++ {
 		page, err := fetchTags(r, next)
 		if err != nil {
 			r.E.App.Logger().Warn("Failed to fetch version information from Docker Hub. This is expected in isolated environments.",
@@ -57,18 +66,15 @@ func versionInfo(r *service.Request, current string) (latest string, behind int)
 				versions = append(versions, t.Name)
 			}
 		}
-		if latest == "" && len(versions) > 0 {
-			latest = versions[0]
-		}
 		if i := slices.Index(versions, current); i >= 0 {
-			return latest, i
+			return versions[0], i
 		}
 		next = page.Next
 	}
-	if latest == "" {
-		latest = current
+	if len(versions) == 0 {
+		return current, -1
 	}
-	return latest, -1
+	return versions[0], -1
 }
 
 type tagsPage struct {
@@ -88,6 +94,9 @@ func fetchTags(r *service.Request, url string) (*tagsPage, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("docker hub: %s", res.Status)
+	}
 	page := &tagsPage{}
-	return page, json.NewDecoder(res.Body).Decode(page)
+	return page, json.NewDecoder(io.LimitReader(res.Body, maxTagPageSize)).Decode(page)
 }

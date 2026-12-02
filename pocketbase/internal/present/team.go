@@ -10,8 +10,8 @@ import (
 type TeamInfo struct {
 	// URL is Team.url.
 	URL string
-	// EmailEnabled is EMAIL_ENABLED, which Team.emailSigninEnabled needs.
-	EmailEnabled bool
+	// EmailSigninEnabled is Team.emailSigninEnabled.
+	EmailSigninEnabled bool
 	// AllowedDomains are the names of the team's domains, or nil when they
 	// were not loaded, which leaves allowedDomains out.
 	AllowedDomains []string
@@ -29,7 +29,7 @@ func Team(team *core.Record, info TeamInfo) map[string]any {
 		"memberTeamCreate":       team.GetBool("memberTeamCreate"),
 		"defaultCollectionId":    Nullable(team.GetString("defaultCollectionId")),
 		"documentEmbeds":         team.GetBool("documentEmbeds"),
-		"guestSignin":            team.GetBool("guestSignin") && info.EmailEnabled,
+		"guestSignin":            info.EmailSigninEnabled,
 		"passkeysEnabled":        team.GetBool("passkeysEnabled"),
 		"subdomain":              Nullable(team.GetString("subdomain")),
 		"domain":                 Nullable(team.GetString("domain")),
@@ -64,27 +64,14 @@ func teamPreferences(team *core.Record) any {
 	return out
 }
 
-// TeamPreference is Team.getPreference: the team's value, else the default.
-func TeamPreference(team *core.Record, key string) any {
-	var prefs map[string]any
-	_ = team.UnmarshalJSONField("preferences", &prefs)
-	if v := prefs[key]; v != nil {
-		return v
-	}
-	if v, ok := policy.TeamPreferenceDefaults[key]; ok {
-		return v
-	}
-	return false
-}
-
 // PublicTeam is presentPublicTeam: the branding a public share shows when
 // it is public, and the table of contents position.
 func PublicTeam(team *core.Record, isBrandingPublic bool) map[string]any {
-	out := map[string]any{"tocPosition": TeamPreference(team, "tocPosition")}
+	out := map[string]any{"tocPosition": policy.TeamPreference(team, "tocPosition")}
 	if isBrandingPublic {
 		out["name"] = team.GetString("name")
 		out["avatarUrl"] = avatarURL(team.GetString("avatarUrl"))
-		out["customTheme"] = TeamPreference(team, "customTheme")
+		out["customTheme"] = policy.TeamPreference(team, "customTheme")
 	}
 	return out
 }

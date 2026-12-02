@@ -1,7 +1,7 @@
 package auth
 
 import (
-	"net/url"
+	"slices"
 
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -13,17 +13,13 @@ import (
 // when cloud hosted, else the URL setting (the request's origin when it is
 // not set).
 func TeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
-	h := &handlers{cfg: cfg}
-	if domain := team.GetString("domain"); domain != "" {
-		if u, err := url.Parse(h.baseURL(e)); err == nil {
-			host := domain
-			if port := u.Port(); port != "" {
-				host += ":" + port
-			}
-			return u.Scheme + "://" + host
-		}
-	}
-	return h.teamBaseURL(e, team)
+	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
+}
+
+// EmailSigninEnabled is Team.emailSigninEnabled: the workspace allows email
+// sign-in and the deployment can send email.
+func EmailSigninEnabled(app core.App, team *core.Record) bool {
+	return emailSigninEnabled(app, team)
 }
 
 // NewTransferToken is User.getTransferToken: a one-minute token that GET
@@ -56,12 +52,7 @@ func AvailableSubdomain(app core.App, cfg Config, requested string) (string, err
 // ReservedSubdomain reports whether a subdomain is one of
 // RESERVED_SUBDOMAINS, which no workspace may take.
 func ReservedSubdomain(subdomain string) bool {
-	for _, s := range reservedSubdomains {
-		if s == subdomain {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(reservedSubdomains, subdomain)
 }
 
 // SignInProvider is a sign-in provider configured for the deployment, as in
