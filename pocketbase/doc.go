@@ -272,9 +272,11 @@ and a new title, icon or color reaches its node. Moves, restores and
 publishing place documents in the structure themselves, as they choose the
 position. Descendants of an archived, deleted, restored or moved document
 are updated in bulk without the save hooks, where Outline saves each one.
-Hooks on user_permissions and group_permissions copy a document's
-membership to its published descendants (sourceId), as UserMembership and
-GroupMembership do.
+Templates share the documents table but are Outline's Template model:
+they only get a urlId from these hooks, and the documents.* endpoints do
+not find them. Hooks on user_permissions and group_permissions copy a
+document's membership to its published descendants (sourceId), as
+UserMembership and GroupMembership do.
 
 documents.create and documents.update send text to the sidecar
 (content.Converter.ApplyUpdate) before their transaction. The update

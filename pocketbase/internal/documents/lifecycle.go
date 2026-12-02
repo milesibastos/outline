@@ -1,6 +1,10 @@
 package documents
 
 import (
+	"database/sql"
+	"errors"
+	"math"
+
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
@@ -101,6 +105,16 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
+	// documents.archive finds the document with rejectOnEmpty, so a missing
+	// one is not found rather than forbidden.
+	rec, err := Find(r.E.App, id, false)
+	if err != nil {
+		return err
+	}
+	if rec == nil || rec.GetBool("template") {
+		return api.NotFoundError()
+	}
 	return writeDocument(r, id, "archive", false, func(tx core.App, d *policy.Document) error {
 		if reasonSet {
 			d.Set("deprecatedReason", reason)
@@ -159,20 +173,24 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"success": true})
 }
 
-// destroy is Document.destroyWithCtx: a document that is not archived, or
-// whose collection is archived too, is deleted with its descendants
-// (Collection.deleteDocument); others are deleted alone. Descendants are
-// deleted in bulk with their pins; the document's own save removes its
-// pins and its node (see onDestroy and updateStructure).
+// destroy is Document.destroyWithCtx: a document in a collection that is
+// not archived, or whose collection is archived too, is deleted with its
+// descendants (Collection.deleteDocument); others, including documents
+// without a collection, are deleted alone. Descendants are deleted in bulk
+// with their pins; the document's own save removes its pins and its node
+// (see onDestroy and updateStructure).
 func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 	deletedAt := now()
-	cascade := d.GetString("archivedAt") == ""
-	if !cascade && d.GetString("outlineCollectionId") != "" {
-		c, err := records.FindByPk(tx, "collections", d.GetString("outlineCollectionId"), true)
-		if err != nil {
-			return err
+	cascade := false
+	if collectionID := d.GetString("outlineCollectionId"); collectionID != "" {
+		cascade = d.GetString("archivedAt") == ""
+		if !cascade {
+			c, err := records.FindByPk(tx, "collections", collectionID, true)
+			if err != nil {
+				return err
+			}
+			cascade = c != nil && c.GetString("archivedAt") != ""
 		}
-		cascade = c != nil && c.GetString("archivedAt") != ""
 	}
 	if cascade {
 		ids, err := childDocumentIDs(tx, d.Id, "")
@@ -275,6 +293,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 			if revisionID == "" {
 				return api.ValidationError("revisionId is required")
 			}
+
 			// Restoring a revision rewrites the collaborative state, which
 			// comes with documents.update.
 			return api.InvalidRequestError("restoring a revision is not supported yet")
@@ -355,7 +374,9 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 	}
 
 	if d.GetString("deletedAt") != "" {
+		// ParanoidModel's BeforeRestore hook clears the deleting user.
 		d.Set("deletedAt", "")
+		d.Set("deletedById", "")
 		d.Set("deprecatedReason", "")
 		d.Set("outlineCollectionId", c.Id)
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d); err != nil {
@@ -391,9 +412,20 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	index, err := readNonNegativeInt(b, "index")
-	if err != nil {
-		return err
+	var index *int
+	if b.Set("index") {
+		v, _, err := api.Get[float64](b, "index")
+		if err != nil {
+			return err
+		}
+		if v < 0 {
+			return api.ValidationError("index: Too small: expected number to be >=0")
+		}
+
+		// The schema takes any number from 0, and Array.splice truncates a
+		// fractional index and appends past the end.
+		i := int(min(v, math.MaxInt32))
+		index = &i
 	}
 	var (
 		moved   []string
@@ -495,7 +527,6 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 			} else if err := saveStructure(r.Ctx, tx, current, currentNodes); err != nil {
 				return nil, false, err
 			}
-			collectionIDs = append(collectionIDs, current.Id)
 		}
 		node := Node{}
 		if removed != nil {
@@ -506,6 +537,7 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 				return nil, false, err
 			}
 		}
+
 		// Reordering within the same parent shifts the later siblings once
 		// the document is removed.
 		if index != nil && !changed && previousParent == parentID && from < *index {
@@ -527,6 +559,12 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "publish"}), d); err != nil {
 			return nil, false, err
 		}
+	}
+
+	// documentMover lists the previous collection once the document is
+	// published, which includes a draft that the move published.
+	if current != nil && d.GetString("publishedAt") != "" {
+		collectionIDs = append(collectionIDs, current.Id)
 	}
 
 	var moved []string
@@ -562,10 +600,14 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 	}
 	parentID := d.GetString("parentDocumentId")
 	if parentID != "" {
+		// A deleted parent is not found, as findByPk is paranoid.
 		var parentCollection string
 		err := tx.DB().Select("outlineCollectionId").From(documentsName).
-			Where(dbx.HashExp{"id": parentID}).Limit(1).Row(&parentCollection)
-		if err != nil || parentCollection != c.Id {
+			Where(dbx.HashExp{"id": parentID, "deletedAt": ""}).Limit(1).Row(&parentCollection)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if parentCollection != c.Id {
 			parentID = ""
 			d.Set("parentDocumentId", "")
 		}

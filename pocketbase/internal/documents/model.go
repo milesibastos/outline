@@ -25,13 +25,14 @@ func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
 
 // load is Document.findByPk with the actor's memberships followed by
 // authorize(): a missing document is the authorization error Outline gives
-// a null document. Deleted documents are found only with withDeleted.
+// a null document. Deleted documents are found only with withDeleted, and
+// templates never, as findByPk looks for template: false.
 func load(r *service.Request, app core.App, id, action string, withDeleted bool) (*policy.Document, error) {
 	rec, err := Find(app, id, withDeleted)
 	if err != nil {
 		return nil, err
 	}
-	if rec == nil {
+	if rec == nil || rec.GetBool("template") {
 		return nil, api.AuthorizationError()
 	}
 	docs, err := policy.LoadDocuments(app, r.Actor, []*core.Record{rec}, withDeleted)
