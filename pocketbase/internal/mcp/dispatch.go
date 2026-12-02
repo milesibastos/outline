@@ -42,6 +42,7 @@ func (c *call) api(method string, body map[string]any, out any, opts ...apiOptio
 	if err != nil {
 		return err
 	}
+
 	// The data comes back as ProseMirror JSON from API version 3, and as
 	// markdown before it, which is what tools return.
 	rec := service.Dispatch(c.E.Request, mux, method, b, func(r *http.Request) {
@@ -54,11 +55,16 @@ func (c *call) api(method string, body map[string]any, out any, opts ...apiOptio
 		}
 	})
 	var res apiResponse
+	if rec.Code >= http.StatusBadRequest {
+		// An error is reported with its status, whatever its body.
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		if res.Message == "" {
+			res.Message = http.StatusText(rec.Code)
+		}
+		return &api.Error{Status: rec.Code, ID: res.Error, Message: res.Message}
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		return err
-	}
-	if rec.Code >= http.StatusBadRequest {
-		return &api.Error{Status: rec.Code, ID: res.Error, Message: res.Message}
 	}
 	if out == nil || res.Data == nil {
 		return nil

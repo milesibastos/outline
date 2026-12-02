@@ -1,11 +1,17 @@
 package mcp
 
 import (
+	"database/sql"
+	"errors"
+
 	"golang.org/x/sync/errgroup"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
-	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file ports server/mcp/tools/comments.ts.
@@ -79,6 +85,7 @@ func (c *call) listComments(args Args) (*Result, error) {
 	if err := c.api("comments.list", body, &comments); err != nil {
 		return nil, err
 	}
+
 	// Each comment's text is a sidecar call, made a few at a time.
 	var g errgroup.Group
 	g.SetLimit(content.SidecarConcurrency)
@@ -105,8 +112,14 @@ func (c *call) createComment(args Args) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := args.copyTo(map[string]any{"documentId": documentID, "text": args.String("text")},
-		"parentCommentId", "anchorText", "anchorPrefix", "anchorSuffix")
+
+	// The Node tool ignores anchorPrefix and anchorSuffix without
+	// anchorText, where the route refuses them.
+	keys := []string{"parentCommentId", "anchorText"}
+	if args.Has("anchorText") {
+		keys = append(keys, "anchorPrefix", "anchorSuffix")
+	}
+	body := args.copyTo(map[string]any{"documentId": documentID, "text": args.String("text")}, keys...)
 	var created map[string]any
 	if err := c.api("comments.create", body, &created); err != nil {
 		return nil, err
@@ -119,43 +132,106 @@ func commentWritten(comment map[string]any) *Result {
 	return Success(map[string]any{"success": true, "id": comment["id"], "documentId": comment["documentId"]})
 }
 
+// statusActions are the comment policy actions of update_comment's status
+// values, and the API methods that apply them.
+var statusActions = map[string]struct{ action, method string }{
+	"resolved":   {"resolve", "comments.resolve"},
+	"unresolved": {"unresolve", "comments.unresolve"},
+}
+
 func (c *call) updateComment(args Args) (*Result, error) {
 	id := args.String("id")
+	if u, ok := urls.CanonicalUUID(id); ok {
+		id = u
+	}
 	const unchanged = "The update resulted in no changes to the comment. Ensure at least one field is provided and differs from the current comment."
 	if !args.Has("text") && !args.Has("status") {
 		// The actor must still be allowed to read the comment, so an
 		// authorization error comes first, as in the Node tool.
-		if err := c.api("comments.info", map[string]any{"id": id}, nil); err != nil {
+		if err := c.authorizeComment(id, "read", "read"); err != nil {
 			return nil, err
 		}
 		return ErrorResult(unchanged), nil
 	}
+	status, hasStatus := statusActions[args.String("status")]
+
+	// The Node tool authorizes every change before it saves any, so a
+	// status change that would be refused must leave the text as it was.
+	if hasStatus && args.Has("text") {
+		if err := c.authorizeComment(id, status.action, "update"); err != nil {
+			return nil, err
+		}
+	}
 	var written map[string]any
 	if args.Has("text") {
-		// The route saves only a change, so an unchanged updatedAt means
-		// the text was the comment's own.
-		var before any
-		if rec, err := c.E.App.FindRecordById("comments", id); err == nil {
-			before = present.Time(rec.GetDateTime("updatedAt"))
-		}
+		// The route saves only a change, so unchanged stored data means the
+		// text was the comment's own.
+		before := c.commentData(id)
 		if err := c.api("comments.update", map[string]any{"id": id, "text": args.String("text")}, &written); err != nil {
 			return nil, err
 		}
-		if !args.Has("status") && written["updatedAt"] == before {
+		if !hasStatus && before != "" && c.commentData(id) == before {
 			return ErrorResult(unchanged), nil
 		}
 	}
-	var err error
-	switch args.String("status") {
-	case "resolved":
-		err = c.api("comments.resolve", map[string]any{"id": id}, &written)
-	case "unresolved":
-		err = c.api("comments.unresolve", map[string]any{"id": id}, &written)
-	}
-	if err != nil {
-		return nil, err
+	if hasStatus {
+		if err := c.api(status.method, map[string]any{"id": id}, &written); err != nil {
+			return nil, err
+		}
 	}
 	return commentWritten(written), nil
+}
+
+// commentData is the stored data of a comment, "" when it is missing.
+func (c *call) commentData(id string) string {
+	rec, err := c.E.App.FindRecordById("comments", id)
+	if err != nil {
+		return ""
+	}
+	return rec.GetString("data")
+}
+
+// authorizeComment checks the action on a comment and the document action
+// on its document, as the comments routes do, without calling one: a
+// route outside the credential's scope would refuse a tool the scope
+// allows. Like the routes, it needs commenting enabled and a uuid id.
+func (c *call) authorizeComment(id, action, documentAction string) error {
+	if !policy.CommentingEnabled(c.Actor) {
+		return api.ValidationError("Commenting is currently disabled")
+	}
+	if _, ok := urls.CanonicalUUID(id); !ok {
+		return api.ValidationError("id: Invalid UUID")
+	}
+	app := c.E.App
+	comment, err := records.FindByPk(app, "comments", id, false)
+	if err != nil {
+		return err
+	}
+	if comment == nil {
+		return api.NotFoundError()
+	}
+	author, err := app.FindRecordById("users", comment.GetString("createdById"))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if !policy.CanComment(c.Actor, action, comment, author) {
+		return api.AuthorizationError()
+	}
+	doc, err := documents.Find(app, comment.GetString("documentId"), false)
+	if err != nil {
+		return err
+	}
+	if doc == nil || doc.GetBool("template") {
+		return api.AuthorizationError()
+	}
+	d, err := policy.LoadDocument(app, c.Actor, doc)
+	if err != nil {
+		return err
+	}
+	if !policy.CanDocument(c.Actor, documentAction, d) {
+		return api.AuthorizationError()
+	}
+	return nil
 }
 
 func (c *call) deleteComment(args Args) (*Result, error) {
