@@ -3,6 +3,7 @@ package links
 import (
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -37,6 +38,9 @@ type unfurler struct {
 	cfg     auth.Config
 	files   files.Config
 	content content.Converter
+
+	// providers unfurl external URLs, the first that knows one wins.
+	providers []UnfurlProvider
 }
 
 // mentionURL matches the mention:// URLs of parseMentionUrl: an optional
@@ -188,9 +192,22 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 		return api.OK(e, present.UnfurlDocument(doc, documentPath(doc)+anchor, summary, thumbnail, activity))
 	}
 
-	// External resources are unfurled by plugins, none of which the Go
-	// server has yet.
-	return e.NoContent(http.StatusNoContent)
+	// External resources are unfurled with workspace credentials, which
+	// guests may not use.
+	if actor.IsGuest() {
+		return e.NoContent(http.StatusNoContent)
+	}
+	unfurl, err := u.external(ctx, e.App, actor, raw)
+	if err != nil {
+		return err
+	}
+	if unfurl == nil {
+		return e.NoContent(http.StatusNoContent)
+	}
+
+	// api.OK adds the status to the body, so it gets a copy of the cached
+	// unfurl, which concurrent requests read.
+	return api.OK(e, maps.Clone(unfurl))
 }
 
 func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw, anchor string) error {

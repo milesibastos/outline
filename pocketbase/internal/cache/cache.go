@@ -95,6 +95,15 @@ func (c *Cache) Clear(prefix string) {
 // leave the key unset (CacheHelper's undefined); its error is returned and
 // nothing is stored.
 func GetOrSet[T any](c *Cache, key string, ttl time.Duration, fill func() (value T, ok bool, err error)) (T, bool, error) {
+	return GetOrSetTTL(c, key, func() (T, time.Duration, bool, error) {
+		value, ok, err := fill()
+		return value, ttl, ok, err
+	})
+}
+
+// GetOrSetTTL is GetOrSet where fill also chooses how long its value is
+// kept, as a CacheResult with an expiry does.
+func GetOrSetTTL[T any](c *Cache, key string, fill func() (value T, ttl time.Duration, ok bool, err error)) (T, bool, error) {
 	if t, ok := lookup[T](c, key); ok {
 		return t, true, nil
 	}
@@ -106,7 +115,7 @@ func GetOrSet[T any](c *Cache, key string, ttl time.Duration, fill func() (value
 		if t, ok := lookup[T](c, key); ok {
 			return result{t, true}, nil
 		}
-		value, ok, err := fill()
+		value, ttl, ok, err := fill()
 		if err == nil && ok {
 			c.Set(key, value, ttl)
 		}

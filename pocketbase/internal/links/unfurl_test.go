@@ -57,7 +57,7 @@ func TestUnfurlValidation(t *testing.T) {
 	// Only public share URLs unfurl without a session.
 	testutil.Anonymous(t, f.handler).Post("/api/urls.unfurl", map[string]any{"url": baseURL + "/doc/x-abcdefghij"}).Expect(t, http.StatusUnauthorized)
 
-	// External URLs need unfurl plugins, which the Go server has none of.
+	// Without unfurl providers, external URLs have no unfurl.
 	f.user.Post("/api/urls.unfurl", map[string]any{"url": "https://example.com/page"}).Expect(t, http.StatusNoContent)
 }
 
