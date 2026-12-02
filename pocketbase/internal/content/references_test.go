@@ -29,6 +29,9 @@ func TestReplaceDocumentReferences(t *testing.T) {
 	refs := map[string]content.DocumentReference{
 		id:           {ID: "new-id", Path: "/doc/copy-NEWURLID01"},
 		"OLDURLID01": {ID: "new-id", Path: "/doc/copy-NEWURLID01"},
+
+		// An empty key matches no link.
+		"": {ID: "other-id", Path: "/doc/wrong-NEWURLID02"},
 	}
 	link := func(href, text string) map[string]any {
 		return map[string]any{"type": "text", "text": text, "marks": []any{map[string]any{"type": "link", "attrs": map[string]any{"href": href}}}}
@@ -41,6 +44,7 @@ func TestReplaceDocumentReferences(t *testing.T) {
 		link("/doc/other-OTHERURLID", "kept"),
 		link("/doc/"+strings.ToUpper(id), "upper"),
 		link("mailto:a@b.test", "kept"),
+		link("/doc/notes", "kept"),
 	}})
 	out, err := content.Apply(doc, content.ReplaceDocumentReferences(refs))
 	if err != nil {
@@ -60,7 +64,7 @@ func TestReplaceDocumentReferences(t *testing.T) {
 	if c[0].Attrs["modelId"] != "new-id" || c[1].Attrs["modelId"] != id {
 		t.Fatalf("unexpected mentions %s", out)
 	}
-	for i, want := range []string{"/doc/copy-NEWURLID01#heading", "https://wiki.test/doc/copy-NEWURLID01?x=1", "/doc/other-OTHERURLID", "/doc/copy-NEWURLID01", "mailto:a@b.test"} {
+	for i, want := range []string{"/doc/copy-NEWURLID01#heading", "https://wiki.test/doc/copy-NEWURLID01?x=1", "/doc/other-OTHERURLID", "/doc/copy-NEWURLID01", "mailto:a@b.test", "/doc/notes"} {
 		if href := c[i+2].Marks[0].Attrs["href"]; href != want {
 			t.Fatalf("link %d: got %v, want %s", i, href, want)
 		}

@@ -78,10 +78,11 @@ func ReplaceDocumentReferences(refs map[string]DocumentReference) Rewrite {
 		if m == nil {
 			return href
 		}
+
 		// The segment is a document id or a slug-urlId pair.
-		uuidID, urlID := urls.ParseID(m[1])
-		ref, ok := refs[cmp.Or(uuidID, urlID)]
-		if !ok {
+		key := cmp.Or(urls.ParseID(m[1]))
+		ref, ok := refs[key]
+		if key == "" || !ok {
 			return href
 		}
 		return origin + ref.Path + m[2]

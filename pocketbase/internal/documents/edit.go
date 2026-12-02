@@ -276,6 +276,7 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
 		return nil, err
 	}
+
 	// A saved record keeps the blank original of a new one, so reload it:
 	// the next save then compares to the stored draft, as Sequelize does
 	// after a save, and its event and hooks see only what changed.

@@ -25,8 +25,10 @@ import (
 // duplicateRoot is a document to duplicate, and where its duplicate goes.
 type duplicateRoot struct {
 	document *core.Record
+
 	// title overrides the original's title when set.
 	title *string
+
 	// parentID is the parent of the duplicate.
 	parentID string
 }
@@ -35,9 +37,11 @@ type duplicateRoot struct {
 type duplicateOptions struct {
 	// collectionID is the duplicates' collection, or "" for none.
 	collectionID string
+
 	// publish overrides whether the duplicates are published, which is
 	// otherwise whether their root is.
 	publish *bool
+
 	// recursive duplicates the roots' children too.
 	recursive bool
 }
@@ -163,7 +167,9 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 		item := &duplicateItem{original: d, id: uuid.NewString(), urlID: urls.NewURLID(), title: title, parent: parent, publish: publish}
 		ref := content.DocumentReference{ID: item.id, Path: urls.DocumentPath(title, item.urlID)}
 		refs[d.Id] = ref
-		refs[d.GetString("urlId")] = ref
+		if urlID := d.GetString("urlId"); urlID != "" {
+			refs[urlID] = ref
+		}
 		items = append(items, item)
 		if !opts.recursive {
 			return nil
@@ -241,6 +247,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 				"parentDocumentId":    parentID,
 				"sourceMetadata":      metadata,
 			})
+
 			// Published duplicates go first among their siblings, which are
 			// created last to first to keep their order.
 			index := 0
