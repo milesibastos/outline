@@ -36,7 +36,8 @@ partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # h
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
-partial server/models/{User,Team,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/{Team,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth; jwtSecret and role change hooks in users
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents # memberships that grant access
 
 dropped server/storage/{database,redis,LockHelper,QueryHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
@@ -130,7 +131,8 @@ partial server/commands/collectionDuplicator.ts     pocketbase/internal/collecti
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
 todo    server/commands/documentImporter.ts         # F2.11
 todo    server/commands/documentStateFlattener.ts   # F4.2
-todo    server/commands/{userInviter,teamUpdater,teamCreator,teamPermanentDeleter,groupsSyncer}.ts # F3.1, F3.7, F4.4
+ported  server/commands/userInviter.ts              pocketbase/internal/users/invite.go
+todo    server/commands/{teamUpdater,teamCreator,teamPermanentDeleter,groupsSyncer}.ts # F3.7, F4.4
 todo    server/commands/shareLoader.ts              # F3.3, F8.2
 todo    server/commands/subscriptionCreator.ts      # F3.6
 
@@ -139,7 +141,7 @@ todo    server/commands/subscriptionCreator.ts      # F3.6
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
-partial server/policies/user.ts                     pocketbase/internal/policy/user.go # users.list visibility; the rest is F3.1
+ported  server/policies/{user,userMembership}.ts    pocketbase/internal/policy/user.go pocketbase/internal/policy/users.go
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
@@ -163,7 +165,7 @@ ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
 partial server/routes/api/documents/**              pocketbase/internal/documents # documents.export and documents.import are F2.11
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
-todo    server/routes/api/{users,userMemberships}/** # F3.1
+ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
 todo    server/routes/api/shares/**                 # F3.3
 todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
