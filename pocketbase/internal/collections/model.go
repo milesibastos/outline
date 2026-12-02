@@ -56,8 +56,6 @@ func convertContent(ctx context.Context, conv content.Converter, b api.Body, des
 		}
 		md, err := conv.ProsemirrorToMarkdown(ctx, content.Data(data), "")
 		return map[string]any{"description": md, "content": data}, err
-	case dataSet:
-		return map[string]any{"description": description, "content": data}, nil
 	}
 	return nil, nil
 }
@@ -198,7 +196,9 @@ func lastCollectionCheck(app core.App, teamID string) error {
 }
 
 // ValidateOwners is validateOwnerIds: at most maxOwners unique owners, and
-// the added ones must be active members or admins of the actor's workspace.
+// added owners must be active admins or members of the actor's workspace,
+// and not deleted (User.count is paranoid). It returns the de-duplicated
+// ids.
 func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []string) ([]string, error) {
 	ids := list.ToUniqueStringSlice(ownerIDs)
 	if len(ids) > maxOwners {
@@ -210,7 +210,7 @@ func ValidateOwners(app core.App, actor *policy.Actor, ownerIDs, previous []stri
 	}
 	count, err := app.CountRecords("users",
 		dbx.In("id", list.ToInterfaceSlice(added)...),
-		dbx.HashExp{"teamId": actor.TeamID(), "suspendedAt": ""},
+		dbx.HashExp{"teamId": actor.TeamID(), "suspendedAt": "", "deletedAt": ""},
 		dbx.In("role", policy.RoleAdmin, policy.RoleMember))
 	if err != nil {
 		return nil, err
