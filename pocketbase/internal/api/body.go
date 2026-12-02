@@ -33,13 +33,15 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 	}
 	mediaType, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type"))
 	if mediaType == "multipart/form-data" {
-		if err := ParseMultipart(e); err != nil {
-			if errors.Is(err, apis.ErrRequestEntityTooLarge) {
-				return nil, err
-			}
-			return nil, InvalidRequestError("invalid multipart body")
+		if err := parseMultipartBody(e); err != nil {
+			return nil, err
 		}
 		return stringValues(e.Request.MultipartForm.Value), nil
+	}
+
+	// The CSRF check may have parsed a urlencoded form, reading the body.
+	if mediaType == "application/x-www-form-urlencoded" && e.Request.PostForm != nil {
+		return stringValues(e.Request.PostForm), nil
 	}
 	raw, err := io.ReadAll(e.Request.Body)
 	if err != nil {
@@ -71,6 +73,19 @@ func ParseMultipart(e *core.RequestEvent) error {
 		return apis.ErrRequestEntityTooLarge
 	}
 	return err
+}
+
+// parseMultipartBody parses a multipart body once, for the CSRF check and
+// ReadBody alike: a body over the route's limit is
+// apis.ErrRequestEntityTooLarge, and any other failure an invalid_request.
+func parseMultipartBody(e *core.RequestEvent) error {
+	if err := ParseMultipart(e); err != nil {
+		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+			return err
+		}
+		return InvalidRequestError("invalid multipart body")
+	}
+	return nil
 }
 
 // stringValues is the first value of each key, as a string.
