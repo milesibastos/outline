@@ -324,6 +324,9 @@ func (a *Actor) isDraftCreator(d *Document) bool {
 // commentingDisabled reports whether the collection turned comments off.
 // Outline's commenting is null unless set, and only false disables comments.
 func commentingDisabled(c *Collection) bool {
+	if c == nil {
+		return false
+	}
 	var v any
 	if err := c.UnmarshalJSONField("commenting", &v); err != nil {
 		return false
@@ -364,7 +367,7 @@ func (ev *evaluator) documentCondition(action string, d *Document) any {
 		enabled := commenting != CommentingNone && commenting != false
 		return and(d.IsActive(), can("read"), enabled,
 			or(!a.IsGuest(), commenting == CommentingEveryone),
-			or(c == nil, !commentingDisabled(c)))
+			!commentingDisabled(c))
 
 	case "star", "unstar", "subscribe", "unsubscribe":
 		return can("read")

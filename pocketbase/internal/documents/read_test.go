@@ -34,7 +34,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	deps := service.Deps{Content: stub, Collab: stub}.WithDefaults(app)
-	events.Register(app, deps.Events, collections.Audited...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	f := &fixture{app: app}
@@ -354,13 +354,15 @@ func TestListIndexAndFilterCase(t *testing.T) {
 	}
 
 	// Filter uuids match in any letter case, as in Postgres.
-	if err := f.app.Save(withField(a, "collaboratorIds", []string{f.member.Id})); err != nil {
+	// Saving a document makes its creator a collaborator, so the filter
+	// looks for another user.
+	if err := f.app.Save(withField(a, "collaboratorIds", []string{f.other.Id})); err != nil {
 		t.Fatal(err)
 	}
 	for field, want := range map[string][]string{"collectionId": {"Alpha", "Beta", "Gamma"}, "userId": {"Alpha"}} {
 		value := f.open.Id
 		if field == "userId" {
-			value = f.member.Id
+			value = f.other.Id
 		}
 		filters := []map[string]any{{"field": field, "operator": "eq", "value": strings.ToUpper(value)}}
 		got = titles(member.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK).List())

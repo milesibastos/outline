@@ -42,7 +42,7 @@ var (
 
 const (
 	// maxReasonLength is DeprecationValidation.maxReasonLength.
-	maxReasonLength = 1000
+	maxReasonLength = 2000
 
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
@@ -98,8 +98,8 @@ type handlers struct {
 
 // --- helpers ---------------------------------------------------------------
 
-// readReason reads a deprecation reason, trimmed.
-func readReason(b api.Body, key string) (string, error) {
+// ReadReason reads a deprecation reason, trimmed.
+func ReadReason(b api.Body, key string) (string, error) {
 	reason, err := b.String(key)
 	reason = strings.TrimSpace(reason)
 	if err == nil && len([]rune(reason)) > maxReasonLength {
@@ -128,6 +128,32 @@ func Load(r *service.Request, app core.App, id, action string, rejectOnEmpty boo
 		return nil, err
 	}
 	return c, authorize(r, action, c)
+}
+
+// UpdateDocuments changes the documents matching where in bulk, as the
+// actor, without their hooks (Document.update with hooks: false).
+func UpdateDocuments(r *service.Request, tx core.App, where dbx.Expression, params dbx.Params) error {
+	params["lastModifiedById"] = r.Actor.ID()
+	if _, ok := params["updatedAt"]; !ok {
+		params["updatedAt"] = types.NowDateTime().String()
+	}
+	_, err := tx.DB().Update(documentsName, params, where).Execute()
+	return err
+}
+
+// DeletePins removes the pins matching where, with their events
+// (Pin.destroy with individualHooks).
+func DeletePins(r *service.Request, tx core.App, where dbx.Expression) error {
+	var pins []*core.Record
+	if err := tx.RecordQuery("pins").AndWhere(where).All(&pins); err != nil {
+		return err
+	}
+	for _, pin := range pins {
+		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func authorize(r *service.Request, action string, c *policy.Collection) error {
@@ -974,7 +1000,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, err := readReason(b, "deprecatedReason")
+	reason, err := ReadReason(b, "deprecatedReason")
 	if err != nil {
 		return err
 	}
@@ -1269,23 +1295,12 @@ func liveDocuments(c *core.Record) dbx.HashExp {
 	return dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
 }
 
-// updateDocuments changes the documents matching where in bulk, as the
-// actor, without their hooks (Document.update with hooks: false).
-func updateDocuments(r *service.Request, tx core.App, where dbx.Expression, params dbx.Params) error {
-	params["lastModifiedById"] = r.Actor.ID()
-	if _, ok := params["updatedAt"]; !ok {
-		params["updatedAt"] = types.NowDateTime().String()
-	}
-	_, err := tx.DB().Update(documentsName, params, where).Execute()
-	return err
-}
-
 func (h *handlers) delete(r *service.Request, b api.Body) error {
 	id, err := b.ID("id")
 	if err != nil {
 		return err
 	}
-	reason, err := readReason(b, "reason")
+	reason, err := ReadReason(b, "reason")
 	if err != nil {
 		return err
 	}
@@ -1316,22 +1331,15 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 // archived, and removes the pins of the published ones
 // (Collection.deleteDocuments).
 func deleteDocuments(r *service.Request, tx core.App, c *core.Record) error {
-	where := liveDocuments(c)
-	var pins []*core.Record
-	err := tx.RecordQuery("pins").AndWhere(dbx.NewExp(`[[documentId]] IN (
+	err := DeletePins(r, tx, dbx.NewExp(`[[documentId]] IN (
 		SELECT id FROM documents WHERE outlineCollectionId = {:collection}
 		AND archivedAt = '' AND deletedAt = '' AND publishedAt != ''
-	)`, dbx.Params{"collection": c.Id})).All(&pins)
+	)`, dbx.Params{"collection": c.Id}))
 	if err != nil {
 		return err
 	}
-	for _, pin := range pins {
-		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
-			return err
-		}
-	}
 	stamp := types.NowDateTime().String()
-	return updateDocuments(r, tx, where, dbx.Params{"deletedById": r.Actor.ID(), "deletedAt": stamp, "updatedAt": stamp})
+	return UpdateDocuments(r, tx, liveDocuments(c), dbx.Params{"deletedById": r.Actor.ID(), "deletedAt": stamp, "updatedAt": stamp})
 }
 
 func (h *handlers) archive(r *service.Request, b api.Body) error {
@@ -1339,7 +1347,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	reason, err := readReason(b, "reason")
+	reason, err := ReadReason(b, "reason")
 	if err != nil {
 		return err
 	}
@@ -1354,7 +1362,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 		archivedAt := types.NowDateTime().String()
 
 		// The documents are selected before the collection is archived.
-		if err := updateDocuments(r, tx, liveDocuments(c.Record), dbx.Params{"archivedAt": archivedAt, "updatedAt": archivedAt}); err != nil {
+		if err := UpdateDocuments(r, tx, liveDocuments(c.Record), dbx.Params{"archivedAt": archivedAt, "updatedAt": archivedAt}); err != nil {
 			return err
 		}
 		c.Set("archivedAt", archivedAt)
@@ -1380,7 +1388,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 
 		// Documents archived with the collection come back with it.
 		archivedWith := dbx.HashExp{"teamId": r.Actor.TeamID(), "outlineCollectionId": c.Id, "archivedAt": c.GetString("archivedAt"), "deletedAt": ""}
-		if err := updateDocuments(r, tx, archivedWith, dbx.Params{"archivedAt": "", "deprecatedReason": ""}); err != nil {
+		if err := UpdateDocuments(r, tx, archivedWith, dbx.Params{"archivedAt": "", "deprecatedReason": ""}); err != nil {
 			return err
 		}
 		c.Set("archivedAt", "")

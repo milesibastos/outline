@@ -12,10 +12,15 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// Register binds the documents.* endpoints. deps must already have its
-// defaults applied (service.Deps.WithDefaults).
+// Audited are the collections the documents.* endpoints write that no
+// other group audits (see collections.Audited).
+var Audited = []string{"shares"}
+
+// Register binds the Document model's hooks and the documents.* endpoints.
+// deps must already have its defaults applied (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
+	bindHooks(app, deps)
 	perMinute := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Minute} }
 	routes := []service.Route{
 		{Name: "documents.list", Fn: h.list, Limit: perMinute(100)},
@@ -29,6 +34,11 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.documents", Fn: h.documents},
 		{Name: "documents.memberships", Fn: h.memberships},
 		{Name: "documents.group_memberships", Fn: h.groupMemberships},
+		{Name: "documents.archive", Fn: h.archive, Limit: perMinute(100)},
+		{Name: "documents.delete", Fn: h.delete, Limit: perMinute(100)},
+		{Name: "documents.unpublish", Fn: h.unpublish, Limit: perMinute(100)},
+		{Name: "documents.restore", Fn: h.restore, Limit: perMinute(100), Role: policy.RoleMember},
+		{Name: "documents.move", Fn: h.move, Limit: perMinute(100)},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
@@ -57,7 +67,7 @@ func listMemberships(r *service.Request, b api.Body, list func(*service.Request,
 	if err != nil {
 		return err
 	}
-	d, err := load(r, q.ID, "update")
+	d, err := load(r, r.E.App, q.ID, "update", false)
 	if err != nil {
 		return err
 	}

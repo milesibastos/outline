@@ -1,0 +1,205 @@
+package documents
+
+import (
+	"slices"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
+)
+
+// bindHooks binds the Document model's hooks, so every writer of a
+// document gets them: the urlId, title history, collaborators and revision
+// count of each save, and the collection's documentStructure. Templates
+// share the documents table but are Outline's Template model, which has
+// none of these hooks besides the urlId.
+func bindHooks(app core.App, deps service.Deps) {
+	app.OnRecordCreate(documentsName).BindFunc(func(e *core.RecordEvent) error {
+		d := e.Record
+		if d.GetString("urlId") == "" {
+			d.Set("urlId", urls.NewURLID())
+		}
+		if d.GetBool("template") {
+			return e.Next()
+		}
+		if err := processUpdate(e, deps.Content); err != nil {
+			return err
+		}
+		if err := e.Next(); err != nil {
+			return err
+		}
+		return addToStructure(e)
+	})
+	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
+		d, orig := e.Record, e.Record.Original()
+		if d.GetBool("template") {
+			return e.Next()
+		}
+		if err := processUpdate(e, deps.Content); err != nil {
+			return err
+		}
+		if err := checkParentDocument(e.App, d, orig); err != nil {
+			return err
+		}
+		if err := onDestroy(e); err != nil {
+			return err
+		}
+		if err := updateStructure(e); err != nil {
+			return err
+		}
+		if err := e.Next(); err != nil {
+			return err
+		}
+
+		// publishTitleChangeEvent: published to processors, not stored.
+		if _, ok := reqctx.ActorFrom(e.Context); ok && d.GetString("title") != orig.GetString("title") {
+			ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{Name: "title_change", SkipPersist: true})
+			return events.Record(ctx, e.App, deps.Events, d, "title_change", nil)
+		}
+		return nil
+	})
+}
+
+// processUpdate is Document.processUpdate, which runs before every create
+// and update: the title is never null, a changed title joins
+// previousTitles, the last modifying user becomes a collaborator, the
+// revision count goes up, and missing content is built from the text.
+func processUpdate(e *core.RecordEvent, conv content.Converter) error {
+	d, orig := e.Record, e.Record.Original()
+	if previous := orig.GetString("title"); previous != "" && previous != d.GetString("title") {
+		titles := d.GetStringSlice("previousTitles")
+		if !slices.Contains(titles, previous) {
+			d.Set("previousTitles", append(titles, previous))
+		}
+	}
+	collaborators := d.GetStringSlice("collaboratorIds")
+	if modifier := d.GetString("lastModifiedById"); modifier != "" && !slices.Contains(collaborators, modifier) {
+		collaborators = append(collaborators, modifier)
+	}
+	if collaborators == nil {
+		collaborators = []string{}
+	}
+	d.Set("collaboratorIds", collaborators)
+	d.Set("revisionCount", d.GetInt("revisionCount")+1)
+	if records.IsNull(d, "content") {
+		if d.GetString("text") == "" {
+			d.Set("content", content.EmptyDoc)
+			return nil
+		}
+		converted, err := conv.MarkdownToProsemirror(e.Context, d.GetString("text"))
+		if err != nil {
+			return err
+		}
+		d.Set("content", converted)
+	}
+	return nil
+}
+
+// checkParentDocument refuses to nest a document inside itself or one of
+// its descendants.
+func checkParentDocument(app core.App, d, orig *core.Record) error {
+	parent := d.GetString("parentDocumentId")
+	if parent == "" || parent == orig.GetString("parentDocumentId") {
+		return nil
+	}
+	nested, err := isDescendant(app, d.Id, parent)
+	if err != nil {
+		return err
+	}
+	if nested {
+		return api.ValidationError("infinite loop detected, cannot nest a document inside itself")
+	}
+	return nil
+}
+
+// onDestroy is what ParanoidModel and Document's BeforeDestroy hooks do
+// when a document is soft-deleted: deletedById records the actor, replacing
+// any earlier deleter, and the document's pins are removed.
+func onDestroy(e *core.RecordEvent) error {
+	d, orig := e.Record, e.Record.Original()
+	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
+		return nil
+	}
+	if actor, ok := reqctx.ActorFrom(e.Context); ok {
+		d.Set("deletedById", actor.UserID)
+	}
+	var pins []*core.Record
+	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": d.Id}).All(&pins); err != nil {
+		return err
+	}
+	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{})
+	for _, pin := range pins {
+		if err := e.App.DeleteWithContext(ctx, pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// inStructure reports whether the document appears in its collection's
+// structure: a published document, not a template, not archived or
+// deleted, and in a collection.
+func inStructure(d *core.Record) bool {
+	return d.GetString("publishedAt") != "" && !d.GetBool("template") && d.GetString("archivedAt") == "" &&
+		d.GetString("deletedAt") == "" && d.GetString("outlineCollectionId") != ""
+}
+
+// editStructure applies edit to the structure of the document's live
+// collection, and saves it when edit reports a change.
+func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []Node) ([]Node, bool)) error {
+	c, err := records.FindByPk(e.App, "collections", collectionID, false)
+	if err != nil || c == nil {
+		return err
+	}
+	nodes, changed := edit(structureOf(c))
+	if !changed {
+		return nil
+	}
+	return saveStructure(e.Context, e.App, c, nodes)
+}
+
+// updateStructure is updateCollectionStructure: a new title, icon or color
+// of a document in the structure is written to its node, and a document
+// that leaves the structure (archived, deleted or unpublished) is removed
+// from it with its subtree. Moves, restores and publishing, which choose
+// the position, add documents to the structure themselves.
+func updateStructure(e *core.RecordEvent) error {
+	d, orig := e.Record, e.Record.Original()
+	collectionID := orig.GetString("outlineCollectionId")
+	switch {
+	case inStructure(orig) && !inStructure(d):
+		return editStructure(e, collectionID, func(nodes []Node) ([]Node, bool) {
+			nodes, removed, _ := removeNode(nodes, d.Id)
+			return nodes, removed != nil
+		})
+	case inStructure(d) && (d.GetString("title") != orig.GetString("title") ||
+		d.GetString("icon") != orig.GetString("icon") || d.GetString("color") != orig.GetString("color")):
+		return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {
+			return nodes, replaceNode(nodes, d)
+		})
+	}
+	return nil
+}
+
+// addToStructure is addDocumentToCollectionStructure: a document created
+// published goes first in its collection, or under its parent.
+func addToStructure(e *core.RecordEvent) error {
+	d := e.Record
+	if !inStructure(d) {
+		return nil
+	}
+	return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {
+		if findNode(nodes, d.Id) != nil {
+			return nodes, false
+		}
+		first := 0
+		return insertNode(nodes, d.GetString("parentDocumentId"), shallowNode(d, nil), &first), true
+	})
+}

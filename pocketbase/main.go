@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"slices"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
@@ -39,7 +40,7 @@ func main() {
 	// The API endpoint groups share one sidecar client, job queue and event
 	// publisher, and their writes are audited once.
 	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY")}.WithDefaults(app)
-	events.Register(app, deps.Events, collections.Audited...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 
