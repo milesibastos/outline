@@ -7,7 +7,7 @@
 //
 //	git remote add upstream https://github.com/outline/outline   # once
 //	git fetch upstream
-//	go run ./cmd/upstream                       # merge-base(HEAD, upstream/main)..upstream/main
+//	go run ./cmd/upstream                       # <internal/porting/synced.txt>..upstream/main
 //	go run ./cmd/upstream v1.2.0..v1.3.0        # any git diff range
 //	go run ./cmd/upstream A..B server/models    # other paths than server, plugins and shared
 //
@@ -17,6 +17,8 @@
 // (kept, todo, dropped, fork). -v lists those files too. Changed Node tests are
 // marked "test": mirror them in the port's Go tests.
 //
+// A sync then merges upstream/main into its branch, reapplies the ported
+// changes in Go and writes the upstream commit to internal/porting/synced.txt.
 // After the merge, "go test ./internal/porting" checks that map.txt still
 // covers every Node file and that no rule points at a renamed one.
 package main
@@ -74,11 +76,10 @@ func run(w io.Writer, dir string, verbose bool, args []string) error {
 			return fmt.Errorf("%s is not a range such as A..B: a single commit would be diffed against the working tree; give the range before any path", rng)
 		}
 	} else {
-		base, err := git(dir, "merge-base", "HEAD", "upstream/main")
-		if err != nil {
+		if _, err := git(dir, "rev-parse", "--verify", "--quiet", "upstream/main^{commit}"); err != nil {
 			return fmt.Errorf("%w\nfetch upstream first:\n\tgit remote add upstream https://github.com/outline/outline\n\tgit fetch upstream", err)
 		}
-		rng = base + "..upstream/main"
+		rng = porting.Synced() + "..upstream/main"
 	}
 	if len(args) == 0 {
 		args = porting.Roots
