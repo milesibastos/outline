@@ -96,7 +96,7 @@ func CreateExport(r *service.Request, format string, source ExportSource) error 
 	}
 	return api.OK(r.E, map[string]any{
 		"success": true,
-		"data":    map[string]any{"fileOperation": presentOne(op, name, r.Actor.User)},
+		"data":    map[string]any{"fileOperation": present.FileOperation(op, name, r.Actor.User)},
 	})
 }
 
@@ -369,7 +369,7 @@ func presentAll(app core.App, ops []*policy.FileOperation) ([]map[string]any, er
 	}
 	out := make([]map[string]any, len(ops))
 	for i, op := range ops {
-		out[i] = presentOne(op.Record, displayName(op), users[op.GetString("userId")])
+		out[i] = present.FileOperation(op.Record, displayName(op), users[op.GetString("userId")])
 	}
 	return out, nil
 }
@@ -392,22 +392,4 @@ func displayName(op *policy.FileOperation) string {
 		return path.Base(key)
 	}
 	return ""
-}
-
-// presentOne is presentFileOperation.
-func presentOne(op *core.Record, name string, user *core.Record) map[string]any {
-	return map[string]any{
-		"id":           op.Id,
-		"type":         op.GetString("type"),
-		"format":       op.GetString("format"),
-		"name":         name,
-		"state":        op.GetString("state"),
-		"error":        present.Nullable(op.GetString("error")),
-		"size":         op.GetInt("size"),
-		"collectionId": present.Nullable(op.GetString("outlineCollectionId")),
-		"documentId":   present.Nullable(op.GetString("documentId")),
-		"user":         present.User(user),
-		"createdAt":    present.Time(op.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(op.GetDateTime("updatedAt")),
-	}
 }
