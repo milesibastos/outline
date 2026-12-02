@@ -36,9 +36,10 @@ partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # h
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
-partial server/models/{Team,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
-partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth; jwtSecret and role change hooks in users
-partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents # memberships that grant access
+partial server/models/{TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in, provisioning and session rules in auth; isDomainAllowed and isTeamDomain also in users (invites, email changes, guests)
+partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode and getEmailUpdateToken; deletePreviousAvatar is not ported
+partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents pocketbase/internal/users # memberships that grant access; users lists them and lowers them on demotion
 
 dropped server/storage/{database,redis,LockHelper,QueryHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
 ported  server/storage/files/**                     pocketbase/internal/files # PocketBase's filesystem replaces Local and S3 storage
@@ -64,7 +65,8 @@ ported  server/utils/CacheHelper.ts                   pocketbase/internal/cache
 dropped server/utils/{MutexLock,RedisPrefixHelper,ClusterManager,ShutdownHelper,startup,lazyRegistry,args,koa}.ts # one PocketBase process; Redis and Node runtime plumbing
 dropped server/utils/decorators/**                  # Node runtime plumbing
 ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/kv
-ported  server/utils/{jwt,oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
+ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
+ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
@@ -131,7 +133,7 @@ partial server/commands/collectionDuplicator.ts     pocketbase/internal/collecti
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
 todo    server/commands/documentImporter.ts         # F2.11
 todo    server/commands/documentStateFlattener.ts   # F4.2
-ported  server/commands/userInviter.ts              pocketbase/internal/users/invite.go
+ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamUpdater,teamCreator,teamPermanentDeleter,groupsSyncer}.ts # F3.7, F4.4
 todo    server/commands/shareLoader.ts              # F3.3, F8.2
 todo    server/commands/subscriptionCreator.ts      # F3.6
@@ -142,6 +144,7 @@ todo    server/policies/**                          # ported with their endpoint
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
 ported  server/policies/{user,userMembership}.ts    pocketbase/internal/policy/user.go pocketbase/internal/policy/users.go
+partial server/policies/team.ts                     pocketbase/internal/policy/users.go # update (CanUpdateTeam, used by users.invite); the rest is F3.7
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
@@ -165,7 +168,7 @@ ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
 partial server/routes/api/documents/**              pocketbase/internal/documents # documents.export and documents.import are F2.11
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
-ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users
+ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
 todo    server/routes/api/shares/**                 # F3.3
 todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
@@ -191,8 +194,10 @@ todo    server/routes/oauth/**                      # F8.3
 todo    server/{routes/,}mcp/**                     # F7.4
 todo    server/emails/**                            # F6.1, F6.2
 partial server/emails/mailer.tsx                    pocketbase/internal/mail # SMTP settings; templates are F6.1
+partial server/emails/templates/{BaseEmail,InviteEmail,ConfirmUpdateEmail,ConfirmUserDeleteEmail}.tsx pocketbase/internal/users # the EmailTask job of BaseEmail.schedule and the props users.* schedules; rendering is F6.1
 partial server/env.ts                               pocketbase/internal/auth pocketbase/internal/files pocketbase/internal/mail pocketbase/internal/collab pocketbase/internal/jobs # the Go server reads the same variables
-dropped server/{index,main,onerror,onupgrade,context,types,validation}.ts # Koa process plumbing
+dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plumbing
+partial server/validation.ts                        pocketbase/internal/users pocketbase/internal/stars pocketbase/internal/collections pocketbase/internal/files # ValidateIndex, ValidateColor and ValidateKey are copied to Go
 dropped server/{logging,typings,__mocks__,test}/**  # Node logging, types and test setup
 todo    server/converters/**                        # F2.11 imports (DocumentConverter runs in Node)
 todo    server/onboarding/**                        # F3.7 onboarding documents of a new workspace
@@ -213,7 +218,9 @@ ported  shared/utils/color.ts                       pocketbase/internal/present
 ported  shared/utils/naturalSort.ts                 pocketbase/internal/natural
 ported  shared/helpers/FilterHelper.ts              pocketbase/internal/filter
 partial shared/helpers/AuthenticationHelper.ts      pocketbase/internal/auth/apikeys.go # API key scopes
-partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections # limits and cookie names copied to Go
+partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/users # limits and cookie names copied to Go
+partial shared/utils/UserRoleHelper.ts              pocketbase/internal/policy # role order (RoleAtLeast, IsRoleLower)
+partial shared/utils/date.ts                        pocketbase/internal/users/profile.go # locales: the languages users.update accepts
 partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth # URL and file type checks
 partial shared/types/**                             pocketbase/internal/policy pocketbase/internal/present # enums such as roles and permissions
 
