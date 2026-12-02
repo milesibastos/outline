@@ -59,6 +59,10 @@ storage, search and collaboration follow.
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
+  - internal/fetch/: HTTP client for user supplied URLs that blocks private
+    addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
+  - internal/web/: serves the web app (the client build, assets, locales,
+    robots.txt) with window.env and the Content Security Policy.
   - internal/users/: the users.* and userMemberships.* endpoints and the
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
