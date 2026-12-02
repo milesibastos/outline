@@ -76,9 +76,9 @@ func policyActor(app core.App, actor *Actor) (*policy.Actor, error) {
 	return policy.ActorFor(app, user)
 }
 
-// canManageAttachment mirrors server/policies/attachment.ts: members of the
+// CanManageAttachment mirrors server/policies/attachment.ts: members of the
 // attachment's workspace who uploaded it, or workspace admins.
-func canManageAttachment(actor *Actor, attachment *core.Record) bool {
+func CanManageAttachment(actor *Actor, attachment *core.Record) bool {
 	if actor == nil || attachment.GetString("teamId") != actor.TeamID {
 		return false
 	}

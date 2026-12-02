@@ -139,6 +139,33 @@ type Converter interface {
 	ProsemirrorToState(ctx context.Context, content Data) (string, error)
 	// ApplyUpdate applies markdown to a document (documents.update with text).
 	ApplyUpdate(ctx context.Context, u Update) (*Updated, error)
+	// ConvertImport converts a file to a document, the first half of
+	// documentImporter.
+	ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error)
+	// SerializeImport returns the text and state of imported content, the
+	// second half of documentImporter, once its images are copied.
+	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+}
+
+// ImportFile is a file to import as a document.
+type ImportFile struct {
+	Data     []byte `json:"data"`
+	FileName string `json:"fileName"`
+	MimeType string `json:"mimeType"`
+}
+
+// ConvertedImport is a file converted to a document: its content, and the
+// title and icon it declares, or its name as the title.
+type ConvertedImport struct {
+	Content Data   `json:"content"`
+	Title   string `json:"title"`
+	Icon    string `json:"icon"`
+}
+
+// SerializedImport is imported content's Markdown and base64 Y.js state.
+type SerializedImport struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
 }
 
 // Collaboration notifies the collaboration server of changes made through
@@ -290,6 +317,24 @@ func (s *Sidecar) ProsemirrorToState(ctx context.Context, content Data) (string,
 func (s *Sidecar) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 	out := &Updated{}
 	if err := s.call(ctx, "documents.applyUpdate", u, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ConvertImport sends the file base64 encoded, as encoding/json does
+// with bytes.
+func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
+	out := &ConvertedImport{}
+	if err := s.call(ctx, "documents.convertImport", f, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error) {
+	out := &SerializedImport{}
+	if err := s.call(ctx, "documents.serializeImport", map[string]any{"content": content, "title": title}, out); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -3,13 +3,17 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -20,15 +24,23 @@ import (
 type Body map[string]json.RawMessage
 
 // ReadBody reads a JSON body, or the query string of a GET request. An empty
-// body is an empty object.
+// body is an empty object. The fields of a multipart form are strings, as
+// koa-body gives them, and its files stay in e.Request.MultipartForm.
 func ReadBody(e *core.RequestEvent) (Body, error) {
 	b := Body{}
 	if e.Request.Method == "GET" {
-		for k, v := range e.Request.URL.Query() {
-			raw, _ := json.Marshal(v[0])
-			b[k] = raw
+		return stringValues(e.Request.URL.Query()), nil
+	}
+	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "multipart/form-data" {
+		if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
+			// A body without a Content-Length only hits the limit while
+			// reading.
+			if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+				return nil, apis.ErrRequestEntityTooLarge
+			}
+			return nil, InvalidRequestError("invalid multipart body")
 		}
-		return b, nil
+		return stringValues(e.Request.MultipartForm.Value), nil
 	}
 	raw, err := io.ReadAll(e.Request.Body)
 	if err != nil {
@@ -42,16 +54,23 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		if err != nil {
 			return nil, InvalidRequestError("invalid form body")
 		}
-		for k, v := range values {
-			enc, _ := json.Marshal(v[0])
-			b[k] = enc
-		}
-		return b, nil
+		return stringValues(values), nil
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, InvalidRequestError("request body must be a JSON object")
 	}
 	return b, nil
+}
+
+// stringValues is the first value of each key, as a string.
+func stringValues(values map[string][]string) Body {
+	b := Body{}
+	for k, v := range values {
+		if len(v) > 0 {
+			b[k], _ = json.Marshal(v[0])
+		}
+	}
+	return b
 }
 
 // Has reports whether the key was sent, null included.

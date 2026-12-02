@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
 
@@ -174,6 +175,10 @@ type Route struct {
 	// GET serves the route on GET too, with the body read from the query
 	// string (router.register with ["get", "post"]).
 	GET bool
+
+	// BodyLimit, when set, replaces PocketBase's request body limit, for
+	// routes that take uploads.
+	BodyLimit int64
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -206,6 +211,9 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			route := g.Route(method, "/"+rt.Name, handle)
 			if rt.Limit != nil {
 				route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+			}
+			if rt.BodyLimit > 0 {
+				route.Bind(apis.BodyLimit(rt.BodyLimit))
 			}
 		}
 	}

@@ -100,6 +100,39 @@ describe("Api", () => {
     });
   });
 
+  it("imports a file in two steps", async () => {
+    const converted = await post("documents.convertImport", {
+      data: Buffer.from("# Notes\n\nHello").toString("base64"),
+      fileName: "notes.md",
+      mimeType: "text/markdown",
+    });
+    expect(converted.status).toEqual(200);
+    expect(converted.body.title).toEqual("Notes");
+
+    const serialized = await post("documents.serializeImport", {
+      content: converted.body.content,
+      title: converted.body.title,
+    });
+    expect(serialized.status).toEqual(200);
+    expect(serialized.body.text).toEqual("Hello");
+    expect(serialized.body.state).toEqual(expect.any(String));
+  });
+
+  it("answers unsupported files as import errors", async () => {
+    const res = await post("documents.convertImport", {
+      data: "",
+      fileName: "file.exe",
+      mimeType: "executable/zip",
+    });
+    expect(res).toEqual({
+      status: 400,
+      body: {
+        error: "import_error",
+        message: "File type executable/zip not supported",
+      },
+    });
+  });
+
   it("passes notifications to the extensions", async () => {
     await post("collaboration.reload", { documentId: "doc" });
     expect(reload).toHaveBeenCalledWith("doc");

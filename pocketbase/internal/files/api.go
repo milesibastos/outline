@@ -182,7 +182,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	policies := make([]map[string]any, len(found))
 	for i, r := range found {
 		data[i] = PresentAttachment(r)
-		can := canManageAttachment(actor, r)
+		can := CanManageAttachment(actor, r)
 		policies[i] = map[string]any{
 			"id":        r.Id,
 			"abilities": map[string]bool{"read": can, "update": can, "delete": can},
@@ -339,7 +339,7 @@ func (h *handlers) delete(e *core.RequestEvent) error {
 			return err
 		}
 	}
-	if !canManageAttachment(actor, rec) {
+	if !CanManageAttachment(actor, rec) {
 		return api.AuthorizationError()
 	}
 	// The stored file is removed by the record delete hook.
@@ -531,7 +531,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 		if actor == nil {
 			return api.AuthenticationError("Authentication required")
 		}
-		if !canManageAttachment(actor, rec) {
+		if !CanManageAttachment(actor, rec) {
 			return api.AuthorizationError()
 		}
 	}

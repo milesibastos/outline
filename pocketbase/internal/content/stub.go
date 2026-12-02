@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
+	"path"
 	"strings"
 )
 
@@ -68,6 +69,35 @@ func (s *Stub) StateToProsemirror(_ context.Context, state string) (Data, error)
 
 func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, error) {
 	return base64.StdEncoding.EncodeToString(content), nil
+}
+
+// ConvertImport reads the file as markdown. A first line "# <title>" is the
+// title, otherwise the file name without its extension. A file named
+// *.fail fails as an unsupported type, as the sidecar answers.
+func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
+	if strings.HasSuffix(f.FileName, ".fail") {
+		return nil, &Error{Status: 400, ID: "import_error", Message: "File type " + f.MimeType + " not supported"}
+	}
+	text := string(f.Data)
+	title := strings.TrimSuffix(f.FileName, path.Ext(f.FileName))
+	if heading, rest, _ := strings.Cut(text, "\n"); strings.HasPrefix(heading, "# ") {
+		title, text = strings.TrimPrefix(heading, "# "), rest
+	}
+	content, err := s.MarkdownToProsemirror(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return &ConvertedImport{Content: content, Title: title}, nil
+}
+
+// SerializeImport returns the text of content and its stub state.
+func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*SerializedImport, error) {
+	text, err := plainText(content)
+	if err != nil {
+		return nil, err
+	}
+	state, _ := s.ProsemirrorToState(ctx, content)
+	return &SerializedImport{Text: text, State: state}, nil
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {

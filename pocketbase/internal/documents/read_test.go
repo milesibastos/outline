@@ -37,7 +37,7 @@ type fixture struct {
 }
 
 // testFiles is the file storage configuration of the tests.
-var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
+var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline", ImportMaxSize: 64 * 1024}
 
 func setup(t *testing.T) *fixture {
 	t.Helper()

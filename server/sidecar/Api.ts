@@ -13,12 +13,14 @@ import { safeEqual } from "@server/utils/crypto";
 import type { HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
+  convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
+  serializeImport,
   stateToProsemirror,
 } from "./content";
 import type {
@@ -45,6 +47,9 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   passes the group's members as userIds, and groupId is refused.
  *   collectionId matches the collection the document was in when the
  *   connection was authorized.
+ * - documents.convertImport and documents.serializeImport are the two halves
+ *   of documentImporter, around the Go server copying external images to
+ *   attachments. The file travels base64 encoded as data.
  */
 export class Api {
   constructor(
@@ -85,6 +90,14 @@ export class Api {
         ),
       }),
       "documents.applyUpdate": (body) => applyMarkdownUpdate(update(body)),
+      "documents.convertImport": (body) =>
+        convertImport(
+          Buffer.from(string(body, "data"), "base64"),
+          string(body, "fileName"),
+          string(body, "mimeType")
+        ),
+      "documents.serializeImport": (body) =>
+        serializeImport(content(body, "content"), string(body, "title")),
       "collaboration.reload": async (body) => {
         await apiUpdates.reload(string(body, "documentId"));
         return { ok: true };

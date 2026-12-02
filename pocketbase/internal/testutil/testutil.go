@@ -5,8 +5,11 @@ package testutil
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"sync"
 	"testing"
 
@@ -148,8 +151,43 @@ func (r Response) List() []map[string]any {
 func (c *Client) Post(path string, body map[string]any) Response {
 	c.t.Helper()
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
-	req.Header.Set("Content-Type", "application/json")
+	return c.send(path, "application/json", b)
+}
+
+// Upload is a file of a multipart form.
+type Upload struct {
+	Field, Name, ContentType string
+	Data                     []byte
+}
+
+// PostMultipart sends a multipart form of fields and files to path.
+func (c *Client) PostMultipart(path string, fields map[string]string, uploads ...Upload) Response {
+	c.t.Helper()
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	for k, v := range fields {
+		_ = w.WriteField(k, v)
+	}
+	for _, u := range uploads {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, u.Field, u.Name))
+		if u.ContentType != "" {
+			h.Set("Content-Type", u.ContentType)
+		}
+		part, err := w.CreatePart(h)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		_, _ = part.Write(u.Data)
+	}
+	_ = w.Close()
+	return c.send(path, w.FormDataContentType(), b.Bytes())
+}
+
+func (c *Client) send(path, contentType string, body []byte) Response {
+	c.t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", contentType)
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

@@ -20,6 +20,11 @@ func TestSidecarClient(t *testing.T) {
 		switch r.URL.Path {
 		case "/markdown.toProsemirror":
 			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc", "md": in["markdown"]}})
+		case "/documents.convertImport":
+			// The file arrives base64 encoded.
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": in["data"]})
+		case "/documents.serializeImport":
+			_ = json.NewEncoder(w).Encode(map[string]any{"text": in["title"], "state": "c3RhdGU="})
 		case "/documents.applyUpdate":
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"validation_error","message":"findText not found"}`))
@@ -36,6 +41,14 @@ func TestSidecarClient(t *testing.T) {
 	}
 	if _, err := s.ApplyUpdate(context.Background(), Update{Markdown: "x", EditMode: EditPatch}); !IsValidation(err) {
 		t.Fatalf("want validation error, got %v", err)
+	}
+	converted, err := s.ConvertImport(context.Background(), ImportFile{Data: []byte("hi"), FileName: "a.md", MimeType: "text/markdown"})
+	if err != nil || converted.Title != "a.md" || converted.Icon != "aGk=" || string(converted.Content) != `{"type":"doc"}` {
+		t.Fatalf("%+v %v", converted, err)
+	}
+	serialized, err := s.SerializeImport(context.Background(), converted.Content, "Title")
+	if err != nil || serialized.Text != "Title" || serialized.State != "c3RhdGU=" {
+		t.Fatalf("%+v %v", serialized, err)
 	}
 	if err := s.Reload(context.Background(), "doc"); err != nil {
 		t.Fatal(err)
