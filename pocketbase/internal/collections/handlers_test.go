@@ -270,6 +270,42 @@ func TestUpdateArchiveRestoreDelete(t *testing.T) {
 	}
 }
 
+// TestListIndexesCollections mirrors collectionIndexing's tests
+// (server/utils/indexing.test.ts): collections.list gives the collections
+// without an index one and stores it, and keeps the existing indexes.
+func TestListIndexesCollections(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	first := f.create(t, member, map[string]any{"name": "First", "permission": "read_write"})
+	second := f.create(t, member, map[string]any{"name": "Second", "permission": "read_write"})
+	kept := f.create(t, member, map[string]any{"name": "Third", "permission": "read_write"})
+	for id, index := range map[any]string{first["id"]: "", second["id"]: "", kept["id"]: "a1"} {
+		if _, err := f.app.DB().Update("collections", dbx.Params{"index": index}, dbx.HashExp{"id": id}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	indexes := map[any]string{}
+	for _, c := range member.Post("/api/collections.list", nil).Expect(t, http.StatusOK).List() {
+		indexes[c["id"]], _ = c["index"].(string)
+	}
+	if indexes[first["id"]] == "" || indexes[second["id"]] == "" {
+		t.Fatalf("expected indexes for the collections without one, got %v", indexes)
+	}
+	if indexes[kept["id"]] != "a1" {
+		t.Fatalf("expected the existing index to be kept, got %v", indexes)
+	}
+	for _, c := range []map[string]any{first, second} {
+		stored, err := f.app.FindRecordById("collections", c["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.GetString("index") != indexes[c["id"]] {
+			t.Fatalf("expected the index to be stored, got %q for %v", stored.GetString("index"), c["name"])
+		}
+	}
+}
+
 func TestMoveAndGroups(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)

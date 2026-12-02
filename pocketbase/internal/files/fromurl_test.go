@@ -19,9 +19,10 @@ import (
 
 var png = []byte("\x89PNG\r\n\x1a\nfake image")
 
-// remote serves png at /image.png, 404s elsewhere, a file over the test
-// upload limit (1000 bytes) at /large.bin, and png with a malformed content
-// type at /odd-type.
+// remote serves png at /image.png, 404s elsewhere, a file of exactly the
+// test upload limit (1000 bytes) at /limit.bin, files over it at /large.bin
+// and, without a Content-Length, at /large-chunked.bin, and png with a
+// malformed content type at /odd-type.
 func remote(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +37,13 @@ func remote(t *testing.T) *httptest.Server {
 		case "/odd-type":
 			w.Header().Set("Content-Type", "image/png; charset=")
 			_, _ = w.Write(png)
+		case "/limit.bin":
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 1000))
 		case "/large.bin":
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 2000))
+		case "/large-chunked.bin":
+			// Flushing first sends the body chunked, with no length to check.
+			w.(http.Flusher).Flush()
 			_, _ = w.Write(bytes.Repeat([]byte("x"), 2000))
 		case "/empty":
 			w.WriteHeader(http.StatusOK)
@@ -120,6 +127,22 @@ func TestCreateFromDataURL(t *testing.T) {
 	}
 }
 
+// Files of exactly the upload limit are accepted.
+func TestCreateFromURLAtTheSizeLimit(t *testing.T) {
+	e := newFromURLEnv(t)
+	srv := remote(t)
+	for _, url := range []string{
+		srv.URL + "/limit.bin",
+		"data:text/plain;base64," + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 1000)),
+	} {
+		res := e.post("/api/attachments.createFromUrl", map[string]any{"url": url, "documentId": e.doc.Id}, e.owner)
+		expectStatus(t, res, http.StatusOK, "")
+		if data := res.json["data"].(map[string]any); data["size"] != float64(1000) {
+			t.Fatalf("unexpected attachment %v for %.40q", data, url)
+		}
+	}
+}
+
 // URLs that WHATWG URL parsing accepts but url.Parse does not, and content
 // types the storage would refuse, are downloaded as in the Node server.
 func TestCreateFromURLLenientInput(t *testing.T) {
@@ -158,6 +181,7 @@ func TestCreateFromURLRemovesAttachmentWhenDownloadFails(t *testing.T) {
 		{"missing file", newFromURLEnv(t), srv.URL + "/missing.png"},
 		{"empty file", newFromURLEnv(t), srv.URL + "/empty"},
 		{"over the size limit", newFromURLEnv(t), srv.URL + "/large.bin"},
+		{"over the size limit without a length", newFromURLEnv(t), srv.URL + "/large-chunked.bin"},
 		{"data URL over the size limit", newFromURLEnv(t), "data:text/plain;base64," + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2000))},
 		{"private address", blocked, srv.URL + "/image.png"},
 		{"this server", self, srv.URL + "/image.png"},
