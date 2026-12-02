@@ -17,6 +17,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/comments"
+	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -30,6 +31,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
@@ -65,7 +67,7 @@ func main() {
 	auth.Register(app, authConfig)
 	storage := files.Register(app)
 	files.RegisterTasks(queue)
-	cleanup.Register(queue, storage, cleanup.PopularityConfigFromEnv())
+	cleanup.Register(queue, cleanup.Config{Storage: storage, Auth: authConfig, Popularity: cleanup.PopularityConfigFromEnv()})
 	collabConfig := collab.ConfigFromEnv(authConfig)
 	collabConfig.Publisher = queue
 	collab.Register(app, collabConfig)
@@ -83,6 +85,9 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
+	revisions.Register(app, deps)
+	revisions.RegisterTasks(app, queue, deps)
+	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
@@ -90,6 +95,7 @@ func main() {
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
+	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
 	shares.Register(app, deps, shares.ConfigFromEnv())
 	teams.Register(app, deps)
