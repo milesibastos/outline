@@ -72,7 +72,7 @@ func readShareID(b api.Body, key string, optional bool) (string, error) {
 
 // publicInfo answers shares.info for a public link.
 func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID string) error {
-	team, err := h.requestTeam(r.E)
+	team, err := requestTeam(r.E, h.deps.Auth)
 	if err != nil {
 		return err
 	}

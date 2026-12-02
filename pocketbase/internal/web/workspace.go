@@ -36,6 +36,7 @@ func (s *server) renderOptions(e *core.RequestEvent, team *core.Record) (renderO
 		PublicBranding bool `json:"publicBranding"`
 	}
 	_ = team.UnmarshalJSONField("preferences", &prefs)
+	opts.branding = prefs.PublicBranding
 	if prefs.PublicBranding {
 		opts.title = team.GetString("name")
 		opts.description = team.GetString("description")

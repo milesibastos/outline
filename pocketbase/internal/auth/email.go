@@ -282,9 +282,13 @@ func verifyEmailSigninToken(tx core.App, token, ip string) (*core.Record, error)
 	return user, nil
 }
 
-// botAgent matches the user agents of link scanners and crawlers, which are
-// shown a button instead of a page that submits itself (isbot in Node).
-var botAgent = regexp.MustCompile(`(?i)bot|crawl|spider|slurp|scan|preview|fetch|curl|wget|python|java/|go-http`)
+// botAgent matches the user agents of crawlers, link scanners and
+// previewers, a short form of the isbot package's pattern.
+var botAgent = regexp.MustCompile(`(?i)bot\b|bot[/;_-]|crawl|spider|slurp|scan|archiver|preview|fetch|facebookexternalhit|embedly|whatsapp|vkshare|headless|lighthouse|^curl/|^wget/|python|java/|go-http`)
+
+// IsBot is isbot in Node: whether the user agent is a crawler, link
+// scanner or previewer rather than a person's browser.
+func IsBot(ua string) bool { return ua != "" && botAgent.MatchString(ua) }
 
 var postOnClientHTML = template.Must(template.New("post").Parse(
 	`<html lang="en"><head><title>Redirecting…</title></head><body>` +
@@ -302,7 +306,7 @@ func postOnClient(e *core.RequestEvent, action string, params url.Values) error 
 	if err := postOnClientHTML.Execute(&page, map[string]any{
 		"Action": action,
 		"Params": params,
-		"Bot":    botAgent.MatchString(e.Request.UserAgent()),
+		"Bot":    IsBot(e.Request.UserAgent()),
 	}); err != nil {
 		return err
 	}
