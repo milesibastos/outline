@@ -49,6 +49,7 @@ type cacheSourcesProps struct {
 	IntegrationID string `json:"integrationId"`
 }
 
+// JobKey runs one CacheIssueSourcesTask per integration at a time.
 func (p cacheSourcesProps) JobKey() string { return "cache-issue-sources:" + p.IntegrationID }
 
 // RegisterTasks registers the integration processors for the plugins that
@@ -71,6 +72,7 @@ func RegisterTasks(q *jobs.Queue, plugins ...*Plugin) {
 	cacheSources := jobs.Define(q, "CacheIssueSourcesTask", jobs.TaskOptions{}, func(ctx context.Context, app core.App, props cacheSourcesProps) error {
 		return cacheIssueSources(ctx, app, byService, props.IntegrationID)
 	})
+
 	// Only plugins with issue sources have anything to cache.
 	hasSources := slices.ContainsFunc(plugins, func(p *Plugin) bool { return p != nil && p.FetchSources != nil })
 	q.ProcessorIf("IntegrationCreatedProcessor", []string{"integrations.create"}, func(core.App, events.Event) bool { return hasSources }, func(ctx context.Context, app core.App, ev events.Event) error {
@@ -135,10 +137,11 @@ func UpdateIssueSources(app core.App, id string, change func([]IssueSource) []Is
 		var sources []IssueSource
 		_ = rec.UnmarshalJSONField("issueSources", &sources)
 
-		// change may edit the sources in place.
+		// change may edit the sources in place. Sources fetched for the
+		// first time are stored even when there are none, as [].
 		before := slices.Clone(sources)
 		changed := change(sources)
-		if slices.Equal(before, changed) {
+		if slices.Equal(before, changed) && (before == nil) == (changed == nil) {
 			return nil
 		}
 		rec.Set("issueSources", changed)

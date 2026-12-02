@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -77,9 +78,17 @@ func validateCallback(e *core.RequestEvent) error {
 	return e.Next()
 }
 
+// isNumber reports whether s coerces to a finite number, as
+// z.coerce.number() requires.
 func isNumber(s string) bool {
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
+	_, ok := parseNumber(s)
+	return ok
+}
+
+// parseNumber is s as a finite number.
+func parseNumber(s string) (float64, bool) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
 // installation is an app installation the user can reach (GET
@@ -121,7 +130,7 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	id, _ := strconv.ParseInt(q.Get("installation_id"), 10, 64)
+	id, _ := parseNumber(q.Get("installation_id"))
 	inst, err := p.findInstallation(ctx, token, id)
 	if err != nil {
 		return err
@@ -154,7 +163,7 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 		rec.Load(map[string]any{
 			"service": Service, "type": policy.IntegrationTypeEmbed, "userId": user.Id, "teamId": teamID,
 			"authenticationId": authn.Id,
-			"settings":         map[string]any{"github": map[string]any{"installation": map[string]any{"id": id, "account": account}}},
+			"settings":         map[string]any{"github": map[string]any{"installation": map[string]any{"id": inst.ID, "account": account}}},
 		})
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
 	})
@@ -166,7 +175,7 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 
 // findInstallation is the installation with the id among those the user
 // can reach, or nil.
-func (p *plugin) findInstallation(ctx context.Context, token string, id int64) (*installation, error) {
+func (p *plugin) findInstallation(ctx context.Context, token string, id float64) (*installation, error) {
 	var found *installation
 	err := p.gh.paginate(ctx, "/user/installations", token, func(raw json.RawMessage) (int, error) {
 		var page struct {
@@ -176,7 +185,7 @@ func (p *plugin) findInstallation(ctx context.Context, token string, id int64) (
 			return 0, err
 		}
 		for i := range page.Installations {
-			if page.Installations[i].ID == id {
+			if float64(page.Installations[i].ID) == id {
 				found = &page.Installations[i]
 				return 0, nil
 			}

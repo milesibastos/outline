@@ -28,11 +28,14 @@ func SaveAuthentication(tx core.App, secretKey string, data map[string]any) (*co
 		return nil, err
 	}
 	for k, v := range data {
-		if s, ok := v.(string); ok && slices.Contains(encryptedColumns, k) {
-			if s == "" {
+		if slices.Contains(encryptedColumns, k) {
+			if v == nil || v == "" {
 				continue
 			}
-			if v, err = vault.Encrypt(secretKey, s); err != nil {
+
+			// A value of another type is encrypted too, so none is kept in
+			// plain text.
+			if v, err = vault.Encrypt(secretKey, v); err != nil {
 				return nil, err
 			}
 		}
@@ -42,13 +45,18 @@ func SaveAuthentication(tx core.App, secretKey string, data map[string]any) (*co
 }
 
 // AuthenticationToken decrypts the token of the IntegrationAuthentication
-// with the id.
+// with the id. One that keeps no token, which SaveAuthentication leaves
+// empty, has the empty token, as the @Encrypted getter's default.
 func AuthenticationToken(app core.App, secretKey, id string) (string, error) {
 	rec, err := app.FindRecordById(AuthenticationsCollection, id)
 	if err != nil {
 		return "", err
 	}
+	stored := rec.GetString("token")
+	if stored == "" {
+		return "", nil
+	}
 	var token string
-	err = vault.Decrypt(secretKey, rec.GetString("token"), &token)
+	err = vault.Decrypt(secretKey, stored, &token)
 	return token, err
 }

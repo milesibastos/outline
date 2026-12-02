@@ -174,13 +174,20 @@ func findByInstallation(app core.App, id int64) (*core.Record, error) {
 }
 
 // uninstall is the plugin's uninstall hook: it removes the app from the
-// account it was installed on.
+// account it was installed on. An installation GitHub no longer knows,
+// such as one uninstalled on GitHub first, is already gone, so the
+// integration can still be destroyed.
 func (p *plugin) uninstall(ctx context.Context, _ core.App, integration *core.Record) error {
 	id := installationID(integration)
 	if id == 0 {
 		return nil
 	}
-	return p.gh.asApp(ctx, http.MethodDelete, "/app/installations/"+strconv.FormatInt(id, 10), nil)
+	err := p.gh.asApp(ctx, http.MethodDelete, "/app/installations/"+strconv.FormatInt(id, 10), nil)
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 // account is a GitHub user or organization.

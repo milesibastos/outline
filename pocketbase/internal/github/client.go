@@ -89,6 +89,14 @@ func (c *client) installationToken(ctx context.Context, id int64) (string, error
 	return out.Token, nil
 }
 
+// forgetInstallationToken drops the cached token of the installation, so
+// the next call gets a new one.
+func (c *client) forgetInstallationToken(id int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.tokens, id)
+}
+
 // asApp calls an /app endpoint with the app's token.
 func (c *client) asApp(ctx context.Context, method, path string, out any) error {
 	token, err := c.appJWT()

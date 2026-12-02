@@ -503,4 +503,100 @@ func TestIntegrationProcessors(t *testing.T) {
 	if !strings.HasPrefix(last, "Bearer ey") {
 		t.Errorf("uninstall authorization %q", last)
 	}
+
+	// An installation already removed on GitHub does not stop the
+	// integration from being destroyed, but other errors do.
+	gone := f.integration(t, 2, "")
+	if err := plugin.Uninstall(ctx, f.app, gone); err != nil {
+		t.Errorf("uninstalling a removed installation: %v", err)
+	}
+	f.gh.set("DELETE api.github.com/app/installations/2", 500, `{"message":"boom"}`)
+	if err := plugin.Uninstall(ctx, f.app, gone); err == nil {
+		t.Error("a server error was not returned")
+	}
+}
+
+func TestWebhookTaskEdgeCases(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	repo := func(id, name string) string {
+		return `{"id":"` + id + `","name":"` + name + `","owner":{"id":"2","name":"acme"},"service":"github"}`
+	}
+	i := f.integration(t, 1, "["+repo("10", "api")+"]")
+
+	// A repository the sources already list is not added again.
+	err := f.p.handleWebhook(ctx, f.app, webhookProps{Event: "installation_repositories", Payload: json.RawMessage(
+		`{"action":"added","installation":{"id":1,"account":{"id":2,"login":"acme"}},"repositories_added":[{"id":10,"name":"api"},{"id":11,"name":"web"}]}`,
+	)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sources(t, i.Id); got != "["+repo("10", "api")+","+repo("11", "web")+"]" {
+		t.Errorf("added: %s", got)
+	}
+
+	// Accepted permissions use a new installation token.
+	f.gh.set("GET api.github.com/installation/repositories", 200, `{"repositories":[]}`)
+	f.gh.set("GET api.github.com/app/installations/1", 200, `{"id":1,"permissions":{"issues":"write"}}`)
+	for range 2 {
+		if err := f.p.handleWebhook(ctx, f.app, webhookProps{Event: "installation", Payload: json.RawMessage(`{"action":"new_permissions_accepted","installation":{"id":1}}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.gh.sent("POST api.github.com/app/installations/1/access_tokens"); n != 2 {
+		t.Errorf("token requests = %d, want 2", n)
+	}
+	if got := f.sources(t, i.Id); got != "[]" {
+		t.Errorf("accepted: %s", got)
+	}
+
+	// An installation with no repositories has its empty sources stored.
+	empty := f.integration(t, 1, "")
+	if err := integrations.UpdateIssueSources(f.app, empty.Id, func([]integrations.IssueSource) []integrations.IssueSource {
+		return []integrations.IssueSource{}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sources(t, empty.Id); got != "[]" {
+		t.Errorf("empty sources: %q", got)
+	}
+
+	// A body that is JSON but not an object is refused.
+	for _, body := range []string{`[]`, `"x"`, `null`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/github.webhooks", strings.NewReader(body))
+		req.Header.Set("X-GitHub-Event", "repository")
+		req.Header.Set("X-Hub-Signature-256", sign(body))
+		f.serve(t, req).Expect(t, http.StatusBadRequest)
+	}
+}
+
+func TestCallbackInstallationIDs(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"1", true}, {"1.0", true}, {"1e0", true}, {"NaN", false}, {"Inf", false}, {"abc", false},
+	} {
+		if got := isNumber(tc.value); got != tc.valid {
+			t.Errorf("isNumber(%q) = %v", tc.value, got)
+		}
+	}
+
+	// An installation id written as a decimal still names the installation.
+	f := setup(t)
+	f.userInstallations(`[{"id":1,"target_type":"User","account":{"id":2,"login":"acme"},"permissions":{"issues":"read"}}]`)
+	f.gh.set("GET api.github.com/user", 200, `{"id":2}`)
+	q := installQuery(f.team.Id, nil)
+	q.Set("installation_id", "1.0")
+	res := f.callback(t, f.admin, q, "nonce").Expect(t, http.StatusFound)
+	if loc := res.Header().Get("Location"); loc != settingsPath {
+		t.Fatalf("redirected to %s", loc)
+	}
+	rec, err := f.app.FindFirstRecordByFilter(integrations.Collection, "teamId = {:team} && service = 'github'", dbx.Params{"team": f.team.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installationID(rec) != 1 {
+		t.Errorf("installation id %d", installationID(rec))
+	}
 }

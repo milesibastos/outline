@@ -1,8 +1,11 @@
 package github
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -45,7 +48,7 @@ func (p *plugin) receiveWebhook(e *core.RequestEvent) error {
 	if err != nil {
 		return api.InvalidRequestError("could not read the request body")
 	}
-	if !json.Valid(raw) {
+	if body := bytes.TrimSpace(raw); len(body) == 0 || body[0] != '{' || !json.Valid(body) {
 		return api.InvalidRequestError("request body must be a JSON object")
 	}
 	err = p.webhook.Schedule(e.App, webhookProps{
@@ -106,6 +109,9 @@ func (p *plugin) permissionsAccepted(ctx context.Context, app core.App, id int64
 		app.Logger().Warn("GitHub installation new_permissions_accepted event without integration", "installationId", id)
 		return nil
 	}
+	// An installation token keeps the permissions it was issued with, so a
+	// new one is needed to use the permissions just accepted.
+	p.gh.forgetInstallationToken(id)
 	sources, err := p.fetchSources(ctx, app, integration)
 	if err != nil {
 		return err
@@ -118,9 +124,12 @@ func (p *plugin) permissionsAccepted(ctx context.Context, app core.App, id int64
 	}
 	return app.RunInTransaction(func(tx core.App) error {
 		authn, err := tx.FindRecordById(integrations.AuthenticationsCollection, integration.GetString("authenticationId"))
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			app.Logger().Warn("GitHub integration without authentication", "integrationId", integration.Id)
 			return nil
+		}
+		if err != nil {
+			return err
 		}
 		authn.Set("scopes", scopes(inst.Permissions))
 		if err := tx.Save(authn); err != nil {
@@ -154,8 +163,13 @@ func (p *plugin) repositoriesChanged(app core.App, payload webhookPayload) error
 	}
 	return integrations.UpdateIssueSources(app, integration.Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
 		if payload.Action == "added" {
+			// A repository the sources already list, such as one cached
+			// while this delivery waited, is not added twice.
 			for _, r := range payload.RepositoriesAdded {
-				sources = append(sources, r.source(*owner))
+				s := r.source(*owner)
+				if !slices.ContainsFunc(sources, func(o integrations.IssueSource) bool { return o.ID == s.ID }) {
+					sources = append(sources, s)
+				}
 			}
 			return sources
 		}
