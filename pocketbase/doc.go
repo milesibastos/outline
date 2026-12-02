@@ -58,6 +58,8 @@ storage, search and collaboration follow.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
+  - internal/web/: serves the web app (the client build, assets, locales,
+    robots.txt) with window.env and the Content Security Policy.
   - internal/users/: the users.* and userMemberships.* endpoints and the
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
