@@ -55,6 +55,12 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/web/: serves the web app (the client build, assets, locales,
+    robots.txt) with window.env and the Content Security Policy.
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
