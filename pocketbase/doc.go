@@ -61,6 +61,8 @@ storage, search and collaboration follow.
     documents.* endpoints; see API endpoints below.
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints.
+  - internal/emojis/: the emojis.* endpoints (custom emojis), and
+    internal/shares/ what they need of public shares.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).

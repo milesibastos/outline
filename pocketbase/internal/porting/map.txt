@@ -43,6 +43,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
+partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode and getEmailUpdateToken; deletePreviousAvatar is not ported
@@ -168,7 +169,7 @@ ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/f
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-todo    server/commands/shareLoader.ts              # F3.3, F8.2
+partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect; the rest is F3.3, F8.2
 ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
 
 # --- Policies and presenters -------------------------------------------------
@@ -192,6 +193,7 @@ partial server/policies/fileOperation.ts            pocketbase/internal/collecti
 ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
+ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -229,7 +231,8 @@ ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/n
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-todo    server/routes/api/{events,urls,emojis}/**   # F3.8
+todo    server/routes/api/{events,urls}/**          # F3.8
+ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
 ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)

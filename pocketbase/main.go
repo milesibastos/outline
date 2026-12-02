@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/comments"
 	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
@@ -67,7 +68,8 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
-	storage := files.Register(app)
+	filesConfig := files.ConfigFromEnv()
+	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
 	cleanup.Register(queue, cleanup.Config{Storage: storage, Auth: authConfig, Popularity: cleanup.PopularityConfigFromEnv()})
 	collabConfig := collab.ConfigFromEnv(authConfig)
@@ -83,13 +85,14 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
+	emojis.Register(app, deps, filesConfig)
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
