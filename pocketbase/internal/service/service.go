@@ -32,14 +32,19 @@ type Enqueuer interface {
 type Deps struct {
 	// Auth configures how the session is read.
 	Auth auth.Config
+
 	// SecretKey checks CSRF tokens (SECRET_KEY).
 	SecretKey string
+
 	// Content converts document content (the Node sidecar).
 	Content content.Converter
+
 	// Collab notifies the collaboration server of changes made by the API.
 	Collab content.Collaboration
+
 	// Jobs schedules background tasks.
 	Jobs Enqueuer
+
 	// Events receives audit events after commit.
 	Events events.Publisher
 }
@@ -82,8 +87,10 @@ func (l logEvents) Publish(_ context.Context, e events.Event) {
 type Request struct {
 	E     *core.RequestEvent
 	Actor *policy.Actor
+
 	// Ctx carries the actor, so record hooks write audit events for it.
 	Ctx context.Context
+
 	// Present renders responses for the actor.
 	Present *present.Presenter
 }
@@ -93,7 +100,7 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 	user, team := auth.CurrentUser(e)
 	actor := policy.NewActor(user, team)
 	ctx := reqctx.WithActor(e.Request.Context(), reqctx.Actor{
-		UserID: user.Id, TeamID: team.Id, AuthType: authType(e), IP: e.RealIP(),
+		UserID: user.Id, TeamID: team.Id, AuthType: authType, IP: e.RealIP(),
 	})
 	return &Request{
 		E:     e,
@@ -108,13 +115,11 @@ func NewRequest(e *core.RequestEvent, d Deps) *Request {
 	}
 }
 
-// authType is "api" for bearer tokens and "app" for the session cookie.
-func authType(e *core.RequestEvent) string {
-	if auth.BearerToken(e) != "" {
-		return "api"
-	}
-	return "app"
-}
+// authType is the AuthenticationType of the request. auth.RequireUser only
+// accepts session tokens, which Outline records as "app" whether they come
+// in the cookie or in an "Authorization: Bearer" header; "api" is for API
+// keys.
+const authType = "app"
 
 // Audited returns the request context with writes audited under the event
 // name (the record's collection is prefixed, or opts.Namespace when set).

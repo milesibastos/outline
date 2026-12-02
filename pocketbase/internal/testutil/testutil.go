@@ -110,6 +110,7 @@ type Client struct {
 	t       testing.TB
 	handler http.Handler
 	token   string
+
 	// Header is added to every request.
 	Header http.Header
 }

@@ -5,6 +5,7 @@ package collections
 
 import (
 	"encoding/json"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,6 +33,9 @@ var (
 	colorRe = regexp.MustCompile(`(?i)(^#[0-9A-F]{6}$)|(^#[0-9A-F]{3}$)`)
 	indexRe = regexp.MustCompile(`^[\x20-\x7E]+$`)
 
+	// urlRe is containsUrl, which NotContainsUrl rejects in names.
+	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
+
 	templateManagements = []string{policy.PermissionAdmin, policy.PermissionReadWrite}
 	exportFormats       = []string{"json", "outline-markdown", "okf", "html", "textbundle", "pdf", "notion"}
 )
@@ -39,8 +43,14 @@ var (
 const (
 	// maxReasonLength is DeprecationValidation.maxReasonLength.
 	maxReasonLength = 1000
+
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
+
+	// maxNameLength and maxDescriptionLength are CollectionValidation's,
+	// which the Collection model validates on every save.
+	maxNameLength        = 100
+	maxDescriptionLength = 100 * 1000
 )
 
 // Audited are the collections the endpoints write with audit events. Pass
@@ -151,10 +161,15 @@ func respondReloaded(r *service.Request, rec *core.Record) error {
 
 // readContent reads description and data, which are exclusive.
 func readContent(b api.Body) (description string, data json.RawMessage, err error) {
-	if b.Set("description") && b.Set("data") {
+	// Like refineBodyContent, a null counts as provided.
+	if b.Has("description") && b.Has("data") {
 		return "", nil, api.ValidationError("Only one of description or data may be provided")
 	}
 	if description, err = b.String("description"); err != nil {
+		return
+	}
+	if len([]rune(description)) > maxDescriptionLength {
+		err = api.ValidationError("description must be %d characters or less", maxDescriptionLength)
 		return
 	}
 	if b.Set("data") {
@@ -167,6 +182,30 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 		}
 	}
 	return
+}
+
+// readName reads the name key, which must be a string when it is sent
+// (z.string()): null is refused rather than read as "". Callers validate
+// the name they save with validateName.
+func readName(b api.Body, required bool) (string, error) {
+	if b.IsNull("name") {
+		return "", api.ValidationError("name: Invalid input: expected string, received null")
+	}
+	if required {
+		return b.Required("name")
+	}
+	return b.String("name")
+}
+
+// validateName is the Collection model's validation of name.
+func validateName(name string) error {
+	if urlRe.MatchString(name) {
+		return api.ValidationError("Must not contain a URL")
+	}
+	if len([]rune(name)) > maxNameLength {
+		return api.ValidationError("name must be %d characters or less", maxNameLength)
+	}
+	return nil
 }
 
 func readColor(b api.Body) (string, error) {
@@ -234,8 +273,11 @@ func truncate(s string, n int) string {
 // --- collections.create ----------------------------------------------------
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
-	name, err := b.Required("name")
+	name, err := readName(b, true)
 	if err != nil {
+		return err
+	}
+	if err := validateName(name); err != nil {
 		return err
 	}
 	color, err := readColor(b)
@@ -399,7 +441,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	name, err := b.String("name")
+	name, err := readName(b, false)
 	if err != nil {
 		return err
 	}
@@ -411,6 +453,9 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		}
 		if !b.Has("name") {
 			name = c.GetString("name")
+		}
+		if err := validateName(name); err != nil {
+			return err
 		}
 		d, err := newRecord(tx, collectionsName)
 		if err != nil {
@@ -454,6 +499,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 			return err
 		}
 		duplicated = d
+
 		// The documents are copied by a background task once committed.
 		return h.deps.Jobs.Enqueue(tx, "DuplicateCollectionDocumentsTask", map[string]any{
 			"collectionId":         d.Id,
@@ -521,6 +567,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 	}
 	app := r.E.App
 	attachment, err := app.FindRecordById("attachments", attachmentID)
+
 	// Attachments are readable by members of their workspace.
 	if err != nil || attachment.GetString("teamId") != r.Actor.TeamID() {
 		return api.AuthorizationError()
@@ -608,6 +655,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 		if m, err = saveMembership(r.Ctx, tx, userMember, c.Id, userID, permission, userDefaultPermission(user), r.Actor.ID()); err != nil {
 			return err
 		}
+
 		// Owners must be able to manage the collection, so other access
 		// removes the ownership.
 		if ownerSet || m.GetString("permission") != policy.PermissionAdmin {
@@ -642,9 +690,10 @@ func (h *handlers) removeOwner(r *service.Request, tx core.App, c *core.Record, 
 }
 
 // findTeamUser finds a user the actor may read: one of their workspace.
+// Deleted users are not found, as User.findByPk is paranoid.
 func findTeamUser(app core.App, actor *policy.Actor, id string) (*core.Record, error) {
 	user, err := app.FindRecordById("users", id)
-	if err != nil || user.GetString("teamId") != actor.TeamID() {
+	if err != nil || user.GetString("teamId") != actor.TeamID() || !user.GetDateTime("deletedAt").IsZero() {
 		return nil, api.AuthorizationError()
 	}
 	return user, nil
@@ -675,7 +724,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 			return api.InvalidRequestError("User is not a collection member")
 		}
 		if m.GetString("permission") == policy.PermissionAdmin {
-			if err := checkLastManager(tx, c.Id); err != nil {
+			if err := checkLastManager(tx, userMember, c.Id); err != nil {
 				return err
 			}
 		}
@@ -784,12 +833,17 @@ func (h *handlers) pageMemberships(r *service.Request, b api.Body, k memberKind,
 
 	where := func(q *dbx.SelectQuery) *dbx.SelectQuery {
 		q = q.InnerJoin(members+" member", dbx.NewExp("member.id = [["+k.table+"."+k.key+"]] AND member.deletedAt = ''")).
-			AndWhere(dbx.HashExp{k.table + ".outlineCollectionId": c.Id})
+			AndWhere(dbx.HashExp{k.table + ".outlineCollectionId": c.Id}).
+			AndWhere(k.live())
 		if permission != "" {
 			q = q.AndWhere(dbx.HashExp{k.table + ".permission": permission})
 		}
+
+		// instr rather than LIKE: SQLite's LIKE has no escape character
+		// unless one is declared, so a query with % or _ would not match.
+		// lower() folds ASCII, as LIKE does.
 		if query != "" {
-			q = q.AndWhere(dbx.Like("member.name", query))
+			q = q.AndWhere(dbx.NewExp("instr(lower([[member.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
 		}
 		return q
 	}
@@ -872,6 +926,11 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 		}
 		if m == nil {
 			return api.InvalidRequestError("This group is not a part of the collection")
+		}
+		if m.GetString("permission") == policy.PermissionAdmin {
+			if err := checkLastManager(tx, groupMember, c.Id); err != nil {
+				return err
+			}
 		}
 		if err := tx.DeleteWithContext(membershipEvent(r.Ctx, groupMember, groupMember.removed, m, nil), m); err != nil {
 			return err
@@ -963,15 +1022,23 @@ func (h *handlers) createExport(r *service.Request, c *core.Record, name, format
 	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
 		return err
 	}
+
+	// presentFileOperation names a workspace export after its file.
+	presented := name
+	if c == nil {
+		presented = path.Base(op.GetString("key"))
+	}
 	return api.OK(r.E, map[string]any{
 		"success": true,
-		"data":    map[string]any{"fileOperation": presentFileOperation(op, name, r.Actor.User)},
+		"data":    map[string]any{"fileOperation": presentFileOperation(op, presented, r.Actor.User)},
 	})
 }
 
 // exportKey is FileOperation.getExportKey.
 func exportKey(name, teamID, format string) string {
-	fileName := truncate(name, 100) + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
+	// The name is one segment of the key, so a "/" in it must not add a
+	// directory. SanitizeKey sanitizes the rest of it as the file name.
+	fileName := strings.ReplaceAll(truncate(name, 100), "/", "") + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
 	return files.SanitizeKey("uploads/" + teamID + "/" + uuid.NewString() + "/" + fileName)
 }
 
@@ -1004,9 +1071,15 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	name, err := b.String("name")
+	name, err := readName(b, false)
 	if err != nil {
 		return err
+	}
+	name = strings.TrimSpace(name)
+	if b.Has("name") {
+		if err := validateName(name); err != nil {
+			return err
+		}
 	}
 	description, data, err := readContent(b)
 	if err != nil {
@@ -1045,6 +1118,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		return err
 	}
 	reasonSet := b.Has("deprecatedReason")
+
 	// "id" is required, so the reason is the only change when it is the
 	// only other key.
 	onlyReason := reasonSet && len(b) == 2
@@ -1104,7 +1178,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 
 		if c.IsPersonal() {
-			if b.Has("name") && strings.TrimSpace(name) != c.GetString("name") {
+			if b.Has("name") && name != c.GetString("name") {
 				return api.ValidationError("A personal collection cannot be renamed")
 			}
 			if b.Set("permission") {
@@ -1112,7 +1186,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			}
 		}
 		if b.Has("name") {
-			c.Set("name", strings.TrimSpace(name))
+			c.Set("name", name)
 		}
 		c.Load(contentFields)
 		if b.Has("icon") {
@@ -1151,6 +1225,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			if err := h.recordEvent(r, tx, c.Record, reqctx.EventOptions{Name: "permission_changed"}); err != nil {
 				return err
 			}
+
 			// A private collection cannot be the team's default.
 			if c.GetString("permission") == "" && r.Actor.Team.GetString("defaultCollectionId") == c.Id {
 				team, err := tx.FindRecordById("teams", r.Actor.TeamID())
@@ -1370,6 +1445,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 			c.Set("deprecatedReason", reason)
 		}
 		archivedAt := types.NowDateTime().String()
+
 		// The documents are selected before the collection is archived.
 		if err := updateDocuments(r, tx, liveDocuments(c.Record), dbx.Params{"archivedAt": archivedAt, "updatedAt": archivedAt}); err != nil {
 			return err
@@ -1394,6 +1470,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 		if c, err = load(r, tx, id, "restore", true); err != nil {
 			return err
 		}
+
 		// Documents archived with the collection come back with it.
 		archivedWith := dbx.HashExp{"teamId": r.Actor.TeamID(), "outlineCollectionId": c.Id, "archivedAt": c.GetString("archivedAt"), "deletedAt": ""}
 		if err := updateDocuments(r, tx, archivedWith, dbx.Params{"archivedAt": "", "deprecatedReason": ""}); err != nil {
