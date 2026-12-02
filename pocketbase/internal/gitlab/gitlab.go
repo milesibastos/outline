@@ -202,6 +202,16 @@ func onInstance(instance string) dbx.Expression {
 	return dbx.NewExp("json_extract([[settings]], '$.gitlab.url') = {:instance}", dbx.Params{"instance": instance})
 }
 
+// ofInstance matches integrations with the instance, or with gitlab.com
+// when it is empty or gitlab.com, whose integrations have no URL or
+// gitlab.com's.
+func ofInstance(instance string) dbx.Expression {
+	if instance != "" && instance != defaultURL {
+		return onInstance(instance)
+	}
+	return dbx.NewExp("COALESCE(json_extract([[settings]], '$.gitlab.url'), '') IN ('', {:gitlabCom})", dbx.Params{"gitlabCom": defaultURL})
+}
+
 // authenticated matches integrations whose authentication exists.
 var authenticated = dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")
 

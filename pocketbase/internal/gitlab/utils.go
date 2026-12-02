@@ -68,10 +68,13 @@ const scopeGroup = "group"
 type resource struct {
 	Type  string // present.UnfurlTypeIssue, UnfurlTypePR or UnfurlTypeProject
 	Owner string
+
 	// Repo is empty for group resources.
 	Repo string
+
 	// Scope is scopeGroup for epics, which belong to a group.
 	Scope string
+
 	// ID is the iid of an issue, epic or merge request.
 	ID int64
 }
@@ -101,8 +104,11 @@ func parseURL(raw, instance string) *resource {
 	if err != nil || u.Host == "" {
 		return nil
 	}
+
+	// Host names are case-insensitive, as the URL parser of Node lowercases
+	// them.
 	base, err := url.Parse(instance)
-	if err != nil || u.Hostname() != base.Hostname() {
+	if err != nil || !strings.EqualFold(u.Hostname(), base.Hostname()) {
 		return nil
 	}
 
@@ -164,9 +170,10 @@ func nonEmpty(parts []string) []string {
 }
 
 // parseShowParam reads the iid in a list view's show parameter: base64
-// JSON, which may be URL encoded once more.
+// JSON, which may be URL encoded once more. That decoding keeps a "+", one
+// of base64's characters, as decodeURIComponent does.
 func parseShowParam(show string) int64 {
-	if s, err := url.QueryUnescape(show); err == nil {
+	if s, err := url.PathUnescape(show); err == nil {
 		show = s
 	}
 	raw, err := base64.StdEncoding.DecodeString(show)
@@ -232,19 +239,27 @@ var (
 	}{
 		// Collapsible sections: their summary and content.
 		{regexp.MustCompile(`(?i)<details>\s*<summary>([\s\S]*?)</summary>([\s\S]*?)</details>`), "**${1}**\n${2}"},
-		// Table of contents markers.
+
+		// Table of contents markers. A line may end with "\r\n", where the
+		// multiline $ of JavaScript, unlike Go's, matches before the "\r",
+		// which stays.
 		{regexp.MustCompile(`\[\[_TOC_\]\]`), ""},
-		{regexp.MustCompile(`(?m)^\[TOC\]$`), ""},
+		{regexp.MustCompile(`(?m)^\[TOC\](\r?)$`), "${1}"},
+
 		// Inline diffs.
 		{regexp.MustCompile(`\{\+([\s\S]*?)\+\}`), "${1}"},
 		{regexp.MustCompile(`\[-([\s\S]*?)-\]`), "~~${1}~~"},
+
 		// Multiline blockquotes.
 		{regexp.MustCompile(`(?m)^>>>\s*$`), ""},
+
 		// Footnote definitions, then references.
 		{regexp.MustCompile(`(?m)^\[\^[^\]]+\]:\s+.*$`), ""},
 		{regexp.MustCompile(`\[\^([^\]]+)\]`), ""},
-		// Include directives.
-		{regexp.MustCompile(`(?m)^::include\{[^}]*\}$`), ""},
+
+		// Include directives, which may end with "\r\n" too.
+		{regexp.MustCompile(`(?m)^::include\{[^}]*\}(\r?)$`), "${1}"},
+
 		// Blank lines the removals left.
 		{regexp.MustCompile(`\n{3,}`), "\n\n"},
 	}

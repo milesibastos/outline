@@ -463,11 +463,17 @@ func TestCallbackInstallsGitLabCom(t *testing.T) {
 		t.Errorf("duplicate redirected to %s", loc)
 	}
 
-	// A failure with GitLab lands on the settings page.
-	f.gl.set("POST gitlab.com/oauth/token", 401, `{}`)
-	res = f.callback(t, f.admin, callbackQuery(state), "nonce").Expect(t, http.StatusFound)
-	if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unauthenticated" {
-		t.Errorf("failure redirected to %s", loc)
+	// A failure with GitLab lands on the settings page, as does an answer
+	// without a token.
+	for _, answer := range []fakeResponse{{status: 401, body: `{}`}, {status: 200, body: `{"token_type":"Bearer"}`}} {
+		f.gl.set("POST gitlab.com/oauth/token", answer.status, answer.body)
+		res = f.callback(t, f.admin, callbackQuery(state), "nonce").Expect(t, http.StatusFound)
+		if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unauthenticated" {
+			t.Errorf("%d %s redirected to %s", answer.status, answer.body, loc)
+		}
+	}
+	if _, err := f.p.gl.requestToken(context.Background(), "", map[string]string{}); err == nil {
+		t.Error("a token response without a token was accepted")
 	}
 }
 
@@ -534,7 +540,15 @@ func TestConnect(t *testing.T) {
 		t.Fatalf("pending %v", pending)
 	}
 
-	// The callback completes it with the instance's OAuth app.
+	// The callback completes it with the instance's OAuth app, and
+	// publishes integrations.create, which caches its projects. A gitlab.com
+	// account with the same id is another account.
+	f.integration(t, "", time.Now().Add(time.Hour), map[string]any{
+		"settings": map[string]any{"gitlab": map[string]any{"installation": map[string]any{"id": 7, "account": map[string]any{"id": 7, "name": "other", "avatarUrl": ""}}}},
+	})
+	if f.events.Has("integrations.create") {
+		t.Fatal("integrations.create before the callback")
+	}
 	f.gl.set("POST 93.184.215.14/oauth/token", 200, `{"access_token":"self-token","token_type":"Bearer","expires_in":0,"refresh_token":"r","scope":"read_api","created_at":0}`)
 	f.gl.set("GET 93.184.215.14/api/v4/user", 200, `{"id":7,"username":"bo"}`)
 	cb := f.callback(t, f.admin, callbackQuery(map[string]any{"teamId": f.team.Id, "nonce": "nonce"}), "nonce").Expect(t, http.StatusFound)
@@ -548,8 +562,11 @@ func TestConnect(t *testing.T) {
 	if s := f.installed(t, list[0].Id); s.URL != instance || s.Installation == nil || s.Installation.Account.Name != "bo" {
 		t.Errorf("settings %+v", s)
 	}
-	if n := len(f.gitlabIntegrations(t)); n != 1 {
+	if n := len(f.gitlabIntegrations(t)); n != 2 {
 		t.Errorf("integrations = %d", n)
+	}
+	if !f.events.Has("integrations.create") {
+		t.Error("no integrations.create event")
 	}
 	if p, _ := pendingAuthentication(f.app, f.admin.Id, f.team.Id); p != nil {
 		t.Error("the authentication is still pending")
@@ -560,6 +577,21 @@ func TestConnect(t *testing.T) {
 	again, _ := pendingAuthentication(f.app, f.admin.Id, f.team.Id)
 	if again == nil || again.Id != pending.Id || again.GetString("clientId") != "new-id" || again.GetString("refreshToken") != "" {
 		t.Errorf("reconnected %v", again)
+	}
+
+	// Another admin may connect it again, and the callback finds the
+	// authentication as theirs.
+	admin2 := testutil.User(t, f.app, f.team, "admin2@acme.test", "admin")
+	f.connect(t, admin2, `{"url":"`+instance+`","clientId":"id-2","clientSecret":"secret-2"}`).Expect(t, http.StatusOK)
+	if p, _ := pendingAuthentication(f.app, admin2.Id, f.team.Id); p == nil || p.Id != pending.Id || p.GetString("clientId") != "id-2" {
+		t.Errorf("reconnected by another admin %v", p)
+	}
+
+	// A gitlab.com flow drops the pending authentication of an abandoned
+	// one, which its callback would otherwise take.
+	f.connect(t, admin2, `{}`).Expect(t, http.StatusOK)
+	if p, _ := pendingAuthentication(f.app, admin2.Id, f.team.Id); p != nil {
+		t.Errorf("still pending %v", p)
 	}
 }
 
@@ -595,6 +627,9 @@ func TestWebhooks(t *testing.T) {
 	if n := jobsFor(f.team.Id); n != 1 {
 		t.Errorf("team jobs = %d", n)
 	}
+	if n := count(t, f.app, "_jobs", dbx.NewExp("json_extract(payload, '$.instance') = {:instance}", dbx.Params{"instance": selfHost})); n != 1 {
+		t.Errorf("jobs of the instance = %d", n)
+	}
 	post("client-secret", selfHost, "not json").Expect(t, http.StatusBadRequest)
 }
 
@@ -629,10 +664,15 @@ func TestWebhookTask(t *testing.T) {
 		t.Errorf("renamed %+v", s)
 	}
 
-	// Another team's hook leaves the integration alone.
+	// Another team's hook leaves the integration alone, as does another
+	// instance's, whose ids name other projects.
 	run(other.Id, `{"event_name":"project_destroy","project_id":1}`)
 	if n := len(sources()); n != 2 {
 		t.Errorf("other team changed sources: %d", n)
+	}
+	err := f.p.handleWebhook(ctx, f.app, webhookProps{Payload: json.RawMessage(`{"event_name":"project_destroy","project_id":1}`), TeamID: f.team.Id, Instance: selfHost})
+	if n := len(sources()); err != nil || n != 2 {
+		t.Errorf("another instance changed sources: %d %v", n, err)
 	}
 
 	// A renamed group, then a deleted one.
@@ -645,8 +685,11 @@ func TestWebhookTask(t *testing.T) {
 		t.Errorf("group destroyed %+v", s)
 	}
 
-	// A repository created by the account, then deleted.
-	run(f.team.Id, `{"event_name":"repository_update","user_id":42,"project_id":3,"project":{"name":"new","path_with_namespace":"ana/new"},"changes":[{"before":"0000000000000000000000000000000000000000"}]}`)
+	// A repository created by the account, then deleted. A branch created
+	// later starts from no commit too, and does not add it again.
+	created := `{"event_name":"repository_update","user_id":42,"project_id":3,"project":{"name":"new","path_with_namespace":"ana/new"},"changes":[{"before":"0000000000000000000000000000000000000000"}]}`
+	run(f.team.Id, created)
+	run(f.team.Id, created)
 	if s := sources(); len(s) != 2 || s[1] != (integrations.IssueSource{ID: "3", Name: "new", Owner: integrations.Owner{Name: "ana"}, Service: Service}) {
 		t.Errorf("created %+v", s)
 	}
@@ -656,9 +699,11 @@ func TestWebhookTask(t *testing.T) {
 		t.Errorf("destroyed %+v", s)
 	}
 
-	// Events without a name, or that the task ignores, do nothing.
+	// Events without a name, or that the task ignores, do nothing, even
+	// when their fields have other types, as the changes of a merge request.
 	run("", `{}`)
 	run("", `{"event_name":"push"}`)
+	run("", `{"object_kind":"merge_request","event_type":"merge_request","changes":{"title":{"previous":"a","current":"b"}}}`)
 
 	// A deleted user's integrations are deleted.
 	run("", `{"event_name":"user_destroy","user_id":42}`)

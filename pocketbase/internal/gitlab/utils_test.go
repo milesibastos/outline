@@ -38,6 +38,7 @@ func TestSanitizeMarkdown(t *testing.T) {
 		{"footnote definition", "Some text[^1]\n\n[^1]: This is a footnote", "Some text"},
 		{"footnote references", "Some text[^note] and more[^1] text", "Some text and more text"},
 		{"include directive", "# Title\n\n::include{file=chapter1.md}\n\nMore text", "# Title\n\nMore text"},
+		{"[TOC] and include directive with CRLF", "a\r\n[TOC]\r\nb\r\n::include{file=x}\r\nc", "a\r\n\r\nb\r\n\r\nc"},
 		{"blank lines", "Line 1\n\n\n\n\nLine 2", "Line 1\n\nLine 2"},
 		{"template", template, "## Description\n\nThis feature was added in v2 and ~~removed~~ in v3.\n\n**Steps to reproduce**\n\n1. Go to page\n2. Click button\n\nSee also."},
 		{"long description", strings.Repeat("a", 50_000), strings.Repeat("a", 10_000)},
@@ -93,6 +94,7 @@ func TestParseURL(t *testing.T) {
 		{"https://gitlab.com/speak/purser/-/merge_requests?show=" + show(`{"iid":"7","full_path":"speak/purser","id":999}`), "", &resource{Type: mr, Owner: "speak", Repo: "purser", ID: 7}},
 		{"https://gitlab.com/a/b/repo/-/issues?show=" + show(`{"iid":"2","full_path":"a/b/repo","id":500}`), "", &resource{Type: issue, Owner: "a/b", Repo: "repo", ID: 2}},
 		{"https://gitlab.com/speak/purser/-/work_items?show=" + show(`{"iid":"39","full_path":"speak/purser","id":1215135}`), "", &resource{Type: issue, Owner: "speak", Repo: "purser", ID: 39}},
+		{"https://gitlab.com/g/p/-/issues?show=eyJpaWQiOiIxMDAiLCJmdWxsX3BhdGgiOiJnL3A%2BPyIsImlkIjo5NzcwMH0%3D", "", &resource{Type: issue, Owner: "g", Repo: "p", ID: 100}},
 		{"https://gitlab.com/speak/purser/-/issues?show=not-valid-base64!!!", "", nil},
 		{"https://gitlab.com/speak/purser/-/issues?show=" + show(`{"full_path":"speak/purser","id":1}`), "", nil},
 
@@ -108,6 +110,10 @@ func TestParseURL(t *testing.T) {
 		{"https://git.example.com/team/project/-/issues/10", "https://git.example.com", &resource{Type: issue, Owner: "team", Repo: "project", ID: 10}},
 		{"https://git.example.com/team/project", "https://git.example.com", &resource{Type: proj, Owner: "team", Repo: "project"}},
 		{"https://gitlab.com/speak/purser/-/issues/1", "https://git.example.com", nil},
+
+		// Host names in any case.
+		{"https://GitLab.com/speak/purser/-/issues/39", "", &resource{Type: issue, Owner: "speak", Repo: "purser", ID: 39}},
+		{"https://git.example.com/team/project/-/issues/10", "https://Git.Example.com", &resource{Type: issue, Owner: "team", Repo: "project", ID: 10}},
 	} {
 		if got := parseURL(tc.url, tc.instance); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("parseURL(%q, %q) = %+v, want %+v", tc.url, tc.instance, got, tc.want)
