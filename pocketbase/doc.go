@@ -55,6 +55,8 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/fetch/: HTTP client for user supplied URLs that blocks private
+    addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client

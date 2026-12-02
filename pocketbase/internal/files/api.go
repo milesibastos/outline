@@ -50,6 +50,7 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	g.POST("/attachments.list", h.list)
 	// 25 requests per minute per user or IP address, as in the Node server.
 	g.POST("/attachments.create", h.create).Bind(csrf, api.RateLimit(25, time.Minute, h.rateLimitKey))
+	g.POST("/attachments.createFromUrl", h.createFromURL).Bind(csrf, api.RateLimit(25, time.Minute, h.rateLimitKey))
 	g.POST("/attachments.delete", h.delete).Bind(csrf)
 	g.GET("/attachments.redirect", h.redirect)
 	g.POST("/attachments.redirect", h.redirect)
