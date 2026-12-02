@@ -418,6 +418,19 @@ its source, and admins cannot read the exports of other users' personal
 collections, also after the document moved (options.personalOwnerId).
 Deleting removes the file and soft-deletes the record.
 
+The export tasks run from fileOperations.create, which
+FileOperationCreatedProcessor turns into the task of the export's format,
+as in Outline. internal/fileoperations/exporttasks.go is ExportTask: it
+writes the export to a temporary zip, stores it at the operation's key and
+notifies the user, publishing fileOperations.update without storing it at
+each state change. The writers come from the packages that own the data:
+documents.ExportWriters ports ExportDocumentTreeTask for the Markdown,
+HTML and TextBundle zips (internal/documents/exporttasks.go). The JSON and
+OKF tasks are not ported yet, so their jobs wait in the queue.
+MAXIMUM_EXPORT_SIZE (files.Config.ExportMaxSize) limits the attachments of
+a workspace export only when it is set: Outline defaults it to the
+machine's memory.
+
 # Sign-in
 
 internal/auth signs people in through PocketBase, while Outline's workspace

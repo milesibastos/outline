@@ -96,6 +96,7 @@ func main() {
 	documents.Register(app, deps)
 	fileoperations.Register(app, deps)
 	documents.RegisterTasks(queue)
+	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)

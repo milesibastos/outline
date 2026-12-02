@@ -135,8 +135,14 @@ func NewArchive(ctx context.Context, w io.Writer, storage *Storage, logger *slog
 
 // File adds a file with the content.
 func (a *Archive) File(name string, data []byte, modified time.Time) error {
+	return a.FileWithComment(name, data, modified, "")
+}
+
+// FileWithComment adds a file with the content and a comment, as yazl's
+// fileComment option does.
+func (a *Archive) FileWithComment(name string, data []byte, modified time.Time, comment string) error {
 	a.level = flate.DefaultCompression
-	w, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified})
+	w, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified, Comment: comment})
 	if err == nil {
 		_, err = w.Write(data)
 	}

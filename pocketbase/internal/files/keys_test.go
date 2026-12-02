@@ -98,8 +98,8 @@ func TestConfigFromEnv(t *testing.T) {
 
 func TestHumanBytes(t *testing.T) {
 	for n, want := range map[int64]string{0: "0 Bytes", 1000: "1000 Bytes", 1024: "1 KB", 1536: "1.5 KB", 26214400: "25 MB"} {
-		if got := humanBytes(n); got != want {
-			t.Errorf("humanBytes(%d) = %q, want %q", n, got, want)
+		if got := HumanBytes(n); got != want {
+			t.Errorf("HumanBytes(%d) = %q, want %q", n, got, want)
 		}
 	}
 }

@@ -111,12 +111,14 @@ ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
 dropped server/queues/processors/DebounceProcessor.ts    # jobs carry a delay and a key (internal/jobs)
 ported  server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/collab # F5.3: event driven, collab.RegisterProcessor
-partial server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/fileoperations # exports enqueue their task; the zip tasks are F2.11
+ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/fileoperations/exporttasks.go
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
 todo    server/queues/tasks/{Export*,DocumentImportTask,*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go
+ported  server/queues/tasks/{ExportDocumentTreeTask,ExportMarkdownZipTask,ExportHTMLZipTask,ExportTextBundleZipTask}.ts pocketbase/internal/documents/exporttasks.go
 todo    server/queues/processors/*ImportsProcessor.ts # F2.11
 todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
