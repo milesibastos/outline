@@ -37,10 +37,20 @@ func main() {
 	dir := flag.String("C", "", "repository to read (default: the one holding the current directory)")
 	verbose := flag.Bool("v", false, "list the files of kept, todo, dropped and fork rules too")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: upstream [-C dir] [-v] [<range>] [<path>...]")
+		fmt.Fprintln(os.Stderr, "usage: upstream [-C dir] [-v] [<range> [<path>...]]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+
+	// flag stops at the first argument, so a later -v would be a path that
+	// matches nothing and the report would be empty.
+	for _, arg := range flag.Args() {
+		if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(os.Stderr, "upstream: %s: flags go before the range and paths\n", arg)
+			flag.Usage()
+			os.Exit(2)
+		}
+	}
 	if err := run(os.Stdout, *dir, *verbose, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "upstream:", err)
 		os.Exit(1)
@@ -60,6 +70,9 @@ func run(w io.Writer, dir string, verbose bool, args []string) error {
 	var rng string
 	if len(args) > 0 {
 		rng, args = args[0], args[1:]
+		if !isRange(rng) {
+			return fmt.Errorf("%s is not a range such as A..B: a single commit would be diffed against the working tree; give the range before any path", rng)
+		}
 	} else {
 		base, err := git(dir, "merge-base", "HEAD", "upstream/main")
 		if err != nil {
@@ -70,7 +83,7 @@ func run(w io.Writer, dir string, verbose bool, args []string) error {
 	if len(args) == 0 {
 		args = porting.Roots
 	}
-	out, err := git(dir, append([]string{"diff", "--name-status", "-M", rng, "--"}, args...)...)
+	out, err := git(dir, append([]string{"diff", "--name-status", "-z", "-M", rng, "--"}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -78,6 +91,13 @@ func run(w io.Writer, dir string, verbose bool, args []string) error {
 	fmt.Fprintf(w, "Upstream changes in %s: %d Node files\n", rng, len(changes))
 	report(w, m, changes, verbose)
 	return nil
+}
+
+// isRange reports whether rev names a range of commits (A..B, A...B, A^!
+// or A^-) rather than a single commit, which git diff would compare with
+// the working tree.
+func isRange(rev string) bool {
+	return strings.Contains(rev, "..") || strings.HasSuffix(rev, "^!") || strings.Contains(rev, "^-")
 }
 
 func git(dir string, args ...string) (string, error) {
@@ -91,7 +111,7 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// change is one line of git diff --name-status.
+// change is one entry of git diff --name-status.
 type change struct {
 	kind string // A, M, D, R...
 	path string // the path upstream had before the change, for renames
@@ -109,16 +129,20 @@ func (c change) String() string {
 	return s
 }
 
+// parseNameStatus parses the output of git diff --name-status -z: a status,
+// then one path, or two for a rename or copy, each ending in a NUL. Unlike
+// the line format, -z leaves paths with special characters unquoted.
 func parseNameStatus(out string) []change {
+	f := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	var changes []change
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) < 2 {
-			continue
+	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] == "" {
+			break
 		}
-		c := change{kind: f[0][:1], path: f[1]}
-		if len(f) > 2 {
-			c.to = f[2]
+		c := change{kind: f[i][:1], path: f[i+1]}
+		if (c.kind == "R" || c.kind == "C") && i+2 < len(f) {
+			c.to = f[i+2]
+			i++
 		}
 		changes = append(changes, c)
 	}
@@ -144,16 +168,20 @@ var sections = []section{
 }
 
 // report prints the changes grouped by section and rule. A rename is
-// looked up by its old path, which is the one map.txt names, then its new
-// one. Files are listed for the sections that may need work, and counted
-// per rule for the others unless verbose.
+// looked up by its old path, which is the one map.txt names, unless no rule
+// maps it or its new path falls under a ported or partial rule and the old
+// one does not. Files are listed for the sections that may need work, and
+// counted per rule for the others unless verbose.
 func report(w io.Writer, m *porting.Map, changes []change, verbose bool) {
 	byRule := map[*porting.Rule][]change{}
 	var unmapped []change
 	for _, c := range changes {
 		r := m.Lookup(c.path)
-		if r == nil && c.to != "" {
-			r = m.Lookup(c.to)
+		if c.to != "" {
+			to := m.Lookup(c.to)
+			if r == nil || (to != nil && to.Status.Actionable() && !r.Status.Actionable()) {
+				r = to
+			}
 		}
 		if r == nil {
 			unmapped = append(unmapped, c)

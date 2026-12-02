@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,8 +47,27 @@ func sourceFiles(t *testing.T, root string, dirs ...string) []string {
 	return files
 }
 
+// alternatives returns, for each alternative of each {a,b} group in pattern,
+// the pattern with that group replaced by the alternative. It returns nil for
+// a pattern without braces.
+func alternatives(pattern string) []string {
+	var out []string
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] != '{' {
+			continue
+		}
+		end := i + strings.IndexByte(pattern[i:], '}')
+		for _, alt := range strings.Split(pattern[i+1:end], ",") {
+			out = append(out, pattern[:i]+alt+pattern[end+1:])
+		}
+		i = end
+	}
+	return out
+}
+
 // TestMap keeps map.txt in step with the tree: every Node file has a rule,
-// every rule applies to some file, and every target exists.
+// every rule, and every {a,b} alternative of a rule, applies to some file,
+// and every target exists.
 func TestMap(t *testing.T) {
 	root := repoRoot(t)
 	m, err := Default()
@@ -54,18 +75,27 @@ func TestMap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	used := map[*Rule]bool{}
+	used := map[*Rule][]string{}
 	for _, f := range sourceFiles(t, root, Roots...) {
 		r := m.Lookup(f)
 		if r == nil {
 			t.Errorf("%s: no rule in map.txt; add one", f)
 			continue
 		}
-		used[r] = true
+		used[r] = append(used[r], candidates(f)...)
 	}
 	for _, r := range m.Rules {
-		if !used[r] {
+		if len(used[r]) == 0 {
 			t.Errorf("map.txt:%d: %s applies to no file (renamed upstream, or overridden by later rules)", r.Line, r.Pattern)
+		}
+		for _, alt := range alternatives(r.Pattern) {
+			re, err := compile(alt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(used[r], re.MatchString) {
+				t.Errorf("map.txt:%d: %s in %s applies to no file (renamed upstream, or overridden by later rules)", r.Line, alt, r.Pattern)
+			}
 		}
 		for _, target := range r.Targets {
 			if _, err := os.Stat(filepath.Join(root, target)); err != nil {

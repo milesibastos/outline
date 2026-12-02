@@ -28,7 +28,7 @@ partial server/models/**                            pocketbase/migrations pocket
 dropped server/models/decorators/**                 # Sequelize decorators
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
-kept    server/models/helpers/{ProsemirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
+kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
@@ -41,8 +41,8 @@ partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/po
 
 dropped server/storage/{database,redis,LockHelper,QueryHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
 ported  server/storage/files/**                     pocketbase/internal/files # PocketBase's filesystem replaces Local and S3 storage
-ported  plugins/storage/**                          pocketbase/internal/files # files.create and files.get
-ported  plugins/search-postgres/**                  pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector
+ported  plugins/storage/server/**                   pocketbase/internal/files # files.create and files.get
+ported  plugins/search-postgres/server/**           pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector
 
 # --- Middleware and shared server code --------------------------------------
 
@@ -97,7 +97,6 @@ todo    server/queues/tasks/{FlattenDocumentStateTask,DocumentUpdateTextTask}.ts
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,TeamUpdatedProcessor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
 todo    server/queues/processors/{NotificationsProcessor,NotificationsRevokeProcessor,DocumentSubscriptionProcessor}.ts # F4.5
 todo    server/queues/tasks/{*NotificationsTask,*NotificationTask,*SubscriptionAddOwnerTask,*SubscriptionRemoveUserTask}.ts # F4.5
 todo    server/queues/processors/WebsocketsProcessor.ts # F5.2: PocketBase realtime
@@ -105,6 +104,7 @@ todo    server/queues/processors/EmailsProcessor.ts # F6.2
 todo    server/queues/tasks/EmailTask.ts            # F6.1
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor,OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts # F3.10, F3.11
 todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,RevokeDynamicOAuthClientsTask,CacheIssueSourcesTask}.ts # F4.6
+todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
 ported  server/queues/tasks/{CleanupOldEventsTask,CleanupOldSearchQueriesTask,CleanupOAuthAuthorizationCodeTask}.ts pocketbase/internal/cleanup
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
 partial server/services/worker.ts                   pocketbase/internal/jobs
@@ -220,6 +220,6 @@ ported  plugins/{google,oidc,azure,discord,slack,email}/server/auth/** pocketbas
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 todo    plugins/passkeys/server/{email,processors}/** # F6.1
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
-todo    plugins/webhooks/**                         # F3.11, F7.2
+todo    plugins/webhooks/server/**                  # F3.11, F7.2
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
 todo    plugins/enterprise/**                       # not in the open source build

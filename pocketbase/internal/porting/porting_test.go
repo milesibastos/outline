@@ -19,6 +19,7 @@ func TestPatterns(t *testing.T) {
 		{"server/*Task.ts", "server/EmailTask.ts", true},
 		{"server/a.ts", "server/aXts", false},
 		{"server/?.ts", "server/a.ts", true},
+		{"server/é.ts", "server/é.ts", true},
 	}
 	for _, c := range cases {
 		re, err := compile(c.pattern)
@@ -50,6 +51,7 @@ func TestLookup(t *testing.T) {
 # comment
 todo    server/**                       # F3
 ported  server/commands/starCreator.ts  pocketbase/internal/repo a/b # the store
+partial server/helpers/Doc.tsx          pocketbase/internal/content
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +62,9 @@ ported  server/commands/starCreator.ts  pocketbase/internal/repo a/b # the store
 	}
 	if r := m.Lookup("server/commands/starCreator.test.ts"); r == nil || r.Status != Ported {
 		t.Fatalf("a test follows the file it tests: %+v", r)
+	}
+	if r := m.Lookup("server/helpers/Doc.test.ts"); r == nil || r.Status != Partial {
+		t.Fatalf("a .test.ts follows the .tsx file it tests: %+v", r)
 	}
 	if r := m.Lookup("server/commands/pinCreator.ts"); r == nil || r.Status != Todo || r.Note != "F3" {
 		t.Fatalf("the last matching rule wins: %+v", r)

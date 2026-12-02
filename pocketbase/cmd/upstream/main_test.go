@@ -17,13 +17,13 @@ dropped server/storage/redis.ts                  # SQLite
 		t.Fatal(err)
 	}
 	changes := parseNameStatus(strings.Join([]string{
-		"M\tserver/commands/starCreator.ts",
-		"A\tserver/commands/starCreator.test.ts",
-		"R087\tserver/commands/starCreator.ts\tserver/commands/starMaker.ts",
-		"M\tserver/routes/api/users/users.ts",
-		"D\tserver/storage/redis.ts",
-		"M\tplugins/new/server/index.ts",
-	}, "\n"))
+		"M", "server/commands/starCreator.ts",
+		"A", "server/commands/starCreator.test.ts",
+		"R087", "server/commands/starCreator.ts", "server/commands/starMaker.ts",
+		"M", "server/routes/api/users/users.ts",
+		"D", "server/storage/redis.ts",
+		"M", "plugins/new/server/index.ts",
+	}, "\x00") + "\x00")
 	if len(changes) != 6 || changes[2].kind != "R" || changes[2].to != "server/commands/starMaker.ts" {
 		t.Fatalf("parseNameStatus: %+v", changes)
 	}
@@ -64,5 +64,46 @@ server/storage/redis.ts  [map.txt:4]
 	report(&b, m, changes, true)
 	if !strings.Contains(b.String(), "  M server/routes/api/users/users.ts\n") {
 		t.Errorf("-v lists the files of todo rules:\n%s", b.String())
+	}
+}
+
+func TestReportRenameIntoPort(t *testing.T) {
+	m, err := porting.Parse(`
+todo    server/**                                # F3
+ported  server/commands/starCreator.ts           pocketbase/internal/repo
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := parseNameStatus("R090\x00server/utils/star.ts\x00server/commands/starCreator.ts\x00")
+	var b strings.Builder
+	report(&b, m, changes, false)
+	if !strings.Contains(b.String(), "## Reapply in the port (ported)") {
+		t.Errorf("a rename into a ported file is reported as ported:\n%s", b.String())
+	}
+}
+
+func TestParseNameStatusQuoting(t *testing.T) {
+	changes := parseNameStatus("M\x00server/a\tb \"é\".ts\x00")
+	if len(changes) != 1 || changes[0].path != "server/a\tb \"é\".ts" {
+		t.Fatalf("parseNameStatus: %+v", changes)
+	}
+	if got := parseNameStatus(""); len(got) != 0 {
+		t.Fatalf("empty output: %+v", got)
+	}
+}
+
+func TestIsRange(t *testing.T) {
+	for rev, want := range map[string]bool{
+		"v1.2.0..v1.3.0": true,
+		"a...b":          true,
+		"HEAD^!":         true,
+		"HEAD^-":         true,
+		"v1.2.0":         false,
+		"server/models":  false,
+	} {
+		if got := isRange(rev); got != want {
+			t.Errorf("isRange(%q) = %v, want %v", rev, got, want)
+		}
 	}
 }

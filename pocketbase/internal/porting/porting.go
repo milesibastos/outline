@@ -15,7 +15,7 @@
 // either alternative. When several rules match a path, the last one wins,
 // as in .gitignore and CODEOWNERS: write broad rules first and the
 // exceptions after them. A Node test (foo.test.ts) follows the rule of the
-// file it tests (foo.ts).
+// file it tests (foo.ts, or foo.tsx).
 //
 // Targets are paths from the repository root to the Go packages or files
 // (or the sidecar files) that hold the port. The note says what to watch
@@ -123,8 +123,12 @@ func Parse(src string) (*Map, error) {
 	return m, nil
 }
 
-// testSuffix matches the ".test" in a Node test's file name.
+// testSuffix matches the ".test" and extension in a Node test's file name.
 var testSuffix = regexp.MustCompile(`\.test(\.[a-z]+)$`)
+
+// sourceExts are the extensions a tested file may have: a foo.test.ts can
+// test foo.tsx.
+var sourceExts = []string{".ts", ".tsx", ".js", ".jsx"}
 
 // IsTest reports whether path is a Node test file.
 func IsTest(path string) bool { return testSuffix.MatchString(path) }
@@ -133,13 +137,32 @@ func IsTest(path string) bool { return testSuffix.MatchString(path) }
 // it, or, for a test file, the file it tests. It returns nil when no rule
 // matches.
 func (m *Map) Lookup(path string) *Rule {
-	path = testSuffix.ReplaceAllString(path, "$1")
+	paths := candidates(path)
 	for i := len(m.Rules) - 1; i >= 0; i-- {
-		if m.Rules[i].re.MatchString(path) {
-			return m.Rules[i]
+		for _, p := range paths {
+			if m.Rules[i].re.MatchString(p) {
+				return m.Rules[i]
+			}
 		}
 	}
 	return nil
+}
+
+// candidates returns the paths whose rule applies to path: path itself, or,
+// for a test file, the file it tests with any source extension.
+func candidates(path string) []string {
+	loc := testSuffix.FindStringSubmatchIndex(path)
+	if loc == nil {
+		return []string{path}
+	}
+	stem := path[:loc[0]]
+	paths := []string{stem + path[loc[2]:loc[3]]}
+	for _, ext := range sourceExts {
+		if p := stem + ext; p != paths[0] {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 // compile turns a pattern into an anchored regular expression.
@@ -180,7 +203,9 @@ func compile(pattern string) (*regexp.Regexp, error) {
 				b.WriteString(",")
 			}
 		default:
-			b.WriteString(regexp.QuoteMeta(string(c)))
+			// Quote the byte, not string(c), which would re-encode each
+			// byte of a multibyte UTF-8 character as a rune.
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
 		}
 	}
 	if inBraces {
