@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/apis"
@@ -134,8 +135,21 @@ type Pagination struct {
 	Limit  int `json:"limit"`
 }
 
-// Check fills in the default limit and refuses values out of range.
-func (p *Pagination) Check() error {
+// Check reads limit and offset from the query string, where nextPath
+// carries them and where they win over the body as in the Node server,
+// fills in the default limit and refuses values out of range.
+func (p *Pagination) Check(e *core.RequestEvent) error {
+	for name, dst := range map[string]*int{"limit": &p.Limit, "offset": &p.Offset} {
+		raw := e.Request.URL.Query().Get(name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", name))
+		}
+		*dst = n
+	}
 	if p.Limit == 0 {
 		p.Limit = 25
 	}

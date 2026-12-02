@@ -20,6 +20,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -144,6 +145,10 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.SecretKey != "" {
+		// main.go attaches the CSRF cookie through the files package.
+		router.Bind(api.AttachCSRFToken(cfg.SecretKey))
 	}
 	se := &core.ServeEvent{App: app, Router: router}
 	if err := app.OnServe().Trigger(se, func(e *core.ServeEvent) error { return nil }); err != nil {
@@ -278,6 +283,21 @@ func (b *browser) postBody(path, body string) (int, map[string]any) {
 func (b *browser) postBodyTo(u, body string) (int, map[string]any) {
 	b.env.t.Helper()
 	res, err := b.Post(u, "application/json", strings.NewReader(body))
+	return decode(b.env.t, res, err)
+}
+
+// csrfPost posts body to path with the browser's cookies and the CSRF token
+// from the cookie the app set, as the web client does for changes.
+func (b *browser) csrfPost(path, body string) (int, map[string]any) {
+	b.env.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, b.url(path), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for _, c := range b.Jar.Cookies(req.URL) {
+		if c.Name == api.CSRFCookieName {
+			req.Header.Set(api.CSRFHeaderName, c.Value)
+		}
+	}
+	res, err := b.Do(req)
 	return decode(b.env.t, res, err)
 }
 
@@ -526,7 +546,7 @@ func TestForgedCallbackIsRejected(t *testing.T) {
 }
 
 func TestSignOutRevokesSession(t *testing.T) {
-	e := setup(t, auth.Config{})
+	e := setup(t, auth.Config{SecretKey: "test-secret"})
 	b := e.browser()
 	b.signIn(ada)
 	srvURL, _ := url.Parse(e.srv.URL)
@@ -540,7 +560,11 @@ func TestSignOutRevokesSession(t *testing.T) {
 		t.Fatal("expected a session cookie")
 	}
 
-	if status, _ := b.post("/api/auth.delete"); status != http.StatusOK {
+	// Signing out with the cookie needs the CSRF token.
+	if status, data := b.post("/api/auth.delete"); status != http.StatusForbidden || data["error"] != "csrf_error" {
+		t.Fatalf("expected a CSRF error, got %d %v", status, data)
+	}
+	if status, _ := b.csrfPost("/api/auth.delete", "{}"); status != http.StatusOK {
 		t.Fatalf("auth.delete: %d", status)
 	}
 	if status, _ := b.info(); status != http.StatusUnauthorized {

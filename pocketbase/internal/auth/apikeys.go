@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
@@ -40,7 +41,9 @@ func isAPIKey(token string) bool {
 }
 
 // apiKeySession loads the user an API key belongs to, checking the key
-// has not expired. The session keeps the key's scope for authorize.
+// has not expired. The session keeps the key's scope for authorize, and the
+// key for set to mark it used. Database failures are returned as they are,
+// not as an invalid key.
 func apiKeySession(e *core.RequestEvent, token string) (*session, error) {
 	// The literal conditions match the partial unique indexes on hash and
 	// secret, so SQLite searches both instead of scanning the table.
@@ -51,36 +54,59 @@ func apiKeySession(e *core.RequestEvent, token string) (*session, error) {
 		AndWhere(dbx.HashExp{"deletedAt": ""}).
 		Limit(1).
 		One(key)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errAuthentication("Invalid API key")
+	}
+	if err != nil {
+		return nil, err
 	}
 	if expires := key.GetDateTime("expiresAt"); !expires.IsZero() && expires.Time().Before(time.Now()) {
 		return nil, errAuthentication("API key is expired")
 	}
 
-	user, err := e.App.FindRecordById("users", key.GetString("userId"))
-	if err != nil || !user.GetDateTime("deletedAt").IsZero() {
-		return nil, errAuthentication("Invalid API key")
+	user, err := findLiveRecord(e.App, "users", key.GetString("userId"))
+	if err != nil {
+		return nil, err
 	}
-	team, err := e.App.FindRecordById("teams", user.GetString("teamId"))
-	if err != nil || !team.GetDateTime("deletedAt").IsZero() {
-		return nil, errAuthentication("Invalid API key")
+	team, err := findLiveRecord(e.App, "teams", user.GetString("teamId"))
+	if err != nil {
+		return nil, err
 	}
 	var account *core.Record
 	if id := user.GetString("accountId"); id != "" {
 		account, _ = e.App.FindRecordById(AccountsCollection, id)
 	}
+	return &session{user: user, team: team, account: account, authType: AuthTypeAPI, scope: apiKeyScope(key), apiKey: key}, nil
+}
 
-	// As in the Node server, lastActiveAt is kept to within five minutes,
-	// so API calls do not each write. A raw update leaves updatedAt alone.
-	if last := key.GetDateTime("lastActiveAt"); last.IsZero() || time.Since(last.Time()) > 5*time.Minute {
-		_, err := e.App.NonconcurrentDB().Update(apiKeysCollection,
-			dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": key.Id}).Execute()
-		if err != nil {
-			e.App.Logger().Warn("Could not update the API key's lastActiveAt", "id", key.Id, "error", err)
-		}
+// findLiveRecord returns the record of an API key's user or workspace, or
+// the invalid key error when it is missing or deleted.
+func findLiveRecord(app core.App, collection, id string) (*core.Record, error) {
+	r, err := app.FindRecordById(collection, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errAuthentication("Invalid API key")
 	}
-	return &session{user: user, team: team, account: account, authType: AuthTypeAPI, scope: apiKeyScope(key)}, nil
+	if err != nil {
+		return nil, err
+	}
+	if !r.GetDateTime("deletedAt").IsZero() {
+		return nil, errAuthentication("Invalid API key")
+	}
+	return r, nil
+}
+
+// touchAPIKey records that a key was used. As in the Node server,
+// lastActiveAt is kept to within five minutes, so API calls do not each
+// write. A raw update leaves updatedAt alone.
+func touchAPIKey(e *core.RequestEvent, key *core.Record) {
+	if last := key.GetDateTime("lastActiveAt"); !last.IsZero() && time.Since(last.Time()) <= 5*time.Minute {
+		return
+	}
+	_, err := e.App.NonconcurrentDB().Update(apiKeysCollection,
+		dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": key.Id}).Execute()
+	if err != nil {
+		e.App.Logger().Warn("Could not update the API key's lastActiveAt", "id", key.Id, "error", err)
+	}
 }
 
 // apiKeyScope is a key's scope, or nil for a key without one, which may
@@ -162,21 +188,25 @@ func normalizeScope(scope string) string {
 // registerAPIKeys adds apiKeys.create, apiKeys.list and apiKeys.delete to
 // the signed-in /api group.
 func (h *handlers) registerAPIKeys(g *router.RouterGroup[*core.RequestEvent]) {
+	// Changes made with a session cookie need the CSRF token. apiKeys.list
+	// only reads, so the web client sends it without one, as the Node
+	// server's verifyCSRFToken allows.
+	csrf := api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie)
 	byUser := func(e *core.RequestEvent) string {
 		user, _ := CurrentUser(e)
 		return user.Id
 	}
-	g.POST("/apiKeys.create", h.apiKeysCreate).Bind(RequireAppSession(), api.RateLimit(25, time.Minute, byUser))
+	g.POST("/apiKeys.create", h.apiKeysCreate).Bind(csrf, RequireAppSession(), api.RateLimit(25, time.Minute, byUser))
 	g.POST("/apiKeys.list", h.apiKeysList)
-	g.POST("/apiKeys.delete", h.apiKeysDelete).Bind(RequireAppSession())
+	g.POST("/apiKeys.delete", h.apiKeysDelete).Bind(csrf, RequireAppSession())
 }
 
 func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 	user, team := CurrentUser(e)
 	var body struct {
-		Name      string         `json:"name"`
-		ExpiresAt types.DateTime `json:"expiresAt"`
-		Scope     *[]string      `json:"scope"`
+		Name      string    `json:"name"`
+		ExpiresAt string    `json:"expiresAt"`
+		Scope     *[]string `json:"scope"`
 	}
 	if err := e.BindBody(&body); err != nil {
 		return api.ValidationError("Invalid request body")
@@ -184,6 +214,15 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 	body.Name = strings.TrimSpace(body.Name)
 	if n := len([]rune(body.Name)); n < 3 || n > 255 {
 		return api.ValidationError("name: must be between 3 and 255 characters")
+	}
+
+	// types.DateTime reads a date it cannot parse as no date, which would
+	// make a key that never expires, so the parsed date is checked.
+	var expiresAt types.DateTime
+	if body.ExpiresAt != "" {
+		if expiresAt, _ = types.ParseDateTime(body.ExpiresAt); expiresAt.IsZero() {
+			return api.ValidationError("expiresAt: Invalid date")
+		}
 	}
 	if !canCreateAPIKey(user, team) {
 		return api.AuthorizationError()
@@ -212,7 +251,7 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 		"userId":    user.Id,
 		"hash":      security.SHA256(value),
 		"last4":     value[len(value)-4:],
-		"expiresAt": body.ExpiresAt,
+		"expiresAt": expiresAt,
 		"scope":     scope,
 	})
 	if err := e.App.Save(key); err != nil {
@@ -237,7 +276,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 	if err := e.BindBody(&body); err != nil {
 		return api.ValidationError("Invalid request body")
 	}
-	if err := body.Check(); err != nil {
+	if err := body.Check(e); err != nil {
 		return err
 	}
 	sort := body.Sort
@@ -268,7 +307,10 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		q = q.AndWhere(dbx.HashExp{"users.id": actor.Id})
 	}
 	if body.Query != "" {
-		q = q.AndWhere(dbx.Like("apiKeys.name", body.Query))
+		// dbx.Like escapes with backslashes but names no escape character,
+		// which SQLite's LIKE needs, so "_" and "%" would never match.
+		q = q.AndWhere(dbx.NewExp(`[[apiKeys.name]] LIKE {:query} ESCAPE '\'`,
+			dbx.Params{"query": "%" + likeEscaper.Replace(body.Query) + "%"}))
 	}
 
 	var keys []*core.Record
@@ -306,13 +348,19 @@ func (h *handlers) apiKeysDelete(e *core.RequestEvent) error {
 	var body struct {
 		ID string `json:"id"`
 	}
-	if err := e.BindBody(&body); err != nil || body.ID == "" {
-		return api.ValidationError("id: required")
+	if err := e.BindBody(&body); err != nil {
+		return api.ValidationError("Invalid request body")
+	}
+	id := strings.ToLower(body.ID)
+	if len(id) != 36 || uuid.Validate(id) != nil {
+		return api.ValidationError("id: must be a valid uuid")
 	}
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		key, err := tx.FindFirstRecordByFilter(apiKeysCollection, "id = {:id} && deletedAt = ''", dbx.Params{"id": body.ID})
+		key, err := tx.FindFirstRecordByFilter(apiKeysCollection, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
+
+		// As in the Node server, whose delete policy refuses a missing key.
 		if errors.Is(err, sql.ErrNoRows) {
-			return api.NotFoundError()
+			return api.AuthorizationError()
 		}
 		if err != nil {
 			return err
@@ -332,6 +380,19 @@ func (h *handlers) apiKeysDelete(e *core.RequestEvent) error {
 
 // presentAPIKey is presenters/apiKey.ts, with a minimal user.
 func presentAPIKey(key, owner *core.Record) map[string]any {
+	// Keys made before hashing end like their secret, as ApiKey's afterFind
+	// hook sets it.
+	last4 := key.GetString("last4")
+	if secret := key.GetString("secret"); secret != "" {
+		last4 = secret[max(0, len(secret)-4):]
+	}
+
+	// PocketBase writes a nil slice as [], which would read as a key with
+	// no access, so a key without a scope gets null.
+	var scope any
+	if s := apiKeyScope(key); s != nil {
+		scope = s
+	}
 	return map[string]any{
 		"id":     key.Id,
 		"userId": key.GetString("userId"),
@@ -342,21 +403,27 @@ func presentAPIKey(key, owner *core.Record) map[string]any {
 			"role":      owner.GetString("role"),
 		},
 		"name":         key.GetString("name"),
-		"scope":        apiKeyScope(key),
-		"last4":        key.GetString("last4"),
-		"createdAt":    key.GetDateTime("createdAt"),
-		"updatedAt":    key.GetDateTime("updatedAt"),
-		"expiresAt":    nullableDate(key.GetDateTime("expiresAt")),
-		"lastActiveAt": nullableDate(key.GetDateTime("lastActiveAt")),
+		"scope":        scope,
+		"last4":        last4,
+		"createdAt":    isoDate(key.GetDateTime("createdAt")),
+		"updatedAt":    isoDate(key.GetDateTime("updatedAt")),
+		"expiresAt":    isoDate(key.GetDateTime("expiresAt")),
+		"lastActiveAt": isoDate(key.GetDateTime("lastActiveAt")),
 	}
 }
 
-func nullableDate(d types.DateTime) any {
+// isoDate writes d as the Node server does (Date.toJSON), or nil when it is
+// empty. PocketBase's own format has a space in place of the "T", which
+// some browsers cannot parse.
+func isoDate(d types.DateTime) any {
 	if d.IsZero() {
 		return nil
 	}
-	return d
+	return d.Time().UTC().Format("2006-01-02T15:04:05.000Z")
 }
+
+// likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // membersCanCreateAPIKeys is the team's membersCanCreateApiKey preference,
 // on unless turned off.

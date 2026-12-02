@@ -50,8 +50,8 @@ type Config struct {
 	// DefaultLanguage is a new user's language when the provider gives none.
 	// Defaults to "en_US".
 	DefaultLanguage string
-	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests to the
-	// API routes here must carry.
+	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
+	// change data through the API routes here must carry.
 	SecretKey string
 }
 
@@ -94,6 +94,9 @@ func Register(app core.App, cfg Config) {
 		if err := ConfigureProviders(se.App, ProvidersFromEnv(os.Getenv)); err != nil {
 			return err
 		}
+		if cfg.SecretKey == "" {
+			se.App.Logger().Warn("SECRET_KEY is not set: signing out and changing API keys with a session cookie will fail the CSRF check")
+		}
 		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
 			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
@@ -108,11 +111,15 @@ func Register(app core.App, cfg Config) {
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
-		se.Router.POST("/api/auth.delete", h.signOut).Bind(RequireUser(cfg), RequireAppSession())
+		// Signing out changes data, so a cookie request needs the CSRF token,
+		// as the Node server's verifyCSRFToken requires.
+		se.Router.POST("/api/auth.delete", h.signOut).Bind(api.Envelope(), RequireUser(cfg), RequireAppSession(),
+			api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
 		h.registerPasskeys(se.Router, byIP)
 
-		// RPC routes for signed-in users.
-		signedIn := se.Router.Group("/api").Bind(api.Envelope(), RequireUser(cfg), api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
+		// RPC routes for signed-in users. Each binds the CSRF check on the
+		// routes that change data.
+		signedIn := se.Router.Group("/api").Bind(api.Envelope(), RequireUser(cfg))
 		h.registerAPIKeys(signedIn)
 		h.registerPasskeyAPI(signedIn)
 

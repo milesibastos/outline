@@ -19,6 +19,7 @@ import (
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -504,6 +505,31 @@ func TestSignInSession(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/files.get?key=public/x/y/z.txt", nil)
 	req.Header.Set("Authorization", "Bearer nope")
 	expectStatus(t, e.do(req, nil), http.StatusNotFound, "not_found")
+}
+
+func TestSignedDownloadIgnoresCredentials(t *testing.T) {
+	e := newEnv(t)
+	attachment, form := e.createAttachment(map[string]any{"name": "a.txt", "contentType": "text/plain", "size": 5}, e.owner)
+	expectStatus(t, e.upload(form, []byte("hello"), nil), http.StatusOK, "")
+	res := e.get("/api/attachments.redirect?id="+attachment["id"].(string), e.owner)
+	expectStatus(t, res, http.StatusFound, "")
+	loc, _ := url.Parse(res.Header().Get("Location"))
+
+	// An API key whose scope does not cover files.get is ignored on a signed
+	// download, as in the Node server, and refused on an unsigned one.
+	key := "ol_api_" + strings.Repeat("k", 38)
+	e.save("apiKeys", map[string]any{"name": "Docs", "userId": e.owner.Id, "hash": security.SHA256(key), "scope": []string{"documents:read"}})
+	expectStatus(t, e.get(loc.RequestURI(), nil, "Authorization", "Bearer "+key), http.StatusOK, "")
+	expectStatus(t, e.get(files.URLForKey(form["key"].(string)), nil, "Authorization", "Bearer "+key),
+		http.StatusForbidden, "authorization_error")
+
+	// A suspended user is refused too, rather than treated as anonymous.
+	e.owner.Set("suspendedAt", time.Now())
+	if err := e.app.Save(e.owner); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, e.get(files.URLForKey(form["key"].(string)), nil, "Authorization", "Bearer "+key),
+		http.StatusForbidden, "user_suspended")
 }
 
 func TestSessionUpload(t *testing.T) {

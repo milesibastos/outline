@@ -468,10 +468,11 @@ func protocolMessage(err error) string {
 }
 
 func (h *handlers) registerPasskeyAPI(g *router.RouterGroup[*core.RequestEvent]) {
+	csrf := api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie)
 	passkeys := g.Group("/passkeys.").Bind(RequireAppSession())
 	passkeys.POST("list", h.passkeysList)
-	passkeys.POST("update", h.passkeysUpdate)
-	passkeys.POST("delete", h.passkeysDelete)
+	passkeys.POST("update", h.passkeysUpdate).Bind(csrf)
+	passkeys.POST("delete", h.passkeysDelete).Bind(csrf)
 }
 
 func (h *handlers) passkeysList(e *core.RequestEvent) error {
@@ -480,7 +481,7 @@ func (h *handlers) passkeysList(e *core.RequestEvent) error {
 	if err := e.BindBody(&body); err != nil {
 		return api.ValidationError("Invalid request body")
 	}
-	if err := body.Check(); err != nil {
+	if err := body.Check(e); err != nil {
 		return err
 	}
 	passkeys, err := e.App.FindRecordsByFilter(passkeysCollection, "userId = {:user}", "-createdAt",
@@ -546,6 +547,10 @@ func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
 
 // ownPasskey finds a passkey the user may read, update and delete: their own.
 func ownPasskey(tx core.App, user *core.Record, id string) (*core.Record, error) {
+	id = strings.ToLower(id)
+	if len(id) != 36 || uuid.Validate(id) != nil {
+		return nil, api.ValidationError("id: must be a valid uuid")
+	}
 	passkey, err := tx.FindRecordById(passkeysCollection, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, api.NotFoundError()
@@ -563,9 +568,9 @@ func ownPasskey(tx core.App, user *core.Record, id string) (*core.Record, error)
 func presentPasskey(p *core.Record) map[string]any {
 	return map[string]any{
 		"id":           p.Id,
-		"createdAt":    p.GetDateTime("createdAt"),
-		"updatedAt":    p.GetDateTime("updatedAt"),
-		"lastActiveAt": nullableDate(p.GetDateTime("lastActiveAt")),
+		"createdAt":    isoDate(p.GetDateTime("createdAt")),
+		"updatedAt":    isoDate(p.GetDateTime("updatedAt")),
+		"lastActiveAt": isoDate(p.GetDateTime("lastActiveAt")),
 		"name":         p.GetString("name"),
 		"userAgent":    p.GetString("userAgent"),
 		"aaguid":       p.GetString("aaguid"),

@@ -112,6 +112,8 @@ type session struct {
 	authType            string
 	// scope is an API key's scope, nil when it may reach every route.
 	scope []string
+	// apiKey is the key of an API key session, nil otherwise.
+	apiKey *core.Record
 }
 
 // authorize refuses a route outside an API key's scope.
@@ -122,6 +124,8 @@ func (s *session) authorize(e *core.RequestEvent) error {
 	return nil
 }
 
+// set makes the session the request's, once authorize has let it through,
+// and marks an API key used.
 func (s *session) set(e *core.RequestEvent) {
 	if s.account != nil {
 		e.Auth = s.account
@@ -129,16 +133,23 @@ func (s *session) set(e *core.RequestEvent) {
 	e.Set(userKey, s.user)
 	e.Set(teamKey, s.team)
 	e.Set(authTypeKey, s.authType)
+	if s.apiKey != nil {
+		touchAPIKey(e, s.apiKey)
+	}
 }
 
 func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
 	token, fromCookie := "", false
 	if header := e.Request.Header.Get("Authorization"); header != "" {
-		scheme, credentials, ok := strings.Cut(header, " ")
-		if !ok || !strings.EqualFold(scheme, "Bearer") || credentials == "" || strings.Contains(credentials, " ") {
+		// As parseAuthentication: the header has two parts, and only the
+		// Bearer scheme gives a token.
+		parts := strings.Split(header, " ")
+		if len(parts) != 2 {
 			return nil, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
 		}
-		token = credentials
+		if strings.EqualFold(parts[0], "Bearer") {
+			token = parts[1]
+		}
 	} else if c, err := e.Request.Cookie(SessionCookie); err == nil {
 		token, fromCookie = c.Value, true
 	}
