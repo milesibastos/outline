@@ -250,7 +250,7 @@ todo    server/routes/{shares,embeds}.ts            # F8.2
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 ported  server/mcp/**                               pocketbase/internal/mcp # README.md is the package doc (doc.go)
 ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses
-partial server/mcp/{index,util}.ts                  pocketbase/internal/mcp # createMcpServer (the users, collection, comment, attachment, template and fetch tools are registered), tool results, optionalString, schemas, breadcrumb and share URL helpers; buildAPIContext and withTracing come with the tools that use them
+partial server/mcp/{index,util}.ts                  pocketbase/internal/mcp # createMcpServer (the document and revision tools are not registered yet), tool results, schemas, URL, share and breadcrumb helpers (util.go)
 ported  server/mcp/skills/**                        pocketbase/internal/mcp/skills.go pocketbase/internal/mcp/skills # skills/ is a copy; TestSkillsMatchNode fails when it drifts
 ported  server/mcp/tools/users.ts                   pocketbase/internal/mcp/users.go
 ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts pocketbase/internal/mcp # writes go through the API routes (dispatch.go)
