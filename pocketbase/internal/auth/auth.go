@@ -90,6 +90,8 @@ func Register(app core.App, cfg Config) {
 	cfg.DefaultLanguage = cfg.Language()
 	h := &handlers{cfg: cfg}
 
+	RegisterAccountCleanup(app)
+
 	// PocketBase's own OAuth2 sign-in would link identities and create
 	// accounts outside Outline's rules, so it stays closed even if the
 	// collection's OAuth2 switch is turned on in the dashboard.
