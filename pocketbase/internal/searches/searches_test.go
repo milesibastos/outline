@@ -79,6 +79,7 @@ func TestSearchesUpdate(t *testing.T) {
 
 	// should fail with status 400 bad request when an invalid id is provided
 	user.Post("/api/searches.update", map[string]any{"id": "id", "score": 1}).Expect(t, http.StatusBadRequest)
+
 	// should fail with status 400 bad request when an invalid score is provided
 	user.Post("/api/searches.update", map[string]any{"id": search.Id, "score": 2}).Expect(t, http.StatusBadRequest)
 	user.Post("/api/searches.update", map[string]any{"id": search.Id}).Expect(t, http.StatusBadRequest)
@@ -103,6 +104,7 @@ func TestSearchesDelete(t *testing.T) {
 
 	// should fail with status 400 bad request when no id or query is provided
 	user.Post("/api/searches.delete", nil).ExpectError(t, http.StatusBadRequest, "id or query is required")
+
 	// should fail with status 400 bad request when an invalid id is provided
 	user.Post("/api/searches.delete", map[string]any{"id": "id"}).ExpectError(t, http.StatusBadRequest, "id: Invalid UUID")
 

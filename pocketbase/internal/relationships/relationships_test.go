@@ -174,12 +174,25 @@ func TestRelationshipsListAccess(t *testing.T) {
 		}
 	}
 
+	// Drafts are not shared through the collection, so another user's draft
+	// in an open collection is not disclosed either.
+	draft := testutil.Document(t, f.app, f.open, f.admin, "Draft", map[string]any{"publishedAt": ""})
+	f.link(t, draft, visible, "backlink")
+	res := user.Post("/api/relationships.list", map[string]any{"reverseDocumentId": visible.Id}).Expect(t, http.StatusOK)
+	if data := res.Data(); len(data["relationships"].([]any)) != 0 || len(data["documents"].([]any)) != 0 {
+		t.Fatalf("expected the draft not disclosed, got %v", res.JSON)
+	}
+	res = f.as(t, f.admin).Post("/api/relationships.list", map[string]any{"reverseDocumentId": visible.Id}).Expect(t, http.StatusOK)
+	if got := ids(res.Data()["documents"].([]any)); !slices.Contains(got, draft.Id) {
+		t.Fatalf("expected the author to see their draft, got %v", got)
+	}
+
 	// A member of the private collection reads both, with a policy per
 	// document and relationship.
 	testutil.Save(t, f.app, "user_permissions", map[string]any{
 		"userId": f.admin.Id, "outlineCollectionId": closed.Id, "permission": "admin", "createdById": f.admin.Id,
 	})
-	res := f.as(t, f.admin).Post("/api/relationships.list", map[string]any{"documentId": visible.Id}).Expect(t, http.StatusOK)
+	res = f.as(t, f.admin).Post("/api/relationships.list", map[string]any{"documentId": visible.Id}).Expect(t, http.StatusOK)
 	if got := ids(res.Data()["documents"].([]any)); !slices.Equal(got, sorted(secret)) || len(res.JSON["policies"].([]any)) != 2 {
 		t.Fatalf("unexpected admin list %v", res.JSON)
 	}
