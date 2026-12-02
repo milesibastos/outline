@@ -1,9 +1,7 @@
 package oauth
 
 import (
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -12,7 +10,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -29,9 +26,7 @@ const refreshTokenReuseInterval = 10 * time.Second
 // newToken is a prefix and 32 random bytes in hex, like the library's
 // generateAccessToken, generateRefreshToken and generateAuthorizationCode.
 func newToken(prefix string) string {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return prefix + hex.EncodeToString(b)
+	return prefix + security.RandomStringWithAlphabet(64, "0123456789abcdef")
 }
 
 // Token is an issued access token with its refresh token.
@@ -42,16 +37,10 @@ type Token struct {
 	Scope                []string
 }
 
-// grantUser is who a code or refresh token was issued to, and the grant
-// it belongs to.
-type grantUser struct {
-	user    *core.Record
-	grantID string
-}
-
-// saveToken stores a new authentication for the grant, with fresh access
-// and refresh tokens (OAuthInterface.saveToken).
-func saveToken(app core.App, cfg Config, client Client, g grantUser, scope []string) (Token, error) {
+// saveToken stores a new authentication of the grant for user, with fresh
+// access and refresh tokens (OAuthInterface.saveToken). An empty grantID
+// starts a new grant.
+func saveToken(app core.App, cfg Config, client Client, user *core.Record, grantID string, scope []string) (Token, error) {
 	now := time.Now()
 	t := Token{
 		AccessToken:          newToken(auth.OAuthAccessTokenPrefix),
@@ -63,7 +52,6 @@ func saveToken(app core.App, cfg Config, client Client, g grantUser, scope []str
 	if err != nil {
 		return Token{}, err
 	}
-	grantID := g.grantID
 	if grantID == "" {
 		grantID = uuid.NewString()
 	}
@@ -74,7 +62,7 @@ func saveToken(app core.App, cfg Config, client Client, g grantUser, scope []str
 		"refreshTokenExpiresAt": now.Add(cfg.RefreshTokenLifetime),
 		"scope":                 scope,
 		"oauthClientId":         client.Id,
-		"userId":                g.user.Id,
+		"userId":                user.Id,
 		"grantId":               grantID,
 	})
 	return t, app.Save(r)
@@ -93,7 +81,7 @@ func findLive(app core.App, collection string, where dbx.Expression) (*core.Reco
 
 // liveUser returns the user unless it is missing or deleted.
 func liveUser(app core.App, id string) (*core.Record, error) {
-	return findLive(app, "users", dbx.HashExp{"id": id})
+	return auth.LiveRecord(app, "users", id)
 }
 
 // findAuthentication finds the live authentication whose access or refresh
@@ -119,7 +107,7 @@ func findAuthentication(app core.App, field, token string) (*core.Record, *core.
 // grant, after a refresh token was reused (RFC 9700).
 func revokeGrant(app core.App, grantID string) error {
 	return app.RunInTransaction(func(tx core.App) error {
-		if err := revokeGrants(tx, dbx.HashExp{"grantId": grantID}); err != nil {
+		if _, err := revokeGrants(tx, dbx.HashExp{"grantId": grantID}); err != nil {
 			return err
 		}
 		_, err := tx.NonconcurrentDB().Delete(CodesCollection, dbx.HashExp{"grantId": grantID}).Execute()
@@ -159,13 +147,7 @@ func refreshTokenGrant(app core.App, token string) (*core.Record, *core.Record, 
 // The update is atomic, so of concurrent requests rotating one refresh token
 // only one succeeds (OAuthAuthentication.revokeByRefreshToken).
 func revokeRefreshToken(app core.App, token string) (bool, error) {
-	res, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
-		dbx.Params{"deletedAt": types.NowDateTime().String()},
-		dbx.HashExp{"refreshTokenHash": security.SHA256(token), "deletedAt": ""}).Execute()
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+	n, err := revokeGrants(app, dbx.HashExp{"refreshTokenHash": security.SHA256(token)})
 	return n > 0, err
 }
 

@@ -24,6 +24,10 @@ func CanListOAuthClients(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin()
 // mcpEnabled is the team's MCP preference, on unless turned off.
 func (a *Actor) mcpEnabled() bool { return a.Preference("mcp") != false }
 
+// MCPEnabled is the MCP preference of team, which clients that only serve
+// MCP need.
+func MCPEnabled(team *core.Record) bool { return NewActor(nil, team).mcpEnabled() }
+
 // CanOAuthClient reports whether the actor may take the action on an
 // oauth_clients record. Clients no user created (dynamic registration and
 // metadata documents) only serve MCP, so they become unreachable when the

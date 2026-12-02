@@ -66,13 +66,6 @@ func (h *handlers) bindRoutes(r *router.Router[*core.RequestEvent]) {
 // readParams reads a urlencoded form or a JSON object as koa-body does,
 // keeping the string values, which are all the OAuth parameters.
 func readParams(e *core.RequestEvent) (url.Values, error) {
-	if isForm(e) {
-		// The CSRF check may already have parsed the form.
-		if err := e.Request.ParseForm(); err != nil {
-			return nil, api.InvalidRequestError("invalid form body")
-		}
-		return e.Request.PostForm, nil
-	}
 	b, err := api.ReadBody(e)
 	if err != nil {
 		return nil, err
@@ -94,11 +87,32 @@ func isForm(e *core.RequestEvent) bool {
 
 // param is a parameter from the body, or else the query string, as the
 // library's authorize handler reads them.
-func param(e *core.RequestEvent, body url.Values, key string) string {
+func param(body, query url.Values, key string) string {
 	if v := body.Get(key); v != "" {
 		return v
 	}
-	return e.Request.URL.Query().Get(key)
+	return query.Get(key)
+}
+
+// requireParam is the library's check of a required parameter: it is sent,
+// and only has visible ASCII characters.
+func requireParam(name, value string) error {
+	if value == "" {
+		return errInvalidRequest("Missing parameter: `" + name + "`")
+	}
+	if !vschar.MatchString(value) {
+		return errInvalidRequest("Invalid parameter: `" + name + "`")
+	}
+	return nil
+}
+
+// The library's errors that more than one check returns.
+func errPlainPKCE() error {
+	return errInvalidRequest("Invalid request: `code_challenge_method` \"plain\" is not allowed; use \"S256\"")
+}
+
+func errRedirectURIFormat() error {
+	return errInvalidRequest("Invalid request: `redirect_uri` is not a valid URI")
 }
 
 // parseScope is parseScope in the library: nil when no scope is sent.
@@ -136,10 +150,11 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	if err := auth.Authenticate(e, h.deps.Auth); err != nil {
 		return err
 	}
-	if auth.CurrentAuthType(e) != auth.AuthTypeApp {
-		return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Invalid authentication type"}
+	if err := auth.CheckAppSession(e); err != nil {
+		return err
 	}
 	user, team := auth.CurrentUser(e)
+	actor := policy.NewActor(user, team)
 
 	body, err := readParams(e)
 	if err != nil {
@@ -151,11 +166,11 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	}
 	// A metadata document client is fetched again when its cached copy has
 	// expired, so that the redirect URI check uses fresh data.
-	client, err := FindOrFetchClient(e.App, clientID, policy.NewActor(user, team))
+	client, err := FindOrFetchClient(e.App, clientID, actor)
 	if err != nil {
 		return err
 	}
-	if client == nil || !policy.CanOAuthClient(policy.NewActor(user, team), "read", client.Record) {
+	if client == nil || !policy.CanOAuthClient(actor, "read", client.Record) {
 		return api.AuthorizationError()
 	}
 	// Metadata document clients are public and cannot prove a loopback
@@ -164,26 +179,25 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 		return api.ValidationError("PKCE with code_challenge_method S256 is required")
 	}
 
-	if err := checkAuthorizeClient(e, body, client); err != nil {
+	query := e.Request.URL.Query()
+	redirectURIs := client.RedirectURIs()
+	if err := checkAuthorizeClient(body, query, redirectURIs); err != nil {
 		return err
 	}
-	redirectURI := param(e, body, "redirect_uri")
+	redirectURI := param(body, query, "redirect_uri")
 	if redirectURI == "" {
-		redirectURI = client.RedirectURIs()[0]
+		redirectURI = redirectURIs[0]
 	}
-	state := param(e, body, "state")
-	if state == "" {
-		return errInvalidRequest("Missing parameter: `state`")
+	state := param(body, query, "state")
+	if err := requireParam("state", state); err != nil {
+		return err
 	}
-	if !vschar.MatchString(state) {
-		return errInvalidRequest("Invalid parameter: `state`")
-	}
-	if param(e, body, "allowed") == "false" {
+	if param(body, query, "allowed") == "false" {
 		return errAccessDenied("Access denied: user denied access to application")
 	}
 	_, scopeInBody := body["scope"]
-	scopeSent := scopeInBody || e.Request.URL.Query().Has("scope")
-	requested, err := parseScope(param(e, body, "scope"), scopeSent)
+	scopeSent := scopeInBody || query.Has("scope")
+	requested, err := parseScope(param(body, query, "scope"), scopeSent)
 	if err != nil {
 		return err
 	}
@@ -191,17 +205,17 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	switch responseType := param(e, body, "response_type"); {
+	switch responseType := param(body, query, "response_type"); {
 	case responseType == "":
 		return errInvalidRequest("Missing parameter: `response_type`")
 	case responseType != "code":
 		return errUnsupportedResponseType("Unsupported response type: `response_type` is not supported")
 	}
-	challenge := param(e, body, "code_challenge")
-	method := param(e, body, "code_challenge_method")
+	challenge := param(body, query, "code_challenge")
+	method := param(body, query, "code_challenge_method")
 	switch {
 	case method == "plain":
-		return errInvalidRequest(`Invalid request: ` + "`code_challenge_method`" + ` "plain" is not allowed; use "S256"`)
+		return errPlainPKCE()
 	case method != "" && method != "S256":
 		return errInvalidRequest("Invalid request: transform algorithm '" + method + "' not supported")
 	case method == "":
@@ -217,7 +231,7 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	}
 	location, err := url.Parse(redirectURI)
 	if err != nil {
-		return errInvalidRequest("Invalid request: `redirect_uri` is not a valid URI")
+		return errRedirectURIFormat()
 	}
 	q := location.Query()
 	q.Set("code", code)
@@ -229,28 +243,27 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 // checkAuthorizeClient is the library's getClient for the authorize
 // endpoint: the client must have redirect URIs and the requested one must be
 // registered and valid.
-func checkAuthorizeClient(e *core.RequestEvent, body url.Values, client *Client) error {
-	clientID := param(e, body, "client_id")
-	if !vschar.MatchString(clientID) {
+func checkAuthorizeClient(body, query url.Values, registered []string) error {
+	if !vschar.MatchString(param(body, query, "client_id")) {
 		return errInvalidRequest("Invalid parameter: `client_id`")
 	}
-	redirectURI := param(e, body, "redirect_uri")
+	redirectURI := param(body, query, "redirect_uri")
 	if redirectURI != "" && !uriFormat.MatchString(redirectURI) {
-		return errInvalidRequest("Invalid request: `redirect_uri` is not a valid URI")
+		return errRedirectURIFormat()
 	}
-	if len(client.RedirectURIs()) == 0 {
+	if len(registered) == 0 {
 		return errInvalidClient("Invalid client: missing client `redirectUri`")
 	}
-	if redirectURI != "" && !validRedirectURI(*client, redirectURI) {
+	if redirectURI != "" && !validRedirectURI(registered, redirectURI) {
 		return errInvalidClient("Invalid client: `redirect_uri` does not match client value")
 	}
 	return nil
 }
 
 // validRedirectURI is OAuthInterface.validateRedirectUri: the URI must be
-// registered for the client and valid.
-func validRedirectURI(c Client, uri string) bool {
-	return IsRegisteredRedirectURI(c.RedirectURIs(), uri) && IsValidRedirectURI(uri)
+// one of the client's registered URIs, and valid.
+func validRedirectURI(registered []string, uri string) bool {
+	return IsRegisteredRedirectURI(registered, uri) && IsValidRedirectURI(uri)
 }
 
 // tokenResponse is the body the token route answers with.
@@ -287,6 +300,7 @@ func (h *handlers) token(e *core.RequestEvent) error {
 
 	// The library does not require a secret for the refresh_token grant or
 	// for PKCE requests, so it is required here for confidential clients.
+	var known *Client
 	if clientSecret == "" {
 		if grantType == "refresh_token" && refreshToken == "" {
 			return api.ValidationError("Missing refresh_token for refresh_token grant type")
@@ -294,14 +308,13 @@ func (h *handlers) token(e *core.RequestEvent) error {
 		if clientID == "" {
 			return api.ValidationError("Missing client_id")
 		}
-		client, err := FindClientByClientID(e.App, clientID)
-		if err != nil {
+		if known, err = FindClientByClientID(e.App, clientID); err != nil {
 			return err
 		}
-		if client == nil {
+		if known == nil {
 			return errInvalidClient("Invalid client_id")
 		}
-		if client.IsConfidential() {
+		if known.IsConfidential() {
 			return errInvalidClient("Missing client_secret for confidential client")
 		}
 	}
@@ -309,7 +322,7 @@ func (h *handlers) token(e *core.RequestEvent) error {
 	if !isForm(e) {
 		return errInvalidRequest("Invalid request: content must be application/x-www-form-urlencoded")
 	}
-	client, err := h.tokenClient(e, grantType, body)
+	client, err := h.tokenClient(e, grantType, body, known)
 	if err != nil {
 		return err
 	}
@@ -341,8 +354,8 @@ func (h *handlers) token(e *core.RequestEvent) error {
 
 // tokenClient is the library's getClient for the token endpoint: the
 // client of the credentials in the body, which must match its secret when
-// one is sent.
-func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.Values) (*Client, error) {
+// one is sent. known is the client when the route already loaded it.
+func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.Values, known *Client) (*Client, error) {
 	clientID := body.Get("client_id")
 	secret := body.Get("client_secret")
 	pkce := grantType == "authorization_code" && body.Get("code_verifier") != ""
@@ -357,9 +370,12 @@ func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.
 	if secret != "" && !vschar.MatchString(secret) {
 		return nil, errInvalidRequest("Invalid parameter: `client_secret`")
 	}
-	client, err := FindClientByClientID(e.App, clientID)
-	if err != nil {
-		return nil, err
+	client := known
+	if client == nil {
+		var err error
+		if client, err = FindClientByClientID(e.App, clientID); err != nil {
+			return nil, err
+		}
 	}
 	if client == nil {
 		return nil, errInvalidClient("Invalid client: client is invalid")
@@ -380,11 +396,8 @@ func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.
 // it is checked further, so it is exchanged at most once.
 func (h *handlers) codeGrant(e *core.RequestEvent, body url.Values, client Client) (Token, error) {
 	raw := body.Get("code")
-	if raw == "" {
-		return Token{}, errInvalidRequest("Missing parameter: `code`")
-	}
-	if !vschar.MatchString(raw) {
-		return Token{}, errInvalidRequest("Invalid parameter: `code`")
+	if err := requireParam("code", raw); err != nil {
+		return Token{}, err
 	}
 	code, user, err := findCode(e.App, raw)
 	if err != nil {
@@ -411,9 +424,9 @@ func (h *handlers) codeGrant(e *core.RequestEvent, body url.Values, client Clien
 		return Token{}, err
 	}
 	if redirectURI != "" {
-		requested := param(e, body, "redirect_uri")
+		requested := param(body, e.Request.URL.Query(), "redirect_uri")
 		if !uriFormat.MatchString(requested) {
-			return Token{}, errInvalidRequest("Invalid request: `redirect_uri` is not a valid URI")
+			return Token{}, errRedirectURIFormat()
 		}
 		if requested != redirectURI {
 			return Token{}, errInvalidRequest("Invalid request: `redirect_uri` is invalid")
@@ -424,7 +437,7 @@ func (h *handlers) codeGrant(e *core.RequestEvent, body url.Values, client Clien
 	if scope, err = validateScope(scope); err != nil {
 		return Token{}, err
 	}
-	return saveToken(e.App, h.cfg, client, grantUser{user, code.GetString("grantId")}, scope)
+	return saveToken(e.App, h.cfg, client, user, code.GetString("grantId"), scope)
 }
 
 // verifyPKCE checks the code verifier against the code's challenge.
@@ -438,7 +451,7 @@ func verifyPKCE(verifier string, code *core.Record) error {
 	}
 	method := code.GetString("codeChallengeMethod")
 	if method == "plain" {
-		return errInvalidRequest(`Invalid request: ` + "`code_challenge_method`" + ` "plain" is not allowed; use "S256"`)
+		return errPlainPKCE()
 	}
 	if verifier == "" {
 		return errInvalidGrant("Missing parameter: `code_verifier`")
@@ -458,11 +471,8 @@ func verifyPKCE(verifier string, code *core.Record) error {
 // and a new pair issued for the same grant, with the same or fewer scopes.
 func (h *handlers) refreshGrant(e *core.RequestEvent, body url.Values, client Client) (Token, error) {
 	raw := body.Get("refresh_token")
-	if raw == "" {
-		return Token{}, errInvalidRequest("Missing parameter: `refresh_token`")
-	}
-	if !vschar.MatchString(raw) {
-		return Token{}, errInvalidRequest("Invalid parameter: `refresh_token`")
+	if err := requireParam("refresh_token", raw); err != nil {
+		return Token{}, err
 	}
 	a, user, owner, err := refreshTokenGrant(e.App, raw)
 	if err != nil {
@@ -504,7 +514,7 @@ func (h *handlers) refreshGrant(e *core.RequestEvent, body url.Values, client Cl
 	if !revoked {
 		return Token{}, errInvalidGrant("Invalid grant: refresh token is invalid or could not be revoked")
 	}
-	return saveToken(e.App, h.cfg, client, grantUser{user, a.GetString("grantId")}, scope)
+	return saveToken(e.App, h.cfg, client, user, a.GetString("grantId"), scope)
 }
 
 // revoke revokes an access or refresh token (RFC 7009). Unknown tokens are

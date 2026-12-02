@@ -24,8 +24,6 @@ type Config struct {
 	// DisableCIMD turns off client ID metadata documents
 	// (OAUTH_DISABLE_CIMD).
 	DisableCIMD bool
-	// AppName names the protected resource (APP_NAME, default "Outline").
-	AppName string
 }
 
 // ConfigFromEnv reads Config from the environment.
@@ -45,7 +43,6 @@ func ConfigFromEnv() Config {
 		CodeLifetime:         seconds("OAUTH_PROVIDER_AUTHORIZATION_CODE_LIFETIME"),
 		DisableDCR:           flag("OAUTH_DISABLE_DCR"),
 		DisableCIMD:          flag("OAUTH_DISABLE_CIMD"),
-		AppName:              os.Getenv("APP_NAME"),
 	}.withDefaults()
 }
 
@@ -58,9 +55,6 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CodeLifetime <= 0 {
 		c.CodeLifetime = 300 * time.Second
-	}
-	if c.AppName == "" {
-		c.AppName = "Outline"
 	}
 	return c
 }

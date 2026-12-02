@@ -60,7 +60,8 @@ func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 func RegisterProcessors(q *jobs.Queue) {
 	q.Processor("OAuthClientDeletedProcessor", []string{"oauthClients.delete"},
 		func(_ context.Context, app core.App, ev events.Event) error {
-			return revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})
+			_, err := revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})
+			return err
 		})
 
 	q.Processor("OAuthClientUnpublishedProcessor", []string{"oauthClients.update"},
@@ -77,18 +78,24 @@ func RegisterProcessors(q *jobs.Queue) {
 				return nil
 			}
 			// Users outside the client's workspace lose access.
-			return revokeGrants(app, dbx.And(
+			_, err = revokeGrants(app, dbx.And(
 				dbx.HashExp{"oauthClientId": c.Id},
 				dbx.NewExp("[[userId]] NOT IN (SELECT [[id]] FROM {{users}} WHERE [[teamId]] = {:team} AND [[deletedAt]] = '')", dbx.Params{"team": team}),
 			))
+			return err
 		})
 }
 
 // revokeGrants soft deletes the live oauth_authentications matching where,
-// as OAuthAuthentication.destroy does, without hooks or events.
-func revokeGrants(app core.App, where dbx.Expression) error {
-	_, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
+// as OAuthAuthentication.destroy does, without hooks or events, and returns
+// how many it revoked. The update is atomic, so of concurrent requests
+// revoking one grant only one revokes it.
+func revokeGrants(app core.App, where dbx.Expression) (int64, error) {
+	res, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
 		dbx.Params{"deletedAt": types.NowDateTime().String()},
 		dbx.And(where, dbx.HashExp{"deletedAt": ""})).Execute()
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

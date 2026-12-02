@@ -4,10 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
@@ -67,7 +65,7 @@ func errInvalidRedirectURI(msg string) error {
 func envelope() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id:       "outlineOAuthErrors",
-		Priority: api.Envelope().Priority,
+		Priority: api.EnvelopePriority,
 		Func: func(e *core.RequestEvent) error {
 			err := e.Next()
 			if err == nil || e.Written() {
@@ -94,23 +92,7 @@ func toOAuthError(e *core.RequestEvent, err error) (int, string, string) {
 		return oe.Status, oe.Code, oe.Description
 	}
 
-	var ae *api.Error
-	var errorer api.Errorer
-	var re *router.ApiError
-	var ve validation.Errors
-	switch {
-	case errors.As(err, &ae):
-	case errors.As(err, &errorer):
-		ae = errorer.APIError()
-	case errors.As(err, &ve):
-		ae = &api.Error{Status: http.StatusBadRequest, ID: "validation_error", Message: ve.Error()}
-	case errors.As(err, &re):
-		ae = &api.Error{Status: re.Status, Message: re.Message}
-	default:
-		e.App.Logger().Error("OAuth error", "path", e.Request.URL.Path, "error", err)
-		return http.StatusInternalServerError, "server_error", "Internal error"
-	}
-
+	ae := api.ToError(e, err)
 	code := "server_error"
 	switch {
 	case ae.ID == "invalid_redirect_uri":

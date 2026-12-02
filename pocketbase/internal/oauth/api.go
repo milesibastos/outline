@@ -2,9 +2,9 @@ package oauth
 
 import (
 	"encoding/json"
-	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -71,10 +71,7 @@ func (h *handlers) presentManaged(c Client, withSecret bool) (map[string]any, er
 // so a restricted credential cannot trade itself for a durable one.
 func canManageClients(r *service.Request) bool {
 	scope := auth.CurrentScope(r.E)
-	if scope == nil {
-		scope = []string{"*"}
-	}
-	return auth.CanAccess("/api/oauthClients.update", scope)
+	return scope == nil || auth.CanAccess("/api/oauthClients.update", scope)
 }
 
 func (h *handlers) listClients(r *service.Request, b api.Body) error {
@@ -122,7 +119,7 @@ func (h *handlers) clientInfo(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if len([]rune(clientID)) > MaxClientIDLength {
+	if utf8.RuneCountInString(clientID) > MaxClientIDLength {
 		return api.ValidationError("clientId: Too big: expected string to have <=%d characters", MaxClientIDLength)
 	}
 	redirectURI, err := b.String("redirectUri")
@@ -243,7 +240,7 @@ func checkAPIRedirectURIs(uris []string) error {
 		return api.ValidationError("redirectUris: A maximum of %d redirect uris are allowed", maxAPIRedirectURIs)
 	}
 	for _, u := range uris {
-		if len([]rune(u)) > MaxRedirectURILength {
+		if utf8.RuneCountInString(u) > MaxRedirectURILength {
 			return api.ValidationError("redirectUris: Redirect uri must be less than %d characters", MaxRedirectURILength)
 		}
 	}
@@ -402,8 +399,8 @@ func (h *handlers) listAuthentications(r *service.Request, b api.Body) error {
 // deleted, so a grant a token refresh writes meanwhile is revoked too.
 func (h *handlers) deleteAuthentications(r *service.Request, b api.Body) error {
 	// auth({ type: AuthenticationType.APP }): a token cannot revoke grants.
-	if auth.CurrentAuthType(r.E) != auth.AuthTypeApp {
-		return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Invalid authentication type"}
+	if err := auth.CheckAppSession(r.E); err != nil {
+		return err
 	}
 	clientID, err := b.UUID("oauthClientId")
 	if err != nil {

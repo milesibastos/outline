@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -115,10 +115,10 @@ func readRegistration(b api.Body, update bool) (registration, error) {
 		value *string
 	}{{"client_uri", MaxDeveloperURLLength, &r.clientURI}, {"logo_uri", MaxAvatarURLLength, &r.logoURI}} {
 		v, ok, err := api.Get[string](b, f.key)
-		if err != nil || !ok {
-			if err != nil {
-				return r, err
-			}
+		if err != nil {
+			return r, err
+		}
+		if !ok {
 			continue
 		}
 		if !isAbsoluteURL(v) {
@@ -176,12 +176,6 @@ func anonymousContext(e *core.RequestEvent) context.Context {
 	return reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()})
 }
 
-// mcpEnabled is the team's MCP preference, which DCR and metadata document
-// clients need.
-func mcpEnabled(team *core.Record) bool {
-	return policy.NewActor(nil, team).Preference("mcp") != false
-}
-
 // presentDCRClient is the client as RFC 7591 presents it. secret is shown
 // at registration only, and token right after it is issued or rotated.
 func (h *handlers) presentDCRClient(e *core.RequestEvent, team *core.Record, c Client, secret bool, token string) (map[string]any, error) {
@@ -215,9 +209,20 @@ func (h *handlers) presentDCRClient(e *core.RequestEvent, team *core.Record, c C
 	return out, nil
 }
 
-// scheduleLogoUpload copies the logo to file storage in the background.
-func (h *handlers) scheduleLogoUpload(app core.App, c Client, logoURL string) error {
-	return h.deps.Jobs.Enqueue(app, UploadLogoTask, map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL})
+// saveRegistered saves a registered client with an audit event and, when
+// logoURL is set, schedules the copy of its logo to file storage in the same
+// transaction.
+func (h *handlers) saveRegistered(e *core.RequestEvent, c Client, logoURL string) error {
+	return e.App.RunInTransaction(func(tx core.App) error {
+		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{})
+		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
+			return err
+		}
+		if logoURL == "" {
+			return nil
+		}
+		return h.deps.Jobs.Enqueue(tx, UploadLogoTask, map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL})
+	})
 }
 
 // register registers a client for the workspace of the request's host.
@@ -240,16 +245,12 @@ func (h *handlers) register(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if team == nil || !mcpEnabled(team) {
+	if team == nil || !policy.MCPEnabled(team) {
 		return api.NotFoundError()
 	}
 
-	name := in.name
-	if name == "" {
-		name = untitledClient
-	}
 	c, token, err := NewClient(e.App, h.deps.SecretKey, map[string]any{
-		"name":         name,
+		"name":         cmp.Or(in.name, untitledClient),
 		"redirectUris": in.redirectURIs,
 		"clientType":   ClientTypeForAuthMethod(in.authMethod),
 		"developerUrl": in.clientURI,
@@ -259,17 +260,7 @@ func (h *handlers) register(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	err = e.App.RunInTransaction(func(tx core.App) error {
-		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{})
-		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
-			return err
-		}
-		if in.logoURI != "" {
-			return h.scheduleLogoUpload(tx, c, in.logoURI)
-		}
-		return nil
-	})
-	if err != nil {
+	if err := h.saveRegistered(e, c, in.logoURI); err != nil {
 		return err
 	}
 	e.App.Logger().Info("OAuth client registered", "clientId", c.ClientID(), "redirectUris", in.redirectURIs, "teamId", team.Id)
@@ -285,11 +276,10 @@ func (h *handlers) register(e *core.RequestEvent) error {
 // access token is the request's bearer token, which must be the client of
 // the path.
 func registeredClient(e *core.RequestEvent) (*Client, error) {
-	header := e.Request.Header.Get("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") {
+	token, ok := strings.CutPrefix(e.Request.Header.Get("Authorization"), "Bearer ")
+	if !ok {
 		return nil, api.AuthenticationError("Missing or invalid Authorization header")
 	}
-	token := strings.TrimPrefix(header, "Bearer ")
 	if token == "" {
 		return nil, api.AuthenticationError("Missing registration access token")
 	}
@@ -308,7 +298,7 @@ func registeredClient(e *core.RequestEvent) (*Client, error) {
 
 // clientTeam is the live workspace of a registered client.
 func clientTeam(app core.App, c *Client) (*core.Record, error) {
-	team, err := findLive(app, "teams", dbx.HashExp{"id": c.GetString("teamId")})
+	team, err := auth.LiveRecord(app, "teams", c.GetString("teamId"))
 	if err != nil {
 		return nil, err
 	}
@@ -367,17 +357,7 @@ func (h *handlers) updateRegistration(e *core.RequestEvent) error {
 		c.Set("avatarUrl", "")
 	}
 	token := c.RotateRegistrationToken()
-	err = e.App.RunInTransaction(func(tx core.App) error {
-		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{})
-		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
-			return err
-		}
-		if in.logoURI != "" {
-			return h.scheduleLogoUpload(tx, *c, in.logoURI)
-		}
-		return nil
-	})
-	if err != nil {
+	if err := h.saveRegistered(e, *c, in.logoURI); err != nil {
 		return err
 	}
 	body, err := h.presentDCRClient(e, team, *c, false, token)

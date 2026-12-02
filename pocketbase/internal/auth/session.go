@@ -121,12 +121,21 @@ func RequireAppSession() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRequireAppSession",
 		Func: func(e *core.RequestEvent) error {
-			if CurrentAuthType(e) != AuthTypeApp {
-				return apiError(e, errAuthorization("Invalid authentication type"))
+			if err := CheckAppSession(e); err != nil {
+				return apiError(e, err)
 			}
 			return e.Next()
 		},
 	}
+}
+
+// CheckAppSession is RequireAppSession for a route that answers errors in
+// its own format: it refuses a request not made with a session.
+func CheckAppSession(e *core.RequestEvent) *Error {
+	if CurrentAuthType(e) != AuthTypeApp {
+		return errAuthorization("Invalid authentication type")
+	}
+	return nil
 }
 
 // CurrentUser returns the workspace user and workspace RequireUser loaded.

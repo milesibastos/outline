@@ -60,7 +60,7 @@ func TestValidRedirectURI(t *testing.T) {
 			c = clientWith(t, app, tc.registered...)
 		}
 		for _, uri := range tc.uris {
-			if got := validRedirectURI(c, uri); got != tc.want {
+			if got := validRedirectURI(c.RedirectURIs(), uri); got != tc.want {
 				t.Errorf("%s: validRedirectURI(%q) = %v, want %v", tc.name, uri, got, tc.want)
 			}
 		}

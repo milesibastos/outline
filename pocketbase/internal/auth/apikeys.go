@@ -82,30 +82,28 @@ func apiKeySession(e *core.RequestEvent, token string) (*session, error) {
 // findLiveRecord returns the record of an API key's user or workspace, or
 // the invalid key error when it is missing or deleted.
 func findLiveRecord(app core.App, collection, id string) (*core.Record, error) {
-	r, err := app.FindRecordById(collection, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errAuthentication("Invalid API key")
+	r, err := LiveRecord(app, collection, id)
+	if err == nil && r == nil {
+		err = errAuthentication("Invalid API key")
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !r.GetDateTime("deletedAt").IsZero() {
-		return nil, errAuthentication("Invalid API key")
-	}
-	return r, nil
+	return r, err
 }
 
-// touchAPIKey records that a key was used. As in the Node server,
-// lastActiveAt is kept to within five minutes, so API calls do not each
-// write. A raw update leaves updatedAt alone.
-func touchAPIKey(e *core.RequestEvent, key *core.Record) {
-	if last := key.GetDateTime("lastActiveAt"); !last.IsZero() && time.Since(last.Time()) <= 5*time.Minute {
+// touchAPIKey records that a key was used.
+func touchAPIKey(e *core.RequestEvent, key *core.Record) { touchLastActive(e, key) }
+
+// touchLastActive records that an API key, OAuth grant or OAuth client was
+// used. As in the Node server, lastActiveAt is kept to within five minutes,
+// so requests do not each write. A raw update leaves updatedAt alone, as
+// Node's silent saves do.
+func touchLastActive(e *core.RequestEvent, r *core.Record) {
+	if last := r.GetDateTime("lastActiveAt"); !last.IsZero() && time.Since(last.Time()) <= 5*time.Minute {
 		return
 	}
-	_, err := e.App.NonconcurrentDB().Update(apiKeysCollection,
-		dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": key.Id}).Execute()
+	_, err := e.App.NonconcurrentDB().Update(r.Collection().Name,
+		dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": r.Id}).Execute()
 	if err != nil {
-		e.App.Logger().Warn("Could not update the API key's lastActiveAt", "id", key.Id, "error", err)
+		e.App.Logger().Warn("Could not update lastActiveAt", "collection", r.Collection().Name, "id", r.Id, "error", err)
 	}
 }
 

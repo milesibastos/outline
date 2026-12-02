@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"cmp"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
 // This file ports server/routes/discovery/mcp.ts: the authorization server
@@ -33,7 +35,7 @@ func (h *handlers) discoveryTeam(e *core.RequestEvent) (*core.Record, bool, erro
 	if err != nil {
 		return nil, false, err
 	}
-	return team, team == nil || mcpEnabled(team), nil
+	return team, team == nil || policy.MCPEnabled(team), nil
 }
 
 // authorizationServerMetadata is served only at the root, as the issuer has
@@ -83,7 +85,7 @@ func (h *handlers) protectedResourceMetadata(e *core.RequestEvent) error {
 	}
 	return e.JSON(http.StatusOK, map[string]any{
 		"resource":                 origin + path,
-		"resource_name":            h.cfg.AppName,
+		"resource_name":            cmp.Or(h.deps.Auth.AppName, "Outline"),
 		"authorization_servers":    []string{origin},
 		"scopes_supported":         MCPScopes,
 		"bearer_methods_supported": []string{"header"},

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -89,11 +88,7 @@ func expectOAuthError(t *testing.T, res testutil.Response, status int, code, des
 	}
 }
 
-func randomHex() string {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
+func randomHex() string { return security.RandomStringWithAlphabet(64, "0123456789abcdef") }
 
 // grant is an issued access and refresh token pair.
 type grant struct {
