@@ -255,18 +255,24 @@ func SidecarFromEnv() *Sidecar {
 }
 
 // importTimeout bounds an import's calls, which convert whole files and
-// can outlast the client's timeout: Outline's import task has no limit,
-// and PocketBase's five-minute server timeouts bound the request anyway.
+// can outlast the client's timeout: Outline's import task has no limit.
 const importTimeout = 5 * time.Minute
+
+// MaxImportSize is the largest file ConvertImport can send: the sidecar
+// reads request bodies up to 50MB, and the file travels base64 encoded.
+const MaxImportSize = 37 << 20
 
 func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
 	return s.callWith(ctx, s.Client, method, in, out)
 }
 
-// callImport is call with at least importTimeout.
+// callImport is call with at least importTimeout, or no timeout when the
+// client has none.
 func (s *Sidecar) callImport(ctx context.Context, method string, in, out any) error {
 	client := *s.Client
-	client.Timeout = max(client.Timeout, importTimeout)
+	if client.Timeout > 0 {
+		client.Timeout = max(client.Timeout, importTimeout)
+	}
 	return s.callWith(ctx, &client, method, in, out)
 }
 

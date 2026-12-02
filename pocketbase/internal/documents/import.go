@@ -4,6 +4,8 @@ package documents
 // DocumentImportTask and documentImporter.
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
@@ -20,6 +23,12 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
+
+// importRequestTimeout is how long documents.import may take to receive
+// the file and import it, as files.create allows uploads: Outline's import
+// task has no limit, and PocketBase's five-minute server timeouts would
+// end a slow upload or conversion.
+const importRequestTimeout = 30 * time.Minute
 
 // importTarget is where an imported document goes.
 type importTarget struct {
@@ -67,11 +76,19 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 // importFile imports the import upload attachmentID, or else the uploaded
 // file, returning the document's id. An import upload's file is removed
 // before it returns, once imported or not, as DocumentImportTask removes
-// it before the request is answered.
+// it before the request is answered. As on Outline's worker, the import
+// goes on when the client goes away, so the upload is not lost to it.
 func (h *handlers) importFile(r *service.Request, attachmentID string, upload *multipart.FileHeader, to importTarget) (string, error) {
+	ir := *r
+	ir.Ctx = context.WithoutCancel(r.Ctx)
+	r = &ir
+
 	var file content.ImportFile
 	if attachmentID != "" {
 		a, err := r.E.App.FindRecordById("attachments", attachmentID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
 		if err != nil || !files.CanManageAttachment(files.ActorFor(r.Actor), a) {
 			return "", api.AuthorizationError()
 		}
@@ -89,12 +106,19 @@ func (h *handlers) importFile(r *service.Request, attachmentID string, upload *m
 			}
 		}()
 		file = content.ImportFile{FileName: files.AttachmentName(a), MimeType: a.GetString("contentType")}
-		if file.Data, err = h.deps.Storage.Read(key); err != nil {
+		file.Data, err = h.deps.Storage.ReadAtMost(r.Ctx, key, content.MaxImportSize)
+		if errors.Is(err, files.ErrTooLarge) {
+			return "", importTooLarge()
+		}
+		if err != nil {
 			return "", importError(r, err)
 		}
 	} else {
 		// Outline stores the upload for its worker to read back; here the
 		// import runs in the request, so the file is read directly.
+		if upload.Size > content.MaxImportSize {
+			return "", importTooLarge()
+		}
 		file = content.ImportFile{FileName: upload.Filename, MimeType: upload.Header.Get("Content-Type")}
 		var err error
 		if file.Data, err = readUpload(upload); err != nil {
@@ -233,13 +257,20 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	return id, err
 }
 
+// importTooLarge refuses a file larger than the sidecar accepts, before it
+// is read and sent there.
+func importTooLarge() error {
+	return api.InvalidRequestError("The selected file was larger than the " + files.HumanBytes(content.MaxImportSize) + " maximum size")
+}
+
 // importError is how DocumentImportTask.scheduleAndWait reports a failed
 // import: as an invalid request with its message. Failures that are not
-// the import's own, such as the sidecar or storage being unreachable or a
-// database error, are logged and answered without their details, which
-// would name internal hosts and paths.
+// the import's own, such as the sidecar or storage being unreachable or
+// refusing the call (a wrong secret, a route it lacks), or a database
+// error, are logged and answered without their details, which would name
+// internal hosts and paths.
 func importError(r *service.Request, err error) error {
-	if se, ok := errors.AsType[*content.Error](err); ok && se.Status < http.StatusInternalServerError {
+	if se, ok := errors.AsType[*content.Error](err); ok && (se.Status == http.StatusBadRequest || se.Status == http.StatusRequestEntityTooLarge) {
 		return api.InvalidRequestError(se.Message)
 	}
 	if ae, ok := errors.AsType[*api.Error](err); ok {

@@ -254,7 +254,7 @@ export async function convertImport(
     fileName,
     mimeType,
   });
-  return { content: doc.toJSON() as ProsemirrorData, title, icon };
+  return { content: doc.toJSON(), title, icon };
 }
 
 /**

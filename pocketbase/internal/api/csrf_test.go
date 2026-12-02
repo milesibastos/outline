@@ -122,3 +122,26 @@ func TestVerifyCSRFTokenFormFieldRefused(t *testing.T) {
 		}
 	}
 }
+
+// A form the check cannot parse is refused, rather than read in part by
+// the route, and a token in the query string is not the form's.
+func TestVerifyCSRFTokenFormFieldParsing(t *testing.T) {
+	raw := []byte("0123456789abcdef")
+	token := hex.EncodeToString(raw) + "." + signCSRF(raw, "secret")
+	request := func(target, body string) *core.RequestEvent {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(&http.Cookie{Name: "accessToken", Value: "session"})
+		r.AddCookie(&http.Cookie{Name: CSRFCookieName, Value: token})
+		return &core.RequestEvent{Event: router.Event{Response: httptest.NewRecorder(), Request: r}}
+	}
+
+	err := VerifyCSRFToken(request("/api/documents.import", url.Values{CSRFFieldName: {token}}.Encode()+"&title=%zz"), "secret", "accessToken")
+	if e, ok := err.(*Error); !ok || e.Status != http.StatusBadRequest {
+		t.Fatalf("malformed form: expected an invalid request, got %v", err)
+	}
+	err = VerifyCSRFToken(request("/api/documents.import?"+CSRFFieldName+"="+url.QueryEscape(token), "title=x"), "secret", "accessToken")
+	if e, ok := err.(*Error); !ok || e.ID != "csrf_error" {
+		t.Fatalf("query string token: expected a CSRF error, got %v", err)
+	}
+}
