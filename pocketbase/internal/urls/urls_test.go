@@ -101,8 +101,6 @@ func TestIsInternal(t *testing.T) {
 	if IsInternal("", "https://example.com/") {
 		t.Error("IsInternal with no base URL")
 	}
-<<<<<<< HEAD
-=======
 
 	// Default ports and a trailing dot name the same host, as in parseDomain.
 	for href, want := range map[string]bool{
@@ -115,5 +113,4 @@ func TestIsInternal(t *testing.T) {
 			t.Errorf("IsInternal(%q) = %v, want %v", href, got, want)
 		}
 	}
->>>>>>> claude/project-thread-h0tkf1-webhooks
 }

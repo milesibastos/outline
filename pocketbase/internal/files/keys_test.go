@@ -116,10 +116,7 @@ func TestFileNameFromURL(t *testing.T) {
 		"https://example.com/caf%C3%A9%20menu.png":       "café menu.png",
 		"https://example.com/report%20final.pdf?v=2#top": "report final.pdf",
 		"https://example.com/100%25.png":                 "100%.png",
-<<<<<<< HEAD
-=======
 		"https://example.com/bad%name.txt":               "bad%name.txt",
->>>>>>> claude/project-thread-h0tkf1-webhooks
 	} {
 		if got, ok := fileNameFromURL(url); !ok || got != want {
 			t.Errorf("fileNameFromURL(%q) = %q, %v; want %q", url, got, ok, want)
@@ -131,8 +128,6 @@ func TestFileNameFromURL(t *testing.T) {
 		}
 	}
 }
-<<<<<<< HEAD
-=======
 
 func TestStoredContentType(t *testing.T) {
 	for declared, want := range map[string]string{
@@ -179,4 +174,3 @@ func TestEscapeStrayPercents(t *testing.T) {
 		}
 	}
 }
->>>>>>> claude/project-thread-h0tkf1-webhooks

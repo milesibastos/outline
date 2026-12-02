@@ -7,13 +7,9 @@ import (
 
 // IsInternal reports whether href links inside the app at baseURL, like
 // isInternalUrl in shared/utils/urls.ts on the server: relative paths are
-<<<<<<< HEAD
-// internal, and so are absolute URLs on baseURL's host and port.
-=======
 // internal, and so are absolute URLs on baseURL's host and port. Hosts are
 // compared without case or a trailing dot, and a scheme's default port is
 // the same as no port, as parseDomain compares them.
->>>>>>> claude/project-thread-h0tkf1-webhooks
 func IsInternal(baseURL, href string) bool {
 	if href == "" {
 		return false
@@ -29,9 +25,6 @@ func IsInternal(baseURL, href string) bool {
 	if err != nil {
 		return false
 	}
-<<<<<<< HEAD
-	return strings.EqualFold(base.Hostname(), target.Hostname()) && base.Port() == target.Port()
-=======
 	baseHost, basePort := hostAndPort(base)
 	host, port := hostAndPort(target)
 	return baseHost == host && basePort == port
@@ -49,5 +42,4 @@ func hostAndPort(u *url.URL) (string, string) {
 		port = ""
 	}
 	return host, port
->>>>>>> claude/project-thread-h0tkf1-webhooks
 }
