@@ -51,7 +51,7 @@ func (s *Store) CreateStar(ctx context.Context, documentID, collectionID, index 
 		star, err = tx.Stars().FindOrCreate(ctx, Star{
 			UserID: actor.UserID, DocumentID: documentID, CollectionID: collectionID, Index: index,
 		}, func() (string, error) {
-			first, err := edgeIndex(tx.app, "stars", dbx.HashExp{"userId": actor.UserID},
+			first, err := EdgeIndex(tx.app, "stars", dbx.HashExp{"userId": actor.UserID},
 				"[[index]] ASC", "[[updatedAt]] DESC")
 			if err != nil {
 				return "", err

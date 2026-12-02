@@ -1095,12 +1095,13 @@
       {
         "help": "",
         "hidden": false,
-        "id": "bool247931724",
+        "id": "json247931724",
+        "maxSize": 16,
         "name": "commenting",
         "presentable": false,
         "required": false,
         "system": false,
-        "type": "bool"
+        "type": "json"
       },
       {
         "help": "",

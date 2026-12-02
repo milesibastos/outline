@@ -2,6 +2,8 @@ package main
 
 import (
 	"log"
+	"os"
+	"slices"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
@@ -10,11 +12,16 @@ import (
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
+	"github.com/milesibastos/outline/pocketbase/internal/collab"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -36,14 +43,28 @@ func main() {
 	queue := jobs.Register(app, jobs.ConfigFromEnv())
 	kv.Register(app)
 
-	auth.Register(app, auth.ConfigFromEnv())
+	authConfig := auth.ConfigFromEnv()
+	auth.Register(app, authConfig)
 	files.Register(app)
 	files.RegisterTasks(queue)
 	cleanup.Register(queue)
+	collabConfig := collab.ConfigFromEnv(authConfig)
+	collabConfig.Publisher = queue
+	collab.Register(app, collabConfig)
 
-	// Stars, pins and reactions: their hooks and audit events, which are
-	// queued for event processors in the same transaction.
+	// The API endpoint groups share one sidecar client, job queue and event
+	// publisher, and their writes are audited once. Audit events are queued
+	// for event processors in the change's own transaction.
+	deps := service.Deps{Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue}.WithDefaults(app)
+	// Stars, pins and reactions: their hooks and audit events. They are
+	// left out of the list below, so no write is audited twice.
 	repo.RegisterHooks(app, queue)
+	audited := slices.DeleteFunc(slices.Concat(collections.Audited, documents.Audited), func(name string) bool {
+		return slices.Contains(repo.Audited, name)
+	})
+	events.Register(app, deps.Events, audited...)
+	collections.Register(app, deps)
+	documents.Register(app, deps)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
