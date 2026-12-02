@@ -14,9 +14,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// maxNameLength is RevisionValidation.maxNameLength.
-const maxNameLength = 255
-
 // Register adds the revisions.* endpoints. revisions.export is not ported
 // yet: it shares the export code of documents.export.
 func Register(app core.App, deps service.Deps) {
@@ -32,6 +29,9 @@ func Register(app core.App, deps service.Deps) {
 		return se.Next()
 	})
 }
+
+// maxNameLength is RevisionValidation.maxNameLength.
+const maxNameLength = 255
 
 type handlers struct {
 	deps service.Deps
@@ -127,6 +127,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if !b.Has("name") {
 		return api.ValidationError("name: Required")
 	}
+
 	// null clears the name, which is stored as "".
 	name, set, err := api.Get[string](b, "name")
 	if err != nil {
@@ -136,22 +137,29 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		return api.ValidationError("name: must be between 1 and %d characters", maxNameLength)
 	}
 
-	app := r.E.App
-	rev, err := findRevision(app, id)
-	if err != nil {
-		return err
-	}
-	// The revision check needs no query, so it runs before the document's.
-	if !policy.CanRevision(r.Actor, "update", rev) {
-		return api.AuthorizationError()
-	}
-	if _, err := loadDocument(r, app, rev.GetString("documentId"), "update", false); err != nil {
-		return err
-	}
+	// The revision is read and saved in one transaction: a save writes every
+	// column, so a revision read before a concurrent revisions.delete would
+	// otherwise be written back undeleted, with its title and content.
+	var rev *core.Record
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		var err error
+		if rev, err = findRevision(tx, id); err != nil {
+			return err
+		}
 
-	// Like revision.save() in Node, renaming writes no event.
-	rev.Set("name", name)
-	if err := app.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rev); err != nil {
+		// The revision check needs no query, so it runs before the document's.
+		if !policy.CanRevision(r.Actor, "update", rev) {
+			return api.AuthorizationError()
+		}
+		if _, err := loadDocument(r, tx, rev.GetString("documentId"), "update", false); err != nil {
+			return err
+		}
+
+		// Like revision.save() in Node, renaming writes no event.
+		rev.Set("name", name)
+		return tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rev)
+	})
+	if err != nil {
 		return err
 	}
 	return respond(r, rev)
@@ -220,12 +228,13 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	sort, err := b.String("sort")
-	if err != nil {
-		return err
-	}
-	if sort == "" {
-		sort = "createdAt"
+	// Like prefault("createdAt"), only a missing sort takes the default: null
+	// and "" are refused.
+	sort := "createdAt"
+	if b.Has("sort") {
+		if sort, err = b.Required("sort"); err != nil {
+			return err
+		}
 	}
 	if !sortable(sort) {
 		return api.ValidationError("sort: Invalid sort parameter")

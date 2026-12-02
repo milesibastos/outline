@@ -16,6 +16,18 @@ func TestSplitTitleEmoji(t *testing.T) {
 		{"🇧🇷 Brasil", "🇧🇷", "Brasil"},
 		{"❤️ Love", "❤️", "Love"},
 		{`1\. First`, "", "1. First"},
+		{"1️⃣ Step", "1️⃣", "Step"},
+		{"Ⓜ️ Metro", "Ⓜ️", "Metro"},
+		{"⤴️ Up", "⤴️", "Up"},
+		{"⭐ Starred", "⭐", "Starred"},
+
+		// Symbols that are not emoji stay in the title.
+		{"→ Next steps", "", "→ Next steps"},
+		{"★ Favorites", "", "★ Favorites"},
+		{"✓ Done", "", "✓ Done"},
+		{"■ Notes", "", "■ Notes"},
+		{"⌘ Shortcuts", "", "⌘ Shortcuts"},
+		{"10 Tips", "", "10 Tips"},
 	} {
 		emoji, title := splitTitleEmoji(tc.in)
 		if emoji != tc.emoji || title != tc.title {
