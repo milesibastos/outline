@@ -55,9 +55,13 @@ func (c APIClient) Get(ctx context.Context, base, path, token string, out any) (
 
 // GraphQL posts the query to a GraphQL endpoint as the token and decodes
 // its data into out. The first error the endpoint reports fails the call
-// with its message.
+// with its message. Nil variables are left out of the request.
 func (c APIClient) GraphQL(ctx context.Context, endpoint, token, query string, variables map[string]any, out any) error {
-	raw, _ := json.Marshal(map[string]any{"query": query, "variables": variables})
+	payload := map[string]any{"query": query}
+	if variables != nil {
+		payload["variables"] = variables
+	}
+	raw, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return err
@@ -76,6 +80,7 @@ func (c APIClient) GraphQL(ctx context.Context, endpoint, token, query string, v
 			Message string `json:"message"`
 		} `json:"errors"`
 	}{Data: out}
+
 	// A GraphQL error may come with a status that is not a success.
 	if err := json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(&body); err != nil || (len(body.Errors) == 0 && res.StatusCode != http.StatusOK) {
 		return fmt.Errorf("Error while requesting %s; status: %d", c.Service, res.StatusCode)
@@ -104,8 +109,11 @@ func (c APIClient) RequestToken(ctx context.Context, tokenURL string, body any, 
 	if err != nil {
 		return nil, err
 	}
+
+	// Canonical keys, so the client strips credentials on redirects to
+	// other hosts and the headers set below replace the caller's.
 	for k, v := range header {
-		req.Header[k] = v
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")

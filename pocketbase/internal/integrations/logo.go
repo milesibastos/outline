@@ -61,7 +61,8 @@ func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secre
 
 	// The download took a while, so the integration is read again to keep
 	// what changed meanwhile.
-	return app.RunInTransaction(func(tx core.App) error {
+	kept := false
+	err = app.RunInTransaction(func(tx core.App) error {
 		fresh, err := auth.LiveRecord(tx, Collection, integration.Id)
 		if err != nil || fresh == nil {
 			return err
@@ -69,8 +70,21 @@ func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secre
 		var settings map[string]any
 		_ = fresh.UnmarshalJSONField("settings", &settings)
 		fresh.Set("settings", setPath(settings, props.SettingsPath, files.AttachmentURL(attachment)))
-		return tx.Save(fresh)
+		if err := tx.Save(fresh); err != nil {
+			return err
+		}
+		kept = true
+		return nil
 	})
+
+	// A copy no integration points at, because it is gone or was not
+	// saved, is deleted rather than left behind; a retry makes another.
+	if err != nil || !kept {
+		if delErr := app.Delete(attachment); delErr != nil {
+			app.Logger().Warn("Failed to delete an unused integration logo", "attachmentId", attachment.Id, "error", delErr)
+		}
+	}
+	return err
 }
 
 // setPath sets the value at path in m, making the maps on the way, as

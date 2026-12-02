@@ -23,8 +23,9 @@ type Callback struct {
 	// NonceCookie holds the nonce the flow's state must carry.
 	NonceCookie string
 
-	// Authorize, when set, is who may connect the service; anyone else
-	// gets a 403.
+	// Authorize is who may connect the service; anyone else gets a 403.
+	// It is required, so that a plugin cannot leave the check out by
+	// mistake: one that any member may connect passes AnyMember.
 	Authorize func(*policy.Actor) bool
 
 	// FailureReason is the error a failed Install lands on SettingsPath
@@ -36,6 +37,10 @@ type Callback struct {
 	Install func(r *service.Request, code string) (string, error)
 }
 
+// AnyMember is the Authorize of a callback that every member of the team
+// may finish, such as a personal linked account's.
+func AnyMember(*policy.Actor) bool { return true }
+
 // OAuthCallback is the handler of the callback a service sends the user
 // back to, behind auth.PluginCallback. An error the service sent goes back
 // to the settings page. Otherwise the state's nonce must match the cookie
@@ -43,6 +48,9 @@ type Callback struct {
 // are logged as the service's and land on the settings page with
 // FailureReason.
 func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) error {
+	if c.Authorize == nil {
+		panic("integrations: the " + c.Name + " callback has no Authorize")
+	}
 	return func(e *core.RequestEvent) error {
 		q := e.Request.URL.Query()
 		if errParam := q.Get("error"); errParam != "" {
@@ -58,7 +66,7 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 			return err
 		}
 		r := service.NewRequest(e, deps)
-		if c.Authorize != nil && !c.Authorize(r.Actor) {
+		if !c.Authorize(r.Actor) {
 			return api.AuthorizationError()
 		}
 		to, err := c.Install(r, q.Get("code"))
