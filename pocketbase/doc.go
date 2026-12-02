@@ -21,6 +21,7 @@ storage, search and collaboration follow.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
+  - internal/mail/: emails through PocketBase's mailer; see Email below.
   - internal/api/: Outline's API error ids and response envelope, shared by
     ported endpoints (api.Envelope middleware, api.OK), plus CSRF and rate
     limit middleware.
@@ -355,8 +356,17 @@ the details.
 
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
+POST /auth/email with GET and POST /auth/email.callback (magic links),
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
+
+# Email
+
+internal/mail sends emails through PocketBase's mailer. The Node server's
+SMTP_* variables (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
+SMTP_SECURE, SMTP_FROM_EMAIL) are saved on PocketBase's mail settings at
+startup, and email is enabled when SMTP is (Outline's EMAIL_ENABLED). Emails
+are sent during the request for now; they move to the job queue later.
 
 # Importing from Postgres
 

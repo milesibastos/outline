@@ -270,7 +270,18 @@ func (b *browser) post(path string) (int, map[string]any) {
 
 func (b *browser) postTo(u string) (int, map[string]any) {
 	b.env.t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader("{}"))
+	return b.postBodyTo(u, "{}")
+}
+
+// postBody posts a JSON body to path and decodes the JSON answer.
+func (b *browser) postBody(path, body string) (int, map[string]any) {
+	b.env.t.Helper()
+	return b.postBodyTo(b.url(path), body)
+}
+
+func (b *browser) postBodyTo(u, body string) (int, map[string]any) {
+	b.env.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	// Like the web client, echo the CSRF cookie in the header.
 	for _, c := range b.Jar.Cookies(req.URL) {
@@ -284,9 +295,9 @@ func (b *browser) postTo(u string) (int, map[string]any) {
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	body := map[string]any{}
-	_ = json.Unmarshal(raw, &body)
-	return res.StatusCode, body
+	data := map[string]any{}
+	_ = json.Unmarshal(raw, &data)
+	return res.StatusCode, data
 }
 
 func (b *browser) info() (int, map[string]any) {
@@ -515,7 +526,7 @@ func TestForgedCallbackIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if loc := res.Header.Get("Location"); loc != "/?notice=auth-error" {
+	if loc := res.Header.Get("Location"); loc != "/?notice=auth-error&description=Missing+or+expired+sign-in+state" {
 		t.Fatalf("expected auth-error, got %q", loc)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -42,6 +43,8 @@ func main() {
 	// keys live in _kv, in place of Bull and Redis.
 	queue := jobs.Register(app, jobs.ConfigFromEnv())
 	kv.Register(app)
+
+	mail.Register(app)
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)

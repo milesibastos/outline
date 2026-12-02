@@ -96,6 +96,15 @@ func teamURL(cfg Config, team *core.Record) string {
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
 }
 
+// teamBaseURL is Team.url: the workspace's own URL when cloud hosted,
+// otherwise the URL setting.
+func (h *handlers) teamBaseURL(e *core.RequestEvent, team *core.Record) string {
+	if u := teamURL(h.cfg, team); u != "" {
+		return u
+	}
+	return h.baseURL(e)
+}
+
 // tldSuffix matches a trailing top-level domain, as in Team.findAvailableSubdomain.
 var tldSuffix = regexp.MustCompile(`(?i)\s*\.[a-z]{2,}\s*$`)
 

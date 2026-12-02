@@ -10,6 +10,7 @@
 //
 //	GET  /auth/{provider}            start a sign-in
 //	GET  /auth/{provider}.callback   finish it, set the session cookie
+//	POST /auth/email                 send a sign-in link (see email.go)
 //	POST /api/auth.config            the providers the login page shows
 //	POST /api/auth.info              the signed-in user and workspace
 //	POST /api/auth.delete            sign out
@@ -101,6 +102,13 @@ func Register(app core.App, cfg Config) {
 		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
+
+		// Rate limits as in the Node server, per IP address.
+		byIP := func(e *core.RequestEvent) string { return e.RealIP() }
+		se.Router.POST("/auth/email", h.emailStart).Bind(api.Envelope(), api.RateLimit(10, time.Hour, byIP))
+		callbackLimit := api.RateLimit(5, time.Minute, byIP)
+		se.Router.GET("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
+		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
 		// Signing out changes data, so a cookie request needs the CSRF token
@@ -240,11 +248,18 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		return h.fail(e, err)
 	}
 
-	sessionToken, err := NewSessionToken(result.Account, result.Team.Id)
+	return h.startSession(e, result.Account, result.Team, name)
+}
+
+// startSession sets the session cookie for the account in the workspace and
+// sends the browser to the workspace. service names the sign-in method.
+func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record, service string) error {
+	sessionToken, err := NewSessionToken(account, team.Id)
 	if err != nil {
 		return err
 	}
-	expires := time.Now().Add(result.Account.Collection().AuthToken.DurationTime())
+	domain := cookieDomain(h.cfg, requestHost(e))
+	expires := time.Now().Add(account.Collection().AuthToken.DurationTime())
 	e.SetCookie(&http.Cookie{
 		Name:     SessionCookie,
 		Value:    sessionToken,
@@ -259,7 +274,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	// A hint for the login page, as in the Node server.
 	e.SetCookie(&http.Cookie{
 		Name:     "lastSignedIn",
-		Value:    name,
+		Value:    service,
 		Path:     "/",
 		Domain:   domain,
 		Expires:  time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -268,7 +283,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 
 	// When cloud hosted, sign-in finishes on the URL setting's host, so
 	// send the browser on to the workspace.
-	return e.Redirect(http.StatusFound, teamURL(h.cfg, result.Team)+"/home")
+	return e.Redirect(http.StatusFound, teamURL(h.cfg, team)+"/home")
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {
@@ -277,7 +292,11 @@ func (h *handlers) fail(e *core.RequestEvent, err error) error {
 		e.App.Logger().Error("Sign-in failed", "error", err)
 		authErr = errAuth("")
 	}
-	return e.Redirect(http.StatusFound, "/?notice="+url.QueryEscape(authErr.Notice()))
+	location := "/?notice=" + url.QueryEscape(authErr.Notice())
+	if authErr.ID == "auth_error" && authErr.Message != "" {
+		location += "&description=" + url.QueryEscape(authErr.Message)
+	}
+	return e.Redirect(http.StatusFound, location)
 }
 
 func readState(e *core.RequestEvent) (*oauthState, error) {
@@ -346,6 +365,9 @@ func (h *handlers) config(e *core.RequestEvent) error {
 			}
 		}
 		list = append(list, providerConfig{ID: p.Name, Name: display, AuthURL: "/auth/" + p.Name})
+	}
+	if emailSigninEnabled(e.App, team) {
+		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
 	}
 	data["providers"] = list
 	return e.JSON(http.StatusOK, map[string]any{"data": data})
