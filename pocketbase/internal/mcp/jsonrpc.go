@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 // JSON-RPC 2.0 error codes, and the MCP codes of @modelcontextprotocol/core
@@ -66,19 +67,29 @@ type response struct {
 var nullID = json.RawMessage("null")
 
 // parseMessage reads one JSON-RPC message, as JSONRPCMessageSchema does:
-// "jsonrpc" must be "2.0", an id a string or a number, and a message a
+// "jsonrpc" must be "2.0", an id a string or an integer, and a message a
 // request, a notification or a response.
 func parseMessage(raw json.RawMessage) (*message, bool) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, false
 	}
+
+	// Members are read by their exact names: decoding into the struct would
+	// also match "ID", "Method" or "JSONRPC", which JSON-RPC does not know.
 	var m message
-	if err := json.Unmarshal(raw, &m); err != nil || m.JSONRPC != "2.0" {
+	if json.Unmarshal(fields["jsonrpc"], &m.JSONRPC) != nil || m.JSONRPC != "2.0" {
 		return nil, false
 	}
-	_, m.hasMethod = fields["method"]
-	if _, ok := fields["id"]; ok && !validID(m.ID) {
+	if raw, ok := fields["method"]; ok {
+		var method *string
+		if json.Unmarshal(raw, &method) != nil || method == nil {
+			return nil, false
+		}
+		m.Method, m.hasMethod = *method, true
+	}
+	m.ID, m.Params, m.Result, m.Error = fields["id"], fields["params"], fields["result"], fields["error"]
+	if m.ID != nil && !validID(m.ID) {
 		return nil, false
 	}
 	if p, ok := fields["params"]; ok && !isObject(p) && !bytes.Equal(bytes.TrimSpace(p), []byte("null")) {
@@ -97,14 +108,17 @@ func parseMessage(raw json.RawMessage) (*message, bool) {
 	return &m, true
 }
 
+// validID is RequestIdSchema: a string or an integer.
 func validID(id json.RawMessage) bool {
 	var v any
 	if json.Unmarshal(id, &v) != nil {
 		return false
 	}
-	switch v.(type) {
-	case string, float64:
+	switch v := v.(type) {
+	case string:
 		return true
+	case float64:
+		return v == math.Trunc(v)
 	}
 	return false
 }

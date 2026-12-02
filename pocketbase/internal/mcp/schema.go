@@ -1,15 +1,15 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // The tools' input schemas are zod objects in the Node server. Schema
@@ -401,7 +401,13 @@ func jsNumber(s string) float64 {
 	if s == "" {
 		return 0
 	}
-	if n, err := strconv.ParseFloat(s, 64); err == nil && !strings.ContainsAny(s, "_pP") {
+	if n, err := strconv.ParseFloat(s, 64); (err == nil || errors.Is(err, strconv.ErrRange)) && !strings.ContainsAny(s, "_pP") {
+		// ParseFloat also reads "inf" and "infinity" in any case, where
+		// Number only reads "Infinity". Out of range values are ±Infinity,
+		// as in JavaScript.
+		if math.IsInf(n, 0) && !strings.ContainsAny(s, "0123456789") && strings.TrimLeft(s, "+-") != "Infinity" {
+			return math.NaN()
+		}
 		return n
 	}
 	lower := strings.ToLower(s)
@@ -415,11 +421,15 @@ func jsNumber(s string) float64 {
 	return math.NaN()
 }
 
+// uuidFormat is z.uuid()'s check: an RFC 9562 UUID of version 1 to 8, or
+// the nil or max UUID, as the pattern listed in JSON Schema says.
+var uuidFormat = regexp.MustCompile(uuidPattern)
+
 func checkFormat(s, format string) string {
 	if format != "uuid" {
 		return ""
 	}
-	if _, ok := urls.CanonicalUUID(s); !ok {
+	if !uuidFormat.MatchString(s) {
 		return "Invalid UUID"
 	}
 	return ""
