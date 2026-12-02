@@ -284,6 +284,18 @@ func TestCreateDocument(t *testing.T) {
 	if d := f.record(t, "documents", data["id"].(string)); d.GetString("outlineCollectionId") != c.Id || d.GetString("publishedAt") != "" {
 		t.Fatalf("draft %v", d.FieldsData())
 	}
+
+	// A parent decides the collection, so collectionId is not looked up,
+	// even "personal" without a personal collection.
+	for _, collectionID := range []string{"personal", "abcdefghij"} {
+		res := f.callTool(t, token, "create_document", map[string]any{"title": "Child", "parentDocumentId": doc.Id, "collectionId": collectionID})
+		if res.isError() {
+			t.Fatalf("collectionId %q with a parent: %v", collectionID, res.texts())
+		}
+		if child := f.record(t, "documents", res.object(t)["id"].(string)); child.GetString("outlineCollectionId") != c.Id {
+			t.Fatalf("child %v", child.FieldsData())
+		}
+	}
 }
 
 func TestCreateDocumentPersonal(t *testing.T) {
@@ -452,7 +464,10 @@ func TestUpdateDocument(t *testing.T) {
 		t.Fatalf("outsider: %v", res.texts())
 	}
 
-	// "personal" is left out when nothing is published.
+	// A collection is left out when nothing is published, as it is unused.
+	if res := f.callTool(t, token, "update_document", map[string]any{"id": doc.Id, "title": "Renamed elsewhere", "collectionId": "abcdefghij"}); res.isError() {
+		t.Fatal(res.texts())
+	}
 	if res := f.callTool(t, token, "update_document", map[string]any{"id": doc.Id, "title": "Renamed", "collectionId": "personal"}); res.isError() {
 		t.Fatal(res.texts())
 	}
@@ -529,6 +544,7 @@ func TestMoveDocument(t *testing.T) {
 		t.Fatalf("move by urlId: %v", res.texts())
 	}
 
+	strangerToken := f.token(t, f.stranger(t))
 	for _, ref := range []func(*core.Record) string{func(r *core.Record) string { return r.Id }, func(r *core.Record) string { return r.GetString("urlId") }} {
 		parent := f.document(t, f.user, c1, "Parent")
 		child := f.document(t, f.user, c1, "Child")
@@ -538,6 +554,11 @@ func TestMoveDocument(t *testing.T) {
 		}
 		if res := f.callTool(t, token, "move_document", map[string]any{"id": parent.Id, "parentDocumentId": ref(parent)}); !res.isError() || !strings.Contains(res.texts()[0], "inside itself") {
 			t.Fatalf("nested in itself: %v", res.texts())
+		}
+
+		// Someone who may not move the document is told so first.
+		if res := f.callTool(t, strangerToken, "move_document", map[string]any{"id": parent.Id, "parentDocumentId": parent.Id}); !res.isError() || strings.Contains(res.texts()[0], "inside itself") {
+			t.Fatalf("stranger nested in itself: %v", res.texts())
 		}
 	}
 
@@ -698,6 +719,37 @@ func TestDocumentOwners(t *testing.T) {
 	}
 	if got := f.reload(t, other).GetStringSlice("ownerIds"); len(got) != 0 {
 		t.Fatalf("owners %v", got)
+	}
+}
+
+// --- scopes ---------------------------------------------------------------------
+
+// A token scoped to the method a tool is listed for reaches the routes the
+// tool calls, as the Node tools call commands that no route scope limits.
+func TestDocumentToolsScopedToken(t *testing.T) {
+	f := setup(t)
+	c := f.collection(t, f.user, map[string]any{})
+	listed := f.document(t, f.user, c, "Text")
+
+	got := documentIDs(f.listDocuments(t, f.token(t, f.user, "/api/documents.list"), nil))
+	if !slices.Contains(got, listed.Id) {
+		t.Fatalf("listed %v", got)
+	}
+
+	doc := f.document(t, f.user, c, "Text")
+	if res := f.callTool(t, f.token(t, f.user, "/api/documents.update"), "update_document", map[string]any{"id": doc.Id, "publish": false}); res.isError() {
+		t.Fatalf("unpublish: %v", res.texts())
+	}
+	if f.reload(t, doc).GetString("publishedAt") != "" {
+		t.Fatal("not unpublished")
+	}
+
+	archived := f.document(t, f.user, c, "Text")
+	if res := f.callTool(t, f.token(t, f.user, "/api/documents.delete"), "delete_document", map[string]any{"id": archived.Id, "archive": true}); res.isError() {
+		t.Fatalf("archive: %v", res.texts())
+	}
+	if f.reload(t, archived).GetString("archivedAt") == "" {
+		t.Fatal("not archived")
 	}
 }
 

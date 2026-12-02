@@ -188,8 +188,8 @@ func (c *call) fetchCollection(id string) (*Result, error) {
 	}
 
 	// Admins can read a private collection's metadata without access to
-	// its documents. The tree is read here rather than through
-	// collections.documents, which the credential's scope may not reach.
+	// its documents. The tree is read here directly rather than through
+	// collections.documents.
 	readable, err := c.collection(colID, "readDocument")
 	if err != nil {
 		return nil, err
