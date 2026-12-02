@@ -23,7 +23,7 @@ import (
 )
 
 // httpClient fetches the pages checkEmbed reads the headers of.
-var httpClient = fetch.Client(3*time.Second, fetch.AllowedFromEnv())
+var httpClient = fetch.NewClient(fetch.Options{Timeout: 3 * time.Second})
 
 // lookupCNAME resolves a custom domain's CNAME record. Tests replace it.
 var lookupCNAME = net.DefaultResolver.LookupCNAME

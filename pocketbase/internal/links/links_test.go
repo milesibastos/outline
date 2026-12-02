@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -134,7 +133,7 @@ func TestEmbedRegexes(t *testing.T) {
 func TestCheckEmbeddabilityHeaders(t *testing.T) {
 	// The test server is on loopback, which the client must be told to allow.
 	client := httpClient
-	httpClient = fetch.Client(time.Second, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")})
+	httpClient = fetch.NewClient(fetch.Options{Timeout: time.Second, AllowIPAddressList: []string{"127.0.0.0/8"}})
 	t.Cleanup(func() { httpClient = client })
 
 	for _, c := range []struct {
@@ -166,7 +165,7 @@ func TestCheckEmbeddabilityHeaders(t *testing.T) {
 
 	// Without the allowance, a private address is refused, which counts as
 	// a timeout.
-	httpClient = fetch.Client(time.Second, nil)
+	httpClient = fetch.NewClient(fetch.Options{Timeout: time.Second, AllowIPAddressList: []string{}})
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 	if got := fetchCheck(context.Background(), srv.URL); got != (embedCheck{Embeddable: true, Reason: "timeout"}) {

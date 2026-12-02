@@ -2,6 +2,7 @@ package links
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"regexp"
 	"slices"
@@ -176,7 +177,12 @@ func fetchCheck(ctx context.Context, url string) embedCheck {
 	// GET, as HEAD is unreliable for many servers.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	res, err := fetch.Get(ctx, httpClient, url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return embedCheck{Embeddable: true, Reason: "timeout"}
+	}
+	req.Header.Set("User-Agent", fetch.UserAgent)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		// On timeout or network error, be optimistic and allow embedding.
 		return embedCheck{Embeddable: true, Reason: "timeout"}
