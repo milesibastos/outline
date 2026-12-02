@@ -96,7 +96,13 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*inte
 	if err != nil {
 		return nil, err
 	}
-	return &integrations.Plugin{Service: Service, Uninstall: p.uninstall, FetchSources: p.fetchSources}, nil
+	return p.integrationsPlugin(), nil
+}
+
+// integrationsPlugin is what the integration processors need of the
+// plugin.
+func (p *plugin) integrationsPlugin() *integrations.Plugin {
+	return &integrations.Plugin{Service: Service, Uninstall: p.uninstall, FetchSources: p.fetchSources}
 }
 
 func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*plugin, error) {
@@ -139,26 +145,17 @@ func parsePrivateKey(encoded string) (*rsa.PrivateKey, error) {
 	return key, nil
 }
 
-// settings is the github key of an integration's settings.
-type settings struct {
-	Installation struct {
-		ID      int64 `json:"id"`
-		Account struct {
-			ID        int64  `json:"id"`
-			Name      string `json:"name"`
-			AvatarURL string `json:"avatarUrl"`
-		} `json:"account"`
-	} `json:"installation"`
-}
-
-// installationID is the id of the integration's app installation, or 0.
+// installationID is the id of the integration's app installation
+// (settings.github.installation.id), or 0.
 func installationID(integration *core.Record) int64 {
 	var s struct {
-		GitHub *settings `json:"github"`
+		GitHub struct {
+			Installation struct {
+				ID int64 `json:"id"`
+			} `json:"installation"`
+		} `json:"github"`
 	}
-	if err := integration.UnmarshalJSONField("settings", &s); err != nil || s.GitHub == nil {
-		return 0
-	}
+	_ = integration.UnmarshalJSONField("settings", &s)
 	return s.GitHub.Installation.ID
 }
 
@@ -186,21 +183,26 @@ func (p *plugin) uninstall(ctx context.Context, _ core.App, integration *core.Re
 	return p.gh.asApp(ctx, http.MethodDelete, "/app/installations/"+strconv.FormatInt(id, 10), nil)
 }
 
-// repository is the part of a repository the issue sources keep.
-type repository struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Owner struct {
-		ID    int64  `json:"id"`
-		Login string `json:"login"`
-	} `json:"owner"`
+// account is a GitHub user or organization.
+type account struct {
+	ID        int64  `json:"id"`
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
 }
 
-func (r repository) source(ownerID int64, owner string) integrations.IssueSource {
+// repository is the part of a repository the issue sources keep.
+type repository struct {
+	ID    int64   `json:"id"`
+	Name  string  `json:"name"`
+	Owner account `json:"owner"`
+}
+
+// source is the repository as an issue source of the owner.
+func (r repository) source(owner account) integrations.IssueSource {
 	return integrations.IssueSource{
 		ID:      strconv.FormatInt(r.ID, 10),
 		Name:    r.Name,
-		Owner:   integrations.Owner{ID: strconv.FormatInt(ownerID, 10), Name: owner},
+		Owner:   integrations.Owner{ID: strconv.FormatInt(owner.ID, 10), Name: owner.Login},
 		Service: Service,
 	}
 }
@@ -222,7 +224,7 @@ func (p *plugin) fetchSources(ctx context.Context, _ core.App, integration *core
 			return 0, err
 		}
 		for _, r := range page.Repositories {
-			sources = append(sources, r.source(r.Owner.ID, r.Owner.Login))
+			sources = append(sources, r.source(r.Owner))
 		}
 		return len(page.Repositories), nil
 	})

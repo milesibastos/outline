@@ -3,8 +3,8 @@ package integrations
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -71,7 +71,9 @@ func RegisterTasks(q *jobs.Queue, plugins ...*Plugin) {
 	cacheSources := jobs.Define(q, "CacheIssueSourcesTask", jobs.TaskOptions{}, func(ctx context.Context, app core.App, props cacheSourcesProps) error {
 		return cacheIssueSources(ctx, app, byService, props.IntegrationID)
 	})
-	q.Processor("IntegrationCreatedProcessor", []string{"integrations.create"}, func(ctx context.Context, app core.App, ev events.Event) error {
+	// Only plugins with issue sources have anything to cache.
+	hasSources := slices.ContainsFunc(plugins, func(p *Plugin) bool { return p != nil && p.FetchSources != nil })
+	q.ProcessorIf("IntegrationCreatedProcessor", []string{"integrations.create"}, func(core.App, events.Event) bool { return hasSources }, func(ctx context.Context, app core.App, ev events.Event) error {
 		rec, err := find(app, ev.ModelID)
 		if err != nil || rec == nil || rec.GetString("type") != policy.IntegrationTypeEmbed {
 			return err
@@ -132,9 +134,11 @@ func UpdateIssueSources(app core.App, id string, change func([]IssueSource) []Is
 		}
 		var sources []IssueSource
 		_ = rec.UnmarshalJSONField("issueSources", &sources)
-		before, _ := json.Marshal(sources)
+
+		// change may edit the sources in place.
+		before := slices.Clone(sources)
 		changed := change(sources)
-		if after, _ := json.Marshal(changed); string(after) == string(before) {
+		if slices.Equal(before, changed) {
 			return nil
 		}
 		rec.Set("issueSources", changed)

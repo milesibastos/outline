@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -31,17 +30,24 @@ func (p webhookProps) JobKey() string {
 	return "github-webhook:" + p.Delivery
 }
 
+// webhookEvents are the events GitHubWebhookTask acts on.
+var webhookEvents = []string{"installation", "installation_repositories", "repository"}
+
 // receiveWebhook is github.webhooks: a signed delivery is handled by
-// GitHubWebhookTask.
+// GitHubWebhookTask. Deliveries of other events, which the task ignores,
+// are not queued.
 func (p *plugin) receiveWebhook(e *core.RequestEvent) error {
-	raw, err := io.ReadAll(e.Request.Body)
+	h := e.Request.Header
+	if !slices.Contains(webhookEvents, h.Get("X-GitHub-Event")) {
+		return e.NoContent(http.StatusAccepted)
+	}
+	raw, err := integrations.WebhookBody(e)
 	if err != nil {
 		return api.InvalidRequestError("could not read the request body")
 	}
 	if !json.Valid(raw) {
 		return api.InvalidRequestError("request body must be a JSON object")
 	}
-	h := e.Request.Header
 	err = p.webhook.Schedule(e.App, webhookProps{
 		Event: h.Get("X-GitHub-Event"), HookID: h.Get("X-GitHub-Hook-ID"), Delivery: h.Get("X-GitHub-Delivery"), Payload: raw,
 	})
@@ -49,12 +55,6 @@ func (p *plugin) receiveWebhook(e *core.RequestEvent) error {
 		return err
 	}
 	return e.NoContent(http.StatusAccepted)
-}
-
-// account is the user or organization an installation is on.
-type account struct {
-	ID    int64  `json:"id"`
-	Login string `json:"login"`
 }
 
 // webhookPayload is the part of the payloads the webhook task reads.
@@ -155,13 +155,15 @@ func (p *plugin) repositoriesChanged(app core.App, payload webhookPayload) error
 	return integrations.UpdateIssueSources(app, integration.Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
 		if payload.Action == "added" {
 			for _, r := range payload.RepositoriesAdded {
-				sources = append(sources, r.source(owner.ID, owner.Login))
+				sources = append(sources, r.source(*owner))
 			}
 			return sources
 		}
-		return slices.DeleteFunc(sources, func(s integrations.IssueSource) bool {
-			return slices.ContainsFunc(payload.RepositoriesRemoved, func(r repository) bool { return strconv.FormatInt(r.ID, 10) == s.ID })
-		})
+		removed := map[string]bool{}
+		for _, r := range payload.RepositoriesRemoved {
+			removed[strconv.FormatInt(r.ID, 10)] = true
+		}
+		return slices.DeleteFunc(sources, func(s integrations.IssueSource) bool { return removed[s.ID] })
 	})
 }
 

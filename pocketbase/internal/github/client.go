@@ -1,19 +1,18 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/oauth2"
 )
 
 // client calls GitHub's REST and GraphQL APIs as the GitHub app, as one of
@@ -48,12 +47,8 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("GitHub responded %d: %s", e.Status, e.Message)
 }
 
-// The media types of GitHub's API: JSON, and JSON with the text of
-// Markdown bodies (body_text).
-const (
-	mediaJSON = "application/vnd.github+json"
-	mediaText = "application/vnd.github.text+json"
-)
+// mediaJSON is the media type of GitHub's API.
+const mediaJSON = "application/vnd.github+json"
 
 // appJWT is the app's own token, which /app endpoints take: an RS256 JWT
 // issued a minute ago, to allow for clock drift, and valid for ten minutes.
@@ -82,7 +77,7 @@ func (c *client) installationToken(ctx context.Context, id int64) (string, error
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if err := c.request(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), appToken, mediaJSON, nil, &out); err != nil {
+	if err := c.request(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), appToken, &out); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
@@ -100,39 +95,19 @@ func (c *client) asApp(ctx context.Context, method, path string, out any) error 
 	if err != nil {
 		return err
 	}
-	return c.request(ctx, method, path, token, mediaJSON, nil, out)
-}
-
-// asInstallation calls an endpoint as the installation.
-func (c *client) asInstallation(ctx context.Context, id int64, method, path, accept string, body, out any) error {
-	token, err := c.installationToken(ctx, id)
-	if err != nil {
-		return err
-	}
-	return c.request(ctx, method, path, token, accept, body, out)
+	return c.request(ctx, method, path, token, out)
 }
 
 // request calls the REST API with the token and decodes the response into
 // out, when not nil.
-func (c *client) request(ctx context.Context, method, path, token, accept string, body, out any) error {
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.apiURL+path, reader)
+func (c *client) request(ctx context.Context, method, path, token string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.apiURL+path, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", accept)
+	req.Header.Set("Accept", mediaJSON)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Authorization", "Bearer "+token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -156,15 +131,12 @@ func (c *client) request(ctx context.Context, method, path, token, accept string
 }
 
 // paginate calls a list endpoint page by page, 100 items at a time, and
-// passes each page to read, which returns how many items it held.
+// passes each page to read, which returns how many items it held: a page
+// of fewer than 100, or 0 to stop early, is the last.
 func (c *client) paginate(ctx context.Context, path, token string, read func(raw json.RawMessage) (int, error)) error {
-	sep := "?"
-	if u, err := url.Parse(path); err == nil && u.RawQuery != "" {
-		sep = "&"
-	}
 	for page := 1; ; page++ {
 		var raw json.RawMessage
-		if err := c.request(ctx, http.MethodGet, path+sep+"per_page=100&page="+strconv.Itoa(page), token, mediaJSON, nil, &raw); err != nil {
+		if err := c.request(ctx, http.MethodGet, path+"?per_page=100&page="+strconv.Itoa(page), token, &raw); err != nil {
 			return err
 		}
 		n, err := read(raw)
@@ -177,31 +149,14 @@ func (c *client) paginate(ctx context.Context, path, token string, read func(raw
 // userToken exchanges the code GitHub sent back for the user's token, as
 // the oauth-user strategy of @octokit/auth-app does.
 func (c *client) userToken(ctx context.Context, code, state string) (string, error) {
-	form := url.Values{"client_id": {c.clientID}, "client_secret": {c.clientSecret}, "code": {code}}
-	if state != "" {
-		form.Set("state", state)
+	cfg := &oauth2.Config{
+		ClientID:     c.clientID,
+		ClientSecret: c.clientSecret,
+		Endpoint:     oauth2.Endpoint{TokenURL: c.webURL + "/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.webURL+"/login/oauth/access_token", bytes.NewBufferString(form.Encode()))
+	token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, c.http), code, oauth2.SetAuthURLParam("state", state))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := c.http.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	var out struct {
-		AccessToken      string `json:"access_token"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
-		return "", err
-	}
-	if out.AccessToken == "" {
-		return "", fmt.Errorf("GitHub refused the code: %s %s", out.Error, out.ErrorDescription)
-	}
-	return out.AccessToken, nil
+	return token.AccessToken, nil
 }

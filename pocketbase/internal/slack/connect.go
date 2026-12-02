@@ -1,12 +1,11 @@
 package slack
 
 import (
-	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -29,15 +28,6 @@ type oauthState struct {
 	CollectionID string `json:"collectionId"`
 }
 
-// parseState is SlackUtils.parseState: nil when the state is not JSON.
-func parseState(raw string) *oauthState {
-	var s oauthState
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return nil
-	}
-	return &s
-}
-
 // settingsPath is SlackUtils.url, the Slack settings page.
 const settingsPath = "/settings/integrations/slack"
 
@@ -45,36 +35,17 @@ const settingsPath = "/settings/integrations/slack"
 // may send the user back to another host than their workspace's: the user
 // is then sent on to their workspace (apexAuthRedirect).
 func (p *plugin) bindConnect(se *core.ServeEvent) {
-	cfg := p.deps.Auth
-	se.Router.GET("/auth/slack.post", p.connect).Bind(
-		api.Envelope(),
-		auth.OptionalUser(cfg),
-		&hook.Handler[*core.RequestEvent]{Func: validateConnect},
-		auth.ApexAuthRedirect(cfg,
-			func(e *core.RequestEvent) string {
-				if s := parseState(e.Request.URL.Query().Get("state")); s != nil {
-					return s.TeamID
-				}
-				return ""
-			},
-			func(e *core.RequestEvent, team *core.Record) string {
-				return auth.TeamURL(cfg, team) + "/auth/slack.post?" + e.Request.URL.RawQuery
-			},
-			settingsPath+"?error=unauthenticated"),
-	)
+	se.Router.GET("/auth/slack.post", p.connect).Bind(auth.PluginCallback(p.deps.Auth, "/auth/slack.post", settingsPath, validateConnect)...)
 }
 
 // validateConnect is SlackPostSchema.
 func validateConnect(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
-	code, errParam := q.Get("code"), q.Get("error")
-	switch {
-	case !q.Has("state"):
+	if !q.Has("state") {
 		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
-	case code == "" && errParam == "":
-		return api.ValidationError("query: one of code or error is required")
-	case code != "" && errParam != "":
-		return api.ValidationError("query: code and error cannot both be present")
+	}
+	if err := auth.CheckCodeOrError(q); err != nil {
+		return err
 	}
 	return e.Next()
 }
@@ -85,9 +56,9 @@ func validateConnect(e *core.RequestEvent) error {
 func (p *plugin) connect(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
 	if errParam := q.Get("error"); errParam != "" {
-		return e.Redirect(http.StatusFound, settingsPath+"?error="+errParam)
+		return e.Redirect(http.StatusFound, settingsPath+"?error="+url.QueryEscape(errParam))
 	}
-	state := parseState(q.Get("state"))
+	state := auth.ParseOAuthState[oauthState](q.Get("state"))
 	if state == nil {
 		return api.ValidationError("Invalid state")
 	}
@@ -134,8 +105,9 @@ func (p *plugin) connect(e *core.RequestEvent) error {
 	err = e.App.RunInTransaction(func(tx core.App) error {
 		// A linked account has no workspace token to keep.
 		if state.Type != policy.IntegrationTypeLinkedAccount {
-			authn, err := integrations.SaveAuthentication(tx, p.deps.SecretKey, data.AccessToken, map[string]any{
+			authn, err := integrations.SaveAuthentication(tx, p.deps.SecretKey, map[string]any{
 				"service": Service, "userId": user.Id, "teamId": teamID, "scopes": strings.Split(data.Scope, ","),
+				"token": data.AccessToken,
 			})
 			if err != nil {
 				return err

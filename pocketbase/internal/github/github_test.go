@@ -308,11 +308,7 @@ func TestCanManageInstallation(t *testing.T) {
 	f := setup(t)
 	build := func(targetType string, permissions map[string]string) *installation {
 		i := &installation{ID: 1, TargetType: targetType, Permissions: permissions}
-		i.Account = &struct {
-			ID        int64  `json:"id"`
-			Login     string `json:"login"`
-			AvatarURL string `json:"avatar_url"`
-		}{ID: 100, Login: "acme"}
+		i.Account = &account{ID: 100, Login: "acme"}
 		return i
 	}
 	members := map[string]string{"members": "read"}
@@ -398,6 +394,16 @@ func TestWebhooks(t *testing.T) {
 	if n := count(t, f.app, "_jobs", dbx.HashExp{"name": "GitHubWebhookTask"}); n != 1 {
 		t.Errorf("queued %d jobs, want 1", n)
 	}
+
+	// Events the task ignores are accepted, not queued.
+	push := `{"ref":"refs/heads/main"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/github.webhooks", strings.NewReader(push))
+	req.Header.Set("X-GitHub-Event", "push")
+	req.Header.Set("X-Hub-Signature-256", sign(push))
+	f.serve(t, req).Expect(t, http.StatusAccepted)
+	if n := count(t, f.app, "_jobs", dbx.HashExp{"name": "GitHubWebhookTask"}); n != 1 {
+		t.Errorf("queued %d jobs after a push, want 1", n)
+	}
 }
 
 func (f *fixture) sources(t *testing.T, id string) string {
@@ -462,7 +468,7 @@ func TestWebhookTask(t *testing.T) {
 func TestIntegrationProcessors(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	plugin := &integrations.Plugin{Service: Service, Uninstall: f.p.uninstall, FetchSources: f.p.fetchSources}
+	plugin := f.p.integrationsPlugin()
 
 	// fetchSources reads every page of the installation's repositories.
 	var page []string

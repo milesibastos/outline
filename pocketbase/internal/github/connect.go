@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -37,15 +36,6 @@ type oauthState struct {
 	Nonce  string `json:"nonce"`
 }
 
-// parseState is GitHubUtils.parseState: nil when the state is not JSON.
-func parseState(raw string) *oauthState {
-	var s oauthState
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return nil
-	}
-	return &s
-}
-
 // The setup actions GitHub sends back (SetupAction).
 const (
 	setupInstall = "install"
@@ -53,23 +43,7 @@ const (
 )
 
 func (p *plugin) bindRoutes(se *core.ServeEvent) {
-	cfg := p.deps.Auth
-	se.Router.GET("/api/github.callback", p.callback).Bind(
-		api.Envelope(),
-		auth.OptionalUser(cfg),
-		&hook.Handler[*core.RequestEvent]{Func: validateCallback},
-		auth.ApexAuthRedirect(cfg,
-			func(e *core.RequestEvent) string {
-				if s := parseState(e.Request.URL.Query().Get("state")); s != nil {
-					return s.TeamID
-				}
-				return ""
-			},
-			func(e *core.RequestEvent, team *core.Record) string {
-				return auth.TeamURL(cfg, team) + "/api/github.callback?" + e.Request.URL.RawQuery
-			},
-			errorURL("unauthenticated")),
-	)
+	se.Router.GET("/api/github.callback", p.callback).Bind(auth.PluginCallback(p.deps.Auth, "/api/github.callback", settingsPath, validateCallback)...)
 	se.Router.POST("/api/github.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
 		integrations.ValidateWebhook(integrations.WebhookCheck{
@@ -85,7 +59,7 @@ func (p *plugin) bindRoutes(se *core.ServeEvent) {
 // validateCallback is GitHubCallbackSchema.
 func validateCallback(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
-	code, errParam, action := q.Get("code"), q.Get("error"), q.Get("setup_action")
+	action := q.Get("setup_action")
 	switch {
 	case !q.Has("state"):
 		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
@@ -93,11 +67,11 @@ func validateCallback(e *core.RequestEvent) error {
 		return api.ValidationError(`query.setup_action: Invalid option: expected one of "install"|"request"`)
 	case q.Has("installation_id") && !isNumber(q.Get("installation_id")):
 		return api.ValidationError("query.installation_id: Invalid input: expected number, received NaN")
-	case code == "" && errParam == "":
-		return api.ValidationError("query: one of code or error is required")
-	case code != "" && errParam != "":
-		return api.ValidationError("query: code and error cannot both be present")
-	case action == setupInstall && !q.Has("installation_id"):
+	}
+	if err := auth.CheckCodeOrError(q); err != nil {
+		return err
+	}
+	if action == setupInstall && !q.Has("installation_id") {
 		return api.ValidationError("query: installation_id is required for installation")
 	}
 	return e.Next()
@@ -111,13 +85,9 @@ func isNumber(s string) bool {
 // installation is an app installation the user can reach (GET
 // /user/installations).
 type installation struct {
-	ID         int64  `json:"id"`
-	TargetType string `json:"target_type"`
-	Account    *struct {
-		ID        int64  `json:"id"`
-		Login     string `json:"login"`
-		AvatarURL string `json:"avatar_url"`
-	} `json:"account"`
+	ID          int64             `json:"id"`
+	TargetType  string            `json:"target_type"`
+	Account     *account          `json:"account"`
 	Permissions map[string]string `json:"permissions"`
 }
 
@@ -134,7 +104,7 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 		return e.Redirect(http.StatusFound, settingsPath+"?install_request=true")
 	}
 	rawState := q.Get("state")
-	state := parseState(rawState)
+	state := auth.ParseOAuthState[oauthState](rawState)
 	if state == nil {
 		return api.ValidationError("Invalid state")
 	}
@@ -167,13 +137,11 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 		return e.Redirect(http.StatusFound, errorURL(access))
 	}
 
+	// An installation the user may manage is on an account.
 	user, teamID := r.Actor.User, r.Actor.TeamID()
-	account := map[string]any{"id": nil, "name": nil, "avatarUrl": nil}
-	if inst.Account != nil {
-		account = map[string]any{"id": inst.Account.ID, "name": inst.Account.Login, "avatarUrl": inst.Account.AvatarURL}
-	}
+	account := map[string]any{"id": inst.Account.ID, "name": inst.Account.Login, "avatarUrl": inst.Account.AvatarURL}
 	err = e.App.RunInTransaction(func(tx core.App) error {
-		authn, err := integrations.SaveAuthentication(tx, p.deps.SecretKey, "", map[string]any{
+		authn, err := integrations.SaveAuthentication(tx, p.deps.SecretKey, map[string]any{
 			"service": Service, "userId": user.Id, "teamId": teamID, "scopes": scopes(inst.Permissions),
 		})
 		if err != nil {
@@ -208,8 +176,9 @@ func (p *plugin) findInstallation(ctx context.Context, token string, id int64) (
 			return 0, err
 		}
 		for i := range page.Installations {
-			if page.Installations[i].ID == id && found == nil {
+			if page.Installations[i].ID == id {
 				found = &page.Installations[i]
+				return 0, nil
 			}
 		}
 		return len(page.Installations), nil
@@ -232,20 +201,19 @@ func (p *plugin) canManageInstallation(ctx context.Context, token string, inst *
 	if inst.Account == nil || inst.Account.Login == "" {
 		return accessDenied, nil
 	}
-	switch inst.TargetType {
-	case "User":
+	if inst.TargetType == "User" {
 		var user struct {
 			ID int64 `json:"id"`
 		}
-		if err := p.gh.request(ctx, http.MethodGet, "/user", token, mediaJSON, nil, &user); err != nil {
+		if err := p.gh.request(ctx, http.MethodGet, "/user", token, &user); err != nil {
 			return "", err
 		}
 		if user.ID == inst.Account.ID {
 			return accessAllowed, nil
 		}
 		return accessDenied, nil
-	case "Organization":
-	default:
+	}
+	if inst.TargetType != "Organization" {
 		return accessDenied, nil
 	}
 	if inst.Permissions["members"] == "" {
@@ -255,7 +223,7 @@ func (p *plugin) canManageInstallation(ctx context.Context, token string, inst *
 		State string `json:"state"`
 		Role  string `json:"role"`
 	}
-	err := p.gh.request(ctx, http.MethodGet, "/user/memberships/orgs/"+url.PathEscape(inst.Account.Login), token, mediaJSON, nil, &membership)
+	err := p.gh.request(ctx, http.MethodGet, "/user/memberships/orgs/"+url.PathEscape(inst.Account.Login), token, &membership)
 	var apiErr *apiError
 	switch {
 	case errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusNotFound):

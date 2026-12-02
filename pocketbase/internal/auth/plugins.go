@@ -2,7 +2,9 @@ package auth
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -75,4 +77,53 @@ func ApexAuthRedirect(cfg Config, teamID func(e *core.RequestEvent) string, redi
 			return api.RedirectOnClient(e, redirectPath(e, team))
 		},
 	}
+}
+
+// ParseOAuthState is the parseState of the plugins' utils: the JSON state
+// of an OAuth flow, or nil when it is not JSON.
+func ParseOAuthState[S any](raw string) *S {
+	var s S
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return nil
+	}
+	return &s
+}
+
+// PluginCallback returns the middlewares of the callback a service sends
+// the user back to at path, at the end of a plugin's OAuth flow: the API
+// envelope, the optional session, validate (the route's query schema),
+// then ApexAuthRedirect to the workspace named by the state's teamId,
+// which finishes at path there, or to settingsPath?error=unauthenticated.
+func PluginCallback(cfg Config, path, settingsPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
+	return []*hook.Handler[*core.RequestEvent]{
+		api.Envelope(),
+		OptionalUser(cfg),
+		{Func: validate},
+		ApexAuthRedirect(cfg,
+			func(e *core.RequestEvent) string {
+				if s := ParseOAuthState[struct {
+					TeamID string `json:"teamId"`
+				}](e.Request.URL.Query().Get("state")); s != nil {
+					return s.TeamID
+				}
+				return ""
+			},
+			func(e *core.RequestEvent, team *core.Record) string {
+				return TeamURL(cfg, team) + path + "?" + e.Request.URL.RawQuery
+			},
+			settingsPath+"?error=unauthenticated"),
+	}
+}
+
+// CheckCodeOrError is the refinements the callbacks' schemas share: the
+// service sends back a code or an error, never both.
+func CheckCodeOrError(q url.Values) error {
+	code, errParam := q.Get("code"), q.Get("error")
+	switch {
+	case code == "" && errParam == "":
+		return api.ValidationError("query: one of code or error is required")
+	case code != "" && errParam != "":
+		return api.ValidationError("query: code and error cannot both be present")
+	}
+	return nil
 }

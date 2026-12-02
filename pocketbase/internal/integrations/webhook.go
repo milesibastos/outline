@@ -13,6 +13,18 @@ import (
 	"github.com/pocketbase/pocketbase/tools/hook"
 )
 
+// webhookBodyKey keeps the body ValidateWebhook read.
+const webhookBodyKey = "outlineWebhookBody"
+
+// WebhookBody is the body of a webhook, which ValidateWebhook already read
+// when it checked an HMAC.
+func WebhookBody(e *core.RequestEvent) ([]byte, error) {
+	if raw, ok := e.Get(webhookBodyKey).([]byte); ok {
+		return raw, nil
+	}
+	return io.ReadAll(e.Request.Body)
+}
+
 // WebhookCheck configures ValidateWebhook.
 type WebhookCheck struct {
 	// SecretKey returns the secret the request is checked with; an empty
@@ -51,6 +63,7 @@ func ValidateWebhook(c WebhookCheck) *hook.Handler[*core.RequestEvent] {
 				return err
 			}
 			e.Request.Body = io.NopCloser(bytes.NewReader(raw))
+			e.Set(webhookBodyKey, raw)
 			mac := hmac.New(sha256.New, []byte(key))
 			mac.Write(raw)
 			expected = hex.EncodeToString(mac.Sum(nil))

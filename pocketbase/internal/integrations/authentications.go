@@ -1,6 +1,8 @@
 package integrations
 
 import (
+	"slices"
+
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/vault"
@@ -11,22 +13,30 @@ import (
 // the services integrations connect to.
 const AuthenticationsCollection = "authentications"
 
-// SaveAuthentication stores an IntegrationAuthentication with its token
-// encrypted, as the model's @Encrypted token column. data holds the other
-// columns (service, userId, teamId, scopes...). An empty token, of an
-// app installation that keeps none, stays empty.
-func SaveAuthentication(tx core.App, secretKey, token string, data map[string]any) (*core.Record, error) {
+// encryptedColumns are the columns of IntegrationAuthentication that its
+// @Encrypted decorator encrypts.
+var encryptedColumns = []string{"token", "refreshToken", "clientSecret"}
+
+// SaveAuthentication stores an IntegrationAuthentication from data (service,
+// userId, teamId, scopes, token...), with its token, refresh token and
+// client secret encrypted, as the model's @Encrypted columns. An empty
+// one, such as the token of an app installation that keeps none, stays
+// empty.
+func SaveAuthentication(tx core.App, secretKey string, data map[string]any) (*core.Record, error) {
 	rec, err := records.NewIn(tx, AuthenticationsCollection)
 	if err != nil {
 		return nil, err
 	}
-	rec.Load(data)
-	if token != "" {
-		enc, err := vault.Encrypt(secretKey, token)
-		if err != nil {
-			return nil, err
+	for k, v := range data {
+		if s, ok := v.(string); ok && slices.Contains(encryptedColumns, k) {
+			if s == "" {
+				continue
+			}
+			if v, err = vault.Encrypt(secretKey, s); err != nil {
+				return nil, err
+			}
 		}
-		rec.Set("token", enc)
+		rec.Set(k, v)
 	}
 	return rec, tx.Save(rec)
 }
