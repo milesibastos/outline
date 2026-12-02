@@ -33,21 +33,9 @@ import (
 // and emojis.delete).
 var Audited = []string{"emojis"}
 
-const (
-	collection = "emojis"
-
-	// maxNameLength is EmojiValidation.maxNameLength.
-	maxNameLength = 25
-	// maxFileSize is AttachmentValidation.emojiMaxFileSize (1 MB).
-	maxFileSize = 1_000_000
-)
-
-// contentTypes is AttachmentValidation.emojiContentTypes.
-var contentTypes = []string{"image/png", "image/webp", "image/gif", "image/jpeg", "image/jpg"}
-
-// Register binds the emojis.* endpoints. files signs the image downloads of
+// Register binds the emojis.* endpoints. fc signs the image downloads of
 // emojis.redirect. The app must audit Audited (events.Register).
-func Register(app core.App, deps service.Deps, files files.Config) {
+func Register(app core.App, deps service.Deps, fc files.Config) {
 	bindHooks(app)
 	routes := []service.Route{
 		{Name: "emojis.info", Fn: info},
@@ -58,11 +46,28 @@ func Register(app core.App, deps service.Deps, files files.Config) {
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
-		se.Router.GET("/api/emojis.redirect", redirect(deps.Auth, files)).
+		se.Router.GET("/api/emojis.redirect", redirect(deps.Auth, fc)).
 			Bind(api.Envelope(), auth.OptionalUser(deps.Auth))
 		return se.Next()
 	})
 }
+
+const (
+	collection = "emojis"
+
+	// maxNameLength is EmojiValidation.maxNameLength.
+	maxNameLength = 25
+
+	// maxFileSize is AttachmentValidation.emojiMaxFileSize (1 MB).
+	maxFileSize = 1_000_000
+
+	// maxFileSizeText is bytesToHumanReadable(maxFileSize) on the server,
+	// which counts in binary units.
+	maxFileSizeText = "976.56 KB"
+)
+
+// contentTypes is AttachmentValidation.emojiContentTypes.
+var contentTypes = []string{"image/png", "image/webp", "image/gif", "image/jpeg", "image/jpg"}
 
 // related loads the attachments and creators of emojis, deleted ones
 // included (paranoid: false).
@@ -215,7 +220,7 @@ func usableAttachment(r *service.Request, app core.App, id string) (*core.Record
 	case !slices.Contains(contentTypes, attachment.GetString("contentType")):
 		return nil, api.ValidationError("Emoji must be a PNG, WebP, GIF, or JPEG image")
 	case attachment.GetInt("size") > maxFileSize:
-		return nil, api.ValidationError("Emoji is too large – the maximum size is 1 MB")
+		return nil, api.ValidationError("Emoji is too large – the maximum size is %s", maxFileSizeText)
 	}
 	return attachment, nil
 }
@@ -244,6 +249,7 @@ func create(r *service.Request, b api.Body) error {
 	emoji.Load(map[string]any{
 		"name": name, "attachmentId": attachment.Id, "teamId": r.Actor.TeamID(), "createdById": r.Actor.ID(),
 	})
+
 	// The model's hooks validate the name and the image.
 	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), emoji); err != nil {
 		return err
@@ -261,13 +267,14 @@ func update(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	attachment, err := usableAttachment(r, r.E.App, attachmentID)
-	if err != nil {
-		return err
-	}
-	var emoji *core.Record
+	// As in Node, the emoji is found and authorized before the attachment, so
+	// a missing or forbidden emoji is reported before any attachment error.
+	var emoji, attachment *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		if emoji, err = authorized(r, tx, dbx.HashExp{"id": id}, "update"); err != nil {
+			return err
+		}
+		if attachment, err = usableAttachment(r, tx, attachmentID); err != nil {
 			return err
 		}
 		old := emoji.GetString("attachmentId")
@@ -279,6 +286,7 @@ func update(r *service.Request, b api.Body) error {
 		if old == attachment.Id {
 			return nil
 		}
+
 		// The replaced image goes, with its file.
 		return files.DeleteAttachment(tx, files.DeleteAttachmentProps{TeamID: emoji.GetString("teamId"), AttachmentID: old})
 	})
@@ -298,6 +306,7 @@ func remove(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
+
 		// The model's hook deletes the image.
 		return tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), emoji)
 	})
@@ -351,8 +360,11 @@ func redirect(cfg auth.Config, fc files.Config) func(e *core.RequestEvent) error
 		}
 
 		attachment, err := e.App.FindRecordById("attachments", emoji.GetString("attachmentId"))
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return api.NotFoundError()
+		}
+		if err != nil {
+			return err
 		}
 		url, err := fc.SignedURL(attachment.GetString("key"), files.DefaultSignedURLExpires)
 		if err != nil {
