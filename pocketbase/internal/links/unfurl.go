@@ -217,7 +217,11 @@ func (u *unfurler) shareTeamID(e *core.RequestEvent, actor *policy.Actor, shareI
 	if actor != nil {
 		return actor.TeamID(), nil
 	}
-	return auth.TeamIDForRequest(e, u.cfg)
+	team, err := auth.TeamForRequest(e, u.cfg)
+	if err != nil || team == nil {
+		return "", err
+	}
+	return team.Id, nil
 }
 
 func documentPath(doc *core.Record) string {

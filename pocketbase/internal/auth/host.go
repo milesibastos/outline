@@ -8,15 +8,24 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// TeamIDForRequest is getTeamFromContext(ctx, { includeOAuthState: false })?.id:
-// the workspace a request is for, by its host when cloud hosted and the
-// newest workspace otherwise, or "" when there is none.
-func TeamIDForRequest(e *core.RequestEvent, cfg Config) (string, error) {
-	team, err := teamForHost(e.App, cfg, requestHost(e))
-	if err != nil || team == nil {
-		return "", err
-	}
-	return team.Id, nil
+// TeamForRequest is getTeamFromContext in server/utils/passport.ts, for
+// routes outside this package: the newest workspace when self-hosted,
+// otherwise the one whose custom domain or subdomain the request came from.
+// It returns nil when there is none.
+func TeamForRequest(e *core.RequestEvent, cfg Config) (*core.Record, error) {
+	return teamForHost(e.App, cfg, RequestHost(e))
+}
+
+// RequestHost is the request's hostname, lowercased and without the port.
+func RequestHost(e *core.RequestEvent) string {
+	return requestHost(e)
+}
+
+// BaseDomain is getBaseDomain in shared/utils/domains.ts: the URL setting's
+// host without a reserved first label, under which workspaces have their
+// subdomains when cloud hosted.
+func BaseDomain(cfg Config) string {
+	return baseDomain(cfg)
 }
 
 // IsCustomDomain is parseDomain(host).custom in shared/utils/domains.ts:
