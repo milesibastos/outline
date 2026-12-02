@@ -343,6 +343,12 @@ func TestMoveAndGroups(t *testing.T) {
 	if ev.GetString("outlineCollectionId") != b["id"] {
 		t.Fatalf("expected the event on collection %v, got %q", b["id"], ev.GetString("outlineCollectionId"))
 	}
+
+	// As GroupMembership.modelId, a group membership's event is about the
+	// group, which the live updates and collaboration processors read.
+	if ev.GetString("modelId") != group.Id {
+		t.Fatalf("expected the event's modelId to be group %s, got %q", group.Id, ev.GetString("modelId"))
+	}
 	if !f.published.has("collections.add_group") || !f.published.has("collections.remove_group") {
 		t.Fatalf("expected group events, got %v", f.published.events)
 	}

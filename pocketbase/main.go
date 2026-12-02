@@ -27,6 +27,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
+	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
@@ -91,6 +92,8 @@ func main() {
 	comments.Register(app, deps)
 	suggestions.Register(app, deps)
 	batch.Register(app, deps)
+	realtime.Register(app, queue, deps)
+	collab.RegisterProcessor(queue, deps.Collab)
 	oauth.Register(app, deps, oauth.ConfigFromEnv(), queue)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
