@@ -29,8 +29,12 @@ func CanShare(a *Actor, action string, s *Share) bool {
 	return Allowed(ShareAbility(a, action, s))
 }
 
-// SharePolicies serializes the actor's abilities on each share.
+// SharePolicies serializes the actor's abilities on each share: none for
+// nobody (presentPolicies without a user).
 func SharePolicies(a *Actor, shares []*Share) []Policy {
+	if a == nil {
+		return []Policy{}
+	}
 	ev := newEvaluator(a)
 	out := make([]Policy, len(shares))
 	for i, s := range shares {
@@ -44,7 +48,7 @@ func SharePolicies(a *Actor, shares []*Share) []Policy {
 }
 
 func (ev *evaluator) share(action string, s *Share) Ability {
-	if s == nil {
+	if s == nil || ev.a == nil {
 		return false
 	}
 	a := ev.a

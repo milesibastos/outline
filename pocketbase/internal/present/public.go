@@ -24,9 +24,6 @@ type PublicOptions struct {
 	// IncludeUpdatedAt keeps updatedAt (share.showLastUpdated).
 	IncludeUpdatedAt bool
 
-	// IncludeText always includes the markdown text of a document.
-	IncludeText bool
-
 	// SignURL signs a storage key for SignedURLExpiry, so attachments load
 	// without a session.
 	SignURL func(key string) (string, error)
@@ -72,7 +69,7 @@ func (p *Presenter) PublicDocument(ctx context.Context, d *core.Record, opts Pub
 	if p.asData() {
 		res["data"] = data
 	}
-	if !p.asData() || opts.IncludeText {
+	if !p.asData() {
 		if res["text"], err = p.Content.ProsemirrorToMarkdown(ctx, data, ""); err != nil {
 			return nil, err
 		}

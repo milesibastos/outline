@@ -1,9 +1,6 @@
 package content
 
 import (
-	"bytes"
-	"encoding/json"
-	"slices"
 	"strings"
 )
 
@@ -22,107 +19,67 @@ type PublicOptions struct {
 	RemoveMarks []string
 }
 
-// Public returns data transformed for a public share. Fields it does not
-// know are kept as they are.
+// Public returns data transformed for a public share, in one pass. Fields
+// it does not know are kept as they are.
 func Public(data Data, opts PublicOptions) (Data, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var doc map[string]any
-	if err := dec.Decode(&doc); err != nil {
-		return nil, err
-	}
+	var rewrites []Rewrite
 	if len(opts.SignedURLs) > 0 {
-		walk(doc, func(n map[string]any) { signAttachmentURLs(n, opts.SignedURLs) })
+		rewrites = append(rewrites, SignAttachmentURLs(opts.SignedURLs))
 	}
 	if opts.InternalURLBase != "" {
-		walk(doc, func(n map[string]any) { replaceInternalURLs(n, opts.InternalURLBase) })
+		rewrites = append(rewrites, ReplaceInternalURLs(opts.InternalURLBase))
 	}
 	if len(opts.RemoveMarks) > 0 {
-		walk(doc, func(n map[string]any) { removeMarks(n, opts.RemoveMarks) })
+		rewrites = append(rewrites, RemoveMarks(opts.RemoveMarks...))
 	}
-	return json.Marshal(doc)
+	return Apply(data, rewrites...)
 }
 
-// walk calls fn for n and each of its descendants.
-func walk(n map[string]any, fn func(map[string]any)) {
-	fn(n)
-	children, _ := n["content"].([]any)
-	for _, c := range children {
-		if child, ok := c.(map[string]any); ok {
-			walk(child, fn)
-		}
-	}
-}
-
-// signAttachmentURLs is ProsemirrorHelper.signAttachmentUrls for one node:
-// its src, else its href, else the href of each of its marks.
-func signAttachmentURLs(n map[string]any, signed map[string]string) {
-	sign := func(v any) any {
-		href, _ := v.(string)
+// SignAttachmentURLs is ProsemirrorHelper.signAttachmentUrls: a node's src,
+// else its href, else the href of each of its marks, pointing at an
+// attachment in signed, is replaced by the signed URL.
+func SignAttachmentURLs(signed map[string]string) Rewrite {
+	sign := func(attrs map[string]any, key string) {
+		href, _ := attrs[key].(string)
 		if m := attachmentRedirectRe.FindStringSubmatch(href); m != nil {
 			if url, ok := signed[strings.ToLower(m[1])]; ok {
-				return url
+				attrs[key] = url
 			}
 		}
-		return v
 	}
-	attrs, _ := n["attrs"].(map[string]any)
-	switch {
-	case truthy(attrs["src"]):
-		attrs["src"] = sign(attrs["src"])
-	case truthy(attrs["href"]):
-		attrs["href"] = sign(attrs["href"])
-	default:
-		for _, m := range markAttrs(n["marks"]) {
-			if truthy(m["href"]) {
-				m["href"] = sign(m["href"])
+	return func(n map[string]any) {
+		attrs, _ := n["attrs"].(map[string]any)
+		switch {
+		case truthy(attrs["src"]):
+			sign(attrs, "src")
+		case truthy(attrs["href"]):
+			sign(attrs, "href")
+		default:
+			for _, m := range markAttrs(n["marks"]) {
+				sign(m, "href")
 			}
 		}
 	}
 }
 
-// replaceInternalURLs is ProsemirrorHelper.replaceInternalUrls for one node:
-// links to documents and collections move under base.
-func replaceInternalURLs(n map[string]any, base string) {
+// ReplaceInternalURLs is ProsemirrorHelper.replaceInternalUrls: links to
+// documents and collections, the node's own or else its marks', move under
+// base.
+func ReplaceInternalURLs(base string) Rewrite {
 	replace := func(attrs map[string]any) {
 		if href, ok := attrs["href"].(string); ok && (strings.HasPrefix(href, "/doc/") || strings.HasPrefix(href, "/collection/")) {
 			attrs["href"] = base + href
 		}
 	}
-	if attrs, _ := n["attrs"].(map[string]any); attrs != nil {
-		if _, ok := attrs["href"].(string); ok {
-			replace(attrs)
-			return
+	return func(n map[string]any) {
+		if attrs, _ := n["attrs"].(map[string]any); attrs != nil {
+			if _, ok := attrs["href"].(string); ok {
+				replace(attrs)
+				return
+			}
 		}
-	}
-	for _, m := range markAttrs(n["marks"]) {
-		replace(m)
-	}
-}
-
-// removeMarks is ProsemirrorHelper.removeMarks for one node: its marks and
-// the marks in its attrs (images keep theirs there) lose the given types.
-func removeMarks(n map[string]any, types []string) {
-	keep := func(v any) []any {
-		marks, _ := v.([]any)
-		return slices.DeleteFunc(slices.Clone(marks), func(m any) bool {
-			mark, _ := m.(map[string]any)
-			t, _ := mark["type"].(string)
-			return slices.Contains(types, t)
-		})
-	}
-	if truthy(n["marks"]) {
-		if rest := keep(n["marks"]); len(rest) > 0 {
-			n["marks"] = rest
-		} else {
-			delete(n, "marks")
-		}
-	}
-	if attrs, _ := n["attrs"].(map[string]any); attrs != nil && truthy(attrs["marks"]) {
-		if rest := keep(attrs["marks"]); len(rest) > 0 {
-			attrs["marks"] = rest
-		} else {
-			delete(attrs, "marks")
+		for _, m := range markAttrs(n["marks"]) {
+			replace(m)
 		}
 	}
 }
@@ -140,7 +97,8 @@ func markAttrs(v any) []map[string]any {
 	return out
 }
 
-// truthy is JavaScript truthiness for decoded JSON values.
+// truthy is JavaScript truthiness for the attribute values tested here:
+// a string, or anything else that is set.
 func truthy(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -149,9 +107,6 @@ func truthy(v any) bool {
 		return x
 	case string:
 		return x != ""
-	case json.Number:
-		f, err := x.Float64()
-		return err == nil && f != 0
 	}
 	return true
 }

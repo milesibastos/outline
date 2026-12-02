@@ -117,14 +117,14 @@ func (ev *evaluator) remember(target any, action string, compute func() any) Abi
 }
 
 func (ev *evaluator) collection(action string, c *Collection) Ability {
-	if c == nil {
+	if c == nil || ev.a == nil {
 		return false
 	}
 	return ev.remember(c, action, func() any { return ev.collectionCondition(action, c) })
 }
 
 func (ev *evaluator) document(action string, d *Document) Ability {
-	if d == nil {
+	if d == nil || ev.a == nil {
 		return false
 	}
 	return ev.remember(d, action, func() any { return ev.documentCondition(action, d) })

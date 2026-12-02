@@ -193,7 +193,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "shares":
 		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentShare(app, d.deps.Auth, r)
+			return presentShare(find, d.deps.Auth, r)
 		}))
 
 	case "webhookSubscriptions":

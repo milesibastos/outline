@@ -80,11 +80,7 @@ func presentFileOperation(app core.App, f *core.Record) map[string]any {
 
 // presentShare is server/presenters/share.ts without options, as webhook
 // payloads present it: not for an admin, so without lastAccessedAt.
-func presentShare(app core.App, cfg auth.Config, s *core.Record) map[string]any {
-	find := func(collection, id string) *core.Record {
-		r, _ := app.FindRecordById(collection, id)
-		return r
-	}
+func presentShare(find func(collection, id string) *core.Record, cfg auth.Config, s *core.Record) map[string]any {
 	m := present.ShareModels{
 		Share:      s,
 		Collection: find("collections", s.GetString("outlineCollectionId")),

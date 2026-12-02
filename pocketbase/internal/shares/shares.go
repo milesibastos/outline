@@ -21,7 +21,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
-	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -58,6 +57,7 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 		{Name: "shares.update", Fn: h.update},
 		{Name: "shares.revoke", Fn: h.revoke},
 	}
+	app.OnRecordValidate(sharesName).BindFunc(validateURLID)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
 		h.bindPublic(se.Router)
@@ -98,12 +98,4 @@ func (h *handlers) public(fn publicHandler) func(e *core.RequestEvent) error {
 			},
 		}, b)
 	}
-}
-
-// policies is presentPolicies for the shares: none without an actor.
-func policies(r *service.Request, shares ...*policy.Share) []policy.Policy {
-	if r.Actor == nil {
-		return []policy.Policy{}
-	}
-	return policy.SharePolicies(r.Actor, shares)
 }

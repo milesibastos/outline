@@ -2,12 +2,10 @@ package shares
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -52,15 +50,10 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if len(shares) == 0 {
 		return r.E.NoContent(http.StatusNoContent)
 	}
-	data := make([]map[string]any, len(shares))
-	ps := make([]*policy.Share, len(shares))
-	for i, s := range shares {
-		data[i] = h.present(s, present.ShareOptions{IsAdmin: r.Actor.IsAdmin()})
-		ps[i] = s.Share
-	}
+	data, policies := h.presentAll(r, shares, present.ShareOptions{IsAdmin: r.Actor.IsAdmin()})
 	return api.OK(r.E, map[string]any{
 		"data":     map[string]any{"shares": data},
-		"policies": policies(r, ps...),
+		"policies": policies,
 	})
 }
 
@@ -79,32 +72,26 @@ func readShareID(b api.Body, key string, optional bool) (string, error) {
 
 // publicInfo answers shares.info for a public link.
 func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID string) error {
-	team, err := auth.TeamForRequest(r.E, h.deps.Auth)
+	team, err := h.requestTeam(r.E)
 	if err != nil {
 		return err
 	}
-	var teamID string
-	if team != nil {
-		teamID = team.Id
+	ps, err := loadPublic(r.E.App, id, collectionID, documentID, team)
+	if err != nil {
+		return err
 	}
-	ps, err := loadPublic(r.E.App, id, collectionID, documentID, teamID)
+	s, err := loadOne(r.E.App, r.Actor, ps.share)
 	if err != nil {
 		return err
 	}
 
-	// A signed in viewer who can read them sees them as a member.
-	var collection *policy.Collection
-	var document *policy.Document
-	if r.Actor != nil {
-		if ps.collection != nil {
-			if collection, err = policy.LoadCollection(r.E.App, r.Actor, ps.collection); err != nil {
-				return err
-			}
-		}
-		if ps.document != nil {
-			if document, err = policy.LoadDocument(r.E.App, r.Actor, ps.document); err != nil {
-				return err
-			}
+	// A signed in viewer who can read them sees them as a member. The
+	// share's own collection and document come with its memberships.
+	collection := s.Collection
+	document := s.Document
+	if ps.document != nil && (document == nil || document.Id != ps.document.Id) {
+		if document, err = policy.LoadDocument(r.E.App, r.Actor, ps.document); err != nil {
+			return err
 		}
 	}
 	pub := present.PublicOptions{
@@ -116,7 +103,7 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 	}
 	var collectionData, documentData any
 	if ps.collection != nil {
-		if collection != nil && policy.CanCollection(r.Actor, "read", collection) {
+		if policy.CanCollection(r.Actor, "read", collection) {
 			collectionData, err = r.Present.Collection(r.Ctx, ps.collection, present.CollectionOptions{})
 		} else {
 			collectionData, err = r.Present.PublicCollection(r.Ctx, ps.collection, pub)
@@ -126,7 +113,7 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 		}
 	}
 	if ps.document != nil {
-		if document != nil && policy.CanDocument(r.Actor, "read", document) {
+		if policy.CanDocument(r.Actor, "read", document) {
 			documentData, err = r.Present.Document(r.Ctx, document, present.DocumentOptions{})
 		} else {
 			documentData, err = r.Present.PublicDocument(r.Ctx, ps.document, pub)
@@ -136,25 +123,21 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 		}
 	}
 
-	s, err := loadOne(r.E.App, r.Actor, ps.share)
-	if err != nil {
-		return err
+	opts := present.ShareOptions{
+		IsAdmin:  r.Actor.IsAdmin() && r.Actor.TeamID() == s.GetString("teamId"),
+		IsPublic: !policy.CanShare(r.Actor, "read", s.Share),
 	}
-	opts := present.ShareOptions{IsPublic: true}
-	if r.Actor != nil {
-		opts.IsAdmin = r.Actor.IsAdmin() && r.Actor.TeamID() == s.GetString("teamId")
-		opts.IsPublic = !policy.CanShare(r.Actor, "read", s.Share)
-	}
+	data, policies := h.presentAll(r, []*share{s}, opts)
 	brandingPublic, _ := policy.TeamPreference(ps.team, "publicBranding").(bool)
 	return api.OK(r.E, map[string]any{
 		"data": map[string]any{
-			"shares":     []any{h.present(s, opts)},
+			"shares":     data,
 			"sharedTree": ps.tree,
 			"team":       present.PublicTeam(ps.team, brandingPublic),
 			"collection": collectionData,
 			"document":   documentData,
 		},
-		"policies": policies(r, s.Share),
+		"policies": policies,
 	})
 }
 
@@ -179,8 +162,12 @@ type publicShare struct {
 // asked for. A share that does not exist, has expired, belongs to another
 // workspace or a suspended one, or shares something archived is not found;
 // a share whose workspace or collection no longer allows sharing is
-// refused.
-func loadPublic(app core.App, id, collectionID, documentID, teamID string) (*publicShare, error) {
+// refused. team is the request's workspace, nil for none.
+func loadPublic(app core.App, id, collectionID, documentID string, team *core.Record) (*publicShare, error) {
+	var teamID string
+	if team != nil {
+		teamID = team.Id
+	}
 	where := dbx.HashExp{"revokedAt": "", "published": true}
 	if _, isUUID := urls.CanonicalUUID(id); !isUUID && slugRe.MatchString(id) {
 		if teamID == "" {
@@ -215,9 +202,7 @@ func loadPublic(app core.App, id, collectionID, documentID, teamID string) (*pub
 		}
 	}
 
-	expiresAt := rec.GetDateTime("expiresAt")
-	if ps.team == nil ||
-		(!expiresAt.IsZero() && !expiresAt.Time().After(time.Now())) ||
+	if ps.team == nil || isExpired(rec) ||
 		(teamID != "" && rec.GetString("teamId") != teamID) ||
 		!ps.team.GetDateTime("suspendedAt").IsZero() ||
 		(ps.collection != nil && !ps.collection.GetDateTime("archivedAt").IsZero()) ||
@@ -280,13 +265,25 @@ func liveRecord(app core.App, collection, id string) (*core.Record, error) {
 }
 
 // isTrialImport is Document.isTrialImport: imported during a trial, so not
-// shown until the workspace upgrades.
+// shown until the workspace upgrades. sourceMetadata.trial is tested for
+// JavaScript truthiness, as by internal/documents.
 func isTrialImport(d *core.Record) bool {
-	var meta struct {
-		Trial bool `json:"trial"`
+	if d.GetString("importId") == "" {
+		return false
 	}
+	var meta map[string]any
 	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
-	return d.GetString("importId") != "" && meta.Trial
+	switch v := meta["trial"].(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	}
+	return true
 }
 
 // withParent is loadShareWithParent: the live share of the collection or
@@ -373,10 +370,7 @@ func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, 
 	if collectionID == "" {
 		return nil, nil
 	}
-	live := dbx.And(
-		dbx.HashExp{"revokedAt": "", "published": true, "teamId": a.TeamID()},
-		dbx.Or(dbx.HashExp{"expiresAt": ""}, dbx.NewExp("[[expiresAt]] > {:now}", dbx.Params{"now": types.NowDateTime().String()})),
-	)
+	live := dbx.And(dbx.HashExp{"revokedAt": "", "published": true, "teamId": a.TeamID()}, notExpired())
 	rec, err := findShare(app, live, dbx.HashExp{"outlineCollectionId": collectionID})
 	if err != nil {
 		return nil, err

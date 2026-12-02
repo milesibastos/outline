@@ -7,7 +7,6 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -29,11 +28,7 @@ func (h *handlers) sitemap(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	var teamID string
-	if team != nil {
-		teamID = team.Id
-	}
-	ps, err := loadPublic(e.App, id, "", "", teamID)
+	ps, err := loadPublic(e.App, id, "", "", team)
 	if err != nil {
 		return err
 	}
@@ -65,16 +60,15 @@ func (h *handlers) requestTeam(e *core.RequestEvent) (*core.Record, error) {
 // published, unexpired share whose custom domain the request came to, in a
 // workspace that is not suspended. It is nil otherwise.
 func RootShare(e *core.RequestEvent, cfg auth.Config) (*core.Record, error) {
-	host, base := auth.RequestHost(e), auth.BaseDomain(cfg)
-	if !cfg.CloudHosted || host == "" || host == base || strings.HasSuffix(host, "."+base) {
+	host := auth.RequestHost(e)
+	if !cfg.CloudHosted || host == "" || !auth.IsCustomDomain(cfg, host) {
 		return nil, nil
 	}
-	share, err := findShare(e.App,
+	return findShare(e.App,
 		dbx.HashExp{"domain": host, "published": true, "revokedAt": ""},
-		dbx.Or(dbx.HashExp{"expiresAt": ""}, dbx.NewExp("[[expiresAt]] > {:now}", dbx.Params{"now": types.NowDateTime().String()})),
+		notExpired(),
 		dbx.NewExp("[[teamId]] IN (SELECT [[id]] FROM {{teams}} WHERE [[suspendedAt]] = '' AND [[deletedAt]] = '')"),
 	)
-	return share, err
 }
 
 // sitemapXML is navigationNodeToSitemap: the urls of the tree's nodes under

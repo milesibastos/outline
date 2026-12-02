@@ -47,9 +47,20 @@ type Actor struct {
 // NewActor returns the actor for a workspace user and their workspace.
 func NewActor(user, team *core.Record) *Actor { return &Actor{User: user, Team: team} }
 
-func (a *Actor) ID() string     { return a.User.Id }
-func (a *Actor) TeamID() string { return a.User.GetString("teamId") }
-func (a *Actor) role() string   { return a.User.GetString("role") }
+// ID is the actor's user id. Nobody (a nil actor, as on a public share)
+// has "" for an id, team and role, no memberships, and may do nothing.
+func (a *Actor) ID() string { return a.user("id") }
+
+func (a *Actor) TeamID() string { return a.user("teamId") }
+func (a *Actor) role() string   { return a.user("role") }
+
+// user reads a field of the actor's user, "" for nobody.
+func (a *Actor) user(field string) string {
+	if a == nil {
+		return ""
+	}
+	return a.User.GetString(field)
+}
 
 func (a *Actor) IsAdmin() bool  { return a.role() == RoleAdmin }
 func (a *Actor) IsViewer() bool { return a.role() == RoleViewer }
@@ -207,7 +218,7 @@ func LoadDocument(app core.App, actor *Actor, rec *core.Record) (*Document, erro
 // column that points at the record (outlineCollectionId or documentId).
 func memberships(app core.App, userID, key string, ids []string) (map[string][]Membership, error) {
 	out := map[string][]Membership{}
-	if len(ids) == 0 {
+	if len(ids) == 0 || userID == "" {
 		return out, nil
 	}
 	in := list.ToInterfaceSlice(ids)

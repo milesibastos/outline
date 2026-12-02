@@ -145,17 +145,19 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 		if rec == nil {
-			rec, err = h.createShare(r, tx, target, published, includeChildren, settings)
-		} else if published && !rec.GetBool("published") {
-			// Defaults only apply to new rows, so publish an existing
-			// share explicitly.
-			err = h.publish(r, tx, rec, settings)
-		}
-		if err != nil {
-			return err
+			if rec, err = h.createShare(r, tx, target, published, includeChildren, settings); err != nil {
+				return err
+			}
 		}
 		if s, err = loadOne(tx, r.Actor, rec); err != nil {
 			return err
+		}
+		if published && !s.GetBool("published") {
+			// Defaults only apply to new rows, so publish an existing
+			// share explicitly.
+			if err := h.publish(r, tx, s, settings); err != nil {
+				return err
+			}
 		}
 		if s.GetBool("published") {
 			if !r.Actor.CanTeam("share", h.deps.Auth.CloudHosted) ||
@@ -210,28 +212,24 @@ func (h *handlers) createShare(r *service.Request, tx core.App, target *policy.S
 	for k, v := range settings {
 		rec.Set(k, v)
 	}
-	return rec, h.save(r, tx, rec, reqctx.EventOptions{})
+	return rec, save(r, tx, rec)
 }
 
 // publish publishes an existing share, which needs the share abilities on
 // the team and the share.
-func (h *handlers) publish(r *service.Request, tx core.App, rec *core.Record, settings map[string]any) error {
-	s, err := loadOne(tx, r.Actor, rec)
-	if err != nil {
-		return err
-	}
+func (h *handlers) publish(r *service.Request, tx core.App, s *share, settings map[string]any) error {
 	if !r.Actor.CanTeam("share", h.deps.Auth.CloudHosted) {
 		return api.AuthorizationError()
 	}
 	if err := authorize(r, "update", s); err != nil {
 		return err
 	}
-	rec.Set("published", true)
-	rec.Set("includeChildDocuments", true)
+	s.Set("published", true)
+	s.Set("includeChildDocuments", true)
 	if at, ok := settings["expiresAt"]; ok {
-		rec.Set("expiresAt", at)
+		s.Set("expiresAt", at)
 	}
-	return h.save(r, tx, rec, reqctx.EventOptions{})
+	return save(r, tx, s.Record)
 }
 
 // defaultExpiry is Team.defaultShareExpiresAt: the workspace's default
@@ -242,24 +240,6 @@ func defaultExpiry(a *policy.Actor) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Now().AddDate(0, 0, int(days)), true
-}
-
-// save stores the share with an audit event, after the checks of the Share
-// model: a urlId unique among the team's live shares.
-func (h *handlers) save(r *service.Request, tx core.App, rec *core.Record, opts reqctx.EventOptions) error {
-	if urlID := rec.GetString("urlId"); urlID != "" && rec.GetString("revokedAt") == "" {
-		taken, err := findShare(tx,
-			dbx.HashExp{"urlId": urlID, "teamId": rec.GetString("teamId"), "revokedAt": ""},
-			dbx.Not(dbx.HashExp{"id": rec.Id}),
-		)
-		if err != nil {
-			return err
-		}
-		if taken != nil {
-			return api.ValidationError("urlId must be unique (urlId)")
-		}
-	}
-	return tx.SaveWithContext(r.Audited(opts), rec)
 }
 
 // targetIDs are the ids of the collection and document a share is for,
@@ -338,7 +318,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		for k, v := range set {
 			s.Set(k, v)
 		}
-		return h.save(r, tx, s.Record, reqctx.EventOptions{})
+		return save(r, tx, s.Record)
 	})
 	if err != nil {
 		return err

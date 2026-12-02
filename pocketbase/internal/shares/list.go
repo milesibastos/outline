@@ -61,13 +61,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 
 	a := r.Actor
-	documentJoin := dbx.And(dbx.HashExp{"documents.deletedAt": ""}, policy.AccessibleDocuments(a, false))
+	accessible := policy.AccessibleDocuments(a, false)
 	if a.IsAdmin() {
-		documentJoin = dbx.And(dbx.HashExp{"documents.deletedAt": ""}, dbx.Or(
-			policy.AccessibleDocuments(a, false),
-			dbx.HashExp{"documents.outlineCollectionId": ""},
-		))
+		accessible = dbx.Or(accessible, dbx.HashExp{"documents.outlineCollectionId": ""})
 	}
+	documentJoin := dbx.And(dbx.HashExp{"documents.deletedAt": ""}, accessible)
 	where := dbx.HashExp{"shares.teamId": a.TeamID(), "shares.published": true, "shares.revokedAt": ""}
 	if !a.IsAdmin() {
 		where["shares.userId"] = a.ID()
@@ -107,15 +105,10 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	data := make([]map[string]any, len(shares))
-	ps := make([]*policy.Share, len(shares))
-	for i, s := range shares {
-		data[i] = h.present(s, present.ShareOptions{IsAdmin: a.IsAdmin()})
-		ps[i] = s.Share
-	}
+	data, policies := h.presentAll(r, shares, present.ShareOptions{IsAdmin: a.IsAdmin()})
 	return api.OK(r.E, map[string]any{
 		"pagination": p.Page(total),
 		"data":       data,
-		"policies":   policies(r, ps...),
+		"policies":   policies,
 	})
 }
