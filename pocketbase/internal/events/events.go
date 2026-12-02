@@ -353,6 +353,8 @@ var skippedChanges = map[string][]string{
 		"lastSigninEmailSentAt",
 	},
 	"webhook_subscriptions": {"secret"},
+	"oauth_clients":         {"lastActiveAt", "metadataExpiresAt"},
+	"oauth_authentications": {"grantId", "lastActiveAt"},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {

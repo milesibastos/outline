@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -39,8 +38,13 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		return stringValues(e.Request.MultipartForm.Value), nil
 	}
 
-	// The CSRF check may have parsed a urlencoded form, reading the body.
-	if mediaType == "application/x-www-form-urlencoded" && e.Request.PostForm != nil {
+	// The media type is matched without case, as koa-body and ParseForm do.
+	if mediaType == "application/x-www-form-urlencoded" {
+		// ParseForm keeps the form, so a form the CSRF check already read is
+		// still there.
+		if err := e.Request.ParseForm(); err != nil {
+			return nil, InvalidRequestError("invalid form body")
+		}
 		return stringValues(e.Request.PostForm), nil
 	}
 	raw, err := io.ReadAll(e.Request.Body)
@@ -49,13 +53,6 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return b, nil
-	}
-	if mediaType == "application/x-www-form-urlencoded" {
-		values, err := url.ParseQuery(string(raw))
-		if err != nil {
-			return nil, InvalidRequestError("invalid form body")
-		}
-		return stringValues(values), nil
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, InvalidRequestError("request body must be a JSON object")
