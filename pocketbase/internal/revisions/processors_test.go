@@ -128,6 +128,7 @@ func TestRevisionsProcessorSkipsIdenticalRevision(t *testing.T) {
 	if n := f.count(t, dbx.HashExp{"documentId": doc.Id}); n != 1 {
 		t.Fatalf("expected 1 revision, got %d", n)
 	}
+
 	// Without a cutoff, pending attribution is left alone.
 	if got := f.pending(t, doc); !slices.Equal(got, []string{f.viewer.Id}) {
 		t.Fatalf("unexpected pending collaborators %v", got)
@@ -209,6 +210,55 @@ func TestRevisionsProcessorWaitsForLastConnection(t *testing.T) {
 	}
 }
 
+func TestRevisionsProcessorSkipsIdenticalRevisionWithoutContent(t *testing.T) {
+	f := setup(t)
+	doc := f.doc(t, f.open, f.member)
+	f.save(t, doc, map[string]any{"content": nil, "text": "Hello world"})
+
+	// The revision has no content, and no text either.
+	f.run(t, docEvent("documents.publish", doc, nil))
+	f.run(t, docEvent("documents.update.debounced", doc, map[string]any{"done": true}))
+	if n := f.count(t, dbx.HashExp{"documentId": doc.Id}); n != 1 {
+		t.Fatalf("expected 1 revision, got %d", n)
+	}
+}
+
+// racing runs before its first Markdown parse, as another job could between
+// the processor's comparison and its transaction.
+type racing struct {
+	*content.Stub
+	before func()
+}
+
+func (r *racing) MarkdownToProsemirror(ctx context.Context, markdown string) (content.Data, error) {
+	if before := r.before; before != nil {
+		r.before = nil
+		before()
+	}
+	return r.Stub.MarkdownToProsemirror(ctx, markdown)
+}
+
+func TestRevisionsProcessorDoesNotDuplicateARacingRevision(t *testing.T) {
+	f := setup(t)
+	doc := f.doc(t, f.open, f.member)
+
+	// An older revision with Markdown text only, which the comparison parses.
+	old := f.revision(t, doc, f.member, nil)
+	f.save(t, old, map[string]any{"content": nil, "text": "Old", "createdAt": doc.GetDateTime("updatedAt").Time().Add(-time.Hour)})
+
+	// Another job makes the same revision while this one compares.
+	stub := &content.Stub{}
+	conv := &racing{Stub: stub, before: func() { f.revision(t, doc, f.member, nil) }}
+	deps := service.Deps{Content: conv, Collab: stub, Events: f.pub}.WithDefaults(f.app)
+	p := revisions.Processors{Deps: deps, Queue: &queue{}, DebounceDelay: time.Minute}
+	if err := p.Revisions(context.Background(), f.app, docEvent("documents.update.debounced", doc, map[string]any{"done": true})); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, dbx.HashExp{"documentId": doc.Id}); n != 2 {
+		t.Fatalf("expected the racing revision only, got %d revisions", n)
+	}
+}
+
 // --- DebounceProcessor ------------------------------------------------------
 
 func TestDebounceProcessor(t *testing.T) {
@@ -244,9 +294,12 @@ func TestDebounceProcessor(t *testing.T) {
 		t.Fatalf("unexpected published events %+v", q.published)
 	}
 
-	// Nothing for a deleted document.
+	// Nothing for a deleted document, even for the delayed event of its last
+	// edit: the deletion's save is that edit, so only deletedAt drops it.
 	f.save(t, doc, map[string]any{"deletedAt": types.NowDateTime()})
-	if err := p.Debounce(ctx, f.app, q.enqueued[0]); err != nil || len(q.published) != 1 {
+	last := q.enqueued[0]
+	last.CreatedAt = doc.GetDateTime("updatedAt").Time()
+	if err := p.Debounce(ctx, f.app, last); err != nil || len(q.published) != 1 {
 		t.Fatalf("expected nothing more published, got %+v %v", q.published, err)
 	}
 }

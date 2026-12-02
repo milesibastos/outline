@@ -2,7 +2,6 @@ package present
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -21,6 +20,7 @@ func (p *Presenter) Revisions(ctx context.Context, revs []*core.Record, includeC
 	for _, r := range revs {
 		userIDs = append(append(userIDs, r.GetString("userId")), r.GetStringSlice("collaboratorIds")...)
 	}
+
 	// Like the Node presenter, deleted users are included.
 	users, err := ByID(p.App, "users", userIDs)
 	if err != nil {
@@ -30,16 +30,11 @@ func (p *Presenter) Revisions(ctx context.Context, revs []*core.Record, includeC
 	out := make([]map[string]any, len(revs))
 	for i, r := range revs {
 		emoji, title := splitTitleEmoji(r.GetString("title"))
-		icon := Nullable(r.GetString("icon"))
-		if icon == nil && emoji != "" {
-			icon = emoji
-		}
 		res := map[string]any{
 			"id":            r.Id,
 			"documentId":    r.GetString("documentId"),
 			"title":         title,
 			"name":          Nullable(r.GetString("name")),
-			"icon":          icon,
 			"color":         Nullable(r.GetString("color")),
 			"collaborators": revisionCollaborators(r, users),
 			"createdAt":     Time(r.GetDateTime("createdAt")),
@@ -47,20 +42,34 @@ func (p *Presenter) Revisions(ctx context.Context, revs []*core.Record, includeC
 			"createdById":   r.GetString("userId"),
 			"deletedAt":     Time(r.GetDateTime("deletedAt")),
 		}
+
+		// revision.icon ?? emoji: left out, as undefined, when there is neither.
+		if icon := r.GetString("icon"); icon != "" {
+			res["icon"] = icon
+		} else if emoji != "" {
+			res["icon"] = emoji
+		}
 		var meta map[string]any
 		if err := r.UnmarshalJSONField("sourceMetadata", &meta); err == nil && meta != nil {
-			res["sourceMetadata"] = map[string]any{"authType": meta["authType"]}
+			source := map[string]any{}
+			if authType, ok := meta["authType"]; ok {
+				source["authType"] = authType
+			}
+			res["sourceMetadata"] = source
 		}
 		if includeContent {
 			data, err := content.DocumentData(ctx, p.Content, rawJSON(r, "content"), "", r.GetString("text"))
 			if err != nil {
 				return nil, err
 			}
-			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, markdownTitle(r))
+			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, "")
 			if err != nil {
 				return nil, err
 			}
-			res["data"], res["text"] = data, text
+
+			// DocumentHelper.toMarkdown heads a revision with its title even
+			// when it is empty, which the converter's title option leaves out.
+			res["data"], res["text"] = data, "# "+markdownTitle(r)+"\n\n"+text
 		}
 		out[i] = res
 	}
@@ -128,8 +137,8 @@ func unescapeMarkdown(s string) string {
 }
 
 // leadingEmojiLen is the byte length of the emoji sequence that starts s,
-// or 0: a pictographic character or a flag, with its variation selectors,
-// skin tones, keycap and zero-width-joined parts. It stands in for the
+// or 0: a pictographic character, a flag or a keycap, with its variation
+// selectors, skin tones and zero-width-joined parts. It stands in for the
 // emoji-regex package, closely enough for the titles of old revisions.
 func leadingEmojiLen(s string) int {
 	n := 0
@@ -142,6 +151,13 @@ func leadingEmojiLen(s string) int {
 				return size + size2
 			}
 			return 0
+		case n == 0 && strings.ContainsRune("#*0123456789", r):
+			// A keycap: the key, an optional variation selector and U+20E3.
+			rest := strings.TrimPrefix(s[size:], "️")
+			if !strings.HasPrefix(rest, "⃣") {
+				return 0
+			}
+			return len(s) - len(rest) + len("⃣")
 		case n == 0 && !isPictographic(r):
 			return 0
 		case n > 0 && (r == 0xFE0F || r == 0x20E3 || r >= 0x1F3FB && r <= 0x1F3FF || r >= 0xE0020 && r <= 0xE007F):
@@ -162,13 +178,44 @@ func leadingEmojiLen(s string) int {
 
 func isRegionalIndicator(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
 
-// isPictographic approximates Unicode's Extended_Pictographic property by
-// the blocks that hold emoji.
+// isPictographic approximates Unicode's Emoji property: the supplementary
+// blocks that hold emoji, and below them the code points that are emoji.
+// Symbols that share their blocks, such as → ★ ✓ ■, are not.
 func isPictographic(r rune) bool {
-	switch {
-	case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2300 && r <= 0x23FF,
-		r >= 0x2B00 && r <= 0x2BFF, r >= 0x2190 && r <= 0x21FF, r >= 0x25A0 && r <= 0x25FF:
+	if r >= 0x1F000 && r <= 0x1FAFF {
 		return true
 	}
-	return slices.Contains([]rune{0xA9, 0xAE, 0x203C, 0x2049, 0x2122, 0x2139, 0x3030, 0x303D, 0x3297, 0x3299}, r)
+	for _, span := range bmpEmoji {
+		if r < span[0] {
+			return false
+		}
+		if r <= span[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// bmpEmoji are the code point ranges below U+1F000 with Unicode's Emoji
+// property, in order, leaving out # * and the digits, which are emoji only
+// as keycaps.
+var bmpEmoji = [][2]rune{
+	{0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049}, {0x2122, 0x2122},
+	{0x2139, 0x2139}, {0x2194, 0x2199}, {0x21A9, 0x21AA}, {0x231A, 0x231B}, {0x2328, 0x2328},
+	{0x23CF, 0x23CF}, {0x23E9, 0x23F3}, {0x23F8, 0x23FA}, {0x24C2, 0x24C2}, {0x25AA, 0x25AB},
+	{0x25B6, 0x25B6}, {0x25C0, 0x25C0}, {0x25FB, 0x25FE}, {0x2600, 0x2604}, {0x260E, 0x260E},
+	{0x2611, 0x2611}, {0x2614, 0x2615}, {0x2618, 0x2618}, {0x261D, 0x261D}, {0x2620, 0x2620},
+	{0x2622, 0x2623}, {0x2626, 0x2626}, {0x262A, 0x262A}, {0x262E, 0x262F}, {0x2638, 0x263A},
+	{0x2640, 0x2640}, {0x2642, 0x2642}, {0x2648, 0x2653}, {0x265F, 0x2660}, {0x2663, 0x2663},
+	{0x2665, 0x2666}, {0x2668, 0x2668}, {0x267B, 0x267B}, {0x267E, 0x267F}, {0x2692, 0x2697},
+	{0x2699, 0x2699}, {0x269B, 0x269C}, {0x26A0, 0x26A1}, {0x26A7, 0x26A7}, {0x26AA, 0x26AB},
+	{0x26B0, 0x26B1}, {0x26BD, 0x26BE}, {0x26C4, 0x26C5}, {0x26C8, 0x26C8}, {0x26CE, 0x26CF},
+	{0x26D1, 0x26D1}, {0x26D3, 0x26D4}, {0x26E9, 0x26EA}, {0x26F0, 0x26F5}, {0x26F7, 0x26FA},
+	{0x26FD, 0x26FD}, {0x2702, 0x2702}, {0x2705, 0x2705}, {0x2708, 0x270D}, {0x270F, 0x270F},
+	{0x2712, 0x2712}, {0x2714, 0x2714}, {0x2716, 0x2716}, {0x271D, 0x271D}, {0x2721, 0x2721},
+	{0x2728, 0x2728}, {0x2733, 0x2734}, {0x2744, 0x2744}, {0x2747, 0x2747}, {0x274C, 0x274C},
+	{0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757}, {0x2763, 0x2764}, {0x2795, 0x2797},
+	{0x27A1, 0x27A1}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF}, {0x2934, 0x2935}, {0x2B05, 0x2B07},
+	{0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x3030, 0x3030}, {0x303D, 0x303D},
+	{0x3297, 0x3297}, {0x3299, 0x3299},
 }

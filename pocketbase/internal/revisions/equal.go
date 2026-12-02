@@ -29,6 +29,7 @@ func canonical(data content.Data, ignoreMarks []string) (content.Data, error) {
 	if len(ignoreMarks) == 0 {
 		return content.Apply(data)
 	}
+
 	// Apply rewrites parents before their children, so the marks go first.
 	data, err := content.Apply(data, content.RemoveMarks(ignoreMarks...))
 	if err != nil {
