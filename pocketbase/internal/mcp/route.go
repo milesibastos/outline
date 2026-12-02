@@ -6,7 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -24,7 +26,18 @@ import (
 // applied (service.Deps.WithDefaults); filesConfig signs attachment URLs.
 func Register(app core.App, deps service.Deps, filesConfig files.Config) {
 	h := &handlers{deps: deps, files: filesConfig}
-	limit := api.RateLimit(1000, time.Hour, rateLimitKey)
+
+	// As the rateLimiter middleware, every request counts against its
+	// address, and a request with an API key or OAuth token also against
+	// the credential, so neither a new token nor a new address gets a fresh
+	// allowance. The two limiters need their own ids, or one would replace
+	// the other on the route.
+	byIP := api.RateLimit(1000, time.Hour, ipRateLimitKey)
+	byIP.Id = "outlineMCPRateLimitIP"
+	byCredential := api.RateLimit(1000, time.Hour, credentialRateLimitKey)
+	byCredential.Id = "outlineMCPRateLimitCredential"
+	limits := []*hook.Handler[*core.RequestEvent]{api.Envelope(), postOnly(byIP), postOnly(byCredential)}
+
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		// Tools call API routes through the router, built once every route
 		// is bound.
@@ -34,7 +47,7 @@ func Register(app core.App, deps service.Deps, filesConfig files.Config) {
 		// for transports that are not served (such as the legacy HTTP+SSE
 		// endpoints) get a 404 instead of the app shell.
 		for _, pattern := range []string{"/mcp", "/mcp/{path...}"} {
-			se.Router.Any(pattern, h.serve).Bind(api.Envelope(), limit)
+			se.Router.Any(pattern, h.serve).Bind(limits...)
 		}
 		return se.Next()
 	})
@@ -46,16 +59,33 @@ type handlers struct {
 	mux   func() (http.Handler, error)
 }
 
-// rateLimitKey keys the rate limit by address and, for a bearer token, by
-// credential, as the rateLimiter middleware does for API keys and OAuth
-// tokens.
-func rateLimitKey(e *core.RequestEvent) string {
-	key := "mcp:ip:" + e.RealIP()
-	token, _ := strings.CutPrefix(e.Request.Header.Get("Authorization"), "Bearer ")
-	if strings.HasPrefix(token, auth.APIKeyPrefix) || strings.HasPrefix(token, auth.OAuthAccessTokenPrefix) {
-		key += ":" + security.SHA256(token)
+// postOnly applies a rate limit to POST /mcp only, as the Node server
+// limits the endpoint and not the 405 and 404 answers around it.
+func postOnly(limit *hook.Handler[*core.RequestEvent]) *hook.Handler[*core.RequestEvent] {
+	return &hook.Handler[*core.RequestEvent]{
+		Id: limit.Id,
+		Func: func(e *core.RequestEvent) error {
+			if e.Request.Method != http.MethodPost || strings.TrimSuffix(e.Request.URL.Path, "/") != "/mcp" {
+				return e.Next()
+			}
+			return limit.Func(e)
+		},
 	}
-	return key
+}
+
+// ipRateLimitKey keys the rate limit by address.
+func ipRateLimitKey(e *core.RequestEvent) string { return "mcp:ip:" + e.RealIP() }
+
+// credentialRateLimitKey keys the rate limit by the API key or OAuth access
+// token of a bearer token. A request without one is keyed by address, which
+// counts it once more against an allowance of the same size.
+func credentialRateLimitKey(e *core.RequestEvent) string {
+	scheme, token, _ := strings.Cut(e.Request.Header.Get("Authorization"), " ")
+	if strings.EqualFold(scheme, "Bearer") &&
+		(strings.HasPrefix(token, auth.APIKeyPrefix) || strings.HasPrefix(token, auth.OAuthAccessTokenPrefix)) {
+		return "mcp:credential:" + security.SHA256(token)
+	}
+	return ipRateLimitKey(e)
 }
 
 func (h *handlers) serve(e *core.RequestEvent) error {
@@ -90,7 +120,11 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 	c := newCall(e, h.deps, h.files, h.mux)
 	s, err := c.server()
 	if err != nil {
-		return err
+		// As the route's catch: anything that fails here is unexpected, and
+		// is answered as a JSON-RPC internal error.
+		e.App.Logger().Error("MCP request handling failed", "path", e.Request.URL.Path, "error", err)
+		writeError(e.Response, http.StatusInternalServerError, nil, protocolError(codeInternalError, "Internal server error"))
+		return nil
 	}
 	s.ServeHTTP(e.Response, e.Request)
 	return nil
@@ -129,10 +163,17 @@ func (h *handlers) challenge(e *core.RequestEvent, err error) error {
 	return err
 }
 
-// markMCPUser sets the user's MCP flag, saving only when it changes.
+// markMCPUser sets the user's MCP flag, writing only when it changes. Only
+// the flag is written, with json_set, so changes to the user saved since it
+// was loaded for this request (a new role, a suspension) are kept.
 func markMCPUser(app core.App, user *core.Record) error {
 	if !users.SetFlag(user, users.FlagMCP, true) {
 		return nil
 	}
-	return app.UnsafeWithoutHooks().Save(user)
+	_, err := app.NonconcurrentDB().NewQuery(`UPDATE {{` + user.TableName() + `}} SET [[flags]] = json_set(
+		CASE WHEN json_valid([[flags]]) AND json_type([[flags]]) = 'object' THEN [[flags]] ELSE '{}' END,
+		{:path}, 1) WHERE [[id]] = {:id}`).
+		Bind(dbx.Params{"path": "$." + users.FlagMCP, "id": user.Id}).
+		Execute()
+	return err
 }

@@ -430,6 +430,12 @@ func toObject(v any) map[string]any {
 	if b, err := json.Marshal(v); err == nil {
 		_ = json.Unmarshal(b, &out)
 	}
+
+	// Unmarshal sets the map to nil for a null result, such as a nil
+	// *Result, and stamp then writes to it.
+	if out == nil {
+		out = map[string]any{}
+	}
 	return out
 }
 
