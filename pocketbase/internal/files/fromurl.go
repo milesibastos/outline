@@ -116,10 +116,13 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 	}
 	// Download in full before storing, as storeFromUrl does: the download
 	// timeout then covers only the download, not a slow write to S3.
-	content, err := io.ReadAll(&limitedReader{r: body, remaining: maxSize})
+	content, err := io.ReadAll(io.LimitReader(body, maxSize+1))
 	body.Close()
 	if err != nil {
 		return err
+	}
+	if int64(len(content)) > maxSize {
+		return errTooLarge(maxSize)
 	}
 	if len(content) == 0 {
 		return errors.New("the file is empty")
@@ -263,23 +266,6 @@ func loggedURL(rawURL string) string {
 
 func errTooLarge(maxSize int64) error {
 	return fmt.Errorf("the file is over the size limit of %d bytes", maxSize)
-}
-
-// limitedReader reads r, counting the bytes, and fails once more than
-// remaining bytes come.
-type limitedReader struct {
-	r         io.Reader
-	remaining int64
-	read      int64
-}
-
-func (l *limitedReader) Read(p []byte) (int, error) {
-	n, err := l.r.Read(p)
-	l.read += int64(n)
-	if l.read > l.remaining {
-		return n, errTooLarge(l.remaining)
-	}
-	return n, err
 }
 
 // fileNameFromURL is getFileNameFromUrl from shared/utils/files.ts: the
