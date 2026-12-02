@@ -91,6 +91,13 @@ var namespaces = map[string]string{
 	"webhook_subscriptions":     "webhookSubscriptions",
 }
 
+// modelIDs are the models whose events carry another field as modelId
+// (their modelId getter): group memberships are events of their group.
+var modelIDs = map[string]string{
+	"group_permissions": "groupId",
+	"group_users":       "groupId",
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
 // event options. Register each collection once: a second registration would
@@ -182,6 +189,10 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		CreatedAt:    time.Now().UTC(),
 	}
 
+	if field, ok := modelIDs[rec.Collection().Name]; ok {
+		ev.ModelID = rec.GetString(field)
+	}
+
 	// Like insertEvent, a document, collection or team is its own parent.
 	// This depends on the model, not on the event's namespace: a membership
 	// event is named collections.add_user but its parent is its collection.
@@ -194,6 +205,14 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CollectionID = rec.Id
 	case "teams":
 		ev.TeamID = rec.Id
+	case "users":
+		// A user's event is about the user.
+		if ev.UserID == "" {
+			ev.UserID = rec.Id
+		}
+	case "group_users":
+		// GroupUser.modelId: a group membership's event is the group's.
+		ev.ModelID = rec.GetString("groupId")
 	}
 	if ev.UserID == "" {
 		ev.UserID = rec.GetString("userId")
@@ -321,10 +340,17 @@ func updateChanges(rec, orig *core.Record) *Changes {
 
 // skippedChanges are the fields Outline marks @SkipChangeset, by
 // collection: a document's content, its derived text and Y.js state are
-// large and change with every edit, so events leave them out.
+// large and change with every edit, so events leave them out. A user's
+// jwtSecret is a BLOB column, which Outline's changesets also leave out:
+// it signs email sign-in and email change tokens and derives the account
+// deletion code, so it must never be logged.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
 	"comments":  {"data"},
+	"users": {
+		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
+		"lastSigninEmailSentAt",
+	},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {
