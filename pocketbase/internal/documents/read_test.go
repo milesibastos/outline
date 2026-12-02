@@ -30,20 +30,23 @@ type fixture struct {
 	open, closed *core.Record
 	// stub is the sidecar, which records collaboration reloads.
 	stub *content.Stub
+	// jobs records the scheduled tasks.
+	jobs *testutil.Jobs
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
-	deps := service.Deps{Content: stub, Collab: stub}.WithDefaults(app)
+	jobs := &testutil.Jobs{}
+	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
 
 	// Registered as in main.go: repo audits the pins the endpoints delete.
 	repo.RegisterHooks(app, deps.Events)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
-	f := &fixture{app: app, stub: stub}
+	f := &fixture{app: app, stub: stub, jobs: jobs}
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")

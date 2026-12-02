@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase"
@@ -168,4 +169,36 @@ func (r Response) Expect(t testing.TB, status int) Response {
 		t.Fatalf("expected status %d, got %d: %s", status, r.Code, r.Body.String())
 	}
 	return r
+}
+
+// Jobs is a job queue (service.Enqueuer) that records the tasks scheduled.
+type Jobs struct {
+	mu   sync.Mutex
+	jobs []job
+}
+
+type job struct {
+	task  string
+	props any
+}
+
+// Enqueue records the task and its props.
+func (j *Jobs) Enqueue(_ core.App, task string, props any) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.jobs = append(j.jobs, job{task, props})
+	return nil
+}
+
+// Named returns the props of the tasks scheduled as task, in order.
+func (j *Jobs) Named(task string) []any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []any
+	for _, job := range j.jobs {
+		if job.task == task {
+			out = append(out, job.props)
+		}
+	}
+	return out
 }

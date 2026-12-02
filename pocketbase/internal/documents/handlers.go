@@ -48,6 +48,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.remove_user", Fn: h.removeUser, Limit: perHour(100)},
 		{Name: "documents.add_group", Fn: h.addGroup, Limit: perHour(100)},
 		{Name: "documents.remove_group", Fn: h.removeGroup, Limit: perHour(100)},
+		{Name: "documents.empty_trash", Fn: h.emptyTrash, Limit: perHour(10), Role: policy.RoleAdmin},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)

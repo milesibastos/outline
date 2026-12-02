@@ -696,6 +696,30 @@ func TestDeleteExpiredAttachments(t *testing.T) {
 	}
 }
 
+func TestDeleteAttachment(t *testing.T) {
+	e := newEnv(t)
+	attachment, form := e.createAttachment(map[string]any{"name": "a.txt", "size": 5}, e.owner)
+	id := attachment["id"].(string)
+	expectStatus(t, e.upload(form, []byte("hello"), nil), http.StatusOK, "")
+
+	// Another team's id deletes nothing, and a missing attachment is no error.
+	if err := files.DeleteAttachment(e.app, files.DeleteAttachmentProps{TeamID: e.alien.GetString("teamId"), AttachmentID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.FindRecordById("attachments", id); err != nil {
+		t.Fatal("expected another team's attachment kept")
+	}
+	props := files.DeleteAttachmentProps{TeamID: e.owner.GetString("teamId"), AttachmentID: id}
+	for range 2 {
+		if err := files.DeleteAttachment(e.app, props); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if exists, _ := e.storage.Exists(form["key"].(string)); exists {
+		t.Fatal("expected the file deleted with its attachment")
+	}
+}
+
 func TestStorage(t *testing.T) {
 	e := newEnv(t)
 	s := e.storage
