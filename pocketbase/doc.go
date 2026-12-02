@@ -39,8 +39,8 @@ storage, search and collaboration follow.
   - internal/service/: what the ported endpoint groups share: their
     dependencies (sidecar, job queue, event publisher) and the request
     context (actor, audited writes, presenter).
-  - internal/collections/: the collections.* endpoints; see API endpoints
-    below.
+  - internal/collections/, internal/documents/: the collections.* and
+    documents.* endpoints; see API endpoints below.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
@@ -251,6 +251,15 @@ eventNamespace differs from their table keep Outline's name
 (fileOperations.create). Work Outline runs in a queue goes to the job queue
 or waits for its event: exports start from fileOperations.create, as in
 FileOperationCreatedProcessor.
+
+List endpoints scope documents like Document.findAllWithCtx:
+policy.AccessibleDocuments limits them to collections the actor can read
+and documents they are a member of, and the default scope hides drafts,
+templates and trial imports. Outline's NULL ordering is kept (NULLs last
+ascending, first descending), and when the web app sends x-client-version
+a page fetches one extra row instead of counting, as paginateQuery does.
+documents.info answers for ids and urlId slugs only; shared links wait
+for the shares endpoints.
 
 # Sign-in
 

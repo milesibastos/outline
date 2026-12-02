@@ -77,8 +77,8 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "collections.add_user", Fn: h.addUser, Limit: perHour(100)},
 		{Name: "collections.remove_user", Fn: h.removeUser},
 		{Name: "collections.memberships", Fn: h.memberships},
-		{Name: "collections.export", Fn: h.export, Limit: perHour(50)},
-		{Name: "collections.export_all", Fn: h.exportAll, Limit: perHour(5)},
+		{Name: "collections.export", Fn: h.export, Limit: perHour(50), Role: policy.RoleMember},
+		{Name: "collections.export_all", Fn: h.exportAll, Limit: perHour(5), Role: policy.RoleAdmin},
 		{Name: "collections.update", Fn: h.update},
 		{Name: "collections.list", Fn: h.list},
 		{Name: "collections.delete", Fn: h.delete},
@@ -108,11 +108,11 @@ func readReason(b api.Body, key string) (string, error) {
 	return reason, err
 }
 
-// load finds a live collection with the actor's memberships and authorizes
+// Load finds a live collection with the actor's memberships and authorizes
 // the action on it. A missing collection is a 404 when rejectOnEmpty,
 // otherwise the authorization error Outline's authorize() gives a null
 // collection.
-func load(r *service.Request, app core.App, id, action string, rejectOnEmpty bool) (*policy.Collection, error) {
+func Load(r *service.Request, app core.App, id, action string, rejectOnEmpty bool) (*policy.Collection, error) {
 	rec, err := Find(app, id, false)
 	if err != nil {
 		return nil, err
@@ -447,7 +447,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	}
 	var duplicated *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "duplicate", true)
+		c, err := Load(r, tx, id, "duplicate", true)
 		if err != nil {
 			return err
 		}
@@ -521,7 +521,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	c, err := load(r, r.E.App, id, "read", true)
+	c, err := Load(r, r.E.App, id, "read", true)
 	if err != nil {
 		return err
 	}
@@ -533,7 +533,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	c, err := load(r, r.E.App, id, "readDocument", false)
+	c, err := Load(r, r.E.App, id, "readDocument", false)
 	if err != nil {
 		return err
 	}
@@ -629,7 +629,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		var err error
-		if c, err = load(r, tx, id, "manageUsers", false); err != nil {
+		if c, err = Load(r, tx, id, "manageUsers", false); err != nil {
 			return err
 		}
 		if user, err = findTeamUser(tx, r.Actor, userID); err != nil {
@@ -709,7 +709,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "manageUsers", false)
+		c, err := Load(r, tx, id, "manageUsers", false)
 		if err != nil {
 			return err
 		}
@@ -752,112 +752,25 @@ func (h *handlers) disconnect(r *service.Request, userIDs []string) {
 }
 
 func (h *handlers) memberships(r *service.Request, b api.Body) error {
-	page, ms, err := h.pageMemberships(r, b, userMember, "users")
-	if err != nil {
-		return err
-	}
-	userIDs := make([]string, len(ms))
-	for i, m := range ms {
-		userIDs[i] = m.GetString("userId")
-	}
-	users, err := present.ByID(r.E.App, "users", userIDs)
-	if err != nil {
-		return err
-	}
-	memberships := make([]any, len(ms))
-	presentedUsers := make([]any, len(ms))
-	for i, m := range ms {
-		memberships[i] = present.Membership(m)
-		presentedUsers[i] = present.User(users[m.GetString("userId")])
-	}
-	return api.OK(r.E, map[string]any{
-		"pagination": page,
-		"data":       map[string]any{"memberships": memberships, "users": presentedUsers},
-	})
+	return h.listMemberships(r, b, ListUserMemberships)
 }
 
 func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
-	page, ms, err := h.pageMemberships(r, b, groupMember, "groups")
-	if err != nil {
-		return err
-	}
-	groupIDs := make([]string, len(ms))
-	for i, m := range ms {
-		groupIDs[i] = m.GetString("groupId")
-	}
-	byID, err := present.ByID(r.E.App, "groups", groupIDs)
-	if err != nil {
-		return err
-	}
-	memberships := make([]any, len(ms))
-	groupRecs := make([]*core.Record, len(ms))
-	for i, m := range ms {
-		memberships[i] = present.GroupMembership(m)
-		groupRecs[i] = byID[m.GetString("groupId")]
-	}
-	groups, err := present.Groups(r.E.App, groupRecs)
-	if err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{
-		"pagination": page,
-		"data":       map[string]any{"groupMemberships": memberships, "groups": groups},
-	})
+	return h.listMemberships(r, b, ListGroupMemberships)
 }
 
-// pageMemberships reads the collection's memberships of a kind, newest
-// first, filtered by permission and by the member's name (query). members
-// is the users or groups table; deleted members are left out.
-func (h *handlers) pageMemberships(r *service.Request, b api.Body, k memberKind, members string) (map[string]any, []*core.Record, error) {
-	id, err := b.ID("id")
+// listMemberships answers a memberships endpoint for a collection the actor
+// can read. collections.* pages always count, unlike documents.*.
+func (h *handlers) listMemberships(r *service.Request, b api.Body, list func(*service.Request, MembershipQuery, dbx.HashExp, bool) error) error {
+	q, err := ReadMembershipQuery(r, b)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	query, err := b.String("query")
+	c, err := Load(r, r.E.App, q.ID, "read", false)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
-	if err != nil {
-		return nil, nil, err
-	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return nil, nil, err
-	}
-	app := r.E.App
-	c, err := load(r, app, id, "read", false)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	where := func(q *dbx.SelectQuery) *dbx.SelectQuery {
-		q = q.InnerJoin(members+" member", dbx.NewExp("member.id = [["+k.table+"."+k.key+"]] AND member.deletedAt = ''")).
-			AndWhere(dbx.HashExp{k.table + ".outlineCollectionId": c.Id}).
-			AndWhere(k.live())
-		if permission != "" {
-			q = q.AndWhere(dbx.HashExp{k.table + ".permission": permission})
-		}
-
-		// instr rather than LIKE: SQLite's LIKE has no escape character
-		// unless one is declared, so a query with % or _ would not match.
-		// lower() folds ASCII, as LIKE does.
-		if query != "" {
-			q = q.AndWhere(dbx.NewExp("instr(lower([[member.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
-		}
-		return q
-	}
-	var total int
-	if err := where(app.DB().Select("count(*)").From(k.table)).Row(&total); err != nil {
-		return nil, nil, err
-	}
-	var ms []*core.Record
-	err = where(app.RecordQuery(k.table)).OrderBy("[[" + k.table + ".createdAt]] DESC").
-		Offset(int64(page.Offset)).Limit(int64(page.Limit)).All(&ms)
-	if err != nil {
-		return nil, nil, err
-	}
-	return page.Page(total), ms, nil
+	return list(r, q, dbx.HashExp{"outlineCollectionId": c.Id}, false)
 }
 
 func (h *handlers) addGroup(r *service.Request, b api.Body) error {
@@ -875,7 +788,7 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 	}
 	var m *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "manageUsers", false)
+		c, err := Load(r, tx, id, "manageUsers", false)
 		if err != nil {
 			return err
 		}
@@ -913,7 +826,7 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 	}
 	var members []string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "manageUsers", false)
+		c, err := Load(r, tx, id, "manageUsers", false)
 		if err != nil {
 			return err
 		}
@@ -959,9 +872,6 @@ func readExportOptions(b api.Body) (format string, includeAttachments bool, err 
 }
 
 func (h *handlers) export(r *service.Request, b api.Body) error {
-	if r.Actor.IsViewer() || r.Actor.IsGuest() {
-		return api.AuthorizationError()
-	}
 	id, err := b.ID("id")
 	if err != nil {
 		return err
@@ -970,7 +880,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	c, err := load(r, r.E.App, id, "export", false)
+	c, err := Load(r, r.E.App, id, "export", false)
 	if err != nil {
 		return err
 	}
@@ -982,9 +892,6 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 }
 
 func (h *handlers) exportAll(r *service.Request, b api.Body) error {
-	if !r.Actor.IsAdmin() {
-		return api.AuthorizationError()
-	}
 	format, includeAttachments, err := readExportOptions(b)
 	if err != nil {
 		return err
@@ -1133,7 +1040,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if onlyReason {
 			action = "updateDeprecatedReason"
 		}
-		c, err := load(r, tx, id, action, false)
+		c, err := Load(r, tx, id, action, false)
 		if err != nil {
 			return err
 		}
@@ -1314,7 +1221,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		conds = append(conds, dbx.HashExp{"teamId": r.Actor.TeamID()},
 			dbx.NewExp("(ownerId = '' OR ownerId = {:user})", dbx.Params{"user": r.Actor.ID()}))
 	} else {
-		conds = append(conds, policy.AccessibleCollections(r.Actor))
+		conds = append(conds, policy.AccessibleCollections(r.Actor, false))
 	}
 
 	app := r.E.App
@@ -1383,7 +1290,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "delete", false)
+		c, err := Load(r, tx, id, "delete", false)
 		if err != nil {
 			return err
 		}
@@ -1438,7 +1345,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 	}
 	var c *policy.Collection
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if c, err = load(r, tx, id, "archive", true); err != nil {
+		if c, err = Load(r, tx, id, "archive", true); err != nil {
 			return err
 		}
 		if b.Has("reason") {
@@ -1467,7 +1374,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 	}
 	var c *policy.Collection
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if c, err = load(r, tx, id, "restore", true); err != nil {
+		if c, err = Load(r, tx, id, "restore", true); err != nil {
 			return err
 		}
 
@@ -1502,7 +1409,7 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := load(r, tx, id, "move", false)
+		c, err := Load(r, tx, id, "move", false)
 		if err != nil {
 			return err
 		}

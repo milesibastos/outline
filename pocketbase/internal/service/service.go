@@ -141,6 +141,10 @@ type Route struct {
 	Name  string
 	Fn    Handler
 	Limit *Limit
+
+	// Role is the lowest role allowed, as auth({ role }) (member lets
+	// admins and members in).
+	Role string
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -154,6 +158,11 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	)
 	for _, rt := range routes {
 		route := g.POST("/"+rt.Name, func(e *core.RequestEvent) error {
+			if rt.Role != "" {
+				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
+					return api.RoleRequiredError(rt.Role)
+				}
+			}
 			b, err := api.ReadBody(e)
 			if err != nil {
 				return err

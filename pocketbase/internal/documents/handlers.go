@@ -1,0 +1,65 @@
+package documents
+
+import (
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+)
+
+// Register binds the documents.* endpoints. deps must already have its
+// defaults applied (service.Deps.WithDefaults).
+func Register(app core.App, deps service.Deps) {
+	h := &handlers{deps: deps}
+	perMinute := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Minute} }
+	routes := []service.Route{
+		{Name: "documents.list", Fn: h.list, Limit: perMinute(100)},
+		{Name: "documents.archived", Fn: h.archived, Role: policy.RoleMember},
+		{Name: "documents.deleted", Fn: h.deleted, Role: policy.RoleMember},
+		{Name: "documents.viewed", Fn: h.viewed},
+		{Name: "documents.drafts", Fn: h.drafts},
+		{Name: "documents.info", Fn: h.info},
+		{Name: "documents.insights", Fn: h.insights},
+		{Name: "documents.users", Fn: h.users},
+		{Name: "documents.documents", Fn: h.documents},
+		{Name: "documents.memberships", Fn: h.memberships},
+		{Name: "documents.group_memberships", Fn: h.groupMemberships},
+	}
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		service.Bind(se.Router, deps, routes)
+		return se.Next()
+	})
+}
+
+type handlers struct {
+	deps service.Deps
+}
+
+// --- documents.memberships and group_memberships ---------------------------
+
+func (h *handlers) memberships(r *service.Request, b api.Body) error {
+	return listMemberships(r, b, collections.ListUserMemberships)
+}
+
+func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
+	return listMemberships(r, b, collections.ListGroupMemberships)
+}
+
+// listMemberships answers a memberships endpoint for a document the actor
+// can update, paged like paginateQuery.
+func listMemberships(r *service.Request, b api.Body, list func(*service.Request, collections.MembershipQuery, dbx.HashExp, bool) error) error {
+	q, err := collections.ReadMembershipQuery(r, b)
+	if err != nil {
+		return err
+	}
+	d, err := load(r, q.ID, "update")
+	if err != nil {
+		return err
+	}
+	return list(r, q, dbx.HashExp{"documentId": d.Id}, true)
+}

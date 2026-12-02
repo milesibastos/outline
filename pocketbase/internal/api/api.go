@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/apis"
@@ -39,6 +40,18 @@ func AuthenticationError(msg string) error {
 
 func AuthorizationError() error {
 	return &Error{http.StatusForbidden, "authorization_error", "Authorization error"}
+}
+
+// RoleRequiredError is the authorization error of a route that needs a
+// higher role ("Member role required").
+func RoleRequiredError(role string) error {
+	return &Error{http.StatusForbidden, "authorization_error", strings.ToUpper(role[:1]) + role[1:] + " role required"}
+}
+
+// PaymentRequiredError is the error of a resource that needs a paid plan,
+// such as a document imported during a trial.
+func PaymentRequiredError() error {
+	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
 }
 
 func NotFoundError() error {

@@ -24,11 +24,22 @@ const (
 	FeatureDocumentOwners = "documentOwners"
 )
 
+// roleRanks orders the roles, as UserRoleHelper.
+var roleRanks = map[string]int{RoleGuest: 0, RoleViewer: 1, RoleMember: 2, RoleAdmin: 3}
+
+// RoleAtLeast reports whether role is min or higher
+// (!UserRoleHelper.isRoleLower).
+func RoleAtLeast(role, min string) bool {
+	return roleRanks[role] >= roleRanks[min]
+}
+
 // teamPreferenceDefaults are the TeamPreferenceDefaults the policies read.
 var teamPreferenceDefaults = map[string]any{
-	"personalDocs":     true,
-	"viewersCanExport": true,
-	"commenting":       CommentingMembers,
+	"personalDocs":            true,
+	"viewersCanExport":        true,
+	"commenting":              CommentingMembers,
+	"membersCanDeleteAccount": true,
+	"emailDisplay":            "members",
 }
 
 // communityFeatures are the features of the Community plan, the plan every

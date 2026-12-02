@@ -42,11 +42,21 @@ const (
 )
 
 // Field is a filterable field: its kind, and optionally the operators and
-// values it accepts.
+// values it accepts and how it maps onto the table.
 type Field struct {
 	Kind      Kind
 	Operators []string
 	Values    []string
+
+	// Column is the column the field compares, when it is not the field's
+	// name (collectionId is outlineCollectionId).
+	Column string
+
+	// Match builds the condition of a field that is not a plain column, such
+	// as an array membership. It gets the values of an eq or in condition,
+	// so its Operators must be limited to those. Bind the values as
+	// parameters, as dbx.In does.
+	Match func(values []string) dbx.Expression
 }
 
 // Schema maps the allowed field names to their definitions.
@@ -128,6 +138,7 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 		if err := s.validate(&nodes[i], fmt.Sprintf("filters.%d", i)); err != nil {
 			return nil, err
 		}
+		s.canonicalize(&nodes[i])
 		if depth(nodes[i]) > maxDepth {
 			return nil, api.ValidationError("filters.%d: filter nesting depth exceeds maximum of %d", i, maxDepth)
 		}
@@ -141,6 +152,43 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
 	}
 	return nodes, nil
+}
+
+// canonicalize rewrites the values of uuid fields in the lowercase form ids
+// are stored in, as Postgres compares uuids in any letter case. Values,
+// TopLevelEq and Match read the values as sent, so they must be canonical.
+// n must have passed validate.
+func (s Schema) canonicalize(n *Node) {
+	if n.group {
+		for i := range n.Filters {
+			s.canonicalize(&n.Filters[i])
+		}
+		return
+	}
+	if s[n.Field].Kind != UUID || len(n.Value) == 0 {
+		return
+	}
+	var value any
+	if err := json.Unmarshal(n.Value, &value); err != nil || value == nil {
+		return
+	}
+	switch v := value.(type) {
+	case string:
+		if id, ok := urls.CanonicalUUID(v); ok {
+			value = id
+		}
+	case []any:
+		for i, e := range v {
+			if str, ok := e.(string); ok {
+				if id, ok := urls.CanonicalUUID(str); ok {
+					v[i] = id
+				}
+			}
+		}
+	}
+	if raw, err := json.Marshal(value); err == nil {
+		n.Value = raw
+	}
 }
 
 func depth(n Node) int {
@@ -351,6 +399,74 @@ func Combine(nodes []Node) *Node {
 	return &Node{Operator: "AND", Filters: nodes, group: true}
 }
 
+// Values is collectEqValues: the values of the field's eq and in
+// conditions anywhere in the expression.
+func Values(n *Node, field string) []string {
+	if n == nil {
+		return nil
+	}
+	if n.group {
+		var out []string
+		for i := range n.Filters {
+			out = append(out, Values(&n.Filters[i], field)...)
+		}
+		return out
+	}
+	if n.Field != field || (n.Operator != "eq" && n.Operator != "in") {
+		return nil
+	}
+	var value any
+	_ = json.Unmarshal(n.Value, &value)
+	return stringValues(value)
+}
+
+// TopLevelEq is extractTopLevelEqValue: the value of the field's single eq
+// condition at the root or in a root AND group, or "".
+func TopLevelEq(n *Node, field string) string {
+	if n == nil {
+		return ""
+	}
+	leaves := []Node{*n}
+	if n.group {
+		if n.Operator != "AND" {
+			return ""
+		}
+		leaves = n.Filters
+	}
+	var match []Node
+	for _, l := range leaves {
+		if !l.group && l.Field == field {
+			match = append(match, l)
+		}
+	}
+	if len(match) != 1 || match[0].Operator != "eq" {
+		return ""
+	}
+	var value any
+	_ = json.Unmarshal(match[0].Value, &value)
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// stringValues returns a scalar or list value as strings.
+func stringValues(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return []string{x}
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // HasField is hasFieldInFilter.
 func HasField(n *Node, field string) bool {
 	if n == nil {
@@ -395,10 +511,17 @@ func (b *builder) param() string {
 }
 
 func (b *builder) leaf(n *Node) dbx.Expression {
-	col := "[[" + n.Field + "]]"
-	kind := b.schema[n.Field].Kind
+	spec := b.schema[n.Field]
+	col, kind := n.Field, spec.Kind
+	if spec.Column != "" {
+		col = spec.Column
+	}
+	col = "[[" + col + "]]"
 	var value any
 	_ = json.Unmarshal(n.Value, &value)
+	if spec.Match != nil {
+		return spec.Match(stringValues(value))
+	}
 
 	switch n.Operator {
 	case "isNull":

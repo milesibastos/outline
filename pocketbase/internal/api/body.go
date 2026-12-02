@@ -132,6 +132,14 @@ func (b Body) UUID(key string) (string, error) {
 	return id, nil
 }
 
+// OptionalUUID returns a uuid key, or "" when it is not set or null.
+func (b Body) OptionalUUID(key string) (string, error) {
+	if !b.Set(key) {
+		return "", nil
+	}
+	return b.UUID(key)
+}
+
 // OneOf returns a string key that must be one of values when it is set.
 func (b Body) OneOf(key string, values ...string) (string, bool, error) {
 	v, ok, err := Get[string](b, key)
@@ -199,4 +207,36 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 // Page returns the pagination with the total, for a response.
 func (p Pagination) Page(total int) map[string]any {
 	return map[string]any{"offset": p.Offset, "limit": p.Limit, "nextPath": p.NextPath, "total": total}
+}
+
+// Info is the pagination of endpoints that do not count their results:
+// no total.
+func (p Pagination) Info() map[string]any {
+	return map[string]any{"offset": p.Offset, "limit": p.Limit, "nextPath": p.NextPath}
+}
+
+// PageQuery is paginateQuery. The web app's requests (x-client-version)
+// fetch one extra row to tell whether a next page exists and skip the
+// count; other clients get the exact total.
+func PageQuery[T any](e *core.RequestEvent, p Pagination, find func(offset, limit int) ([]T, error), count func() (int, error)) ([]T, map[string]any, error) {
+	if e.Request.Header.Get("x-client-version") != "" {
+		results, err := find(p.Offset, p.Limit+1)
+		if err != nil {
+			return nil, nil, err
+		}
+		total := p.Offset + len(results)
+		if len(results) > p.Limit {
+			results = results[:p.Limit]
+		}
+		return results, p.Page(total), nil
+	}
+	results, err := find(p.Offset, p.Limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	total, err := count()
+	if err != nil {
+		return nil, nil, err
+	}
+	return results, p.Page(total), nil
 }
