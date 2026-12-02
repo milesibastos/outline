@@ -14,12 +14,15 @@ import { anchorComment, commentMarks, prepareComment } from "./comments";
 import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
+  convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
+  restoreRevision,
+  serializeImport,
   stateToProsemirror,
 } from "./content";
 import type {
@@ -46,6 +49,13 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   passes the group's members as userIds, and groupId is refused.
  *   collectionId matches the collection the document was in when the
  *   connection was authorized.
+ * - documents.restoreRevision is Document.restoreFromRevision: the revision
+ *   (content, or text for old revisions) applied to the document's state as
+ *   one change, which the Go server saves and then calls
+ *   collaboration.reload for.
+ * - documents.convertImport and documents.serializeImport are the two halves
+ *   of documentImporter, around the Go server copying external images to
+ *   attachments. The file travels base64 encoded as data.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
  */
@@ -88,6 +98,19 @@ export class Api {
         ),
       }),
       "documents.applyUpdate": (body) => applyMarkdownUpdate(update(body)),
+      "documents.restoreRevision": (body) =>
+        restoreRevision({
+          state: optionalString(body, "state"),
+          revision: revision(body),
+        }),
+      "documents.convertImport": (body) =>
+        convertImport(
+          Buffer.from(string(body, "data"), "base64"),
+          string(body, "fileName"),
+          string(body, "mimeType")
+        ),
+      "documents.serializeImport": (body) =>
+        serializeImport(content(body, "content"), string(body, "title")),
       "documents.commentMarks": (body) => ({
         marks: commentMarks(source(body)),
       }),
@@ -257,6 +280,19 @@ function htmlOptions(body: Body): HTMLOptions {
   };
 }
 
+function isBody(value: unknown): value is Body {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function revision(body: Body): DocumentSource {
+  const value = body.revision;
+  if (!isBody(value)) {
+    throw ValidationError("revision must be an object");
+  }
+  return source(value);
+}
+
+/** Reads a document's state, content and text. */
 function source(body: Body): DocumentSource {
   return {
     state: optionalString(body, "state"),

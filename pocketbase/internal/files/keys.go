@@ -1,6 +1,7 @@
 package files
 
 import (
+	"fmt"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -161,4 +162,26 @@ func contentDispositionType(contentType string) string {
 		return "inline"
 	}
 	return "attachment"
+}
+
+// unsafeZipNameChars are the characters SerializeFilename encodes. "%" is
+// one so that literal percent signs survive deserialization.
+var (
+	unsafeZipNameChars   = regexp.MustCompile(`[\\/:*?"<>|%]`)
+	trailingZipNameChars = regexp.MustCompile(`[. ]+$`)
+)
+
+// SerializeFilename is serializeFilename (server/utils/fs.ts): a file name
+// for a ZIP, with the characters Windows refuses, and trailing dots and
+// spaces, percent-encoded.
+func SerializeFilename(text string) string {
+	encode := func(s string) string {
+		var b strings.Builder
+		for _, c := range s {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+		return b.String()
+	}
+	text = unsafeZipNameChars.ReplaceAllStringFunc(text, encode)
+	return trailingZipNameChars.ReplaceAllStringFunc(text, encode)
 }
