@@ -384,6 +384,26 @@ commit. Creating from a template is refused, as Outline formats its
 creating into a personal collection that does not exist yet, until
 personal collections are ported.
 
+documents.import (internal/documents/import.go) is DocumentImportTask
+run in the request: Outline schedules it on a worker and waits for it,
+here the conversion already runs in the sidecar. The file is an upload
+(the multipart field, within FILE_STORAGE_IMPORT_MAX_SIZE) or an expiring
+import upload named by attachmentId, whose file is removed afterwards. The
+sidecar converts it (content.Converter.ConvertImport, documentImporter's first half),
+then serializes the content (SerializeImport) to its markdown and Y.js
+state, refusing state over maxStateLength. As in documentCreator, the
+content is rebuilt from that markdown and the imported state is kept. Any
+failure of the import is an invalid_request with its message, as Outline
+reports the task's error, except failures that are not the import's own
+(the sidecar or storage unreachable, a database error), which are logged
+and answered without their details. The request may take 30 minutes, as
+files.create, and the sidecar's import calls five minutes each rather than
+the client's 30 seconds; as on Outline's worker, the import goes on when
+the client goes away. Images and data: links are not copied to
+attachments yet (ProsemirrorHelper.replaceImagesWithAttachments), and the
+sidecar takes bodies up to 50MB, the file base64 encoded, so a file over
+content.MaxImportSize is refused before it is read.
+
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through
 PermanentlyDelete (documentPermanentDeleter). It detaches the children,

@@ -116,7 +116,8 @@ ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/re
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
-todo    server/queues/tasks/{DocumentImportTask,*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+todo    server/queues/tasks/{*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+ported  server/queues/tasks/DocumentImportTask.ts   pocketbase/internal/documents/import.go # runs in the documents.import request
 ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go
 ported  server/queues/tasks/{ExportDocumentTreeTask,ExportMarkdownZipTask,ExportHTMLZipTask,ExportTextBundleZipTask,ExportOKFZipTask}.ts pocketbase/internal/documents/exporttasks.go pocketbase/internal/documents/okf.go
 ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/documents/json.go
@@ -169,7 +170,7 @@ ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/coll
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-todo    server/commands/documentImporter.ts         # F2.11
+partial server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; images are not copied to attachments yet
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
@@ -226,7 +227,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.import is F2.11
+partial server/routes/api/documents/**              pocketbase/internal/documents # waiting: searching a share (shareId, F3.3), creating from a template and into personal collections
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups

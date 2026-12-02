@@ -64,7 +64,7 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	// Session uploads check the CSRF token in the handler: signed uploads are
 	// authorized by their signature, not the cookie.
 	g.POST("/files.create", h.upload).Bind(
-		apis.BodyLimit(h.cfg.maxFileSize()+1<<20),
+		apis.BodyLimit(h.cfg.maxFileSize()+FormOverhead),
 		api.RateLimit(25, time.Minute, h.rateLimitKey),
 	)
 }
@@ -224,7 +224,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	policies := make([]map[string]any, len(found))
 	for i, r := range found {
 		data[i] = Present(r)
-		can := canManageAttachment(actor, r)
+		can := CanManageAttachment(actor, r)
 		policies[i] = map[string]any{
 			"id":        r.Id,
 			"abilities": map[string]bool{"read": can, "update": can, "delete": can},
@@ -357,7 +357,7 @@ func (h *handlers) delete(e *core.RequestEvent) error {
 			return err
 		}
 	}
-	if !canManageAttachment(actor, rec) {
+	if !CanManageAttachment(actor, rec) {
 		return api.AuthorizationError()
 	}
 	// The stored file is removed by the record delete hook.
@@ -440,10 +440,9 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
 
-	if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
-		// A body without a Content-Length only hits the limit while reading.
+	if err := api.ParseMultipart(e); err != nil {
 		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
-			return apis.ErrRequestEntityTooLarge
+			return err
 		}
 		return api.ValidationError("Request must be multipart/form-data")
 	}
@@ -549,7 +548,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 		if actor == nil {
 			return api.AuthenticationError("Authentication required")
 		}
-		if !canManageAttachment(actor, rec) {
+		if !CanManageAttachment(actor, rec) {
 			return api.AuthorizationError()
 		}
 	}
@@ -619,6 +618,10 @@ func isPrivate(rec *core.Record) bool {
 func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
+
+// FormOverhead is the room an upload's body limit leaves for the form's
+// other fields.
+const FormOverhead = 1 << 20
 
 // AttachmentURL is Attachment.url: the redirect for a private attachment,
 // which signs a download for the session, and the file's own URL for a

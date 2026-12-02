@@ -4,6 +4,10 @@ import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
+import {
+  convertForImport,
+  serializeForImport,
+} from "@server/commands/documentImporter";
 import { parser, schema } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
@@ -198,4 +202,43 @@ export function applyMarkdownUpdate(update: MarkdownUpdate): {
       ).toString("base64")
     : undefined;
   return { content: doc.toJSON() as ProsemirrorData, text, state };
+}
+
+/**
+ * Converts a file to a document, the half of documentImporter before images
+ * are copied to attachments, which the Go server does before calling
+ * serializeImport.
+ *
+ * @param data the file.
+ * @param fileName the file's name, with its extension.
+ * @param mimeType the file's mime type.
+ * @returns the content, and the title and icon.
+ */
+export async function convertImport(
+  data: Buffer,
+  fileName: string,
+  mimeType: string
+): Promise<{ content: ProsemirrorData; title: string; icon?: string }> {
+  const { doc, title, icon } = await convertForImport({
+    content: data,
+    fileName,
+    mimeType,
+  });
+  return { content: doc.toJSON(), title, icon };
+}
+
+/**
+ * Serializes imported content, the half of documentImporter after images
+ * are copied: its Markdown text, and its collaborative state.
+ *
+ * @param content the imported content.
+ * @param title the document's title, for the error when it is too large.
+ * @returns the text, and the state base64 encoded.
+ */
+export function serializeImport(
+  content: ProsemirrorData,
+  title: string
+): { text: string; state: string } {
+  const { text, state } = serializeForImport(toNode({ content }), title);
+  return { text, state: state.toString("base64") };
 }

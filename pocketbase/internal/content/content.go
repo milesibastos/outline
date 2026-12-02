@@ -145,6 +145,33 @@ type Converter interface {
 	ProsemirrorToState(ctx context.Context, content Data) (string, error)
 	// ApplyUpdate applies markdown to a document (documents.update with text).
 	ApplyUpdate(ctx context.Context, u Update) (*Updated, error)
+	// ConvertImport converts a file to a document, the first half of
+	// documentImporter.
+	ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error)
+	// SerializeImport returns the text and state of imported content, the
+	// second half of documentImporter, once its images are copied.
+	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+}
+
+// ImportFile is a file to import as a document.
+type ImportFile struct {
+	Data     []byte `json:"data"`
+	FileName string `json:"fileName"`
+	MimeType string `json:"mimeType"`
+}
+
+// ConvertedImport is a file converted to a document: its content, and the
+// title and icon it declares, or its name as the title.
+type ConvertedImport struct {
+	Content Data   `json:"content"`
+	Title   string `json:"title"`
+	Icon    string `json:"icon"`
+}
+
+// SerializedImport is imported content's Markdown and base64 Y.js state.
+type SerializedImport struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
 }
 
 // Collaboration notifies the collaboration server of changes made through
@@ -211,7 +238,29 @@ func SidecarFromEnv() *Sidecar {
 	return NewSidecar(url, os.Getenv("SIDECAR_SECRET"))
 }
 
+// importTimeout bounds an import's calls, which convert whole files and
+// can outlast the client's timeout: Outline's import task has no limit.
+const importTimeout = 5 * time.Minute
+
+// MaxImportSize is the largest file ConvertImport can send: the sidecar
+// reads request bodies up to 50MB, and the file travels base64 encoded.
+const MaxImportSize = 37 << 20
+
 func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
+	return s.callWith(ctx, s.Client, method, in, out)
+}
+
+// callImport is call with at least importTimeout, or no timeout when the
+// client has none.
+func (s *Sidecar) callImport(ctx context.Context, method string, in, out any) error {
+	client := *s.Client
+	if client.Timeout > 0 {
+		client.Timeout = max(client.Timeout, importTimeout)
+	}
+	return s.callWith(ctx, &client, method, in, out)
+}
+
+func (s *Sidecar) callWith(ctx context.Context, client *http.Client, method string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -224,7 +273,7 @@ func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
 	if s.Secret != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Secret)
 	}
-	res, err := s.Client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("sidecar %s: %w", method, err)
 	}
@@ -296,6 +345,24 @@ func (s *Sidecar) ProsemirrorToState(ctx context.Context, content Data) (string,
 func (s *Sidecar) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 	out := &Updated{}
 	if err := s.call(ctx, "documents.applyUpdate", u, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ConvertImport sends the file base64 encoded, as encoding/json does
+// with bytes.
+func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
+	out := &ConvertedImport{}
+	if err := s.callImport(ctx, "documents.convertImport", f, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error) {
+	out := &SerializedImport{}
+	if err := s.callImport(ctx, "documents.serializeImport", map[string]any{"content": content, "title": title}, out); err != nil {
 		return nil, err
 	}
 	return out, nil

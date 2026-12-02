@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
+	"path"
 	"strings"
 )
 
@@ -14,6 +15,9 @@ import (
 type Stub struct {
 	Reloaded     []string
 	Disconnected []DisconnectTarget
+
+	// ImportError, when set, is what ConvertImport fails with.
+	ImportError error
 }
 
 type node struct {
@@ -68,6 +72,35 @@ func (s *Stub) StateToProsemirror(_ context.Context, state string) (Data, error)
 
 func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, error) {
 	return base64.StdEncoding.EncodeToString(content), nil
+}
+
+// ConvertImport reads the file as markdown. A first line "# <title>" is the
+// title, otherwise the file name without its extension. It fails with
+// ImportError when set.
+func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
+	if s.ImportError != nil {
+		return nil, s.ImportError
+	}
+	text := string(f.Data)
+	title := strings.TrimSuffix(f.FileName, path.Ext(f.FileName))
+	if heading, rest, _ := strings.Cut(text, "\n"); strings.HasPrefix(heading, "# ") {
+		title, text = strings.TrimPrefix(heading, "# "), rest
+	}
+	content, err := s.MarkdownToProsemirror(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return &ConvertedImport{Content: content, Title: title}, nil
+}
+
+// SerializeImport returns the text of content and its stub state.
+func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*SerializedImport, error) {
+	text, err := plainText(content)
+	if err != nil {
+		return nil, err
+	}
+	state, _ := s.ProsemirrorToState(ctx, content)
+	return &SerializedImport{Text: text, State: state}, nil
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
