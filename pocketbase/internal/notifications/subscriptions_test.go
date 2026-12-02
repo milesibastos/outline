@@ -289,13 +289,60 @@ func TestDeleteSubscriptionLinkChecks(t *testing.T) {
 		}
 	})
 
-	t.Run("five requests a minute", func(t *testing.T) {
-		f.request(http.MethodGet, link, "", "")
-		f.request(http.MethodGet, link, "", "")
-		if res := f.request(http.MethodGet, link, "", ""); res.Code != http.StatusTooManyRequests {
-			t.Fatalf("expected 429, got %d", res.Code)
+	t.Run("not for a deleted user", func(t *testing.T) {
+		gone := testutil.User(t, f.app, f.team, "gone@acme.test", "member")
+		gone.Set("deletedAt", types.NowDateTime())
+		if err := f.app.Save(gone); err != nil {
+			t.Fatal(err)
+		}
+		target := "/api/subscriptions.delete?" + url.Values{
+			"userId": {gone.Id}, "documentId": {f.document.Id}, "follow": {"true"},
+			"token": {urls.DocumentUnsubscribeToken(secret, gone.Id, f.document.Id)},
+		}.Encode()
+		if res := f.request(http.MethodGet, target, "", ""); res.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", res.Code)
+		}
+		if subs := f.subscriptionsOf(t, dbx.HashExp{"userId": gone.Id}); len(subs) != 0 {
+			t.Fatalf("expected no opt-out, got %d", len(subs))
 		}
 	})
+}
+
+// TestDeleteSubscriptionLinkRateLimit runs in its own app, so that it alone
+// counts against the link's limit of five requests a minute.
+func TestDeleteSubscriptionLinkRateLimit(t *testing.T) {
+	f := setup(t)
+	link := "/api/subscriptions.delete?" + url.Values{
+		"userId": {f.user.Id}, "documentId": {f.document.Id},
+		"token": {urls.DocumentUnsubscribeToken(secret, f.user.Id, f.document.Id)},
+	}.Encode()
+	for i := range 5 {
+		if res := f.request(http.MethodGet, link, "", ""); res.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200, got %d", i+1, res.Code)
+		}
+	}
+	if res := f.request(http.MethodGet, link, "", ""); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", res.Code)
+	}
+}
+
+// TestSubscribeChecksItsInput checks that Subscribe refuses a target that
+// names no document or collection, which would otherwise match any of the
+// user's document subscriptions, and a context without an actor.
+func TestSubscribeChecksItsInput(t *testing.T) {
+	f := setup(t)
+	f.subscription(t, map[string]any{"documentId": f.document.Id})
+	ctx := reqctx.WithActor(t.Context(), reqctx.Actor{UserID: f.user.Id, TeamID: f.team.Id})
+	if _, err := notifications.Subscribe(ctx, f.app, notifications.Target{}, true); err == nil {
+		t.Fatal("expected an error for an empty target")
+	}
+	both := notifications.Target{DocumentID: f.document.Id, CollectionID: f.collection.Id}
+	if _, err := notifications.Subscribe(ctx, f.app, both, true); err == nil {
+		t.Fatal("expected an error for a target with both ids")
+	}
+	if _, err := notifications.Subscribe(t.Context(), f.app, notifications.Target{DocumentID: f.document.Id}, true); err == nil {
+		t.Fatal("expected an error without an actor")
+	}
 }
 
 func TestDeleteSubscription(t *testing.T) {

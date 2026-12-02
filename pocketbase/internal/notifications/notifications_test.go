@@ -42,10 +42,16 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupWithSecret(t, secret)
+}
+
+// setupWithSecret is setup with SECRET_KEY set to secretKey.
+func setupWithSecret(t *testing.T, secretKey string) *fixture {
+	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	deps := service.Deps{
-		Auth: auth.Config{URL: "https://outline.test"}, SecretKey: secret,
+		Auth: auth.Config{URL: "https://outline.test"}, SecretKey: secretKey,
 		Content: stub, Collab: stub, Jobs: &testutil.Jobs{},
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, notifications.Audited)...)
@@ -340,6 +346,11 @@ func TestUnsubscribe(t *testing.T) {
 		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "follow=true") {
 			t.Fatalf("unexpected response %d %s", res.Code, res.Body.String())
 		}
+
+		// The page follows the link on the URL setting, not the Host header.
+		if !strings.Contains(res.Body.String(), "URL='https://outline.test/api/notifications.unsubscribe?") {
+			t.Fatalf("expected the page to follow the URL setting, got %s", res.Body.String())
+		}
 		if _, ok := settings(t)["documents.update"]; ok {
 			t.Fatal("expected the settings to be unchanged")
 		}
@@ -393,9 +404,66 @@ func TestUnsubscribe(t *testing.T) {
 		}
 	})
 
+	t.Run("one-click with a multipart form POST", func(t *testing.T) {
+		token := urls.UnsubscribeToken(secret, f.user.Id, "reactions.create")
+		body := "--b\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--b--\r\n"
+		res := f.request(http.MethodPost, "/api/notifications.unsubscribe?userId="+f.user.Id+"&token="+token+"&eventType=reactions.create",
+			"multipart/form-data; boundary=b", body)
+		if res.Code != http.StatusOK || settings(t)["reactions.create"] != false {
+			t.Fatalf("unexpected response %d %s", res.Code, res.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || out["success"] != true || out["ok"] != true || out["status"] != 200.0 {
+			t.Fatalf("unexpected body %s", res.Body.String())
+		}
+	})
+
 	t.Run("userId is required", func(t *testing.T) {
 		if res := f.request(http.MethodPost, "/api/notifications.unsubscribe", "", ""); res.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d", res.Code)
 		}
 	})
+
+	t.Run("validates the link before following it", func(t *testing.T) {
+		if res := f.request(http.MethodGet, "/api/notifications.unsubscribe?userId=nope", "", ""); res.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", res.Code)
+		}
+	})
+
+	t.Run("not for a deleted user", func(t *testing.T) {
+		gone := testutil.User(t, f.app, f.team, "gone@acme.test", "member")
+		gone.Set("deletedAt", types.NowDateTime())
+		if err := f.app.Save(gone); err != nil {
+			t.Fatal(err)
+		}
+		token := urls.UnsubscribeToken(secret, gone.Id, "documents.update")
+		res := f.request(http.MethodGet, "/api/notifications.unsubscribe?userId="+gone.Id+"&token="+token+"&eventType=documents.update&follow=true", "", "")
+		if res.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", res.Code)
+		}
+	})
+}
+
+// TestLinksWithoutSecretKey checks that without SECRET_KEY, whose tokens
+// anyone could compute, the links in emails refuse every token.
+func TestLinksWithoutSecretKey(t *testing.T) {
+	f := setupWithSecret(t, "")
+	n := f.notification(t, "documents.update", nil)
+	pixel := "/api/notifications.pixel?" + url.Values{"id": {n.Id}, "token": {urls.PixelToken("", n.Id)}}.Encode()
+	if res := f.request(http.MethodGet, pixel, "", ""); res.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 from the pixel, got %d", res.Code)
+	}
+	token := urls.UnsubscribeToken("", f.user.Id, "documents.update")
+	res := f.request(http.MethodPost, "/api/notifications.unsubscribe?userId="+f.user.Id+"&token="+token+"&eventType=documents.update",
+		"application/x-www-form-urlencoded", "List-Unsubscribe=One-Click")
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 from one-click unsubscribe, got %d", res.Code)
+	}
+	link := "/api/subscriptions.delete?" + url.Values{
+		"userId": {f.user.Id}, "documentId": {f.document.Id}, "follow": {"true"},
+		"token": {urls.DocumentUnsubscribeToken("", f.user.Id, f.document.Id)},
+	}.Encode()
+	if res := f.request(http.MethodGet, link, "", ""); res.Code != http.StatusFound || !strings.Contains(res.Header().Get("Location"), "?notice=invalid-auth") {
+		t.Fatalf("expected the invalid-auth redirect, got %d %v", res.Code, res.Header())
+	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -34,14 +35,7 @@ var Audited = []string{notificationsName, subscriptionsName}
 
 // EventTypes are shared/types NotificationEventType: the notifications a
 // user can receive, and the keys of their notification settings.
-var EventTypes = []string{
-	"documents.publish", "documents.update", "documents.add_user", "documents.add_owner",
-	"collections.add_user", "collections.add_owner", "groups.add_user", "groups.remove_user",
-	"revisions.create", "collections.create", "comments.create", "comments.resolve",
-	"reactions.create", "documents.mentioned", "comments.mentioned", "documents.group_mentioned",
-	"comments.group_mentioned", "emails.invite_accepted", "emails.onboarding", "emails.features",
-	"emails.export_completed", "access_requests.create",
-}
+var EventTypes = present.NotificationEventTypes
 
 // SubscriptionType is shared/types SubscriptionType.Document, the only event
 // a user can subscribe to.
@@ -61,6 +55,9 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "subscriptions.delete", Fn: h.deleteSubscription},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		if deps.SecretKey == "" {
+			se.App.Logger().Warn("SECRET_KEY is not set: unsubscribe and tracking links in emails will be refused")
+		}
 		service.Bind(se.Router, deps, routes)
 
 		// Links in emails, served without a session.
@@ -85,26 +82,36 @@ type handlers struct {
 // clients send without cookies.
 
 // validToken compares a link's token with the expected one in constant time.
-func validToken(got, want string) bool { return security.Equal(got, want) }
+// Without SECRET_KEY every token is refused, as anyone could compute them.
+func (h *handlers) validToken(got, want string) bool {
+	return h.deps.SecretKey != "" && security.Equal(got, want)
+}
 
-// teamURL is Team.url for the user's workspace.
-func (h *handlers) teamURL(e *core.RequestEvent, user *core.Record) (string, error) {
-	team, err := e.App.FindRecordById("teams", user.GetString("teamId"))
-	if err != nil {
-		return "", err
+// findLinkUser is User.scope("withTeam").findByPk(id, { rejectOnEmpty }) for
+// a link from an email: a deleted user, or a user of a deleted workspace, is
+// not found.
+func findLinkUser(app core.App, id string) (user, team *core.Record, err error) {
+	user, err = app.FindRecordById("users", id)
+	if err != nil || !user.GetDateTime("deletedAt").IsZero() {
+		return nil, nil, api.NotFoundError()
 	}
-	return auth.TeamBaseURL(e, h.deps.Auth, team), nil
+	team, err = app.FindRecordById("teams", user.GetString("teamId"))
+	if err != nil || !team.GetDateTime("deletedAt").IsZero() {
+		return nil, nil, api.NotFoundError()
+	}
+	return user, team, nil
 }
 
 // followOnClient answers a link without follow with a page that follows it
 // in the browser (ctx.redirectOnClient(href + "&follow=true")). Emails leave
 // follow out so that link scanners that fetch them do not act on them. It
-// reports whether it answered.
-func followOnClient(e *core.RequestEvent) (bool, error) {
+// reports whether it answered. The page links to the URL setting, as the
+// email does, so a proxy that rewrites the Host header does not break it.
+func (h *handlers) followOnClient(e *core.RequestEvent) (bool, error) {
 	if e.Request.URL.Query().Get("follow") != "" {
 		return false, nil
 	}
-	href := api.RequestScheme(e) + "://" + e.Request.Host + e.Request.URL.RequestURI() + "&follow=true"
+	href := auth.BaseURL(h.deps.Auth, e) + e.Request.URL.RequestURI() + "&follow=true"
 	return true, api.RedirectOnClient(e, href)
 }
 
