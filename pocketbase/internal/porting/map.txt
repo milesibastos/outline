@@ -212,7 +212,7 @@ ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/p
 ported  server/routes/api/views/**                  pocketbase/internal/views
 ported  server/routes/api/events/**                 pocketbase/internal/activity
 ported  server/routes/api/searches/**               pocketbase/internal/searches
-partial server/routes/api/urls/**                   pocketbase/internal/links # external URLs unfurl through plugins, none ported yet
+ported  server/routes/api/urls/**                   pocketbase/internal/links # plugins pass their unfurl providers to links.Register
 ported  server/routes/api/relationships/**          pocketbase/internal/relationships
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
@@ -279,6 +279,7 @@ todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
-todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
+todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

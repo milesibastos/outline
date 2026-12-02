@@ -64,7 +64,10 @@ storage, search and collaboration follow.
   - internal/activity/: the events.list endpoint (activity stream and
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
-    validation, link unfurls).
+    validation, link unfurls). Plugins unfurl external URLs through
+    links.UnfurlProvider.
+  - internal/iframely/: the Iframely plugin, which unfurls any other
+    external URL.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.

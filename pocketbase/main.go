@@ -23,6 +23,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
@@ -92,7 +93,9 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps, filesConfig)
+	// Unfurl providers in the Node plugins' order: alphabetical, then
+	// Iframely for any other URL.
+	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv()))
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	integrations.Register(app, deps)
