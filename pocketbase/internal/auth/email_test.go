@@ -16,26 +16,33 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
 
 // outbox collects the emails the app sends instead of sending them.
 type outbox struct {
 	mu   sync.Mutex
 	sent []*core.MailerEvent
+	read int
 }
 
-// last waits for an email, as they are sent in the background.
-func (o *outbox) last(t *testing.T) *core.MailerEvent {
+// next waits for the next email the test has not read yet, as they are sent
+// in the background. Reading them in order means a test cannot take an
+// earlier email for the one it just caused. Each email is sent from its own
+// goroutine, so they come out in the order they arrive: a test reads one
+// email before it causes the next.
+func (o *outbox) next(t *testing.T) *core.MailerEvent {
 	t.Helper()
 	for range 100 {
 		o.mu.Lock()
-		n := len(o.sent)
-		o.mu.Unlock()
-		if n > 0 {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			return o.sent[n-1]
+		if o.read < len(o.sent) {
+			sent := o.sent[o.read]
+			o.read++
+			o.mu.Unlock()
+			return sent
 		}
+		o.mu.Unlock()
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("expected an email")
@@ -58,12 +65,30 @@ func (e *env) enableEmail() *outbox {
 	if err := e.app.Save(settings); err != nil {
 		e.t.Fatal(err)
 	}
+
+	// Emails are queued, as the server does.
+	q := jobs.New(e.app, jobs.Config{PollInterval: 10 * time.Millisecond})
+	mail.Register(e.app, q)
+	if err := q.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(q.Stop)
 	o := &outbox{}
 	e.app.OnMailerSend().BindFunc(func(me *core.MailerEvent) error {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		o.sent = append(o.sent, me)
 		return nil
+	})
+
+	// An email the test did not read was not expected, such as one sent in
+	// the background after a check that none was.
+	e.t.Cleanup(func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for _, me := range o.sent[o.read:] {
+			e.t.Errorf("unexpected email to %v: %q", me.Message.To, me.Message.Subject)
+		}
 	})
 	return o
 }
@@ -108,7 +133,9 @@ func TestEmailSignIn(t *testing.T) {
 		t.Fatalf("expected email in auth.config, got %v", data)
 	}
 
-	// Someone without a user gets the same answer and no email.
+	// Someone without a user gets the same answer and no email. An email
+	// sent in the background may arrive after this check: it is then the
+	// next one read, or one left unread when the test ends.
 	if status, data := b.postBody("/auth/email", `{"email":"nobody@acme.com"}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
@@ -117,15 +144,16 @@ func TestEmailSignIn(t *testing.T) {
 	}
 
 	// A user with a provider is sent to it.
-	if _, data := b.postBody("/auth/email", `{"email":"ADA@acme.com"}`); !strings.HasSuffix(data["redirect"].(string), "/auth/oidc") {
+	_, data := b.postBody("/auth/email", `{"email":"ADA@acme.com"}`)
+	if redirect, _ := data["redirect"].(string); !strings.HasSuffix(redirect, "/auth/oidc") {
 		t.Fatalf("expected a redirect to OIDC, got %v", data)
 	}
 
 	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com"}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
-	sent := box.last(t)
-	if sent.Message.To[0].Address != "bob@acme.com" || sent.Message.Subject != "Magic Sign-in Link" {
+	sent := box.next(t)
+	if len(sent.Message.To) != 1 || sent.Message.To[0].Address != "bob@acme.com" || sent.Message.Subject != "Magic Sign-in Link" {
 		t.Fatalf("unexpected email to %v: %q", sent.Message.To, sent.Message.Subject)
 	}
 	link := linkPattern.FindString(sent.Message.Text)
@@ -200,7 +228,7 @@ func TestEmailSignInCode(t *testing.T) {
 	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
-	sent := box.last(t)
+	sent := box.next(t)
 	match := codePattern.FindStringSubmatch(sent.Message.Text)
 	if sent.Message.Subject != "Sign-in verification code" || match == nil || strings.Contains(sent.Message.Text, "callback") {
 		t.Fatalf("expected a code and no link, got %q: %q", sent.Message.Subject, sent.Message.Text)
@@ -243,7 +271,7 @@ func TestEmailSignInCodeChecks(t *testing.T) {
 		if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 {
 			t.Fatalf("unexpected status %d", status)
 		}
-		match := codePattern.FindStringSubmatch(box.last(t).Message.Text)
+		match := codePattern.FindStringSubmatch(box.next(t).Message.Text)
 		if match == nil {
 			t.Fatal("expected a code")
 		}
@@ -319,7 +347,11 @@ func TestEmailSignInDesktop(t *testing.T) {
 	if status, _ := b.postBody("/auth/email", `{"email":"bob@acme.com","client":"desktop"}`); status != 200 {
 		t.Fatalf("unexpected status %d", status)
 	}
-	link := linkPattern.FindString(box.last(t).Message.Text)
+	sent := box.next(t)
+	link := linkPattern.FindString(sent.Message.Text)
+	if link == "" {
+		t.Fatalf("expected a link in %q", sent.Message.Text)
+	}
 	loc := b.openLink(link)
 	token := strings.TrimPrefix(loc, "/desktop-redirect?token=")
 	if token == loc || token == "" {
@@ -368,13 +400,18 @@ func TestEmailSignInDisabled(t *testing.T) {
 		t.Fatalf("expected no email in auth.config, got %v", data)
 	}
 
-	// Nor when the workspace turned guest sign-in off.
+	// Nor when the workspace turned guest sign-in off. SMTP is turned on in
+	// a new app before any request: saving the settings while an earlier
+	// request is still logged in the background is a data race.
+	e = setup(t, auth.Config{})
 	e.enableEmail()
+	e.browser().signIn(ada)
 	team := onlyRecord(t, e.app, "teams", nil)
 	team.Set("guestSignin", false)
 	if err := e.app.Save(team); err != nil {
 		t.Fatal(err)
 	}
+	b = e.browser()
 	if status, _ := b.postBody("/auth/email", `{"email":"ada@acme.com"}`); status != http.StatusForbidden {
 		t.Fatalf("expected an authorization error, got %d", status)
 	}

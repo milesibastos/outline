@@ -153,7 +153,8 @@ type Route struct {
 	// admins and members in).
 	Role string
 
-	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP }).
+	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
+	// does on routes that change how people sign in.
 	AppOnly bool
 }
 
