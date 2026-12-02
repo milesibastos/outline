@@ -86,6 +86,48 @@ func TestIsRegisteredRedirectURI(t *testing.T) {
 			t.Errorf("IsRegisteredRedirectURI(%q) = %v, want %v", uri, got, want)
 		}
 	}
+
+	// Loopback URIs compare as new URL() serializes them: an empty path is
+	// "/" and the host is lowercase.
+	for registered, uri := range map[string]string{
+		"http://127.0.0.1/":     "http://127.0.0.1:5000",
+		"http://127.0.0.1":      "http://127.0.0.1:5000/",
+		"http://localhost:3000": "http://LOCALHOST:5000/",
+	} {
+		if !oauth.IsRegisteredRedirectURI([]string{registered}, uri) {
+			t.Errorf("expected %q to match %q", uri, registered)
+		}
+	}
+}
+
+// The validator.js isURL defaults the model validators rely on.
+func TestIsURL(t *testing.T) {
+	for _, uri := range []string{
+		"https://example.com/<script>", "https://example.com./cb", "https://example.123/cb", "",
+	} {
+		if oauth.IsURL(uri, true) {
+			t.Errorf("expected IsURL(%q) to be false", uri)
+		}
+	}
+	for _, uri := range []string{"https://localhost/cb", "https://my_host.example.com/cb", "https://127.0.0.1:8080/cb"} {
+		if !oauth.IsURL(uri, true) {
+			t.Errorf("expected IsURL(%q) to be true", uri)
+		}
+	}
+
+	for _, value := range []string{"", "/logo.png", "https://example.com/logo.png", "example.com/logo.png"} {
+		if !oauth.IsURLOrRelativePath(value) {
+			t.Errorf("expected IsURLOrRelativePath(%q) to be true", value)
+		}
+	}
+	for _, value := range []string{
+		"//evil.com/logo.png", "/logo<script>.png", "https://localhost/logo.png", "https://my_host.example.com/logo.png",
+		"javascript:alert(1)",
+	} {
+		if oauth.IsURLOrRelativePath(value) {
+			t.Errorf("expected IsURLOrRelativePath(%q) to be false", value)
+		}
+	}
 }
 
 func TestAuthMethods(t *testing.T) {

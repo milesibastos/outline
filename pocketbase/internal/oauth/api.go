@@ -16,10 +16,21 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file ports server/routes/api/oauthClients and
 // server/routes/api/oauthAuthentications.
+
+// FindOrFetchClient finds a client by its public client_id for actor's
+// workspace. Clients identified by a metadata document are only found once
+// fetching their document is ported, so they are not found yet.
+func FindOrFetchClient(app core.App, clientID string, _ *policy.Actor) (*Client, error) {
+	if IsMetadataDocumentClientID(clientID) {
+		return nil, nil
+	}
+	return FindClientByClientID(app, clientID)
+}
 
 const maxAPIRedirectURIs = 10
 
@@ -163,6 +174,16 @@ func (h *handlers) clientInfo(r *service.Request, b api.Body) error {
 // clientInput reads the fields oauthClients.create and update accept. On
 // update, fields left out are not changed.
 func clientInput(b api.Body, create bool) (map[string]any, error) {
+	// These fields are optional() or prefault() in the schemas, which
+	// refuse null, unlike the nullish() ones below.
+	for _, f := range []struct{ key, expected string }{
+		{"clientType", "string"}, {"name", "string"}, {"redirectUris", "array"}, {"published", "boolean"},
+	} {
+		if b.IsNull(f.key) {
+			return nil, api.ValidationError("%s: Invalid input: expected %s, received null", f.key, f.expected)
+		}
+	}
+
 	data := map[string]any{}
 	clientType, ok, err := b.OneOf("clientType", ClientConfidential, ClientPublic)
 	if err != nil {
@@ -293,6 +314,12 @@ func (h *handlers) changeClient(r *service.Request, b api.Body, action string, c
 		if err != nil {
 			return err
 		}
+
+		// Like Sequelize, a save that changes nothing writes nothing and
+		// records no event.
+		if !records.Changed(c.Record) {
+			return nil
+		}
 		return tx.SaveWithContext(r.Audited(opts), c.Record)
 	})
 	if err != nil {
@@ -395,6 +422,12 @@ func (h *handlers) deleteAuthentications(r *service.Request, b api.Body) error {
 	clientID, err := b.UUID("oauthClientId")
 	if err != nil {
 		return err
+	}
+
+	// scope is optional(), so null is refused rather than taken as every
+	// scope.
+	if b.IsNull("scope") {
+		return api.ValidationError("scope: Invalid input: expected array, received null")
 	}
 	scope, hasScope, err := api.Get[[]string](b, "scope")
 	if err != nil {
