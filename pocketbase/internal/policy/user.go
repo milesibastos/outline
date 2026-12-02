@@ -21,6 +21,9 @@ func UserPolicies(a *Actor, users []*core.Record) []Policy {
 	return out
 }
 
+// CanListUsers is the listUsers ability on the actor's team.
+func CanListUsers(a *Actor) bool { return !a.IsGuest() }
+
 // canUser answers server/policies/user.ts for a user target.
 func (a *Actor) canUser(action string, u *core.Record) bool {
 	sameTeam := u.GetString("teamId") == a.TeamID()
@@ -60,6 +63,3 @@ func (a *Actor) canUser(action string, u *core.Record) bool {
 	}
 	return false
 }
-
-// CanListUsers is the listUsers ability on the actor's team.
-func CanListUsers(a *Actor) bool { return !a.IsGuest() }
