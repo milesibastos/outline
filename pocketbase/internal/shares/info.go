@@ -198,7 +198,9 @@ func loadPublic(app core.App, id, collectionID, documentID string, team *core.Re
 		teamID = team.Id
 	}
 	where := dbx.HashExp{"revokedAt": "", "published": true}
-	if _, isUUID := urls.CanonicalUUID(id); !isUUID && slugRe.MatchString(id) {
+	if canonical, isUUID := urls.CanonicalUUID(id); isUUID {
+		where["id"] = canonical
+	} else if slugRe.MatchString(id) {
 		if teamID == "" {
 			return nil, api.InvalidRequestError("teamId required for fetching share using urlId")
 		}

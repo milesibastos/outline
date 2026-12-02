@@ -276,6 +276,12 @@ func TestSharePageRedirectsToTheURLID(t *testing.T) {
 	expectStatus(t, f.get("/s/my-page"), http.StatusOK)
 }
 
+func TestSharePageWithAnUppercaseID(t *testing.T) {
+	f := newShareFixture(t)
+	share := f.share(t, f.doc(t, nil), nil)
+	expectStatus(t, f.get("/s/"+strings.ToUpper(share.Id)), http.StatusOK)
+}
+
 func TestSharePageCountsViews(t *testing.T) {
 	f := newShareFixture(t)
 	share := f.share(t, f.doc(t, nil), nil)

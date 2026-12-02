@@ -71,7 +71,7 @@ ported  server/middlewares/transaction.ts           pocketbase/internal/service 
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
 todo    server/middlewares/{apexAuthRedirect,apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
-partial server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go # shares.RootShare for the shares.* API; the share pages (server/routes/shares.ts) wait for F8.2
+ported server/middlewares/shareDomains.ts           pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
