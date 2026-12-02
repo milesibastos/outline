@@ -35,14 +35,14 @@ func RegisterTasks(q *jobs.Queue, uninstall ...Uninstaller) {
 				return err
 			}
 		}
-		return Destroy(app, rec)
+		return destroy(app, rec)
 	})
 }
 
-// Destroy deletes an integration and its authentication for good, as
+// destroy deletes an integration and its authentication for good, as
 // integration.destroy({ force: true }) does with the
 // destoryIntegrationAuthentications hook. It writes no audit event.
-func Destroy(app core.App, integration *core.Record) error {
+func destroy(app core.App, integration *core.Record) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		if err := tx.Delete(integration); err != nil {
 			return err
@@ -51,7 +51,7 @@ func Destroy(app core.App, integration *core.Record) error {
 		if id == "" {
 			return nil
 		}
-		authn, err := tx.FindRecordById("authentications", id)
+		authn, err := tx.FindRecordById(AuthenticationsCollection, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

@@ -107,8 +107,7 @@ func setupWith(t *testing.T, configure func(*Config)) *fixture {
 	if configure != nil {
 		configure(&cfg)
 	}
-	Register(app, deps, jobs.New(app, jobs.Config{}), cfg)
-	f.p = &plugin{cfg: cfg.withDefaults(), deps: deps}
+	f.p = newPlugin(app, deps, jobs.New(app, jobs.Config{}), cfg)
 	f.handler = testutil.Handler(t, app)
 
 	f.team = testutil.Team(t, app, "Acme")
@@ -116,10 +115,7 @@ func setupWith(t *testing.T, configure func(*Config)) *fixture {
 		"name": "slack", "providerId": "T" + f.team.Id[:8], "teamId": f.team.Id, "enabled": true,
 	})
 	f.user = f.member(t, nil)
-	f.open = testutil.Save(t, app, "collections", map[string]any{
-		"name": "Engineering", "urlId": "eng0000001", "teamId": f.team.Id, "createdById": f.user.Id,
-		"permission": "read_write", "color": "#FF0000",
-	})
+	f.open = f.collection(t, "Engineering", map[string]any{"urlId": "eng0000001", "permission": "read_write", "color": "#FF0000"})
 	return f
 }
 
@@ -133,9 +129,21 @@ func (f *fixture) member(t *testing.T, extra map[string]any) *core.Record {
 	}
 	u := testutil.Save(t, f.app, "users", data)
 	testutil.Save(t, f.app, "user_authentications", map[string]any{
-		"userId": u.Id, "authenticationProviderId": f.provider.Id, "providerId": "U" + u.Id[:8],
+		"userId": u.Id, "authenticationProviderId": f.provider.Id, "providerId": slackUserID(u),
 	})
 	return u
+}
+
+// collection is buildCollection: a private collection of the team unless
+// extra sets a permission.
+func (f *fixture) collection(t *testing.T, name string, extra map[string]any) *core.Record {
+	t.Helper()
+	urlIDs++
+	data := map[string]any{"name": name, "urlId": fmt.Sprintf("col%07d", urlIDs), "teamId": f.team.Id, "createdById": f.user.Id}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return testutil.Save(t, f.app, "collections", data)
 }
 
 func slackUserID(u *core.Record) string { return "U" + u.Id[:8] }
@@ -337,9 +345,7 @@ func TestUnfurlSkipsUnreadableDocuments(t *testing.T) {
 	f := setup(t)
 	f.integration(t, f.user, "command", "command-token", nil)
 	owner := f.member(t, nil)
-	private := testutil.Save(t, f.app, "collections", map[string]any{
-		"name": "Private", "urlId": "priv000001", "teamId": f.team.Id, "createdById": owner.Id,
-	})
+	private := f.collection(t, "Private", map[string]any{"createdById": owner.Id})
 	secret := f.doc(t, owner, "Secret", map[string]any{"outlineCollectionId": private.Id})
 
 	f.unfurl(t, f.user, baseURL+docURL(secret)).Expect(t, http.StatusOK)
@@ -560,9 +566,7 @@ func TestInteractiveRefuses(t *testing.T) {
 	doc := f.doc(t, f.user, "This title contains a search term", nil)
 	suspended := f.member(t, map[string]any{"suspendedAt": types.NowDateTime()})
 	owner := f.member(t, nil)
-	private := testutil.Save(t, f.app, "collections", map[string]any{
-		"name": "Private", "urlId": "priv000001", "teamId": f.team.Id, "createdById": owner.Id,
-	})
+	private := f.collection(t, "Private", map[string]any{"createdById": owner.Id})
 	secret := f.doc(t, owner, "Secret document in a private collection", map[string]any{"outlineCollectionId": private.Id})
 	otherTeam := testutil.Team(t, f.app, "Other")
 	otherUser := testutil.User(t, f.app, otherTeam, "other@other.test", "member")
@@ -589,6 +593,20 @@ func TestInteractiveRefuses(t *testing.T) {
 		if !tc.block && res.JSON["text"] != "You do not have access to this document" {
 			t.Fatalf("%s: unexpected text %v", name, res.JSON)
 		}
+	}
+}
+
+func TestInteractiveAndUnfurlSkipTemplates(t *testing.T) {
+	f := setup(t)
+	f.integration(t, f.user, "command", "command-token", nil)
+	tmpl := f.doc(t, f.user, "Meeting template", map[string]any{"template": true})
+	res := f.interactive(t, f.action(slackUserID(f.user), f.slackTeamID(), tmpl.Id)).Expect(t, http.StatusOK)
+	if res.JSON["text"] != "You do not have access to this document" {
+		t.Fatalf("expected a template not to be posted, got %v", res.JSON)
+	}
+	f.unfurl(t, f.user, baseURL+docURL(tmpl)).Expect(t, http.StatusOK)
+	if _, bodies := f.unfurled(t); len(bodies[0]["unfurls"].(map[string]any)) != 0 {
+		t.Fatalf("expected a template not to unfurl, got %v", bodies[0])
 	}
 }
 

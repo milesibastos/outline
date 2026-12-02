@@ -1,21 +1,22 @@
 package slack
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -35,12 +36,13 @@ func integrationEvent(name string) string {
 }
 
 // shouldQueue is SlackProcessor.shouldQueue: document events are only
-// processed when a post integration of the team subscribes to them.
+// processed when a post integration subscribes to them, in the event's
+// collection when it names one.
 func (p *plugin) shouldQueue(app core.App, ev events.Event) bool {
 	if ev.Name == "integrations.create" {
 		return true
 	}
-	integration, err := postIntegration(app, ev.TeamID, "", integrationEvent(ev.Name))
+	integration, err := postIntegration(app, ev.TeamID, ev.CollectionID, integrationEvent(ev.Name))
 	if err != nil {
 		app.Logger().Warn("SlackProcessor: failed to read integrations", "error", err)
 		return true
@@ -56,14 +58,14 @@ func (p *plugin) process(ctx context.Context, app core.App, ev events.Event) err
 }
 
 // postIntegration is the team's Slack post integration subscribed to the
-// event, for the collection when one is given, or nil when there is none.
+// event, in the collection when one is given, or nil when there is none.
 func postIntegration(app core.App, teamID, collectionID, event string) (*core.Record, error) {
 	where := dbx.HashExp{"teamId": teamID, "service": Service, "type": policy.IntegrationTypePost, "deletedAt": ""}
 	if collectionID != "" {
 		where["outlineCollectionId"] = collectionID
 	}
 	rec := &core.Record{}
-	err := app.RecordQuery("integrations").AndWhere(where).
+	err := app.RecordQuery(integrations.Collection).AndWhere(where).
 		AndWhere(dbx.NewExp("EXISTS (SELECT 1 FROM json_each([[events]]) WHERE value = {:event})", dbx.Params{"event": event})).
 		Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -74,7 +76,7 @@ func postIntegration(app core.App, teamID, collectionID, event string) (*core.Re
 
 // integrationCreated welcomes a new post integration in its channel.
 func (p *plugin) integrationCreated(ctx context.Context, app core.App, ev events.Event) error {
-	integration, err := auth.LiveRecord(app, "integrations", ev.ModelID)
+	integration, err := auth.LiveRecord(app, integrations.Collection, ev.ModelID)
 	if err != nil || integration == nil || integration.GetString("service") != Service || integration.GetString("type") != policy.IntegrationTypePost {
 		return err
 	}
@@ -86,7 +88,7 @@ func (p *plugin) integrationCreated(ctx context.Context, app core.App, ev events
 	attachment := map[string]any{
 		"title":      name,
 		"title_link": p.deps.Auth.URL + urls.CollectionPath(name, collection.GetString("urlId")),
-		"text":       nullable(collection, "description"),
+		"text":       present.Nullable(collection.GetString("description")),
 	}
 	if color := collection.GetString("color"); color != "" {
 		attachment["color"] = color
@@ -98,16 +100,15 @@ func (p *plugin) integrationCreated(ctx context.Context, app core.App, ev events
 	})
 }
 
-// nullable is a text column, nil when it holds NULL.
-func nullable(rec *core.Record, field string) any {
-	if s := rec.GetString(field); s != "" {
-		return s
-	}
-	return nil
+// postProps are the props of SlackPostDocumentTask.
+type postProps struct {
+	Event         events.Event `json:"event"`
+	IntegrationID string       `json:"integrationId"`
 }
 
 // documentUpdated posts a published or updated document to the channel of
-// its collection's post integration.
+// its collection's post integration, once its summary had time to be
+// generated.
 func (p *plugin) documentUpdated(ctx context.Context, app core.App, ev events.Event) error {
 	// Never post batch imports.
 	if ev.Name == "documents.publish" && ev.Data["source"] == "import" {
@@ -130,15 +131,23 @@ func (p *plugin) documentUpdated(ctx context.Context, app core.App, ev events.Ev
 	if err != nil || integration == nil {
 		return err
 	}
-
-	// Give the document's summary a chance to be generated.
-	select {
-	case <-time.After(p.cfg.SummaryDelay):
-	case <-ctx.Done():
-		return ctx.Err()
+	props := postProps{Event: ev, IntegrationID: integration.Id}
+	if p.cfg.SummaryDelay == 0 {
+		return p.performPostDocument(ctx, app, props)
 	}
-	latest, err := auth.LiveRecord(app, "documents", ev.DocumentID)
-	if err != nil || latest == nil || latest.GetDateTime("publishedAt").IsZero() {
+	return p.postDocument.ScheduleWith(app, props, jobs.Options{Delay: p.cfg.SummaryDelay})
+}
+
+// performPostDocument posts the document of the event as it is now, unless
+// it was unpublished or deleted meanwhile.
+func (p *plugin) performPostDocument(ctx context.Context, app core.App, props postProps) error {
+	ev := props.Event
+	integration, err := auth.LiveRecord(app, integrations.Collection, props.IntegrationID)
+	if err != nil || integration == nil {
+		return err
+	}
+	doc, err := auth.LiveRecord(app, "documents", ev.DocumentID)
+	if err != nil || doc == nil || doc.GetDateTime("publishedAt").IsZero() {
 		return err
 	}
 	team, err := auth.LiveRecord(app, "teams", ev.TeamID)
@@ -146,24 +155,24 @@ func (p *plugin) documentUpdated(ctx context.Context, app core.App, ev events.Ev
 		return err
 	}
 
-	verb, authorID := "updated", latest.GetString("lastModifiedById")
+	verb, authorID := "updated", doc.GetString("lastModifiedById")
 	if ev.Name == "documents.publish" {
-		verb, authorID = "published", latest.GetString("createdById")
+		verb, authorID = "published", doc.GetString("createdById")
 	}
 	author := ""
 	if u, err := app.FindRecordById("users", authorID); err == nil {
 		author = u.GetString("name")
 	}
-	collection, err := auth.LiveRecord(app, "collections", latest.GetString("outlineCollectionId"))
+	collection, err := auth.LiveRecord(app, "collections", doc.GetString("outlineCollectionId"))
 	if err != nil {
 		return err
 	}
-	attachment, err := p.messageAttachment(ctx, latest, team, collection, "", nil)
+	attachment, err := p.messageAttachment(ctx, doc, team, collection, "", nil)
 	if err != nil {
 		return err
 	}
 	return p.postToWebhook(ctx, integration, map[string]any{
-		"text":        fmt.Sprintf("%s %s \"%s\"", author, verb, displayTitle(latest)),
+		"text":        fmt.Sprintf("%s %s \"%s\"", author, verb, content.DisplayTitle(doc)),
 		"attachments": []any{attachment},
 	})
 }
@@ -175,18 +184,7 @@ func (p *plugin) postToWebhook(ctx context.Context, integration *core.Record, me
 		URL string `json:"url"`
 	}
 	_ = integration.UnmarshalJSONField("settings", &settings)
-	body, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, settings.URL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := p.cfg.Client.Do(req)
+	res, err := p.postJSON(ctx, settings.URL, nil, message)
 	if err != nil {
 		return err
 	}

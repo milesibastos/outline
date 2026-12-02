@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -126,7 +127,7 @@ func TestConnectPost(t *testing.T) {
 		i.GetString("events") != `["documents.update","documents.publish"]` {
 		t.Fatalf("unexpected integration %v", i.FieldsData())
 	}
-	token, err := authenticationToken(f.app, secretKey, i.GetString("authenticationId"))
+	token, err := integrations.AuthenticationToken(f.app, secretKey, i.GetString("authenticationId"))
 	if err != nil || token != "xoxp-token" {
 		t.Fatalf("expected the encrypted token, got %q (%v)", token, err)
 	}
@@ -155,9 +156,7 @@ func TestConnectPostNeedsReadableCollection(t *testing.T) {
 	if res.JSON["message"] != "collectionId is required" {
 		t.Fatalf("unexpected error %v", res.JSON)
 	}
-	other := testutil.Save(t, f.app, "collections", map[string]any{
-		"name": "Other", "urlId": "othr000001", "teamId": testutil.Team(t, f.app, "Other").Id, "createdById": admin.Id,
-	})
+	other := f.collection(t, "Other", map[string]any{"teamId": testutil.Team(t, f.app, "Other").Id})
 	f.connect(t, admin, query(other.Id), "n1").Expect(t, http.StatusForbidden)
 	if len(f.slack.sent("https://slack.com/api/oauth.access")) != 0 {
 		t.Fatal("expected no code exchange")

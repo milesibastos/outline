@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
 const webhookURL = "https://hooks.slack.com/services/T/B/x"
@@ -67,9 +68,7 @@ func TestProcessorPostsPublishedDocument(t *testing.T) {
 func TestProcessorSkips(t *testing.T) {
 	f := setup(t)
 	f.postIntegration(t, f.open, "documents.publish")
-	other := testutil.Save(t, f.app, "collections", map[string]any{
-		"name": "Other", "urlId": "othr000001", "teamId": f.team.Id, "createdById": f.user.Id, "permission": "read_write",
-	})
+	other := f.collection(t, "Other", map[string]any{"permission": "read_write"})
 	f.postIntegration(t, other, "documents.update")
 
 	draft := f.doc(t, f.user, "Draft", map[string]any{"publishedAt": ""})
@@ -136,5 +135,30 @@ func TestProcessorShouldQueue(t *testing.T) {
 	f.postIntegration(t, f.open, "documents.update")
 	if f.p.shouldQueue(f.app, publish) || !f.p.shouldQueue(f.app, update) {
 		t.Fatal("expected only the subscribed event queued")
+	}
+}
+
+func TestProcessorDelaysPostForSummary(t *testing.T) {
+	f := setupWith(t, func(c *Config) { c.SummaryDelay = time.Hour })
+	i := f.postIntegration(t, f.open, "documents.publish")
+	doc := f.doc(t, f.user, "Launch plan", nil)
+	ev := events.Event{Name: "documents.publish", DocumentID: doc.Id}
+	f.process(t, ev)
+	if msgs := f.posted(t); len(msgs) != 0 {
+		t.Fatalf("expected the post delayed, got %v", msgs)
+	}
+	var payload string
+	if err := f.app.DB().Select("payload").From(jobs.Collection).Where(dbx.HashExp{"name": "SlackPostDocumentTask"}).Row(&payload); err != nil {
+		t.Fatalf("expected a delayed SlackPostDocumentTask: %v", err)
+	}
+	var props postProps
+	if err := json.Unmarshal([]byte(payload), &props); err != nil || props.IntegrationID != i.Id || props.Event.DocumentID != doc.Id {
+		t.Fatalf("unexpected props %s (%v)", payload, err)
+	}
+	if err := f.p.performPostDocument(context.Background(), f.app, props); err != nil {
+		t.Fatal(err)
+	}
+	if msgs := f.posted(t); len(msgs) != 1 {
+		t.Fatalf("expected one post, got %v", msgs)
 	}
 }

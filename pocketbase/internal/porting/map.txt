@@ -67,7 +67,8 @@ ported  server/middlewares/transaction.ts           pocketbase/internal/service 
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
 todo    server/middlewares/{apexRedirect,shareDomains,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
-partial server/middlewares/apexAuthRedirect.ts      pocketbase/internal/slack/connect.go # used by slack.post; other plugin callbacks are F7.3
+ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
+partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # verifyOAuthStateNonce; OAuthClient is the sign-in providers
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
@@ -133,7 +134,7 @@ ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/real
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/IntegrationCreatedProcessor.ts # F7.3: issue sources and the unfurl cache of embed integrations
-ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass uninstall hooks to RegisterTasks
+partial server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass uninstall hooks to RegisterTasks; clearing the unfurl cache of embeds is F7.3
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,CacheIssueSourcesTask}.ts # F4.6
 todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4

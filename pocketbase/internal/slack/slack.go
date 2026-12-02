@@ -16,9 +16,11 @@
 package slack
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,7 +66,9 @@ type Config struct {
 	Client *http.Client
 
 	// SummaryDelay is how long SlackProcessor waits before posting a
-	// document, so its summary can be generated first: 5 seconds.
+	// document, so its summary can be generated first: 5 seconds. The post
+	// is a delayed job, which holds no worker. With no delay the document
+	// is posted right away.
 	SummaryDelay time.Duration
 
 	// Translator translates replies into the user's language.
@@ -106,48 +110,58 @@ func (c Config) withDefaults() Config {
 type plugin struct {
 	cfg  Config
 	deps service.Deps
+
+	// postDocument posts a document once its summary had time to be
+	// generated (SlackProcessor's sleep, as a delayed job).
+	postDocument jobs.Task[postProps]
 }
 
 // Register binds the routes and the processor when the plugin is
 // configured. deps must already have its defaults applied.
 func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) {
-	if !cfg.Enabled() {
-		return
+	if cfg.Enabled() {
+		newPlugin(app, deps, q, cfg)
 	}
+}
+
+func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) *plugin {
 	p := &plugin{cfg: cfg.withDefaults(), deps: deps}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		p.bindRoutes(se)
 		return se.Next()
 	})
 	q.ProcessorIf("SlackProcessor", processorEvents, p.shouldQueue, p.process)
+	p.postDocument = jobs.Define(q, "SlackPostDocumentTask", jobs.TaskOptions{}, p.performPostDocument)
+	return p
 }
 
 // --- Slack's Web API (plugins/slack/server/slack.ts) -----------------------
 
-// apiResponse is the envelope of Slack's API responses.
-type apiResponse struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
+// postJSON posts a JSON body to url, with the headers.
+func (p *plugin) postJSON(ctx context.Context, url string, header http.Header, body any) (*http.Response, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return p.cfg.Client.Do(req)
 }
 
 // post calls a Slack API method with a JSON body and the bearer token.
 func (p *plugin) post(ctx context.Context, method, token string, body any) error {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.APIURL+"/"+method, strings.NewReader(string(raw)))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	return p.call(req, &apiResponse{})
+	res, err := p.postJSON(ctx, p.cfg.APIURL+"/"+method, http.Header{"Authorization": {"Bearer " + token}}, body)
+	return decodeAPIResponse(res, err, nil)
 }
 
 // oauthAccess is the response of oauth.access.
 type oauthAccess struct {
-	apiResponse
 	AccessToken     string `json:"access_token"`
 	Scope           string `json:"scope"`
 	TeamID          string `json:"team_id"`
@@ -170,31 +184,37 @@ func (p *plugin) oauthAccess(ctx context.Context, code, redirectURI string) (*oa
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(p.cfg.ClientID, p.cfg.ClientSecret)
 	out := &oauthAccess{}
-	if err := p.call(req, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	res, err := p.cfg.Client.Do(req)
+	return out, decodeAPIResponse(res, err, out)
 }
 
-// call sends a Slack API request and decodes its response into out, whose
-// apiResponse fails the call when not ok. Every failure is an invalid
+// decodeAPIResponse reads a Slack API response into out, when not nil.
+// Every failure, including a response that is not ok, is an invalid
 // request error, as in the plugin.
-func (p *plugin) call(req *http.Request, out interface{ result() apiResponse }) error {
-	res, err := p.cfg.Client.Do(req)
+func decodeAPIResponse(res *http.Response, err error, out any) error {
 	if err != nil {
 		return api.InvalidRequestError(err.Error())
 	}
 	defer res.Body.Close()
-	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
 		return api.InvalidRequestError(err.Error())
 	}
-	if r := out.result(); !r.OK {
-		return api.InvalidRequestError(r.Error)
+	var status struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return api.InvalidRequestError(err.Error())
+	}
+	if !status.OK {
+		return api.InvalidRequestError(status.Error)
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
 	}
 	return nil
 }
-
-func (r *apiResponse) result() apiResponse { return *r }
 
 // teamURL is Team.url.
 func (p *plugin) teamURL(team *core.Record) string { return auth.TeamURL(p.deps.Auth, team) }

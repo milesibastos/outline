@@ -74,7 +74,7 @@ func presentFileOperation(app core.App, f *core.Record) map[string]any {
 	if c, _ := app.FindRecordById("collections", f.GetString("outlineCollectionId")); c != nil && c.GetString("name") != "" {
 		name = c.GetString("name")
 	} else if d, _ := app.FindRecordById("documents", f.GetString("documentId")); d != nil {
-		name = displayTitle(d)
+		name = content.DisplayTitle(d)
 	}
 	user, _ := app.FindRecordById("users", f.GetString("userId"))
 	return present.FileOperation(f, name, user)
@@ -248,12 +248,4 @@ func presentRevision(ctx context.Context, app core.App, conv content.Converter, 
 		out["sourceMetadata"] = map[string]any{"authType": meta["authType"]}
 	}
 	return out, nil
-}
-
-// displayTitle is Document.displayTitle.
-func displayTitle(d *core.Record) string {
-	if t := d.GetString("title"); t != "" {
-		return t
-	}
-	return "Untitled"
 }

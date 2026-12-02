@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -35,7 +34,7 @@ func (p *plugin) messageAttachment(ctx context.Context, doc, team, collection *c
 		}
 	}
 	a := map[string]any{
-		"title":       displayTitle(doc),
+		"title":       content.DisplayTitle(doc),
 		"title_link":  p.teamURL(team) + urls.DocumentPath(doc.GetString("title"), doc.GetString("urlId")),
 		"callback_id": doc.Id,
 		"text":        text,
@@ -53,33 +52,9 @@ func (p *plugin) messageAttachment(ctx context.Context, doc, team, collection *c
 	return a, nil
 }
 
-// displayTitle is Document.displayTitle.
-func displayTitle(doc *core.Record) string {
-	if t := doc.GetString("title"); t != "" {
-		return t
-	}
-	return "Untitled"
-}
-
-// summary is Document.getSummary: the stored summary, or a line of the
-// document's plain text.
+// summary is Document.getSummary.
 func (p *plugin) summary(ctx context.Context, doc *core.Record) (string, error) {
-	if s := doc.GetString("summary"); s != "" {
-		return s, nil
-	}
-	text, err := p.deps.Content.ProsemirrorToPlainText(ctx, content.Data(doc.GetString("content")))
-	if err != nil {
-		return "", err
-	}
-	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(s string) bool { return s == "" })
-	i := 1
-	if doc.GetInt("version") != 0 {
-		i = 0
-	}
-	if i < len(lines) {
-		return lines[i], nil
-	}
-	return "", nil
+	return content.DocumentSummary(ctx, p.deps.Content, doc)
 }
 
 // userNotLinkedBlocks is presentUserNotLinkedBlocks: the reply to a Slack
@@ -98,4 +73,14 @@ func (p *plugin) userNotLinkedBlocks(team *core.Record) []map[string]any {
 		"type": "section",
 		"text": map[string]any{"type": "mrkdwn", "text": text},
 	}}
+}
+
+// notLinkedReply is the ephemeral reply to a Slack user with no Outline
+// account linked, for the Slack workspace's team.
+func (p *plugin) notLinkedReply(app core.App, serviceTeamID string) (map[string]any, error) {
+	team, err := findTeam(app, serviceTeamID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"response_type": "ephemeral", "blocks": p.userNotLinkedBlocks(team)}, nil
 }

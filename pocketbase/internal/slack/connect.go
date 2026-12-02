@@ -1,17 +1,19 @@
 package slack
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
-	"github.com/milesibastos/outline/pocketbase/internal/vault"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -27,16 +29,45 @@ type oauthState struct {
 	CollectionID string `json:"collectionId"`
 }
 
+// parseState is SlackUtils.parseState: nil when the state is not JSON.
+func parseState(raw string) *oauthState {
+	var s oauthState
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		return nil
+	}
+	return &s
+}
+
 // settingsPath is SlackUtils.url, the Slack settings page.
 const settingsPath = "/settings/integrations/slack"
 
-// connect is GET /auth/slack.post, where Slack sends the user back after
-// they allowed the Slack app: it saves the integration the state asks for
-// and returns to the Slack settings page. The session is optional, as the
-// user may come back on another host than their workspace's.
-func (p *plugin) connect(e *core.RequestEvent) error {
+// bindConnect binds GET /auth/slack.post. The session is optional, as Slack
+// may send the user back to another host than their workspace's: the user
+// is then sent on to their workspace (apexAuthRedirect).
+func (p *plugin) bindConnect(se *core.ServeEvent) {
+	cfg := p.deps.Auth
+	se.Router.GET("/auth/slack.post", p.connect).Bind(
+		api.Envelope(),
+		auth.OptionalUser(cfg),
+		&hook.Handler[*core.RequestEvent]{Func: validateConnect},
+		auth.ApexAuthRedirect(cfg,
+			func(e *core.RequestEvent) string {
+				if s := parseState(e.Request.URL.Query().Get("state")); s != nil {
+					return s.TeamID
+				}
+				return ""
+			},
+			func(e *core.RequestEvent, team *core.Record) string {
+				return auth.TeamURL(cfg, team) + "/auth/slack.post?" + e.Request.URL.RawQuery
+			},
+			settingsPath+"?error=unauthenticated"),
+	)
+}
+
+// validateConnect is SlackPostSchema.
+func validateConnect(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
-	code, errParam, rawState := q.Get("code"), q.Get("error"), q.Get("state")
+	code, errParam := q.Get("code"), q.Get("error")
 	switch {
 	case !q.Has("state"):
 		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
@@ -45,74 +76,73 @@ func (p *plugin) connect(e *core.RequestEvent) error {
 	case code != "" && errParam != "":
 		return api.ValidationError("query: code and error cannot both be present")
 	}
-	state := parseState(rawState)
+	return e.Next()
+}
 
-	user, team := auth.CurrentUser(e)
-	if user == nil {
-		return p.apexRedirect(e, state)
-	}
-	if errParam != "" {
+// connect is where Slack sends the user back after they allowed the Slack
+// app: it saves the integration the state asks for and returns to the Slack
+// settings page.
+func (p *plugin) connect(e *core.RequestEvent) error {
+	q := e.Request.URL.Query()
+	if errParam := q.Get("error"); errParam != "" {
 		return e.Redirect(http.StatusFound, settingsPath+"?error="+errParam)
 	}
+	state := parseState(q.Get("state"))
 	if state == nil {
 		return api.ValidationError("Invalid state")
 	}
-	if err := verifyNonce(e, state.Nonce); err != nil {
+	if err := auth.VerifyOAuthStateNonce(e, p.deps.Auth, nonceCookie, state.Nonce); err != nil {
 		return err
 	}
 
-	actor := policy.NewActor(user, team)
-	canUpdateTeam := actor.CanTeam("update", p.deps.Auth.CloudHosted)
+	r := service.NewRequest(e, p.deps)
 	switch state.Type {
 	case policy.IntegrationTypePost:
 		if state.CollectionID == "" {
 			return api.ValidationError("collectionId is required")
 		}
-		if err := p.authorizeCollection(e.App, actor, state.CollectionID); err != nil {
+		if _, err := collections.Load(r, e.App, state.CollectionID, "read", false); err != nil {
 			return err
 		}
-		if !canUpdateTeam {
-			return api.AuthorizationError()
-		}
-	case policy.IntegrationTypeCommand:
-		if !canUpdateTeam {
-			return api.AuthorizationError()
-		}
-	case policy.IntegrationTypeLinkedAccount:
+	case policy.IntegrationTypeCommand, policy.IntegrationTypeLinkedAccount:
 	default:
 		return api.ValidationError("Invalid integration type")
 	}
+	// Connecting the workspace needs a team admin; anyone may link their own account.
+	if state.Type != policy.IntegrationTypeLinkedAccount && !r.Actor.CanTeam("update", p.deps.Auth.CloudHosted) {
+		return api.AuthorizationError()
+	}
 
-	data, err := p.oauthAccess(e.Request.Context(), code, auth.BaseURL(p.deps.Auth, e)+"/auth/slack.post")
+	data, err := p.oauthAccess(e.Request.Context(), q.Get("code"), auth.BaseURL(p.deps.Auth, e)+"/auth/slack.post")
 	if err != nil {
 		return err
 	}
+	user, teamID := r.Actor.User, r.Actor.TeamID()
+	integration := map[string]any{"service": Service, "type": state.Type, "userId": user.Id, "teamId": teamID}
+	switch state.Type {
+	case policy.IntegrationTypePost:
+		integration["outlineCollectionId"] = state.CollectionID
+		integration["events"] = []string{"documents.update", "documents.publish"}
+		integration["settings"] = map[string]any{
+			"url": data.IncomingWebhook.URL, "channel": data.IncomingWebhook.Channel, "channelId": data.IncomingWebhook.ChannelID,
+		}
+	case policy.IntegrationTypeCommand:
+		integration["settings"] = map[string]any{"serviceTeamId": data.TeamID}
+	case policy.IntegrationTypeLinkedAccount:
+		integration["settings"] = map[string]any{"slack": map[string]any{"serviceUserId": data.UserID, "serviceTeamId": data.TeamID}}
+	}
 	err = e.App.RunInTransaction(func(tx core.App) error {
-		integration := map[string]any{
-			"service": Service, "type": state.Type, "userId": user.Id, "teamId": user.GetString("teamId"),
-		}
-		switch state.Type {
-		case policy.IntegrationTypePost:
-			integration["outlineCollectionId"] = state.CollectionID
-			integration["events"] = []string{"documents.update", "documents.publish"}
-			integration["settings"] = map[string]any{
-				"url": data.IncomingWebhook.URL, "channel": data.IncomingWebhook.Channel, "channelId": data.IncomingWebhook.ChannelID,
-			}
-		case policy.IntegrationTypeCommand:
-			integration["settings"] = map[string]any{"serviceTeamId": data.TeamID}
-		case policy.IntegrationTypeLinkedAccount:
-			integration["settings"] = map[string]any{"slack": map[string]any{"serviceUserId": data.UserID, "serviceTeamId": data.TeamID}}
-		}
-
 		// A linked account has no workspace token to keep.
 		if state.Type != policy.IntegrationTypeLinkedAccount {
-			authentication, err := p.saveAuthentication(tx, user, data)
+			authn, err := integrations.SaveAuthentication(tx, p.deps.SecretKey, data.AccessToken, map[string]any{
+				"service": Service, "userId": user.Id, "teamId": teamID, "scopes": strings.Split(data.Scope, ","),
+			})
 			if err != nil {
 				return err
 			}
-			integration["authenticationId"] = authentication.Id
+			integration["authenticationId"] = authn.Id
 		}
-		rec, err := records.NewIn(tx, "integrations")
+		rec, err := records.NewIn(tx, integrations.Collection)
 		if err != nil {
 			return err
 		}
@@ -123,109 +153,4 @@ func (p *plugin) connect(e *core.RequestEvent) error {
 		return err
 	}
 	return e.Redirect(http.StatusFound, settingsPath)
-}
-
-// saveAuthentication stores the workspace's Slack token, encrypted as
-// IntegrationAuthentication's @Encrypted token column.
-func (p *plugin) saveAuthentication(tx core.App, user *core.Record, data *oauthAccess) (*core.Record, error) {
-	token, err := vault.Encrypt(p.deps.SecretKey, data.AccessToken)
-	if err != nil {
-		return nil, err
-	}
-	rec, err := records.NewIn(tx, "authentications")
-	if err != nil {
-		return nil, err
-	}
-	rec.Load(map[string]any{
-		"service": Service, "userId": user.Id, "teamId": user.GetString("teamId"),
-		"token": token, "scopes": strings.Split(data.Scope, ","),
-	})
-	return rec, tx.Save(rec)
-}
-
-// authenticationToken decrypts the token of an IntegrationAuthentication.
-func authenticationToken(app core.App, secretKey, id string) (string, error) {
-	rec, err := app.FindRecordById("authentications", id)
-	if err != nil {
-		return "", err
-	}
-	var token string
-	err = vault.Decrypt(secretKey, rec.GetString("token"), &token)
-	return token, err
-}
-
-// authorizeCollection is Collection.findByPk(id, { userId }) followed by
-// authorize(user, "read", collection).
-func (p *plugin) authorizeCollection(app core.App, actor *policy.Actor, id string) error {
-	rec, err := records.FindByPk(app, "collections", id, false)
-	if err != nil {
-		return err
-	}
-	if rec == nil {
-		return api.AuthorizationError()
-	}
-	c, err := policy.LoadCollection(app, actor, rec)
-	if err != nil {
-		return err
-	}
-	if !policy.CanCollection(actor, "read", c) {
-		return api.AuthorizationError()
-	}
-	return nil
-}
-
-// parseState is SlackUtils.parseState: nil when the state is not JSON.
-func parseState(raw string) *oauthState {
-	var s oauthState
-	if err := json.Unmarshal([]byte(raw), &s); err != nil {
-		return nil
-	}
-	return &s
-}
-
-// apexRedirect is apexAuthRedirect for a request without a session: Slack
-// returns to the URL setting's host, so the user is sent on to their
-// workspace's host, where their session cookie is, to finish there.
-func (p *plugin) apexRedirect(e *core.RequestEvent, state *oauthState) error {
-	failed := func() error {
-		return e.Redirect(http.StatusFound, settingsPath+"?error=unauthenticated")
-	}
-	if state == nil || state.TeamID == "" {
-		return failed()
-	}
-	team, err := auth.LiveRecord(e.App, "teams", state.TeamID)
-	if err != nil {
-		e.App.Logger().Error("Error fetching team", "error", err)
-		return failed()
-	}
-	if team == nil {
-		return failed()
-	}
-	base := auth.BaseDomain(p.deps.Auth)
-	if sub, ok := strings.CutSuffix(auth.RequestHost(e), "."+base); ok && base != "" && sub == team.GetString("subdomain") {
-		return e.Redirect(http.StatusFound, "/")
-	}
-	return api.RedirectOnClient(e, auth.TeamURL(p.deps.Auth, team)+"/auth/slack.post?"+e.Request.URL.RawQuery)
-}
-
-// verifyNonce is verifyOAuthStateNonce: the nonce in the state must match
-// the one-time cookie the web app set when it started the flow, which is
-// cleared.
-func verifyNonce(e *core.RequestEvent, stateNonce string) error {
-	cookie, _ := e.Request.Cookie(nonceCookie)
-	e.SetCookie(&http.Cookie{
-		Name: nonceCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
-	mismatch := func(msg string) error {
-		return &api.Error{Status: http.StatusBadRequest, ID: "state_mismatch", Message: msg}
-	}
-	switch {
-	case cookie == nil || cookie.Value == "":
-		return mismatch("OAuth state cookie was missing")
-	case stateNonce == "":
-		return mismatch("State returned in OAuth flow was missing")
-	case subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(stateNonce)) != 1:
-		return mismatch("State returned in OAuth flow did not match")
-	}
-	return nil
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/pocketbase/dbx"
@@ -16,10 +15,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // The hooks of plugins/slack/server/api/hooks.ts. Slack calls them without
@@ -31,7 +30,7 @@ func (p *plugin) bindRoutes(se *core.ServeEvent) {
 	g.POST("/hooks.unfurl", p.unfurl)
 	g.POST("/hooks.interactive", p.interactive)
 	g.POST("/hooks.slack", p.command)
-	se.Router.GET("/auth/slack.post", p.connect).Bind(api.Envelope(), auth.OptionalUser(p.deps.Auth))
+	p.bindConnect(se)
 }
 
 // verifyToken is verifySlackToken.
@@ -45,30 +44,12 @@ func (p *plugin) verifyToken(token string) error {
 	return nil
 }
 
-// requiredStrings reads string keys that must be sent, failing as the
-// zod schema does.
-func requiredStrings(b api.Body, keys ...string) ([]string, error) {
-	out := make([]string, len(keys))
-	for i, k := range keys {
-		v, ok, err := api.Get[string](b, k)
-		if err != nil || !ok {
-			return nil, api.ValidationError("body.%s: Invalid input: expected string", k)
-		}
-		out[i] = v
-	}
-	return out, nil
+// request is the Request of a hook, made as the Slack user's Outline user.
+func (p *plugin) request(e *core.RequestEvent, user, team *core.Record) *service.Request {
+	return service.NewRequestAs(e, p.deps, user, team, auth.AuthTypeSlack)
 }
 
 // --- hooks.unfurl ----------------------------------------------------------
-
-type unfurlEvent struct {
-	Channel   *string `json:"channel"`
-	MessageTS *string `json:"message_ts"`
-	User      *string `json:"user"`
-	Links     []struct {
-		URL *string `json:"url"`
-	} `json:"links"`
-}
 
 // unfurl answers a link to Outline shared in Slack (the link_shared event)
 // with a preview of each document the Slack user may read, through the
@@ -82,55 +63,71 @@ func (p *plugin) unfurl(e *core.RequestEvent) error {
 	if challenge, ok, _ := api.Get[string](b, "challenge"); ok {
 		return api.OK(e, map[string]any{"challenge": challenge})
 	}
-	fields, err := requiredStrings(b, "token", "team_id")
+	token, err := b.Required("token")
 	if err != nil {
 		return err
 	}
-	ev, ok, err := api.Get[unfurlEvent](b, "event")
-	if err != nil || !ok || ev.Channel == nil || ev.MessageTS == nil || ev.User == nil || ev.Links == nil {
-		return api.ValidationError("body.event: Invalid input")
+	serviceTeamID, err := b.Required("team_id")
+	if err != nil {
+		return err
 	}
-	for _, l := range ev.Links {
-		if l.URL == nil {
-			return api.ValidationError("body.event.links: Invalid input")
+	ev, ok, err := api.Get[api.Body](b, "event")
+	if err != nil || !ok {
+		return api.ValidationError("event: Required")
+	}
+	var fields [3]string
+	for i, key := range []string{"channel", "message_ts", "user"} {
+		if fields[i], err = ev.Required(key); err != nil {
+			return err
 		}
 	}
-	if err := p.verifyToken(fields[0]); err != nil {
+	channel, messageTS, serviceUserID := fields[0], fields[1], fields[2]
+	links, ok, err := api.Get[[]api.Body](ev, "links")
+	if err != nil || !ok {
+		return api.ValidationError("links: Required")
+	}
+	linkURLs := make([]string, len(links))
+	for i, l := range links {
+		if linkURLs[i], err = l.Required("url"); err != nil {
+			return err
+		}
+	}
+	if err := p.verifyToken(token); err != nil {
 		return err
 	}
 
 	// Without a user or a command integration there is nothing to answer,
 	// and the Node route sets no body.
-	user, team, err := findUser(e.App, fields[1], *ev.User)
+	user, team, err := findUser(e.App, serviceTeamID, serviceUserID)
 	if err != nil {
 		return err
 	}
 	if user == nil {
-		e.App.Logger().Debug("No user found for Slack user ID", "providerId", *ev.User)
+		e.App.Logger().Debug("No user found for Slack user ID", "providerId", serviceUserID)
 		return api.NotFoundError()
 	}
-	integration, token, err := p.commandIntegration(e.App, team.Id)
+	commandToken, err := p.commandToken(e.App, team.Id)
 	if err != nil {
 		return err
 	}
-	if integration == nil {
+	if commandToken == "" {
 		e.App.Logger().Debug("No Slack command integration found for team", "teamId", team.Id)
 		return api.NotFoundError()
 	}
 
-	r := service.NewRequestAs(e, p.deps, user, team, "slack")
+	r := p.request(e, user, team)
 	unfurls := map[string]any{}
-	for _, l := range ev.Links {
-		u, err := p.unfurlLink(r, *l.URL)
+	for _, link := range linkURLs {
+		u, err := p.unfurlLink(r, link)
 		if err != nil {
 			return err
 		}
 		if u != nil {
-			unfurls[*l.URL] = u
+			unfurls[link] = u
 		}
 	}
-	err = p.post(r.Ctx, "chat.unfurl", token, map[string]any{
-		"channel": *ev.Channel, "ts": *ev.MessageTS, "unfurls": unfurls,
+	err = p.post(r.Ctx, "chat.unfurl", commandToken, map[string]any{
+		"channel": channel, "ts": messageTS, "unfurls": unfurls,
 	})
 	if err != nil {
 		return err
@@ -146,7 +143,7 @@ func (p *plugin) unfurlLink(r *service.Request, link string) (map[string]any, er
 	if slug == "" {
 		return nil, nil
 	}
-	doc, err := p.readableDocument(r, slug)
+	doc, err := documents.FindReadable(r, slug)
 	if doc == nil || err != nil {
 		return nil, err
 	}
@@ -161,8 +158,8 @@ func (p *plugin) unfurlLink(r *service.Request, link string) (map[string]any, er
 			return nil, err
 		}
 		u := map[string]any{"title": doc.GetString("title"), "text": summary}
-		if doc.Collection != nil && doc.Collection.GetString("color") != "" {
-			u["color"] = doc.Collection.GetString("color")
+		if c := collectionRecord(doc); c != nil && c.GetString("color") != "" {
+			u["color"] = c.GetString("color")
 		}
 		return u, nil
 	}
@@ -189,39 +186,20 @@ func (p *plugin) unfurlLink(r *service.Request, link string) (map[string]any, er
 	}, nil
 }
 
-// readableDocument is Document.findByPk(id, { userId }) followed by
-// can(user, "read", document): nil when there is no such document or the
-// user may not read it.
-func (p *plugin) readableDocument(r *service.Request, id string) (*policy.Document, error) {
-	rec, err := records.FindByPk(r.E.App, "documents", id, false)
-	if rec == nil || err != nil {
-		return nil, err
-	}
-	doc, err := policy.LoadDocument(r.E.App, r.Actor, rec)
-	if err != nil || !policy.CanDocument(r.Actor, "read", doc) {
-		return nil, err
-	}
-	return doc, nil
-}
-
-// commandIntegration is the team's newest Slack command integration, with
-// its decrypted token, or nil when there is none.
-func (p *plugin) commandIntegration(app core.App, teamID string) (*core.Record, string, error) {
+// commandToken is the decrypted token of the team's newest Slack command
+// integration, or "" when there is none.
+func (p *plugin) commandToken(app core.App, teamID string) (string, error) {
 	rec := &core.Record{}
-	err := app.RecordQuery("integrations").
+	err := app.RecordQuery(integrations.Collection).
 		AndWhere(dbx.HashExp{"service": Service, "type": policy.IntegrationTypeCommand, "teamId": teamID, "deletedAt": ""}).
 		OrderBy("createdAt DESC").Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", nil
+		return "", nil
 	}
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	token, err := authenticationToken(app, p.deps.SecretKey, rec.GetString("authenticationId"))
-	if err != nil {
-		return nil, "", err
-	}
-	return rec, token, nil
+	return integrations.AuthenticationToken(app, p.deps.SecretKey, rec.GetString("authenticationId"))
 }
 
 // --- hooks.interactive -----------------------------------------------------
@@ -233,7 +211,7 @@ func (p *plugin) interactive(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	fields, err := requiredStrings(b, "payload")
+	raw, err := b.Required("payload")
 	if err != nil {
 		return err
 	}
@@ -248,10 +226,10 @@ func (p *plugin) interactive(e *core.RequestEvent) error {
 			ID *string `json:"id"`
 		} `json:"team"`
 	}
-	if err := json.Unmarshal([]byte(fields[0]), &payload); err != nil ||
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil ||
 		payload.Type == nil || payload.CallbackID == nil || payload.Token == nil ||
 		(payload.User != nil && payload.User.ID == nil) || (payload.Team != nil && payload.Team.ID == nil) {
-		e.App.Logger().Error("Failed to parse Slack interactive payload", "payload", fields[0])
+		e.App.Logger().Error("Failed to parse Slack interactive payload", "payload", raw)
 		return api.ValidationError("Invalid payload")
 	}
 	if err := p.verifyToken(*payload.Token); err != nil {
@@ -266,16 +244,15 @@ func (p *plugin) interactive(e *core.RequestEvent) error {
 		return err
 	}
 	if user == nil {
-		team, err := findTeam(e.App, *payload.Team.ID)
+		reply, err := p.notLinkedReply(e.App, *payload.Team.ID)
 		if err != nil {
 			return err
 		}
-		return api.OK(e, map[string]any{
-			"response_type": "ephemeral", "replace_original": false, "blocks": p.userNotLinkedBlocks(team),
-		})
+		reply["replace_original"] = false
+		return api.OK(e, reply)
 	}
-	r := service.NewRequestAs(e, p.deps, user, team, "slack")
-	doc, err := p.readableDocument(r, *payload.CallbackID)
+	r := p.request(e, user, team)
+	doc, err := documents.FindReadable(r, *payload.CallbackID)
 	if err != nil {
 		return err
 	}
@@ -314,18 +291,21 @@ func (p *plugin) command(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	fields, err := requiredStrings(b, "token", "team_id", "user_id")
-	if err != nil {
-		return err
+	var fields [3]string
+	for i, key := range []string{"token", "team_id", "user_id"} {
+		if fields[i], err = b.Required(key); err != nil {
+			return err
+		}
 	}
+	token, serviceTeamID, serviceUserID := fields[0], fields[1], fields[2]
 	text, err := b.String("text")
 	if err != nil {
 		return err
 	}
-	if err := p.verifyToken(fields[0]); err != nil {
+	if err := p.verifyToken(token); err != nil {
 		return err
 	}
-	user, team, err := findUser(e.App, fields[1], fields[2])
+	user, team, err := findUser(e.App, serviceTeamID, serviceUserID)
 	if err != nil {
 		return err
 	}
@@ -342,30 +322,31 @@ func (p *plugin) command(e *core.RequestEvent) error {
 		})
 	}
 	if user == nil {
-		team, err := findTeam(e.App, fields[1])
+		reply, err := p.notLinkedReply(e.App, serviceTeamID)
 		if err != nil {
 			return err
 		}
-		return api.OK(e, map[string]any{"response_type": "ephemeral", "blocks": p.userNotLinkedBlocks(team)})
+		return api.OK(e, reply)
 	}
 
-	r := service.NewRequestAs(e, p.deps, user, team, "slack")
+	r := p.request(e, user, team)
 	results, total, err := documents.SearchForUser(r, text, searchLimit)
 	if err != nil {
 		return err
 	}
-	if err := recordSearch(e.App, user, text, total); err != nil {
+	if err := documents.CreateSearchQuery(r, text, total); err != nil {
 		return err
 	}
 	if len(results) == 0 {
 		return api.OK(e, map[string]any{"text": tr.T(user, "No results for “{{ term }}”", "term", text)})
 	}
 
-	inTitle := regexp.MustCompile(regexp.QuoteMeta(strings.ToLower(text)))
+	lowered := strings.ToLower(text)
 	attachments := make([]any, len(results))
 	for i, res := range results {
+		// A query found in the title shows the summary rather than the snippet.
 		context := res.Context
-		if inTitle.MatchString(strings.ToLower(res.Document.GetString("title"))) {
+		if strings.Contains(strings.ToLower(res.Document.GetString("title")), lowered) {
 			context = ""
 		}
 		var actions []action
@@ -382,44 +363,39 @@ func (p *plugin) command(e *core.RequestEvent) error {
 	})
 }
 
-// recordSearch saves the search as SearchQuery.create does, with the slack
-// source.
-func recordSearch(app core.App, user *core.Record, query string, results int) error {
-	rec, err := records.NewIn(app, "search_queries")
-	if err != nil {
-		return err
-	}
-	rec.Set("userId", user.Id)
-	rec.Set("teamId", user.GetString("teamId"))
-	rec.Set("source", "slack")
-	rec.Set("query", query)
-	rec.Set("results", results)
-	return app.Save(rec)
-}
-
 // --- Finding Outline users from Slack ids ------------------------------------
 
+// firstID runs queries in order and returns the id the first one finds, or
+// "" when none does.
+func firstID(app core.App, params dbx.Params, queries ...string) (string, error) {
+	for _, q := range queries {
+		var id string
+		err := app.DB().NewQuery(q).Bind(params).Row(&id)
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
 // findTeam is findTeamForRequest: the workspace that signs in with the
-// Slack workspace, or else one with a Slack account linked from it.
+// Slack workspace, or else one with a Slack account linked from it. It
+// returns nil when there is none.
 func findTeam(app core.App, serviceTeamID string) (*core.Record, error) {
-	var id string
-	err := app.DB().NewQuery(`
+	id, err := firstID(app, dbx.Params{"team": serviceTeamID}, `
 		SELECT t.id FROM authentication_providers ap
 		JOIN teams t ON t.id = ap.teamId AND t.deletedAt = ''
 		WHERE ap.name = 'slack' AND ap.providerId = {:team}
-		UNION ALL
-		SELECT * FROM (
-			SELECT t.id FROM integrations i
-			JOIN teams t ON t.id = i.teamId AND t.deletedAt = ''
-			WHERE i.service = 'slack' AND i.type = 'linkedAccount' AND i.deletedAt = ''
-				AND json_extract(i.settings, '$.slack.serviceTeamId') = {:team}
-			LIMIT 1
-		)
-		LIMIT 1`).Bind(dbx.Params{"team": serviceTeamID}).Row(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+		LIMIT 1`, `
+		SELECT t.id FROM integrations i
+		JOIN teams t ON t.id = i.teamId AND t.deletedAt = ''
+		WHERE i.service = 'slack' AND i.type = 'linkedAccount' AND i.deletedAt = ''
+			AND json_extract(i.settings, '$.slack.serviceTeamId') = {:team}
+		LIMIT 1`)
+	if id == "" || err != nil {
 		return nil, err
 	}
 	return app.FindRecordById("teams", id)
@@ -429,32 +405,22 @@ func findTeam(app core.App, serviceTeamID string) (*core.Record, error) {
 // account, or else the one who signs in with it, with their workspace. It
 // returns nils when there is none.
 func findUser(app core.App, serviceTeamID, serviceUserID string) (user, team *core.Record, err error) {
-	var id string
-	err = app.DB().NewQuery(`
-		SELECT * FROM (
-			SELECT u.id FROM integrations i
-			JOIN users u ON u.id = i.userId AND u.suspendedAt = '' AND u.deletedAt = ''
-			JOIN teams t ON t.id = i.teamId AND t.deletedAt = ''
-			WHERE i.service = 'slack' AND i.type = 'linkedAccount' AND i.deletedAt = ''
-				AND json_extract(i.settings, '$.slack.serviceTeamId') = {:team}
-				AND json_extract(i.settings, '$.slack.serviceUserId') = {:user}
-			ORDER BY i.createdAt DESC LIMIT 1
-		)
-		UNION ALL
-		SELECT * FROM (
-			SELECT u.id FROM user_authentications ua
-			JOIN authentication_providers ap ON ap.id = ua.authenticationProviderId
-				AND ap.name = 'slack' AND ap.providerId = {:team}
-			JOIN users u ON u.id = ua.userId AND u.suspendedAt = '' AND u.deletedAt = ''
-			JOIN teams t ON t.id = u.teamId AND t.deletedAt = ''
-			WHERE ua.providerId = {:user}
-			ORDER BY ua.createdAt DESC LIMIT 1
-		)
-		LIMIT 1`).Bind(dbx.Params{"team": serviceTeamID, "user": serviceUserID}).Row(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
-	if err != nil {
+	id, err := firstID(app, dbx.Params{"team": serviceTeamID, "user": serviceUserID}, `
+		SELECT u.id FROM integrations i
+		JOIN users u ON u.id = i.userId AND u.suspendedAt = '' AND u.deletedAt = ''
+		JOIN teams t ON t.id = i.teamId AND t.deletedAt = ''
+		WHERE i.service = 'slack' AND i.type = 'linkedAccount' AND i.deletedAt = ''
+			AND json_extract(i.settings, '$.slack.serviceTeamId') = {:team}
+			AND json_extract(i.settings, '$.slack.serviceUserId') = {:user}
+		ORDER BY i.createdAt DESC LIMIT 1`, `
+		SELECT u.id FROM user_authentications ua
+		JOIN authentication_providers ap ON ap.id = ua.authenticationProviderId
+			AND ap.name = 'slack' AND ap.providerId = {:team}
+		JOIN users u ON u.id = ua.userId AND u.suspendedAt = '' AND u.deletedAt = ''
+		JOIN teams t ON t.id = u.teamId AND t.deletedAt = ''
+		WHERE ua.providerId = {:user}
+		ORDER BY ua.createdAt DESC LIMIT 1`)
+	if id == "" || err != nil {
 		return nil, nil, err
 	}
 	if user, err = app.FindRecordById("users", id); err != nil {
