@@ -53,60 +53,67 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 		rec, _ := app.FindRecordById(collection, id)
 		return rec
 	}
-	model := func(id string, m any) map[string]any { return map[string]any{"id": id, "model": m} }
-	orNil := func(rec *core.Record, fn func(*core.Record) any) any {
-		if rec == nil {
-			return nil
-		}
-		return fn(rec)
+	model := func(id string, m any) (map[string]any, bool, error) {
+		return map[string]any{"id": id, "model": m}, true, nil
 	}
+	user := func(m *core.Record) any { return present.User(find("users", m.GetString("userId"))) }
+	group := func(m *core.Record) (any, error) { return d.group(app, find("groups", m.GetString("groupId"))) }
 	teamURL := func() string {
-		t := find("teams", ev.TeamID)
-		if t == nil {
-			return d.deps.Auth.URL
+		if t := find("teams", ev.TeamID); t != nil {
+			return auth.TeamURL(d.deps.Auth, t)
 		}
-		return auth.TeamURL(d.deps.Auth, t)
+		return d.deps.Auth.URL
 	}
 
 	switch ns, action, _ := strings.Cut(ev.Name, "."); ns {
 	case "attachments":
-		return model(ev.ModelID, orNil(find("attachments", ev.ModelID), func(r *core.Record) any { return files.Present(r) })), true, nil
+		return model(ev.ModelID, orNil(find("attachments", ev.ModelID), files.Present))
 
 	case "users":
-		return model(ev.UserID, orNil(find("users", ev.UserID), func(r *core.Record) any { return present.User(r) })), true, nil
+		return model(ev.UserID, orNil(find("users", ev.UserID), present.User))
 
-	case "documents":
+	case "documents", "collections":
+		key, parentID, parentKey := "documentId", ev.DocumentID, "document"
+		if ns == "collections" {
+			key, parentID, parentKey = "outlineCollectionId", ev.CollectionID, "collection"
+		}
+		// The document's text is left out of group membership payloads.
+		parent := func(withText bool) (any, error) {
+			if ns == "collections" {
+				return d.collection(ctx, app, find("collections", parentID))
+			}
+			return d.document(ctx, app, find("documents", parentID), withText)
+		}
 		switch action {
 		case "add_user", "remove_user":
-			m := d.membership(app, "user_permissions", dbx.HashExp{"documentId": ev.DocumentID, "userId": ev.UserID})
-			out := model(ev.ModelID, orNil(m, func(r *core.Record) any { return present.Membership(r) }))
-			out["document"], out["user"] = nil, nil
-			if m != nil {
-				if out["document"], err = d.document(ctx, app, find("documents", ev.DocumentID), true); err != nil {
-					return nil, false, err
-				}
-				out["user"] = presentUser(find("users", m.GetString("userId")))
-			}
-			return out, true, nil
+			m := membership(app, "user_permissions", dbx.HashExp{key: parentID, "userId": ev.UserID})
+			return related(ev.ModelID, m, present.Membership, parentKey, "user", func(m *core.Record) (any, any, error) {
+				p, err := parent(true)
+				return p, user(m), err
+			})
 		case "add_group", "remove_group":
-			m := d.groupMembership(app, ev, "documentId", ev.DocumentID)
-			out := model(groupEventID(ev, m), orNil(m, func(r *core.Record) any { return present.GroupMembership(r) }))
-			out["document"], out["group"] = nil, nil
+			m := groupMembership(app, ev, key, parentID)
+			id := ev.ModelID
 			if m != nil {
-				if out["document"], err = d.document(ctx, app, find("documents", ev.DocumentID), false); err != nil {
-					return nil, false, err
-				}
-				if out["group"], err = d.group(app, find("groups", m.GetString("groupId"))); err != nil {
-					return nil, false, err
-				}
+				id = m.GetString("groupId")
 			}
-			return out, true, nil
+			return related(id, m, present.GroupMembership, parentKey, "group", func(m *core.Record) (any, any, error) {
+				p, err := parent(false)
+				if err != nil {
+					return nil, nil, err
+				}
+				g, err := group(m)
+				return p, g, err
+			})
 		}
-		doc, err := d.document(ctx, app, find("documents", ev.DocumentID), true)
+		m, err := parent(true)
 		if err != nil {
 			return nil, false, err
 		}
-		return model(ev.DocumentID, doc), true, nil
+		if ns == "collections" {
+			return model(ev.CollectionID, m)
+		}
+		return model(ev.DocumentID, m)
 
 	case "revisions":
 		var data map[string]any
@@ -120,120 +127,120 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 		if doc := find("documents", ev.DocumentID); doc != nil {
 			data["collectionId"] = present.Nullable(doc.GetString("outlineCollectionId"))
 		}
-		return model(ev.ModelID, data), true, nil
+		return model(ev.ModelID, data)
 
 	case "fileOperations":
-		return model(ev.ModelID, orNil(find("file_operations", ev.ModelID), func(r *core.Record) any { return presentFileOperation(app, r) })), true, nil
-
-	case "collections":
-		switch action {
-		case "add_user", "remove_user":
-			m := d.membership(app, "user_permissions", dbx.HashExp{"outlineCollectionId": ev.CollectionID, "userId": ev.UserID})
-			out := model(ev.ModelID, orNil(m, func(r *core.Record) any { return present.Membership(r) }))
-			out["collection"], out["user"] = nil, nil
-			if m != nil {
-				if out["collection"], err = d.collection(ctx, app, find("collections", ev.CollectionID)); err != nil {
-					return nil, false, err
-				}
-				out["user"] = presentUser(find("users", m.GetString("userId")))
-			}
-			return out, true, nil
-		case "add_group", "remove_group":
-			m := d.groupMembership(app, ev, "outlineCollectionId", ev.CollectionID)
-			out := model(groupEventID(ev, m), orNil(m, func(r *core.Record) any { return present.GroupMembership(r) }))
-			out["collection"], out["group"] = nil, nil
-			if m != nil {
-				if out["collection"], err = d.collection(ctx, app, find("collections", ev.CollectionID)); err != nil {
-					return nil, false, err
-				}
-				if out["group"], err = d.group(app, find("groups", m.GetString("groupId"))); err != nil {
-					return nil, false, err
-				}
-			}
-			return out, true, nil
-		}
-		c, err := d.collection(ctx, app, find("collections", ev.CollectionID))
-		if err != nil {
-			return nil, false, err
-		}
-		return model(ev.CollectionID, c), true, nil
+		return model(ev.ModelID, orNil(find("file_operations", ev.ModelID), func(r *core.Record) map[string]any {
+			return presentFileOperation(app, r)
+		}))
 
 	case "comments":
 		c := find("comments", ev.ModelID)
-		var data any
-		if c != nil {
-			users, err := present.ByID(app, "users", []string{c.GetString("createdById"), c.GetString("resolvedById")})
-			if err != nil {
-				return nil, false, err
-			}
-			m := presentComment(c, users)
-			m["collectionId"] = nil
-			if doc := find("documents", ev.DocumentID); doc != nil {
-				m["collectionId"] = present.Nullable(doc.GetString("outlineCollectionId"))
-			}
-			data = m
+		if c == nil {
+			return model(ev.ModelID, nil)
 		}
-		return model(ev.ModelID, data), true, nil
+		users, err := present.ByID(app, "users", []string{c.GetString("createdById"), c.GetString("resolvedById")})
+		if err != nil {
+			return nil, false, err
+		}
+		m := presentComment(c, users)
+		m["collectionId"] = nil
+		if doc := find("documents", ev.DocumentID); doc != nil {
+			m["collectionId"] = present.Nullable(doc.GetString("outlineCollectionId"))
+		}
+		return model(ev.ModelID, m)
 
 	case "groups":
 		if action == "add_user" || action == "remove_user" {
-			m := d.membership(app, "group_users", dbx.HashExp{"groupId": ev.ModelID, "userId": ev.UserID})
-			out := model(ev.UserID+"-"+ev.ModelID, orNil(m, func(r *core.Record) any { return presentGroupUser(r) }))
-			out["group"], out["user"] = nil, nil
-			if m != nil {
-				if out["group"], err = d.group(app, find("groups", ev.ModelID)); err != nil {
-					return nil, false, err
-				}
-				out["user"] = presentUser(find("users", ev.UserID))
+			// Node's event carries the group as modelId; the Go endpoints
+			// record the group_users row as the model.
+			m := find("group_users", ev.ModelID)
+			if m == nil {
+				m = membership(app, "group_users", dbx.HashExp{"groupId": ev.ModelID, "userId": ev.UserID})
 			}
-			return out, true, nil
+			id := ev.UserID + "-" + ev.ModelID
+			if m != nil {
+				id = m.GetString("userId") + "-" + m.GetString("groupId")
+			}
+			return related(id, m, presentGroupUser, "group", "user", func(m *core.Record) (any, any, error) {
+				g, err := group(m)
+				return g, user(m), err
+			})
 		}
 		g, err := d.group(app, find("groups", ev.ModelID))
 		if err != nil {
 			return nil, false, err
 		}
-		return model(ev.ModelID, g), true, nil
+		return model(ev.ModelID, g)
 
 	case "integrations":
-		return model(ev.ModelID, orNil(find("integrations", ev.ModelID), func(r *core.Record) any { return present.Integration(r, nil) })), true, nil
+		return model(ev.ModelID, orNil(find("integrations", ev.ModelID), func(r *core.Record) map[string]any {
+			return present.Integration(r, nil)
+		}))
 
 	case "teams":
 		if action == "update" {
-			return model(ev.TeamID, orNil(find("teams", ev.TeamID), func(r *core.Record) any { return presentTeam(app, teamURL(), r) })), true, nil
+			return model(ev.TeamID, orNil(find("teams", ev.TeamID), func(r *core.Record) map[string]any {
+				return presentTeam(app, auth.TeamURL(d.deps.Auth, r), r)
+			}))
 		}
 
-	case "pins":
-		return model(ev.ModelID, orNil(find("pins", ev.ModelID), func(r *core.Record) any { return presentStar(r) })), true, nil
-
-	case "stars":
-		return model(ev.ModelID, orNil(find("stars", ev.ModelID), func(r *core.Record) any { return presentStar(r) })), true, nil
+	case "pins", "stars":
+		return model(ev.ModelID, orNil(find(ns, ev.ModelID), presentStar))
 
 	case "shares":
-		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) any { return presentShare(app, teamURL(), r) })), true, nil
+		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
+			return presentShare(app, teamURL(), r)
+		}))
 
 	case "webhookSubscriptions":
-		var data any
-		if s := find(Subscriptions, ev.ModelID); s != nil {
-			out, err := presentSubscriptions(app, d.deps.SecretKey, []*core.Record{s})
-			if err != nil {
-				return nil, false, err
-			}
-			delete(out[0], "secret")
-			data = out[0]
+		s := find(Subscriptions, ev.ModelID)
+		if s == nil {
+			return model(ev.ModelID, nil)
 		}
-		return model(ev.ModelID, data), true, nil
+		out, err := presentSubscriptions(app, d.deps.SecretKey, []*core.Record{s})
+		if err != nil {
+			return nil, false, err
+		}
+		delete(out[0], "secret")
+		return model(ev.ModelID, out[0])
 
 	case "views":
-		return model(ev.ModelID, orNil(find("views", ev.ModelID), func(r *core.Record) any {
+		return model(ev.ModelID, orNil(find("views", ev.ModelID), func(r *core.Record) map[string]any {
 			return presentView(r, find("users", r.GetString("userId")))
-		})), true, nil
+		}))
 	}
 	app.Logger().Warn("DeliverWebhookTask did not handle " + ev.Name)
 	return nil, false, nil
 }
 
+// orNil presents rec, or null when it does not exist.
+func orNil[T any](rec *core.Record, fn func(*core.Record) T) any {
+	if rec == nil {
+		return nil
+	}
+	return fn(rec)
+}
+
+// related is the payload of a membership event: the membership, and the
+// two models it joins under parentKey and childKey, all null when the
+// membership no longer exists.
+func related(id string, m *core.Record, presentM func(*core.Record) map[string]any, parentKey, childKey string,
+	load func(m *core.Record) (parent, child any, err error)) (map[string]any, bool, error) {
+	out := map[string]any{"id": id, "model": nil, parentKey: nil, childKey: nil}
+	if m == nil {
+		return out, true, nil
+	}
+	var err error
+	out["model"] = presentM(m)
+	if out[parentKey], out[childKey], err = load(m); err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
 // membership finds a membership row, deleted ones included.
-func (d *deliverer) membership(app core.App, table string, where dbx.HashExp) *core.Record {
+func membership(app core.App, table string, where dbx.HashExp) *core.Record {
 	rec := &core.Record{}
 	if err := app.RecordQuery(table).AndWhere(where).Limit(1).One(rec); err != nil {
 		return nil
@@ -245,7 +252,7 @@ func (d *deliverer) membership(app core.App, table string, where dbx.HashExp) *c
 // documents.*_group event. Node's event carries the group as modelId; the
 // Go endpoints record the membership itself as the model and its id in
 // data.membershipId, so both are looked up.
-func (d *deliverer) groupMembership(app core.App, ev events.Event, key, parentID string) *core.Record {
+func groupMembership(app core.App, ev events.Event, key, parentID string) *core.Record {
 	if id, _ := ev.Data["membershipId"].(string); id != "" {
 		if m, err := app.FindRecordById("group_permissions", id); err == nil {
 			return m
@@ -254,16 +261,7 @@ func (d *deliverer) groupMembership(app core.App, ev events.Event, key, parentID
 	if m, err := app.FindRecordById("group_permissions", ev.ModelID); err == nil {
 		return m
 	}
-	return d.membership(app, "group_permissions", dbx.HashExp{key: parentID, "groupId": ev.ModelID})
-}
-
-// groupEventID is the payload id of a group membership event: the group's
-// id, as Node's modelId.
-func groupEventID(ev events.Event, m *core.Record) string {
-	if m != nil {
-		return m.GetString("groupId")
-	}
-	return ev.ModelID
+	return membership(app, "group_permissions", dbx.HashExp{key: parentID, "groupId": ev.ModelID})
 }
 
 // document presents a document as presentDocument(undefined, doc, {
@@ -277,8 +275,12 @@ func (d *deliverer) document(ctx context.Context, app core.App, doc *core.Record
 	if c, err := app.FindRecordById("collections", doc.GetString("outlineCollectionId")); err == nil && c.GetDateTime("deletedAt").IsZero() {
 		pd.Collection = &policy.Collection{Record: c}
 	}
-	p := &present.Presenter{App: app, Content: d.deps.Content, APIVersion: 3}
-	return p.Document(ctx, pd, present.DocumentOptions{IncludeText: withText})
+	return d.presenter(app).Document(ctx, pd, present.DocumentOptions{IncludeText: withText})
+}
+
+// presenter renders models as the API's version 3 does for no viewer.
+func (d *deliverer) presenter(app core.App) *present.Presenter {
+	return &present.Presenter{App: app, Content: d.deps.Content, APIVersion: 3}
 }
 
 // collection presents a collection as presentCollection(undefined, c),
@@ -287,8 +289,7 @@ func (d *deliverer) collection(ctx context.Context, app core.App, c *core.Record
 	if c == nil {
 		return nil, nil
 	}
-	p := &present.Presenter{App: app, Content: d.deps.Content, APIVersion: 3}
-	out, err := p.Collection(ctx, c, present.CollectionOptions{})
+	out, err := d.presenter(app).Collection(ctx, c, present.CollectionOptions{})
 	if err != nil {
 		return nil, err
 	}

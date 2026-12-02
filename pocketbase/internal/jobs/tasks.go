@@ -82,15 +82,13 @@ func (q *Queue) Publish(app core.App, ev events.Event) error {
 		}
 	}
 	q.mu.RUnlock()
-	var names []string
+	// shouldQueue may query the database, so it runs outside the lock.
 	for _, p := range matched {
-		if p.shouldQueue == nil || p.shouldQueue(app, ev) {
-			names = append(names, p.name)
+		if p.shouldQueue != nil && !p.shouldQueue(app, ev) {
+			continue
 		}
-	}
-	for _, name := range names {
-		if err := q.Enqueue(app, name, ev); err != nil {
-			return fmt.Errorf("queue %s for %s: %w", ev.Name, name, err)
+		if err := q.Enqueue(app, p.name, ev); err != nil {
+			return fmt.Errorf("queue %s for %s: %w", ev.Name, p.name, err)
 		}
 	}
 	return nil

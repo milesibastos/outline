@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"net/url"
@@ -79,6 +80,12 @@ func cookieDomain(cfg Config, host string) string {
 // teamURL is Team.url for a workspace on a subdomain when cloud hosted, eg
 // "https://acme.example.com". It returns "" otherwise, where the workspace is
 // served from the URL setting's host.
+// TeamURL is Team.url outside a request: the workspace's own URL when cloud
+// hosted, otherwise the URL setting.
+func TeamURL(cfg Config, team *core.Record) string {
+	return cmp.Or(teamURL(cfg, team), cfg.URL)
+}
+
 func teamURL(cfg Config, team *core.Record) string {
 	subdomain := team.GetString("subdomain")
 	base := baseDomain(cfg)

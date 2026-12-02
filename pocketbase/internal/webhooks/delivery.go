@@ -2,6 +2,7 @@ package webhooks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -26,6 +28,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -74,7 +77,6 @@ func DeliveryConfigFromEnv() DeliveryConfig {
 type deliverer struct {
 	deps    service.Deps
 	cfg     DeliveryConfig
-	client  *http.Client
 	deliver jobs.Task[deliverProps]
 }
 
@@ -92,14 +94,14 @@ func RegisterTasks(q *jobs.Queue, deps service.Deps, cfg DeliveryConfig) {
 }
 
 func newDeliverer(q *jobs.Queue, deps service.Deps, cfg DeliveryConfig) *deliverer {
-	d := &deliverer{deps: deps, cfg: cfg, client: cfg.Client}
-	if d.client == nil {
-		d.client = fetch.NewClient(fetch.Options{Timeout: deliveryTimeout})
+	if cfg.Client == nil {
+		cfg.Client = fetch.NewClient(fetch.Options{Timeout: deliveryTimeout})
 		// redirect: "error".
-		d.client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		cfg.Client.CheckRedirect = func(*http.Request, []*http.Request) error {
 			return errors.New("redirects are not followed")
 		}
 	}
+	d := &deliverer{deps: deps, cfg: cfg}
 	d.deliver = jobs.Define(q, "DeliverWebhookTask", jobs.TaskOptions{}, d.perform)
 	q.ProcessorIf("WebhookProcessor", []string{"*"}, shouldQueue, d.process)
 	return d
@@ -123,17 +125,19 @@ func (d *deliverer) process(_ context.Context, app core.App, ev events.Event) er
 }
 
 // shouldQueue is WebhookProcessor.shouldQueue: only events of teams with an
-// enabled subscription that matches them get a job.
+// enabled subscription that matches them get a job, and events that are
+// never delivered get none.
 func shouldQueue(app core.App, ev events.Event) bool {
 	subs, err := matching(app, ev)
 	return err == nil && len(subs) > 0
 }
 
 // matching returns the ids of the team's enabled subscriptions that want
-// the event (findEnabledByTeamId and matchEvent). Node caches the
-// subscriptions in Redis; here the (teamId, enabled) index answers.
+// the event (findEnabledByTeamId and matchEvent), or none for an event that
+// is never delivered. Node caches the subscriptions in Redis; here the
+// (teamId, enabled) index answers.
 func matching(app core.App, ev events.Event) ([]string, error) {
-	if ev.TeamID == "" {
+	if ev.TeamID == "" || ignored[ev.Name] {
 		return nil, nil
 	}
 	var rows []struct {
@@ -141,7 +145,7 @@ func matching(app core.App, ev events.Event) ([]string, error) {
 		Events string `db:"events"`
 	}
 	err := app.DB().Select("id", "events").From(Subscriptions).
-		Where(dbx.HashExp{"teamId": ev.TeamID, "enabled": true, "deletedAt": ""}).All(&rows)
+		Where(teamScope(ev.TeamID)).AndWhere(dbx.HashExp{"enabled": true}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +197,11 @@ func inPersonalCollection(app core.App, ev events.Event) (bool, error) {
 			if c := f.GetString("outlineCollectionId"); c != "" {
 				collectionIDs = append(collectionIDs, c)
 			}
-			documentID = cmpOr(documentID, f.GetString("documentId"))
+			documentID = cmp.Or(documentID, f.GetString("documentId"))
 		}
 	case strings.HasPrefix(ev.Name, "attachments."):
 		if a := find("attachments"); a != nil {
-			documentID = cmpOr(documentID, a.GetString("documentId"))
+			documentID = cmp.Or(documentID, a.GetString("documentId"))
 		}
 	}
 	// The document may have moved since the event, so its current
@@ -211,23 +215,8 @@ func inPersonalCollection(app core.App, ev events.Event) (bool, error) {
 		return false, nil
 	}
 	n, err := app.CountRecords("collections",
-		dbx.In("id", toAny(collectionIDs)...), dbx.Not(dbx.HashExp{"ownerId": ""}))
+		dbx.In("id", list.ToInterfaceSlice(collectionIDs)...), dbx.Not(dbx.HashExp{"ownerId": ""}))
 	return n > 0, err
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func toAny(ids []string) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id
-	}
-	return out
 }
 
 // perform is DeliverWebhookTask.perform.
@@ -275,7 +264,7 @@ func (d *deliverer) send(ctx context.Context, app core.App, sub *core.Record, ev
 		"id":                    delivery.Id,
 		"actorId":               ev.ActorID,
 		"webhookSubscriptionId": sub.Id,
-		"createdAt":             delivery.GetDateTime("createdAt").Time().UTC().Format("2006-01-02T15:04:05.000Z"),
+		"createdAt":             present.Time(delivery.GetDateTime("createdAt")),
 		"event":                 ev.Name,
 		"payload":               payload,
 	})
@@ -291,37 +280,23 @@ func (d *deliverer) send(ctx context.Context, app core.App, sub *core.Record, ev
 		headers["Outline-Signature"] = Signature(secret, body, time.Now())
 	}
 
-	status, statusCode, responseBody, responseHeaders := "failed", 0, "", map[string]string{}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.GetString("url"), bytes.NewReader(body))
-	if err == nil {
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		var res *http.Response
-		if res, err = d.client.Do(req); err == nil {
-			statusCode = res.StatusCode
-			if res.StatusCode >= 200 && res.StatusCode < 300 {
-				status = "success"
-			}
-			for k := range res.Header {
-				responseHeaders[strings.ToLower(k)] = res.Header.Get(k)
-			}
-			responseBody = readBody(res.Body)
-			res.Body.Close()
-		}
-	}
+	res, err := d.post(ctx, sub.GetString("url"), body, headers)
 	if err != nil {
 		app.Logger().Warn("Failed to send webhook", "event", ev.Name, "deliveryId", delivery.Id, "error", err)
 	}
+	status := "failed"
+	if res.statusCode >= 200 && res.statusCode < 300 {
+		status = "success"
+	}
 
 	delivery.Set("status", status)
-	if statusCode != 0 {
-		delivery.Set("statusCode", statusCode)
+	if res.statusCode != 0 {
+		delivery.Set("statusCode", res.statusCode)
 	}
 	delivery.Set("requestBody", json.RawMessage(body))
 	delivery.Set("requestHeaders", headers)
-	delivery.Set("responseBody", responseBody)
-	delivery.Set("responseHeaders", responseHeaders)
+	delivery.Set("responseBody", res.body)
+	delivery.Set("responseHeaders", res.headers)
 	if err := app.Save(delivery); err != nil {
 		return err
 	}
@@ -331,6 +306,37 @@ func (d *deliverer) send(ctx context.Context, app core.App, sub *core.Record, ev
 		}
 	}
 	return nil
+}
+
+// response is what a delivery stores of the subscriber's response.
+type response struct {
+	statusCode int
+	headers    map[string]string
+	body       string
+}
+
+// post sends body to url. The response has no status code when the
+// request failed.
+func (d *deliverer) post(ctx context.Context, url string, body []byte, headers map[string]string) (response, error) {
+	out := response{headers: map[string]string{}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return out, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := d.cfg.Client.Do(req)
+	if err != nil {
+		return out, err
+	}
+	defer res.Body.Close()
+	out.statusCode = res.StatusCode
+	for k := range res.Header {
+		out.headers[strings.ToLower(k)] = res.Header.Get(k)
+	}
+	out.body = readBody(res.Body)
+	return out, nil
 }
 
 // readBody reads up to maxResponseRead bytes and keeps the first

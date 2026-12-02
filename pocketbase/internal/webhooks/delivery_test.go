@@ -226,6 +226,11 @@ func TestShouldQueue(t *testing.T) {
 	if !webhooks.ShouldQueue(f.app, ev) {
 		t.Fatal("not queued with a matching subscription")
 	}
+	// Events that are never delivered get no job.
+	f.subscription(t, map[string]any{"events": []string{"*"}})
+	if webhooks.ShouldQueue(f.app, events.Event{Name: "documents.update.debounced", TeamID: f.team.Id}) {
+		t.Fatal("queued an ignored event")
+	}
 }
 
 // An event matching no subscription does not even get a WebhookProcessor job.
@@ -619,5 +624,33 @@ func TestDeliveryThroughTheQueue(t *testing.T) {
 	}
 	if r.got()[0].header.Get("Outline-Signature") == "" {
 		t.Fatal("the delivery is not signed")
+	}
+}
+
+// A group membership event is delivered whether it names the group, as
+// Node's do, or the group_users row, as the Go endpoints' do.
+func TestDeliveryOfGroupMembershipEvents(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Eng", "teamId": f.team.Id, "createdById": f.admin.Id})
+	gu := testutil.Save(t, f.app, "group_users", map[string]any{
+		"groupId": group.Id, "userId": f.member.Id, "createdById": f.admin.Id, "permission": "member",
+	})
+	for _, modelID := range []string{group.Id, gu.Id} {
+		r.mu.Lock()
+		r.requests = nil
+		r.mu.Unlock()
+		ev := events.Event{Name: "groups.add_user", ModelID: modelID, UserID: f.member.Id, TeamID: f.team.Id, ActorID: f.admin.Id}
+		if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := r.body(t)["payload"].(map[string]any)
+		g, _ := payload["group"].(map[string]any)
+		u, _ := payload["user"].(map[string]any)
+		m, _ := payload["model"].(map[string]any)
+		if payload["id"] != f.member.Id+"-"+group.Id || g["id"] != group.Id || u["id"] != f.member.Id || m["groupId"] != group.Id {
+			t.Fatalf("modelId %s: payload %v", modelID, payload)
+		}
 	}
 }

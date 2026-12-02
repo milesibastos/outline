@@ -40,16 +40,12 @@ func presentView(v, user *core.Record) map[string]any {
 		"firstViewedAt": present.Time(v.GetDateTime("createdAt")),
 		"lastViewedAt":  present.Time(v.GetDateTime("updatedAt")),
 		"userId":        v.GetString("userId"),
-		"user":          presentUser(user),
+		"user":          present.User(user),
 	}
 }
 
 // presentComment is server/presenters/comment.ts, without anchor text.
 func presentComment(c *core.Record, users map[string]*core.Record) map[string]any {
-	resolvedBy := any(nil)
-	if u := users[c.GetString("resolvedById")]; u != nil {
-		resolvedBy = present.User(u)
-	}
 	reactions := present.JSON(c, "reactions")
 	if reactions == nil {
 		reactions = []any{}
@@ -59,10 +55,10 @@ func presentComment(c *core.Record, users map[string]*core.Record) map[string]an
 		"data":            present.JSON(c, "data"),
 		"documentId":      c.GetString("documentId"),
 		"parentCommentId": present.Nullable(c.GetString("parentCommentId")),
-		"createdBy":       presentUser(users[c.GetString("createdById")]),
+		"createdBy":       present.User(users[c.GetString("createdById")]),
 		"createdById":     c.GetString("createdById"),
 		"resolvedAt":      present.Time(c.GetDateTime("resolvedAt")),
-		"resolvedBy":      resolvedBy,
+		"resolvedBy":      present.User(users[c.GetString("resolvedById")]),
 		"resolvedById":    present.Nullable(c.GetString("resolvedById")),
 		"createdAt":       present.Time(c.GetDateTime("createdAt")),
 		"updatedAt":       present.Time(c.GetDateTime("updatedAt")),
@@ -82,7 +78,8 @@ func presentGroupUser(gu *core.Record) map[string]any {
 	}
 }
 
-// presentFileOperation is server/presenters/fileOperation.ts.
+// presentFileOperation is server/presenters/fileOperation.ts, with the
+// name taken from the collection, document or file.
 func presentFileOperation(app core.App, f *core.Record) map[string]any {
 	name := path.Base(f.GetString("key"))
 	if f.GetString("key") == "" {
@@ -94,20 +91,7 @@ func presentFileOperation(app core.App, f *core.Record) map[string]any {
 		name = displayTitle(d)
 	}
 	user, _ := app.FindRecordById("users", f.GetString("userId"))
-	return map[string]any{
-		"id":           f.Id,
-		"type":         f.GetString("type"),
-		"format":       f.GetString("format"),
-		"name":         name,
-		"state":        f.GetString("state"),
-		"error":        present.Nullable(f.GetString("error")),
-		"size":         f.GetInt("size"),
-		"collectionId": present.Nullable(f.GetString("outlineCollectionId")),
-		"documentId":   present.Nullable(f.GetString("documentId")),
-		"user":         presentUser(user),
-		"createdAt":    present.Time(f.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(f.GetDateTime("updatedAt")),
-	}
+	return present.FileOperation(f, name, user)
 }
 
 // presentShare is server/presenters/share.ts for an admin of the team,
@@ -251,7 +235,7 @@ func presentRevision(ctx context.Context, app core.App, conv content.Converter, 
 		"color":         present.Nullable(r.GetString("color")),
 		"collaborators": collaborators,
 		"createdAt":     present.Time(r.GetDateTime("createdAt")),
-		"createdBy":     presentUser(users[r.GetString("userId")]),
+		"createdBy":     present.User(users[r.GetString("userId")]),
 		"createdById":   r.GetString("userId"),
 		"deletedAt":     present.Time(r.GetDateTime("deletedAt")),
 	}
@@ -260,14 +244,6 @@ func presentRevision(ctx context.Context, app core.App, conv content.Converter, 
 		out["sourceMetadata"] = map[string]any{"authType": meta["authType"]}
 	}
 	return out, nil
-}
-
-// presentUser is presentUser, or null for a user that no longer exists.
-func presentUser(u *core.Record) any {
-	if u == nil {
-		return nil
-	}
-	return present.User(u)
 }
 
 // displayTitle is Document.displayTitle.
