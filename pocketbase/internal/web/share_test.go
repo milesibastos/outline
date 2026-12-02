@@ -268,12 +268,39 @@ func TestSharePageFraming(t *testing.T) {
 
 func TestSharePageRedirectsToTheURLID(t *testing.T) {
 	f := newShareFixture(t)
-	share := f.share(t, f.doc(t, nil), map[string]any{"urlId": "my-page"})
+	doc := f.doc(t, nil)
+	share := f.share(t, doc, map[string]any{"urlId": "my-page"})
 	res := f.get("/s/" + share.Id)
 	if res.Code != http.StatusTemporaryRedirect || res.Header().Get("Location") != "https://outline.example.com/s/my-page" {
 		t.Fatalf("expected a redirect to the urlId, got %d %q", res.Code, res.Header().Get("Location"))
 	}
 	expectStatus(t, f.get("/s/my-page"), http.StatusOK)
+
+	// A link into the shared tree keeps its document and format.
+	slug := doc.GetString("urlId")
+	res = f.get("/s/" + share.Id + "/doc/" + slug + ".md?x=1")
+	if res.Code != http.StatusTemporaryRedirect || res.Header().Get("Location") != "https://outline.example.com/s/my-page/doc/"+slug+".md?x=1" {
+		t.Fatalf("expected a redirect to the document, got %d %q", res.Code, res.Header().Get("Location"))
+	}
+}
+
+func TestSharePageTrailingSlash(t *testing.T) {
+	f := newShareFixture(t)
+	doc := f.doc(t, nil)
+	share := f.share(t, doc, nil)
+	res := f.get("/s/" + share.Id + "/doc/" + doc.GetString("urlId") + "/")
+	expectStatus(t, res, http.StatusOK)
+	expectBody(t, res, `<link rel="canonical" href="https://outline.example.com/s/`+share.Id+`/doc/`)
+}
+
+func TestSharePageMarkdownHeading(t *testing.T) {
+	f := newShareFixture(t)
+	share := f.share(t, f.doc(t, map[string]any{"title": "Launch", "icon": "🚀"}), nil)
+	res := f.get("/s/" + share.Id + ".md")
+	expectStatus(t, res, http.StatusOK)
+	if !strings.HasPrefix(res.Body.String(), "# 🚀 Launch\n\n") {
+		t.Errorf("unexpected markdown %q", res.Body.String())
+	}
 }
 
 func TestSharePageWithAnUppercaseID(t *testing.T) {
@@ -301,6 +328,12 @@ func TestLegacyShareLinks(t *testing.T) {
 	res := f.get("/share/abc/doc/x?y=1")
 	if res.Code != http.StatusMovedPermanently || res.Header().Get("Location") != "/s/abc/doc/x?y=1" {
 		t.Fatalf("expected a redirect, got %d %q", res.Code, res.Header().Get("Location"))
+	}
+
+	// Escapes are kept, so an escaped "?" stays part of the path.
+	res = f.get("/share/abc/doc/x%3Fy")
+	if res.Code != http.StatusMovedPermanently || res.Header().Get("Location") != "/s/abc/doc/x%3Fy" {
+		t.Fatalf("expected an escaped redirect, got %d %q", res.Code, res.Header().Get("Location"))
 	}
 }
 
