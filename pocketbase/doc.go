@@ -364,7 +364,7 @@ the details.
 
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
-POST /auth/email with GET and POST /auth/email.callback (magic links),
+POST /auth/email with GET and POST /auth/email.callback (magic links and codes),
 POST /auth/passkeys.{generateRegistrationOptions,verifyRegistration,
 generateAuthenticationOptions,verifyAuthentication} with GET /auth/passkey,
 POST /api/passkeys.{list,update,delete}, POST /api/apiKeys.{create,list,delete},

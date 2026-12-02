@@ -90,6 +90,11 @@ func errTeamSuspended() *Error {
 	return newError("team_suspended", http.StatusForbidden, "This workspace has been suspended")
 }
 
+// errInvalidCode is a wrong or expired email sign-in code.
+func errInvalidCode() *Error {
+	return newError("invalid_code", http.StatusBadRequest, "")
+}
+
 func errAuth(message string) *Error {
 	return newError("auth_error", http.StatusBadRequest, message)
 }

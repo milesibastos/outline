@@ -171,6 +171,58 @@ func TestEmailSignIn(t *testing.T) {
 	}
 }
 
+var codePattern = regexp.MustCompile(`code: (\d{6})`)
+
+func TestEmailSignInCode(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	users, _ := e.app.FindCollectionByNameOrId("users")
+	bob := core.NewRecord(users)
+	bob.Load(map[string]any{"teamId": team.Id, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
+	if err := e.app.Save(bob); err != nil {
+		t.Fatal(err)
+	}
+
+	b := e.browser()
+	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 || data["success"] != true {
+		t.Fatalf("unexpected answer %d %v", status, data)
+	}
+	sent := box.last(t)
+	match := codePattern.FindStringSubmatch(sent.Message.Text)
+	if sent.Message.Subject != "Sign-in verification code" || match == nil || strings.Contains(sent.Message.Text, "callback") {
+		t.Fatalf("expected a code and no link, got %q: %q", sent.Message.Subject, sent.Message.Text)
+	}
+	code := match[1]
+
+	enter := func(b *browser, code string) string {
+		t.Helper()
+		res, err := b.PostForm(e.srv.URL+"/auth/email.callback", url.Values{"email": {"Bob@acme.com"}, "code": {code}, "follow": {"true"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.Header.Get("Location")
+	}
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	if loc := enter(e.browser(), wrong); loc != "/?notice=invalid-code" {
+		t.Fatalf("expected a wrong code to be refused, got %q", loc)
+	}
+	if loc := enter(b, code); loc != "/home" {
+		t.Fatalf("expected /home, got %q", loc)
+	}
+	if _, data := b.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+	if loc := enter(e.browser(), code); loc != "/?notice=invalid-code" {
+		t.Fatalf("expected the code to be spent, got %q", loc)
+	}
+}
+
 func TestEmailSignInDisabled(t *testing.T) {
 	e := setup(t, auth.Config{})
 	e.browser().signIn(ada)
