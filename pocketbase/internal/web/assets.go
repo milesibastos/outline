@@ -6,22 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 )
-
-const day = 24 * time.Hour
 
 // publicAsset serves /images, /email and /fonts from public/, cacheable for
 // seven days since the names carry no hash (server/routes/assets.ts).
@@ -32,10 +28,7 @@ func (s *server) publicAsset(dir string) func(e *core.RequestEvent) error {
 		if status != 0 {
 			return e.NoContent(status)
 		}
-		h := e.Response.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		if !serveFile(e, root, name, cacheControl(7*day, false)) {
-			h.Del("Access-Control-Allow-Origin")
+		if !serveFile(e, root, name, "max-age=604800") {
 			return notFound(e)
 		}
 		return nil
@@ -51,14 +44,12 @@ func (s *server) staticAsset(e *core.RequestEvent) error {
 	if status != 0 {
 		return e.NoContent(status)
 	}
-	h := e.Response.Header()
-	h.Set("Service-Worker-Allowed", "/")
-	h.Set("Access-Control-Allow-Origin", "*")
-	cache := cacheControl(365*day, true)
+	cache := "max-age=31536000,immutable"
 	if path.Base(name) == "sw.js" {
 		cache = "no-cache"
 	}
-	if name == "" || !serveFile(e, filepath.Join(s.cfg.Root, "build", "app"), name, cache) {
+	e.Response.Header().Set("Service-Worker-Allowed", "/")
+	if !serveFile(e, filepath.Join(s.cfg.Root, "build", "app"), name, cache) {
 		return e.NoContent(http.StatusBadRequest)
 	}
 	return nil
@@ -78,13 +69,13 @@ func cleanAssetPath(p string) (string, int) {
 	return strings.Trim(path.Clean("/"+p), "/"), 0
 }
 
-// serveFile serves the regular file name under root with Cache-Control
-// cache, and reports whether there was one.
+// serveFile serves the regular file name under root to any origin, with
+// Cache-Control cache, and reports whether there was one.
 func serveFile(e *core.RequestEvent, root, name, cache string) bool {
-	if name == "" || name == "." {
+	if name == "" {
 		return false
 	}
-	f, err := os.DirFS(root).Open(name)
+	f, err := os.Open(filepath.Join(root, filepath.FromSlash(name)))
 	if err != nil {
 		return false
 	}
@@ -93,22 +84,11 @@ func serveFile(e *core.RequestEvent, root, name, cache string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	rs, ok := f.(io.ReadSeeker)
-	if !ok {
-		return false
-	}
-	e.Response.Header().Set("Cache-Control", cache)
-	http.ServeContent(e.Response, e.Request, info.Name(), info.ModTime(), rs)
+	h := e.Response.Header()
+	h.Set("Cache-Control", cache)
+	h.Set("Access-Control-Allow-Origin", "*")
+	http.ServeContent(e.Response, e.Request, info.Name(), info.ModTime(), f)
 	return true
-}
-
-// cacheControl is the header koa-send writes for maxAge and immutable.
-func cacheControl(maxAge time.Duration, immutable bool) string {
-	v := "max-age=" + strconv.Itoa(int(maxAge/time.Second))
-	if immutable {
-		v += ",immutable"
-	}
-	return v
 }
 
 // locales serves the client's translations (loadClientLocale in
@@ -134,7 +114,8 @@ func newLocales(root string) *locales {
 	return &locales{dir: dir, cache: map[string]locale{}}
 }
 
-// languages are the supported languages (shared/i18n/index.ts).
+// languages are the supported languages (languageOptions in
+// shared/i18n/index.ts).
 var languages = []string{
 	"ca_ES", "zh_CN", "zh_TW", "cs_CZ", "da_DK", "nl_NL", "en_GB", "en_US",
 	"fr_FR", "de_DE", "el_GR", "he_IL", "hu_HU", "id_ID", "it_IT", "ja_JP",
@@ -177,7 +158,8 @@ func (l *locales) load(lng string) (locale, error) {
 }
 
 // locale is GET /locales/{lng}.json. The URLs do not change between
-// releases, so the browser must revalidate the ETag before reusing one.
+// releases, so the browser must revalidate the ETag before reusing one;
+// http.ServeContent answers a matching If-None-Match with a 304.
 func (s *server) locale(e *core.RequestEvent) error {
 	lng, ok := strings.CutSuffix(e.Request.PathValue("file"), ".json")
 	if !ok || !slices.Contains(languages, lng) {
@@ -195,23 +177,6 @@ func (s *server) locale(e *core.RequestEvent) error {
 	h.Set("ETag", loc.etag)
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Content-Type", "application/json; charset=utf-8")
-	if etagMatches(e.Request.Header.Get("If-None-Match"), loc.etag) {
-		return e.NoContent(http.StatusNotModified)
-	}
-	return e.Blob(http.StatusOK, "application/json; charset=utf-8", loc.body)
-}
-
-// etagMatches reports whether an If-None-Match header names etag, weakly
-// compared as the fresh module does.
-func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
-	for _, tag := range strings.Split(header, ",") {
-		tag = strings.TrimPrefix(strings.TrimSpace(tag), "W/")
-		if tag == "*" || tag == etag {
-			return true
-		}
-	}
-	return false
+	http.ServeContent(e.Response, e.Request, "", time.Time{}, bytes.NewReader(loc.body))
+	return nil
 }

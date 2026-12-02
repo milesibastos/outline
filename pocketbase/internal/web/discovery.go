@@ -42,10 +42,10 @@ func (s *server) robots(e *core.RequestEvent) error {
 // opensearch lets browsers register the installation as a search engine
 // (server/routes/discovery/opensearch.ts).
 func (s *server) opensearch(e *core.RequestEvent) error {
-	name := s.cfg.Public["APP_NAME"]
+	name := s.appName
 	origin := requestOrigin(e)
 	e.Response.Header().Set("Content-Type", "text/xml; charset=utf-8")
-	e.Response.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", 7*24*60*60))
+	e.Response.Header().Set("Cache-Control", "public, max-age=604800")
 	return e.String(http.StatusOK, fmt.Sprintf(`
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xmlns:moz="http://www.mozilla.org/2006/browser/search/">
   <ShortName>%[1]s</ShortName>

@@ -78,7 +78,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 		env["WEB_ROOT"] = fixtureRoot(t)
 	}
 	getenv := func(k string) string { return env[k] }
-	authCfg := auth.Config{URL: env["URL"], CloudHosted: env["DEPLOYMENT"] == "hosted"}
+	authCfg := auth.Config{URL: env["URL"], CloudHosted: env["DEPLOYMENT"] == "hosted", DefaultLanguage: env["DEFAULT_LANGUAGE"]}
 
 	app := testutil.App(t)
 	auth.Register(app, authCfg)
@@ -223,52 +223,49 @@ func TestEnvURLFromRequest(t *testing.T) {
 
 func TestPublicEnv(t *testing.T) {
 	env := map[string]string{
-		"URL":                          "https://outline.example.com/",
-		"COLLABORATION_URL":            "https://collab.example.com/",
-		"SMTP_HOST":                    "smtp.example.com",
-		"SLACK_KEY":                    "legacy-slack",
-		"SOURCE_VERSION":               "v1",
-		"MAXIMUM_IMPORT_SIZE":          "5000",
-		"FILE_STORAGE_UPLOAD_MAX_SIZE": "9000",
-		"OIDC_DISABLE_REDIRECT":        "true",
-		"CDN_URL":                      "https://cdn.example.com/",
+		"COLLABORATION_URL":     "https://collab.example.com/",
+		"SLACK_KEY":             "legacy-slack",
+		"SOURCE_VERSION":        "v1",
+		"OIDC_DISABLE_REDIRECT": "true",
+		"CDN_URL":               "https://cdn.example.com/",
 	}
-	cfg := configFromLookup(auth.Config{}, files.Config{}, func(k string) string { return env[k] })
+	cfg := configFromLookup(auth.Config{URL: "https://outline.example.com/"}, files.Config{ImportMaxSize: 5000},
+		func(k string) string { return env[k] })
+	public := newServer(cfg).public
 	want := map[string]any{
 		"URL":                          "https://outline.example.com",
 		"COLLABORATION_URL":            "wss://collab.example.com",
-		"EMAIL_ENABLED":                true,
 		"SLACK_CLIENT_ID":              "legacy-slack",
 		"VERSION":                      "v1",
-		"FILE_STORAGE_IMPORT_MAX_SIZE": 5000,
+		"FILE_STORAGE_IMPORT_MAX_SIZE": int64(5000),
 		"OIDC_DISABLE_REDIRECT":        true,
 		"CDN_URL":                      "https://cdn.example.com",
 		"DEFAULT_LANGUAGE":             "en_US",
+		"APP_NAME":                     "Outline",
 	}
 	for k, v := range want {
-		if cfg.Public[k] != v {
-			t.Errorf("%s = %#v, want %#v", k, cfg.Public[k], v)
+		if public[k] != v {
+			t.Errorf("%s = %#v, want %#v", k, public[k], v)
 		}
+	}
+}
+
+func TestEmailEnabled(t *testing.T) {
+	f := newFixture(t, map[string]string{})
+	if pageEnv(t, f.get("/").Body.String())["EMAIL_ENABLED"] != false {
+		t.Fatal("email needs SMTP settings")
+	}
+	f.app.Settings().SMTP.Enabled = true
+	if pageEnv(t, f.get("/").Body.String())["EMAIL_ENABLED"] != true {
+		t.Fatal("EMAIL_ENABLED should follow the mailer settings")
 	}
 }
 
 func TestScannerPaths(t *testing.T) {
 	f := newFixture(t, map[string]string{})
-	for _, path := range []string{
-		"/.well-known/gpc.json",
-		"/.env",
-		"/.git/config",
-		"/cgi-bin/test.cgi",
-		"/wp-admin/setup-config.php",
-		"/wp-login.php",
-		"/xmlrpc.php",
-		"/admin.php",
-		"/phpmyadmin/index.php",
-		"/actuator/health",
-		"/HNAP1/",
-		// "returns 404 for the legacy SSE transport probe"
-		"/sse",
-	} {
+	// TestScannerPattern covers the pattern; "returns 404 for the legacy SSE
+	// transport probe" and socket.io's path have their own routes.
+	for _, path := range []string{"/wp-login.php", "/.well-known/gpc.json", "/sse", "/realtime/"} {
 		res := f.get(path)
 		expectStatus(t, res, http.StatusNotFound)
 		if strings.Contains(res.Body.String(), "<title>") {
@@ -552,12 +549,13 @@ func TestDevelopmentLoadsVite(t *testing.T) {
 		!strings.Contains(body, `src="http://localhost:3001/static/app/index.tsx"`) {
 		t.Fatalf("page does not load the Vite dev server: %s", body)
 	}
-	if csp := res.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "http://localhost:3001") || !strings.Contains(csp, "localhost:3001") {
+	if csp := res.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "http://localhost:3001") {
 		t.Fatalf("policy = %q", csp)
 	}
 	// Vite serves /static in development.
-	expectStatus(t, f.get("/static/assets/index.abc123.js"), http.StatusOK)
-	if strings.Contains(f.get("/static/assets/index.abc123.js").Body.String(), "console.log") {
+	res = f.get("/static/assets/index.abc123.js")
+	expectStatus(t, res, http.StatusOK)
+	if strings.Contains(res.Body.String(), "console.log") {
 		t.Fatal("/static should be the app shell in development")
 	}
 }

@@ -85,15 +85,7 @@ func teamURL(cfg Config, team *core.Record) string {
 	if !cfg.CloudHosted || subdomain == "" || base == "" {
 		return ""
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return ""
-	}
-	host := subdomain + "." + base
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+	return hostURL(cfg, subdomain+"."+base)
 }
 
 // teamBaseURL is Team.url: the workspace's own URL when cloud hosted,

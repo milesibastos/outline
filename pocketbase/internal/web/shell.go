@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +16,66 @@ import (
 	"sync"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
+
+// server holds what the routes derive from Config once, at startup.
+type server struct {
+	cfg     Config
+	locales *locales
+
+	// public is window.env without the values that vary by request.
+	public                    map[string]any
+	appName, lang, slackAppID string
+	csp                       cspPolicy
+	timingAllowOrigin         string
+	// headTail are the head tags after the shortcut icon, and entryFile
+	// the built entry chunk.
+	headTail, entryFile string
+	viteURL             string
+	// canonicalHost is the URL setting's hostname.
+	canonicalHost string
+
+	indexMu sync.Mutex
+	index   []byte
+}
+
+func newServer(cfg Config) *server {
+	if cfg.getenv == nil {
+		cfg.getenv = os.Getenv
+	}
+	if cfg.Root == "" {
+		cfg.Root = defaultRoot()
+	}
+	cfg.Auth.URL = strings.TrimSuffix(cfg.Auth.URL, "/")
+
+	s := &server{
+		cfg:        cfg,
+		locales:    newLocales(cfg.Root),
+		appName:    cmp.Or(cfg.Auth.AppName, "Outline"),
+		slackAppID: cfg.getenv("SLACK_APP_ID"),
+		viteURL:    strings.Replace(cfg.Auth.URL, ":"+strconv.Itoa(cfg.Port), ":"+strconv.Itoa(cfg.Port+1), 1),
+	}
+	language := cmp.Or(cfg.Auth.DefaultLanguage, "en_US")
+	// unicodeCLDRtoISO639
+	s.lang, _, _ = strings.Cut(language, "_")
+	s.public = publicEnv(cfg, s.appName, language)
+	s.csp = newCSPPolicy(cfg, s.viteURL)
+	s.timingAllowOrigin = cfg.Auth.URL
+	if cfg.getenv("SENTRY_DSN") != "" {
+		s.timingAllowOrigin += ", https://sentry.io"
+	}
+	if u, err := url.Parse(cfg.Auth.URL); err == nil {
+		s.canonicalHost = strings.ToLower(u.Hostname())
+	}
+
+	m := readManifest(cfg.Root)
+	s.entryFile = m[entry].File
+	s.headTail = s.prefetchTags(m) + s.staticHeadTags()
+	return s
+}
 
 // renderOptions are AppRenderOptions in server/routes/app.ts, for the parts
 // this server renders so far.
@@ -55,7 +116,7 @@ func (s *server) app(e *core.RequestEvent) error {
 		p == "/api" || strings.HasPrefix(p, "/api/") {
 		return e.NotFoundError("", nil)
 	}
-	if scannerPath.MatchString(p) || p == "/realtime/" {
+	if scannerPath.MatchString(p) {
 		return notFound(e)
 	}
 
@@ -77,46 +138,37 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 		return e.InternalServerError("The web app is not built.", nil)
 	}
 
-	appName := s.cfg.Public["APP_NAME"].(string)
-	title := cmp.Or(opts.title, appName)
-	description := cmp.Or(opts.description, defaultDescription)
-	shortcutIcon := cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png")
-
-	nonce := cspNonce(e)
-	s.writeCSP(e, nonce, opts.scriptSrc)
-
-	env := make(map[string]any, len(s.cfg.Public)+1)
-	for k, v := range s.cfg.Public {
-		env[k] = v
+	if len(opts.scriptSrc) > 0 {
+		s.writeCSP(e, opts.scriptSrc)
 	}
+	nonce := cspNonce(e)
+
+	env := maps.Clone(s.public)
 	if _, ok := env["URL"]; !ok {
 		origin := requestOrigin(e)
 		env["URL"] = origin
 		env["COLLABORATION_URL"] = collaborationURL(origin)
 	}
+	env["EMAIL_ENABLED"] = mail.Enabled(e.App) || s.cfg.isDevelopment()
 	env["analytics"] = opts.analytics
 	if opts.analytics == nil {
 		env["analytics"] = []analytics{}
 	}
 	envJSON, _ := json.Marshal(env)
-	environment := fmt.Sprintf("\n    <script nonce=\"%s\">\n      window.env = %s;\n    </script>\n  ", nonce, envJSON)
-
-	slackAppID, _ := s.cfg.Public["SLACK_APP_ID"].(string)
-	lang, _, _ := strings.Cut(s.cfg.Public["DEFAULT_LANGUAGE"].(string), "_")
 
 	h := e.Response.Header()
 	h.Set("Cache-Control", "no-cache, must-revalidate")
 	h.Set("Expires", "-1")
 
 	body := strings.NewReplacer(
-		"{env}", environment,
-		"{lang}", lang,
-		"{title}", html.EscapeString(title),
-		"{description}", html.EscapeString(description),
+		"{env}", fmt.Sprintf("\n    <script nonce=\"%s\">\n      window.env = %s;\n    </script>\n  ", nonce, envJSON),
+		"{lang}", s.lang,
+		"{title}", html.EscapeString(cmp.Or(opts.title, s.appName)),
+		"{description}", html.EscapeString(cmp.Or(opts.description, defaultDescription)),
 		"{content}", "",
 		"{cdn-url}", s.cfg.CDNURL,
-		"{head-tags}", s.headTags(shortcutIcon),
-		"{slack-app-id}", slackAppID,
+		"{head-tags}", s.headTags(cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png")),
+		"{slack-app-id}", s.slackAppID,
 		"{script-tags}", s.scriptTags(nonce),
 		"{csp-nonce}", nonce,
 	).Replace(string(page))
@@ -125,9 +177,7 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 
 // headTags are the head tags renderApp adds outside of shares.
 func (s *server) headTags(shortcutIcon string) string {
-	cdn := s.cfg.CDNURL
-	var b strings.Builder
-	fmt.Fprintf(&b, `
+	return fmt.Sprintf(`
     <meta name="robots" content="noindex, nofollow" />
     <link rel="canonical" href="" />
     <link
@@ -136,8 +186,12 @@ func (s *server) headTags(shortcutIcon string) string {
       href="%s"
       sizes="32x32"
     />
-    `, html.EscapeString(shortcutIcon))
-	b.WriteString(s.prefetchTags())
+    `, html.EscapeString(shortcutIcon)) + s.headTail
+}
+
+// staticHeadTags are the manifest, icon and search tags.
+func (s *server) staticHeadTags() string {
+	var b strings.Builder
 	b.WriteString(`
     <link rel="manifest" href="/static/manifest.webmanifest" />`)
 	for _, size := range []string{"192", "512", "1024"} {
@@ -147,7 +201,7 @@ func (s *server) headTags(shortcutIcon string) string {
       type="image/png"
       href="%s/images/icon-maskable-%s.png"
       sizes="%sx%s"
-    />`, cdn, size, size, size)
+    />`, s.cfg.CDNURL, size, size, size)
 	}
 	b.WriteString(`
     <link
@@ -163,25 +217,20 @@ func (s *server) headTags(shortcutIcon string) string {
 // prefetchTags is server/utils/prefetchTags.tsx: preconnects to the upload
 // bucket and CDN, and in production prefetches the entry chunks of the app
 // and the editor.
-func (s *server) prefetchTags() string {
+func (s *server) prefetchTags(m viteManifest) string {
 	var b strings.Builder
 	preconnect := func(href string) {
-		fmt.Fprintf(&b, `<link rel="preconnect" href="%s"/>`, html.EscapeString(href))
-	}
-	if s.cfg.csp.fileStorage == "s3" {
-		if s.cfg.csp.s3AccelerateURL != "" {
-			preconnect(s.cfg.csp.s3AccelerateURL)
-		} else if s.cfg.csp.s3UploadBucketURL != "" {
-			preconnect(s.cfg.csp.s3UploadBucketURL)
+		if href != "" {
+			fmt.Fprintf(&b, `<link rel="preconnect" href="%s"/>`, html.EscapeString(href))
 		}
 	}
-	if s.cfg.CDNURL != "" {
-		preconnect(s.cfg.CDNURL)
+	if s.cfg.getenv("FILE_STORAGE") == "s3" {
+		preconnect(cmp.Or(s.cfg.getenv("AWS_S3_ACCELERATE_URL"), s.cfg.getenv("AWS_S3_UPLOAD_BUCKET_URL")))
 	}
+	preconnect(s.cfg.CDNURL)
 	if !s.cfg.isProduction() {
 		return b.String()
 	}
-	m := s.manifest()
 	for _, file := range append(m.chunkFiles(entry), m.chunkFiles(editorEntry)...) {
 		as := ""
 		switch {
@@ -203,9 +252,8 @@ func (s *server) prefetchTags() string {
 func (s *server) scriptTags(nonce string) string {
 	if s.cfg.isProduction() {
 		return fmt.Sprintf(`<script type="module" nonce="%s" src="%s/static/%s"></script>`,
-			nonce, s.cfg.CDNURL, s.manifest()[entry].File)
+			nonce, s.cfg.CDNURL, s.entryFile)
 	}
-	vite := s.viteHost()
 	return fmt.Sprintf(`<script type="module" nonce="%[1]s">
         import RefreshRuntime from "%[2]s/static/@react-refresh"
         RefreshRuntime.injectIntoGlobalHook(window)
@@ -215,13 +263,7 @@ func (s *server) scriptTags(nonce string) string {
       </script>
       <script type="module" nonce="%[1]s" src="%[2]s/static/@vite/client"></script>
       <script type="module" nonce="%[1]s" src="%[2]s/static/%[3]s"></script>
-    `, nonce, vite, entry)
-}
-
-// viteHost is the URL with the Vite dev server's port, PORT+1.
-func (s *server) viteHost() string {
-	u, _ := s.cfg.Public["URL"].(string)
-	return strings.Replace(u, ":"+strconv.Itoa(s.cfg.Port), ":"+strconv.Itoa(s.cfg.Port+1), 1)
+    `, nonce, s.viteURL, entry)
 }
 
 // indexPath is the page template: the build's copy in production, the
@@ -233,12 +275,21 @@ func (s *server) indexPath() string {
 	return filepath.Join(s.cfg.Root, "server", "static", "index.html")
 }
 
-// indexHTML reads the template, once in production.
+// indexHTML reads the template; in production once it has been read.
 func (s *server) indexHTML() ([]byte, error) {
 	if !s.cfg.isProduction() {
 		return os.ReadFile(s.indexPath())
 	}
-	return s.index.load(func() ([]byte, error) { return os.ReadFile(s.indexPath()) })
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if s.index == nil {
+		b, err := os.ReadFile(s.indexPath())
+		if err != nil {
+			return nil, err
+		}
+		s.index = b
+	}
+	return s.index, nil
 }
 
 // chunk is an entry of Vite's build manifest (readManifestFile.ts).
@@ -248,6 +299,16 @@ type chunk struct {
 }
 
 type viteManifest map[string]chunk
+
+// readManifest reads build/app/.vite/manifest.json. A missing manifest is
+// empty, as in readManifestFile.
+func readManifest(root string) viteManifest {
+	m := viteManifest{}
+	if b, err := os.ReadFile(filepath.Join(root, "build", "app", ".vite", "manifest.json")); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
 
 // chunkFiles is returnFileAndImportsFromManifest in prefetchTags.tsx: the
 // chunk's file and the files of the chunks it imports.
@@ -265,42 +326,6 @@ func (m viteManifest) chunkFiles(name string) []string {
 	return out
 }
 
-// manifest reads build/app/.vite/manifest.json, once. A missing manifest is
-// empty, as in readManifestFile.
-func (s *server) manifest() viteManifest {
-	s.manifestOnce.Do(func() {
-		s.manifestData = viteManifest{}
-		b, err := os.ReadFile(filepath.Join(s.cfg.Root, "build", "app", ".vite", "manifest.json"))
-		if err == nil {
-			_ = json.Unmarshal(b, &s.manifestData)
-		}
-	})
-	return s.manifestData
-}
-
-// cachedFile holds a file's content after the first successful read.
-type cachedFile struct {
-	mu   sync.Mutex
-	data []byte
-}
-
-func (c *cachedFile) load(read func() ([]byte, error)) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.data != nil {
-		return c.data, nil
-	}
-	b, err := read()
-	if err == nil {
-		c.data = b
-	}
-	return b, err
-}
-
 func requestOrigin(e *core.RequestEvent) string {
-	scheme := "http"
-	if e.IsTLS() || e.Request.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return scheme + "://" + e.Request.Host
+	return api.RequestScheme(e) + "://" + e.Request.Host
 }

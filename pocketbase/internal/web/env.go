@@ -3,26 +3,26 @@ package web
 import (
 	"cmp"
 	"encoding/json"
-	"strconv"
 	"strings"
 )
 
 // publicEnv returns the environment variables that the Node server marks
 // @Public (server/env.ts and plugins/*/server/env.ts), with the same
 // defaults. Optional variables that are not set are left out, as
-// JSON.stringify drops undefined values. Nothing secret belongs here: it is
+// JSON.stringify drops undefined values. EMAIL_ENABLED depends on the
+// mailer settings, so render adds it. Nothing secret belongs here: it is
 // written into every page.
-func publicEnv(cfg Config, getenv func(string) string) map[string]any {
+func publicEnv(cfg Config, appName, lang string) map[string]any {
+	getenv := cfg.getenv
 	env := map[string]any{
 		"ENVIRONMENT":                  cfg.Environment,
-		"APP_NAME":                     cmp.Or(cfg.Auth.AppName, "Outline"),
-		"DEFAULT_LANGUAGE":             cmp.Or(getenv("DEFAULT_LANGUAGE"), "en_US"),
-		"EMAIL_ENABLED":                getenv("SMTP_HOST") != "" || getenv("SMTP_SERVICE") != "" || cfg.isDevelopment(),
+		"APP_NAME":                     appName,
+		"DEFAULT_LANGUAGE":             lang,
 		"AWS_S3_ACCELERATE_URL":        getenv("AWS_S3_ACCELERATE_URL"),
 		"AWS_S3_UPLOAD_BUCKET_URL":     getenv("AWS_S3_UPLOAD_BUCKET_URL"),
-		"FILE_STORAGE_IMPORT_MAX_SIZE": firstNumber(getenv, 1000000, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
+		"FILE_STORAGE_IMPORT_MAX_SIZE": cfg.Files.ImportMaxSize,
 	}
-	if u := strings.TrimSuffix(getenv("URL"), "/"); u != "" {
+	if u := cfg.Auth.URL; u != "" {
 		env["URL"] = u
 		env["COLLABORATION_URL"] = collaborationURL(cmp.Or(getenv("COLLABORATION_URL"), u))
 	}
@@ -64,16 +64,6 @@ func collaborationURL(u string) string {
 		u = "ws" + strings.TrimPrefix(u, "http")
 	}
 	return u
-}
-
-// firstNumber is a chain of toOptionalNumber fallbacks.
-func firstNumber(getenv func(string) string, fallback int, names ...string) int {
-	for _, name := range names {
-		if n, err := strconv.Atoi(getenv(name)); err == nil {
-			return n
-		}
-	}
-	return fallback
 }
 
 func truthy(v any) bool {

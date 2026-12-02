@@ -16,8 +16,8 @@
 //   - Response headers (server/middlewares/csp.ts, appHeaders.ts and the
 //     helmet options in server/services/web.ts): the Content Security Policy
 //     with a nonce per request, Referrer-Policy, X-DNS-Prefetch-Control and
-//     Timing-Allow-Origin, on every route outside /api, /_ and the
-//     collaboration and internal sidecar routes.
+//     Timing-Allow-Origin, on the routes of this package. The Node server
+//     also sends them from /auth and /oauth, which only redirect.
 //
 // The workspace is found as auth.TeamForRequest finds it. With public
 // branding on, the shell carries its name, description and avatar, and its
@@ -29,7 +29,8 @@
 // WEB_ROOT variable): build/app holds "yarn vite:build", public/ the static
 // images and fonts, and shared/i18n/locales the translations. With NODE_ENV
 // set to development the shell loads the client from the Vite dev server
-// on PORT+1, as the Node server does.
+// on PORT+1, as the Node server does. As in the Node server, the build
+// manifest is read when the server starts.
 //
 // Not ported yet: public share pages (/s/..., server/routes/shares.ts), the
 // embeds routes (/embeds/...), the OAuth discovery documents under
@@ -44,7 +45,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -52,18 +52,23 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
+func init() {
+	// The Vite build's web app manifest, which Go's table lacks.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
+
 // Config configures the web app routes.
 type Config struct {
 	// Auth finds the workspace of a request; its URL is the canonical URL.
 	Auth auth.Config
 
-	// Files signs the URL of a private workspace avatar.
+	// Files signs the URL of a private workspace avatar and limits imports.
 	Files files.Config
 
 	// Root is the directory holding build/app, public and
 	// shared/i18n/locales (WEB_ROOT). When empty it is the working directory
-	// or, if that has no public/ directory, its parent, so the server finds
-	// the files when run from pocketbase/ in a checkout.
+	// or, if only its parent has a public/ directory, the parent, so the
+	// server finds the files when run from pocketbase/ in a checkout.
 	Root string
 
 	// Environment is NODE_ENV: production (the default), development or
@@ -77,12 +82,9 @@ type Config struct {
 	// CDNURL serves /static, /images and /fonts from a CDN (CDN_URL).
 	CDNURL string
 
-	// Public is window.env: the variables the Node server marks @Public.
-	// URL and COLLABORATION_URL are filled from the request when URL is not
-	// set.
-	Public map[string]any
-
-	csp cspConfig
+	// getenv reads the other variables that window.env and the policy use.
+	// Defaults to os.Getenv.
+	getenv func(string) string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -95,76 +97,63 @@ func configFromLookup(authCfg auth.Config, filesCfg files.Config, getenv func(st
 	if err != nil || port <= 0 {
 		port = 3000
 	}
-	cfg := Config{
+	return Config{
 		Auth:        authCfg,
 		Files:       filesCfg,
 		Root:        getenv("WEB_ROOT"),
 		Environment: cmp.Or(getenv("NODE_ENV"), "production"),
 		Port:        port,
 		CDNURL:      strings.TrimSuffix(getenv("CDN_URL"), "/"),
+		getenv:      getenv,
 	}
-	cfg.Public = publicEnv(cfg, getenv)
-	cfg.csp = cspConfigFromLookup(cfg, getenv)
-	return cfg
 }
 
 // Register adds the web app routes to the app. The app shell answers every
 // GET that no other route matches.
 func Register(app core.App, cfg Config) {
-	if cfg.Root == "" {
-		cfg.Root = defaultRoot()
-	}
-	s := &server{cfg: cfg, locales: newLocales(cfg.Root)}
-	// The Vite build's web app manifest, which Go's table lacks.
-	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+	s := newServer(cfg)
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		if cfg.isProduction() {
+		if s.cfg.isProduction() {
 			if _, err := os.Stat(s.indexPath()); err != nil {
 				se.App.Logger().Warn("The web app is not built: run \"yarn vite:build\" in WEB_ROOT", "path", s.indexPath())
 			}
 		}
-		se.Router.Bind(s.headers())
-
+		headers := s.headers()
+		get := func(pattern string, h func(*core.RequestEvent) error) {
+			se.Router.GET(pattern, h).Bind(headers)
+		}
 		for _, dir := range []string{"images", "email", "fonts"} {
-			se.Router.GET("/"+dir+"/{path...}", s.publicAsset(dir))
+			get("/"+dir+"/{path...}", s.publicAsset(dir))
 		}
-		if cfg.isProduction() {
-			se.Router.GET("/static/{path...}", s.staticAsset)
+		if s.cfg.isProduction() {
+			get("/static/{path...}", s.staticAsset)
 		}
-		se.Router.GET("/locales/{file}", s.locale)
-		se.Router.GET("/robots.txt", s.robots)
-		se.Router.GET("/opensearch.xml", s.opensearch)
-		se.Router.GET("/sse", notFound)
+		get("/locales/{file}", s.locale)
+		get("/robots.txt", s.robots)
+		get("/opensearch.xml", s.opensearch)
+		get("/sse", notFound)
+		// socket.io's path; live updates use PocketBase's realtime API.
+		get("/realtime/{$}", notFound)
 
 		// Bound for every method, as a GET-only pattern would conflict with
 		// the method-less routes of other groups, such as /collaboration.
-		se.Router.Any("/{path...}", s.app)
+		se.Router.Any("/{path...}", s.app).Bind(headers)
 		return se.Next()
 	})
-}
-
-type server struct {
-	cfg     Config
-	locales *locales
-	index   cachedFile
-
-	manifestOnce sync.Once
-	manifestData viteManifest
 }
 
 func (c Config) isProduction() bool { return c.Environment == "production" }
 
 func (c Config) isDevelopment() bool { return c.Environment == "development" }
 
-// defaultRoot is the working directory, or its parent when the server runs
-// from pocketbase/ in a checkout.
+// defaultRoot is the working directory, or its parent when only the parent
+// has public/, as when the server runs from pocketbase/ in a checkout.
 func defaultRoot() string {
-	if _, err := os.Stat("public"); err == nil {
-		return "."
-	}
-	if _, err := os.Stat(filepath.Join("..", "public")); err == nil {
-		return ".."
+	if _, err := os.Stat("public"); err != nil {
+		if _, err := os.Stat(filepath.Join("..", "public")); err == nil {
+			return ".."
+		}
 	}
 	return "."
 }

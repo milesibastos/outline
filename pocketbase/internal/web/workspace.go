@@ -85,7 +85,7 @@ func analyticsScriptSrc(integrations []analytics) []string {
 			out = append(out, u.Host)
 		}
 	}
-	return uniq(out)
+	return out
 }
 
 // avatarRedirect matches an attachments.redirect URL (attachmentRedirectRegex
@@ -125,20 +125,18 @@ func (s *server) workspaceRedirect(e *core.RequestEvent, team *core.Record) stri
 	if !s.cfg.Auth.CloudHosted {
 		return ""
 	}
-	host := strings.ToLower(e.Request.Host)
+	host := auth.RequestHost(e)
 	if team != nil && team.GetString("suspendedAt") == "" {
 		u, err := url.Parse(auth.TeamURL(s.cfg.Auth, team))
-		if err != nil || strings.EqualFold(u.Host, host) {
+		if err != nil || strings.EqualFold(u.Hostname(), host) {
 			return ""
 		}
 		u.Path = e.Request.URL.Path
 		u.RawQuery = e.Request.URL.RawQuery
 		return u.String()
 	}
-	if team == nil && s.cfg.isProduction() {
-		if u, err := url.Parse(s.cfg.Auth.URL); err == nil && u.Host != "" && !strings.EqualFold(u.Hostname(), (&url.URL{Host: host}).Hostname()) {
-			return s.cfg.Auth.URL
-		}
+	if team == nil && s.cfg.isProduction() && s.canonicalHost != "" && host != s.canonicalHost {
+		return s.cfg.Auth.URL
 	}
 	return ""
 }

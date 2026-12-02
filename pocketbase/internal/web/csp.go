@@ -1,8 +1,6 @@
 package web
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"net/url"
 	"slices"
 	"strconv"
@@ -10,64 +8,76 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/pocketbase/pocketbase/tools/security"
 )
 
-// cspConfig holds the sources of the Content Security Policy that come
-// from the environment (createCSPMiddleware in server/middlewares/csp.ts).
-type cspConfig struct {
-	defaultSrc []string
-	scriptSrc  []string
-	styleSrc   []string
-	objectSrc  []string
+// cspPolicy is the Content Security Policy of createCSPMiddleware in
+// server/middlewares/csp.ts. Only script-src varies by request, so the
+// directives around it are joined once.
+type cspPolicy struct {
+	// head ends with "script-src", tail starts after its sources.
+	head, tail string
+	// scriptSrc are the configured script sources.
+	scriptSrc []string
 	// unsafeInline replaces the nonce (DEVELOPMENT_UNSAFE_INLINE_CSP).
 	unsafeInline bool
-	// timingAllowOrigin is appHeaders' Timing-Allow-Origin.
-	timingAllowOrigin string
-
-	fileStorage       string
-	s3AccelerateURL   string
-	s3UploadBucketURL string
 }
 
-func cspConfigFromLookup(cfg Config, getenv func(string) string) cspConfig {
-	baseURL := strings.TrimSuffix(cfg.Auth.URL, "/")
-	c := cspConfig{
-		defaultSrc:        []string{"'self'"},
-		styleSrc:          []string{"'self'", "'unsafe-inline'"},
-		objectSrc:         []string{baseURL, "'self'"},
-		unsafeInline:      getenv("DEVELOPMENT_UNSAFE_INLINE_CSP") == "true",
-		fileStorage:       getenv("FILE_STORAGE"),
-		s3AccelerateURL:   getenv("AWS_S3_ACCELERATE_URL"),
-		s3UploadBucketURL: getenv("AWS_S3_UPLOAD_BUCKET_URL"),
-	}
+func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
+	getenv := cfg.getenv
+	defaultSrc := []string{"'self'"}
+	styleSrc := []string{"'self'", "'unsafe-inline'"}
+	objectSrc := []string{cfg.Auth.URL, "'self'"}
+	var scriptSrc []string
+
 	if cfg.Auth.CloudHosted {
-		c.scriptSrc = append(c.scriptSrc, "www.googletagmanager.com", "cdn.zapier.com")
-		c.styleSrc = append(c.styleSrc, "cdn.zapier.com")
+		scriptSrc = append(scriptSrc, "www.googletagmanager.com", "cdn.zapier.com")
+		styleSrc = append(styleSrc, "cdn.zapier.com")
 	}
-	if !cfg.isProduction() {
-		port, vite := ":"+strconv.Itoa(cfg.Port), ":"+strconv.Itoa(cfg.Port+1)
-		c.scriptSrc = append(c.scriptSrc, strings.Replace(baseURL, port, vite, 1), "localhost"+vite)
+	if cfg.isProduction() {
+		scriptSrc = append(scriptSrc, cfg.Auth.URL)
 	} else {
-		c.scriptSrc = append(c.scriptSrc, baseURL)
+		// Vite's dev server.
+		scriptSrc = append(scriptSrc, viteURL, "localhost:"+strconv.Itoa(cfg.Port+1))
 	}
 	if getenv("GOOGLE_ANALYTICS_ID") != "" {
-		c.scriptSrc = append(c.scriptSrc, "www.googletagmanager.com", "www.google-analytics.com")
+		scriptSrc = append(scriptSrc, "www.googletagmanager.com", "www.google-analytics.com")
 	}
 	if cfg.CDNURL != "" {
-		c.scriptSrc = append(c.scriptSrc, cfg.CDNURL)
-		c.styleSrc = append(c.styleSrc, cfg.CDNURL)
-		c.defaultSrc = append(c.defaultSrc, cfg.CDNURL)
+		scriptSrc = append(scriptSrc, cfg.CDNURL)
+		styleSrc = append(styleSrc, cfg.CDNURL)
+		defaultSrc = append(defaultSrc, cfg.CDNURL)
 	}
-	c.objectSrc = append(c.objectSrc, bucketOrigins(getenv)...)
+	objectSrc = append(objectSrc, bucketOrigins(getenv)...)
 	if u, err := url.Parse(getenv("AWS_CLOUDFRONT_URL")); err == nil && u.Scheme != "" && u.Host != "" {
-		c.objectSrc = append(c.objectSrc, u.Scheme+"://"+u.Host)
+		objectSrc = append(objectSrc, u.Scheme+"://"+u.Host)
 	}
 
-	c.timingAllowOrigin = baseURL
-	if getenv("SENTRY_DSN") != "" {
-		c.timingAllowOrigin += ", https://sentry.io"
+	directive := func(name string, values ...string) string {
+		return strings.Join(append([]string{name}, list.NonzeroUniques(values)...), " ")
 	}
-	return c
+	return cspPolicy{
+		head: strings.Join([]string{
+			directive("base-uri", "'none'"),
+			directive("default-src", defaultSrc...),
+			directive("style-src", styleSrc...),
+			"script-src",
+		}, ";"),
+		tail: ";" + strings.Join([]string{
+			directive("media-src", "*", "data:", "blob:"),
+			directive("img-src", "*", "data:", "blob:"),
+			directive("frame-src", "*", "data:"),
+			directive("worker-src", "'self'"),
+			directive("object-src", objectSrc...),
+			// Not limited: self plus websockets does not work in Safari
+			// (https://bugs.webkit.org/show_bug.cgi?id=201591).
+			directive("connect-src", "*"),
+			directive("frame-ancestors", "'self'"),
+		}, ";"),
+		scriptSrc:    scriptSrc,
+		unsafeInline: getenv("DEVELOPMENT_UNSAFE_INLINE_CSP") == "true",
+	}
 }
 
 // bucketOrigins is getBucketOrigins in csp.ts: the origins attachments are
@@ -84,9 +94,9 @@ func bucketOrigins(getenv func(string) string) []string {
 		return nil
 	}
 	bucket := getenv("AWS_S3_UPLOAD_BUCKET_NAME")
-	host := strings.TrimPrefix(u.Host, bucket+".")
-	if bucket == "" {
-		host = u.Host
+	host := u.Host
+	if bucket != "" {
+		host = strings.TrimPrefix(host, bucket+".")
 	}
 	origins := []string{u.Scheme + "://" + host}
 	// Without path-style the S3 client signs URLs on the bucket subdomain.
@@ -96,35 +106,38 @@ func bucketOrigins(getenv func(string) string) []string {
 	return origins
 }
 
+// header is the policy for a request on host, allowing the extra script
+// sources (allowScriptSrc) and scripts carrying nonce.
+func (p cspPolicy) header(host, nonce string, extra []string) string {
+	// The service worker imports the workbox runtime from /static on the
+	// document's host, which may be a custom domain.
+	scripts := slices.Concat(p.scriptSrc, []string{host + "/static/"}, extra)
+	if p.unsafeInline {
+		scripts = append(scripts, "'unsafe-inline'")
+	} else {
+		scripts = append(scripts, "'nonce-"+nonce+"'")
+	}
+	return p.head + " " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
+}
+
 const nonceKey = "webCSPNonce"
 
-// skipHeaders lists the path prefixes that are not browser pages: the API,
-// PocketBase's dashboard and the sidecar's routes. The Node server applies
-// these headers after mounting /api.
-var skipHeaders = []string{"/api/", "/_/", "/internal/", "/collaboration/"}
-
-// headers sets the headers of browser pages: the policy with a fresh nonce
-// (csp.ts), helmet's Referrer-Policy and X-DNS-Prefetch-Control
+// headers sets the headers of the pages and assets: the policy with a fresh
+// nonce (csp.ts), helmet's Referrer-Policy and X-DNS-Prefetch-Control
 // (server/services/web.ts) and appHeaders' Timing-Allow-Origin. A route
 // that loads more scripts writes the policy again with writeCSP.
 func (s *server) headers() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineWebHeaders",
 		Func: func(e *core.RequestEvent) error {
-			p := e.Request.URL.Path
-			if slices.ContainsFunc(skipHeaders, func(prefix string) bool { return strings.HasPrefix(p, prefix) }) {
-				return e.Next()
-			}
-			b := make([]byte, 16)
-			_, _ = rand.Read(b)
-			nonce := hex.EncodeToString(b)
+			nonce := security.RandomStringWithAlphabet(32, "0123456789abcdef")
 			e.Set(nonceKey, nonce)
 
 			h := e.Response.Header()
-			s.writeCSP(e, nonce, nil)
+			s.writeCSP(e, nil)
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("X-DNS-Prefetch-Control", "on")
-			h.Set("Timing-Allow-Origin", s.cfg.csp.timingAllowOrigin)
+			h.Set("Timing-Allow-Origin", s.timingAllowOrigin)
 			if s.cfg.isDevelopment() {
 				h.Set("Document-Policy", "js-profiling")
 			}
@@ -139,48 +152,7 @@ func cspNonce(e *core.RequestEvent) string {
 }
 
 // writeCSP sets the Content-Security-Policy header, allowing scriptSrc in
-// addition to the configured script sources (allowScriptSrc).
-func (s *server) writeCSP(e *core.RequestEvent, nonce string, scriptSrc []string) {
-	c := s.cfg.csp
-	scripts := slices.Concat(c.scriptSrc,
-		// The service worker imports the workbox runtime from /static on the
-		// document's host, which may be a custom domain.
-		[]string{e.Request.Host + "/static/"}, scriptSrc)
-	if c.unsafeInline {
-		scripts = append(scripts, "'unsafe-inline'")
-	} else {
-		scripts = append(scripts, "'nonce-"+nonce+"'")
-	}
-
-	directives := [][]string{
-		{"base-uri", "'none'"},
-		append([]string{"default-src"}, uniq(c.defaultSrc)...),
-		append([]string{"style-src"}, uniq(c.styleSrc)...),
-		append([]string{"script-src"}, uniq(scripts)...),
-		{"media-src", "*", "data:", "blob:"},
-		{"img-src", "*", "data:", "blob:"},
-		{"frame-src", "*", "data:"},
-		{"worker-src", "'self'"},
-		append([]string{"object-src"}, uniq(c.objectSrc)...),
-		// Not limited: self plus websockets does not work in Safari
-		// (https://bugs.webkit.org/show_bug.cgi?id=201591).
-		{"connect-src", "*"},
-		{"frame-ancestors", "'self'"},
-	}
-	parts := make([]string, len(directives))
-	for i, d := range directives {
-		parts[i] = strings.Join(d, " ")
-	}
-	e.Response.Header().Set("Content-Security-Policy", strings.Join(parts, ";"))
-}
-
-// uniq drops repeated and empty values, keeping the first of each.
-func uniq(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if v != "" && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	return out
+// addition to the configured script sources.
+func (s *server) writeCSP(e *core.RequestEvent, scriptSrc []string) {
+	e.Response.Header().Set("Content-Security-Policy", s.csp.header(e.Request.Host, cspNonce(e), scriptSrc))
 }
