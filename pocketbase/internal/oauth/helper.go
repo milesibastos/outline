@@ -50,11 +50,6 @@ func AuthMethodForClientType(clientType string) string {
 	return "none"
 }
 
-var (
-	redirectURIForbidden = regexp.MustCompile(`[\s#*]`)
-	httpAuthority        = regexp.MustCompile(`(?i)^https?://`)
-)
-
 // IsValidRedirectURI reports whether uri may be an OAuth redirect URI.
 // HTTPS is required, except for loopback addresses (RFC 8252 §7.3) and
 // private-use schemes (RFC 8252 §7.1) used by native apps. Fragments and
@@ -66,6 +61,7 @@ func IsValidRedirectURI(uri string) bool {
 	if IsPrivateUseSchemeURL(uri) {
 		return true
 	}
+
 	// The "//" authority delimiter is required, which new URL() would
 	// otherwise repair.
 	if !httpAuthority.MatchString(uri) || !IsURL(uri, true, "http", "https") {
@@ -91,24 +87,6 @@ func IsRegisteredRedirectURI(registered []string, uri string) bool {
 	})
 }
 
-func withoutPort(uri string) (string, bool) {
-	u, err := url.Parse(uri)
-	if err != nil {
-		return "", false
-	}
-	u.Host = hostWithoutPort(u)
-	return u.String(), true
-}
-
-// hostWithoutPort is u's host without its port, keeping IPv6 brackets.
-func hostWithoutPort(u *url.URL) string {
-	host := u.Hostname()
-	if strings.Contains(host, ":") {
-		return "[" + host + "]"
-	}
-	return host
-}
-
 // IsLoopbackURI is isLoopbackUri: whether uri targets localhost, 127.0.0.1
 // or [::1].
 func IsLoopbackURI(uri string) bool {
@@ -119,14 +97,6 @@ func IsLoopbackURI(uri string) bool {
 	host := strings.ToLower(u.Hostname())
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
-
-// nonPrivateUseSchemes are the schemes that are not a native app's own.
-var nonPrivateUseSchemes = []string{
-	"http", "https", "ftp", "ws", "wss", "file", "data", "javascript",
-	"vbscript", "blob", "about",
-}
-
-var whitespace = regexp.MustCompile(`\s`)
 
 // IsPrivateUseSchemeURL is isPrivateUseSchemeUrl: a URL with a scheme of
 // its own, such as com.example.app:/callback, and a destination after it.
@@ -148,29 +118,81 @@ func IsPrivateUseSchemeURL(text string) bool {
 	return u.Host != "" || (path != "" && path != "/")
 }
 
-var (
-	hostLabel = regexp.MustCompile(`^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]*[\p{L}\p{N}_])?$`)
-	urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
-)
-
 // IsURL approximates validator.js isURL with require_tld false and
 // allow_underscores: a URL with one of the protocols (validator's default
 // http, https and ftp when none are given) and a valid host. Without
-// requireProtocol a URL with no scheme, like "example.com/x", passes too.
+// requireProtocol a URL with no scheme, like "example.com/x", passes too,
+// but a protocol-relative one, like "//example.com/x", does not.
 func IsURL(text string, requireProtocol bool, protocols ...string) bool {
-	if text == "" || len(text) > 2083 || whitespace.MatchString(text) || strings.HasPrefix(text, "mailto:") {
+	return isURL(text, urlOptions{requireProtocol: requireProtocol, allowUnderscores: true, protocols: protocols})
+}
+
+// IsURLOrRelativePath is the IsUrlOrRelativePath validator: isURL with
+// require_host and require_protocol off, so a path such as "/logo.png" is
+// accepted, and validator's other defaults, so a host needs a top-level
+// domain and must not contain underscores.
+func IsURLOrRelativePath(text string) bool {
+	if text == "" {
+		return true
+	}
+	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
+		return !unsafeURLChars.MatchString(text)
+	}
+	return isURL(text, urlOptions{requireTLD: true})
+}
+
+// ContainsURL is containsUrl: whether text holds something that looks like
+// a URL.
+func ContainsURL(text string) bool { return containsURLPattern.MatchString(text) }
+
+var (
+	redirectURIForbidden = regexp.MustCompile(`[\s#*]`)
+	httpAuthority        = regexp.MustCompile(`(?i)^https?://`)
+	whitespace           = regexp.MustCompile(`\s`)
+	hostLabel            = regexp.MustCompile(`^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]*[\p{L}\p{N}_])?$`)
+	urlScheme            = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+	containsURLPattern   = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
+
+	// unsafeURLChars are the characters validator.js isURL refuses anywhere
+	// in a URL: whitespace and angle brackets.
+	unsafeURLChars = regexp.MustCompile(`[\s<>]`)
+
+	// tld is isFQDN's check of a required top-level domain.
+	tld = regexp.MustCompile(`(?i)^(?:[a-z\x{00A1}-\x{00A8}\x{00AA}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFEF}]{2,}|xn[a-z0-9-]{2,})$`)
+
+	numeric = regexp.MustCompile(`^\d+$`)
+)
+
+// nonPrivateUseSchemes are the schemes that are not a native app's own.
+var nonPrivateUseSchemes = []string{
+	"http", "https", "ftp", "ws", "wss", "file", "data", "javascript",
+	"vbscript", "blob", "about",
+}
+
+// urlOptions are the validator.js isURL options the validators use.
+type urlOptions struct {
+	requireProtocol  bool
+	requireTLD       bool
+	allowUnderscores bool
+	protocols        []string
+}
+
+func isURL(text string, o urlOptions) bool {
+	if text == "" || len(text) > 2083 || unsafeURLChars.MatchString(text) || strings.HasPrefix(text, "mailto:") {
 		return false
 	}
+	protocols := o.protocols
 	if len(protocols) == 0 {
 		protocols = []string{"http", "https", "ftp"}
 	}
 	hasScheme := urlScheme.MatchString(text) && strings.Contains(text, "://")
 	switch {
 	case hasScheme:
-	case requireProtocol:
+	case o.requireProtocol:
 		return false
 	case strings.HasPrefix(text, "//"):
-		text = "http:" + text
+		// allow_protocol_relative_urls is off by default.
+		return false
 	default:
 		text = "http://" + text
 	}
@@ -183,40 +205,56 @@ func IsURL(text string, requireProtocol bool, protocols ...string) bool {
 			return false
 		}
 	}
-	return isHost(u.Hostname())
+	return isHost(u.Hostname(), o)
 }
 
-func isHost(host string) bool {
+// isHost is isIP or isFQDN with allow_trailing_dot and allow_numeric_tld
+// off, as validator.js isURL checks the host.
+func isHost(host string, o urlOptions) bool {
 	if host == "" {
 		return false
 	}
 	if net.ParseIP(host) != nil {
 		return true
 	}
-	host = strings.TrimSuffix(host, ".")
-	for _, label := range strings.Split(host, ".") {
+	labels := strings.Split(host, ".")
+	last := labels[len(labels)-1]
+	if o.requireTLD && (len(labels) < 2 || !tld.MatchString(last)) {
+		return false
+	}
+	if numeric.MatchString(last) {
+		return false
+	}
+	for _, label := range labels {
 		if len(label) > 63 || !hostLabel.MatchString(label) {
+			return false
+		}
+		if !o.allowUnderscores && strings.Contains(label, "_") {
 			return false
 		}
 	}
 	return true
 }
 
-// IsURLOrRelativePath is the IsUrlOrRelativePath validator: isURL with
-// require_host and require_protocol off, so a path such as "/logo.png" is
-// accepted.
-func IsURLOrRelativePath(text string) bool {
-	if text == "" {
-		return true
+// withoutPort is the URL without its port, serialized as new URL() does for
+// the comparison: the host lowercased and an empty http(s) path as "/".
+func withoutPort(uri string) (string, bool) {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return "", false
 	}
-	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
-		return !whitespace.MatchString(text)
+	u.Host = strings.ToLower(hostWithoutPort(u))
+	if u.Path == "" && u.Opaque == "" && (u.Scheme == "http" || u.Scheme == "https") {
+		u.Path = "/"
 	}
-	return IsURL(text, false)
+	return u.String(), true
 }
 
-var containsURLPattern = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
-
-// ContainsURL is containsUrl: whether text holds something that looks like
-// a URL.
-func ContainsURL(text string) bool { return containsURLPattern.MatchString(text) }
+// hostWithoutPort is u's host without its port, keeping IPv6 brackets.
+func hostWithoutPort(u *url.URL) string {
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}

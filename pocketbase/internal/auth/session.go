@@ -162,6 +162,7 @@ type session struct {
 	scope []string
 	// apiKey is the key of an API key session, nil otherwise.
 	apiKey *core.Record
+
 	// oauth is the oauth_authentications record of an OAuth access token,
 	// and oauthClient its client, nil otherwise.
 	oauth, oauthClient *core.Record
