@@ -253,7 +253,7 @@ ported  server/routes/api/relationships/**          pocketbase/internal/relation
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 ported  server/routes/api/fileOperations/**         pocketbase/internal/fileoperations
 todo    server/routes/api/imports/**                # F3.9
-partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
+ported  server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export renders through documents.ExportRevision
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
 ported  server/routes/api/developer/**            pocketbase/internal/developer # registered only when NODE_ENV=development

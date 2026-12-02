@@ -60,7 +60,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	pub := &published{}
-	deps := service.Deps{Content: stub, Collab: stub, Events: pub}.WithDefaults(app)
+	deps := service.Deps{Content: stub, Collab: stub, Events: pub, Files: &testFiles}.WithDefaults(app)
 	revisions.Register(app, deps)
 	f := &fixture{app: app, pub: pub}
 	f.team = testutil.Team(t, app, "Acme")

@@ -2,6 +2,7 @@ package revisions
 
 import (
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
@@ -14,8 +15,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// Register adds the revisions.* endpoints. revisions.export is not ported
-// yet: it shares the export code of documents.export.
+// Register adds the revisions.* endpoints.
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	routes := []service.Route{
@@ -23,6 +23,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "revisions.update", Fn: h.update},
 		{Name: "revisions.delete", Fn: h.delete, Role: policy.RoleAdmin},
 		{Name: "revisions.list", Fn: h.list},
+		{Name: "revisions.export", Fn: h.export, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
@@ -269,4 +270,40 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		"data":       data,
 		"policies":   policy.RevisionPolicies(r.Actor, revs),
 	})
+}
+
+// --- revisions.export ------------------------------------------------------
+
+// export returns a revision as markdown, or as a file in the format the
+// Accept header asks for. The document must not be deleted, and the actor
+// may list its revisions and download it.
+func (h *handlers) export(r *service.Request, b api.Body) error {
+	id, err := b.UUID("id")
+	if err != nil {
+		return err
+	}
+	rev, err := findRevision(r.E.App, id)
+	if err != nil {
+		return err
+	}
+	// Document.findByPk with rejectOnEmpty.
+	rec, err := documents.Find(r.E.App, rev.GetString("documentId"), false)
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		return api.NotFoundError()
+	}
+	docs, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{rec}, false)
+	if err != nil {
+		return err
+	}
+	if !policy.CanDocument(r.Actor, "listRevisions", docs[0]) || !policy.CanDocument(r.Actor, "download", docs[0]) {
+		return api.AuthorizationError()
+	}
+	data, err := Data(r.Ctx, h.deps.Content, rev)
+	if err != nil {
+		return err
+	}
+	return documents.ExportRevision(r, h.deps, rec, rev, data)
 }
