@@ -29,8 +29,10 @@
 // WEB_ROOT variable): build/app holds "yarn vite:build", public/ the static
 // images and fonts, and shared/i18n/locales the translations. With NODE_ENV
 // set to development the shell loads the client from the Vite dev server
-// on PORT+1, as the Node server does. As in the Node server, the build
-// manifest is read when the server starts.
+// on PORT+1, as the Node server does. As in the Node server, the prefetch
+// tags come from the build manifest as it is when the server starts. The
+// entry chunk is read from it with index.html by the first request that
+// finds both, so a build made after the server started is picked up.
 //
 // Not ported yet: public share pages (/s/..., server/routes/shares.ts), the
 // embeds routes (/embeds/...), the OAuth discovery documents under
@@ -133,6 +135,7 @@ func Register(app core.App, cfg Config) {
 		get("/robots.txt", s.robots)
 		get("/opensearch.xml", s.opensearch)
 		get("/sse", notFound)
+
 		// socket.io's path; live updates use PocketBase's realtime API.
 		get("/realtime/{$}", notFound)
 

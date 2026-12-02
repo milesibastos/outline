@@ -70,9 +70,10 @@ func cleanAssetPath(p string) (string, int) {
 }
 
 // serveFile serves the regular file name under root to any origin, with
-// Cache-Control cache, and reports whether there was one.
+// Cache-Control cache, and reports whether there was one. Hidden files,
+// such as the build's .vite/manifest.json, are left out, as koa-send does.
 func serveFile(e *core.RequestEvent, root, name, cache string) bool {
-	if name == "" {
+	if name == "" || slices.ContainsFunc(strings.Split(name, "/"), isHidden) {
 		return false
 	}
 	f, err := os.Open(filepath.Join(root, filepath.FromSlash(name)))
@@ -89,6 +90,10 @@ func serveFile(e *core.RequestEvent, root, name, cache string) bool {
 	h.Set("Access-Control-Allow-Origin", "*")
 	http.ServeContent(e.Response, e.Request, info.Name(), info.ModTime(), f)
 	return true
+}
+
+func isHidden(segment string) bool {
+	return strings.HasPrefix(segment, ".")
 }
 
 // locales serves the client's translations (loadClientLocale in
@@ -170,7 +175,7 @@ func (s *server) locale(e *core.RequestEvent) error {
 		return notFound(e)
 	}
 	if err != nil {
-		return err
+		return internalError(e, "Failed to load a translation", err)
 	}
 	h := e.Response.Header()
 	h.Set("Cache-Control", "public, no-cache")

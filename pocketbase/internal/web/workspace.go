@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -14,18 +15,18 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
-// workspace finds the request's workspace and returns the options to render
-// the shell with (getWorkspaceRenderOptions in server/routes/workspace.ts):
-// its analytics integrations, and with public branding its name,
-// description and avatar.
-func (s *server) workspace(e *core.RequestEvent) (*core.Record, renderOptions, error) {
-	team, err := auth.TeamForRequest(e, s.cfg.Auth)
-	if err != nil || team == nil {
-		return nil, renderOptions{}, err
-	}
+// renderOptions returns the options to render the shell with for the
+// request's workspace team, which may be nil (getWorkspaceRenderOptions in
+// server/routes/workspace.ts): its analytics integrations, and with public
+// branding its name, description and avatar.
+func (s *server) renderOptions(e *core.RequestEvent, team *core.Record) (renderOptions, error) {
 	opts := renderOptions{}
+	if team == nil {
+		return opts, nil
+	}
+	var err error
 	if opts.analytics, err = analyticsIntegrations(e.App, team.Id); err != nil {
-		return nil, opts, err
+		return opts, err
 	}
 	if !s.cfg.Auth.CloudHosted {
 		opts.scriptSrc = analyticsScriptSrc(opts.analytics)
@@ -40,14 +41,16 @@ func (s *server) workspace(e *core.RequestEvent) (*core.Record, renderOptions, e
 		opts.description = team.GetString("description")
 		opts.shortcutIcon = s.publicAvatarURL(e.App, team)
 	}
-	return team, opts, nil
+	return opts, nil
 }
 
 // analyticsIntegrations is Integration.findAnalyticsIntegrationsForTeam.
 func analyticsIntegrations(app core.App, teamID string) ([]analytics, error) {
 	var rows []struct {
-		Service  string `db:"service"`
-		Settings string `db:"settings"`
+		Service string `db:"service"`
+
+		// Settings is NULL for an integration saved without settings.
+		Settings sql.NullString `db:"settings"`
 	}
 	err := app.DB().Select("service", "settings").From("integrations").
 		Where(dbx.HashExp{"teamId": teamID, "type": "analytics", "deletedAt": ""}).
@@ -57,7 +60,7 @@ func analyticsIntegrations(app core.App, teamID string) ([]analytics, error) {
 	}
 	out := make([]analytics, len(rows))
 	for i, r := range rows {
-		settings := json.RawMessage(r.Settings)
+		settings := json.RawMessage(r.Settings.String)
 		if !json.Valid(settings) {
 			settings = json.RawMessage("null")
 		}
@@ -120,7 +123,8 @@ func (s *server) publicAvatarURL(app core.App, team *core.Record) string {
 // workspaceRedirect is getWorkspaceRedirectUrl in
 // server/routes/workspace.ts, which only applies when cloud hosted: a
 // request for a workspace on another host goes to the workspace's URL, and
-// in production a host without a workspace goes to the URL setting.
+// in production a host without a usable workspace (none, or a suspended
+// one) goes to the URL setting.
 func (s *server) workspaceRedirect(e *core.RequestEvent, team *core.Record) string {
 	if !s.cfg.Auth.CloudHosted {
 		return ""
@@ -137,10 +141,11 @@ func (s *server) workspaceRedirect(e *core.RequestEvent, team *core.Record) stri
 		}
 		u.Host = teamHost
 		u.Path = e.Request.URL.Path
+		u.RawPath = e.Request.URL.RawPath
 		u.RawQuery = e.Request.URL.RawQuery
 		return u.String()
 	}
-	if team == nil && s.cfg.isProduction() && s.canonicalHost != "" && host != s.canonicalHost {
+	if s.cfg.isProduction() && s.canonicalHost != "" && host != s.canonicalHost {
 		return s.cfg.Auth.URL
 	}
 	return ""

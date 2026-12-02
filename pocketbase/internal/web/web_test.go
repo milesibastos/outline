@@ -135,6 +135,7 @@ func TestAppShell(t *testing.T) {
 			res := f.get(path)
 			expectStatus(t, res, http.StatusOK)
 			body := res.Body.String()
+
 			// "prevents indexing of the app shell"
 			if !strings.Contains(body, `<meta name="robots" content="noindex, nofollow" />`) {
 				t.Fatal("missing robots meta tag")
@@ -219,6 +220,13 @@ func TestEnvURLFromRequest(t *testing.T) {
 	if env["URL"] != "http://outline.example.com" || env["COLLABORATION_URL"] != "ws://outline.example.com" {
 		t.Fatalf("URLs = %v, %v", env["URL"], env["COLLABORATION_URL"])
 	}
+
+	// A configured collaboration URL is kept.
+	f = newFixture(t, map[string]string{"URL": "", "COLLABORATION_URL": "https://collab.example.com"})
+	env = pageEnv(t, f.get("/").Body.String())
+	if env["URL"] != "http://outline.example.com" || env["COLLABORATION_URL"] != "wss://collab.example.com" {
+		t.Fatalf("URLs = %v, %v", env["URL"], env["COLLABORATION_URL"])
+	}
 }
 
 func TestPublicEnv(t *testing.T) {
@@ -263,6 +271,7 @@ func TestEmailEnabled(t *testing.T) {
 
 func TestScannerPaths(t *testing.T) {
 	f := newFixture(t, map[string]string{})
+
 	// TestScannerPattern covers the pattern; "returns 404 for the legacy SSE
 	// transport probe" and socket.io's path have their own routes.
 	for _, path := range []string{"/wp-login.php", "/.well-known/gpc.json", "/sse", "/realtime/"} {
@@ -276,6 +285,7 @@ func TestScannerPaths(t *testing.T) {
 
 func TestRoutesTheShellLeavesAlone(t *testing.T) {
 	f := newFixture(t, map[string]string{})
+
 	// Unknown API paths keep PocketBase's JSON 404.
 	res := f.do(http.MethodPost, "/api/nope", nil)
 	expectStatus(t, res, http.StatusNotFound)
@@ -284,10 +294,12 @@ func TestRoutesTheShellLeavesAlone(t *testing.T) {
 	}
 	expectStatus(t, f.get("/api/nope"), http.StatusNotFound)
 	expectStatus(t, f.do(http.MethodPost, "/home", nil), http.StatusNotFound)
+
 	// Routes of other groups still answer.
 	if res := f.get("/auth/redirect"); strings.Contains(res.Body.String(), "<title>") {
 		t.Fatal("/auth/redirect rendered the app shell")
 	}
+
 	// API responses get no page policy.
 	if csp := f.do(http.MethodPost, "/api/auth.config", nil).Header().Get("Content-Security-Policy"); csp != "" {
 		t.Fatalf("API response has a policy: %q", csp)
@@ -304,6 +316,7 @@ func TestContentSecurityPolicy(t *testing.T) {
 			t.Errorf("policy %q lacks %q", csp, want)
 		}
 	}
+
 	// "should still send a policy for responses that do not render the app"
 	csp = f.get("/wp-login.php").Header().Get("Content-Security-Policy")
 	if !strings.Contains(csp, "script-src") || !strings.Contains(csp, "nonce-") {
@@ -315,6 +328,25 @@ func TestContentSecurityPolicy(t *testing.T) {
 		res.Header().Get("X-DNS-Prefetch-Control") != "on" ||
 		res.Header().Get("Timing-Allow-Origin") != "https://outline.example.com" {
 		t.Fatalf("headers = %v", res.Header())
+	}
+}
+
+// Boolean variables are read as toBoolean reads them, so "1" and "0" work.
+func TestPolicyBooleans(t *testing.T) {
+	env := map[string]string{
+		"DEVELOPMENT_UNSAFE_INLINE_CSP": "1",
+		"AWS_S3_UPLOAD_BUCKET_URL":      "https://bucket.s3.example.com",
+		"AWS_S3_UPLOAD_BUCKET_NAME":     "bucket",
+		"AWS_S3_FORCE_PATH_STYLE":       "0",
+	}
+	cfg := configFromLookup(auth.Config{URL: "https://outline.example.com"}, files.Config{},
+		func(k string) string { return env[k] })
+	csp := newServer(cfg).csp.header("outline.example.com", "abc", nil)
+	if strings.Contains(csp, "'nonce-abc'") || !strings.Contains(csp, "outline.example.com/static/ 'unsafe-inline'") {
+		t.Errorf("policy %q should allow inline scripts", csp)
+	}
+	if !strings.Contains(csp, "https://s3.example.com https://bucket.s3.example.com") {
+		t.Errorf("policy %q lacks the bucket subdomain", csp)
 	}
 }
 
@@ -332,6 +364,7 @@ func TestAnalyticsScriptSources(t *testing.T) {
 		"teamId": team.Id, "type": "analytics", "service": "google-analytics",
 		"settings": map[string]any{"measurementId": "G-TEST123456"},
 	})
+
 	// "should allow the instance host for self-hosted analytics integrations"
 	testutil.Save(t, f.app, "integrations", map[string]any{
 		"teamId": team.Id, "type": "analytics", "service": "matomo",
@@ -367,6 +400,7 @@ func TestPublicBranding(t *testing.T) {
 		"name": "Acme <Docs>", "description": "Our handbook",
 		"avatarUrl": "https://example.com/avatar.png",
 	})
+
 	// "should return only analytics without public branding"
 	if body := f.get("/").Body.String(); strings.Contains(body, "Acme") {
 		t.Fatal("the workspace name needs public branding")
@@ -435,6 +469,64 @@ func TestCanonicalHostRedirects(t *testing.T) {
 	expectStatus(t, res, http.StatusFound)
 	if got := res.Header().Get("Location"); got != "https://app.outline.dev" {
 		t.Fatalf("Location = %q", got)
+	}
+
+	// Encoded characters of the path survive the redirect.
+	res = f.do(http.MethodGet, "/doc/a%2Fb", http.Header{"Host": {"acme.outline.dev"}})
+	if got := res.Header().Get("Location"); got != "https://docs.acme.com/doc/a%2Fb" {
+		t.Fatalf("Location = %q", got)
+	}
+}
+
+// A suspended workspace's host goes to the URL setting, as a host without
+// a workspace does.
+func TestSuspendedWorkspaceRedirects(t *testing.T) {
+	f := newFixture(t, map[string]string{"URL": "https://app.outline.dev", "DEPLOYMENT": "hosted"})
+	testutil.Save(t, f.app, "teams", map[string]any{
+		"name": "Acme", "subdomain": "acme", "suspendedAt": "2024-01-01 00:00:00.000Z",
+		"preferences": map[string]any{"publicBranding": true},
+	})
+	res := f.do(http.MethodGet, "/", http.Header{"Host": {"acme.outline.dev"}})
+	expectStatus(t, res, http.StatusFound)
+	if got := res.Header().Get("Location"); got != "https://app.outline.dev" {
+		t.Fatalf("Location = %q", got)
+	}
+}
+
+func TestAnalyticsWithoutSettings(t *testing.T) {
+	f := newFixture(t, map[string]string{})
+	team := testutil.Team(t, f.app, "Acme")
+	testutil.Save(t, f.app, "integrations", map[string]any{"teamId": team.Id, "type": "analytics", "service": "matomo"})
+
+	res := f.get("/")
+	expectStatus(t, res, http.StatusOK)
+	analytics := pageEnv(t, res.Body.String())["analytics"].([]any)
+	if len(analytics) != 1 || analytics[0].(map[string]any)["settings"] != nil {
+		t.Fatalf("analytics = %v", analytics)
+	}
+}
+
+// The build may be made after the server started.
+func TestBuildAfterStart(t *testing.T) {
+	root := fixtureRoot(t)
+	manifest := filepath.Join(root, "build", "app", ".vite", "manifest.json")
+	content, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, map[string]string{"WEB_ROOT": root})
+	expectStatus(t, f.get("/"), http.StatusInternalServerError)
+
+	if err := os.WriteFile(manifest, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := f.get("/")
+	expectStatus(t, res, http.StatusOK)
+	if !strings.Contains(res.Body.String(), `src="/static/assets/index.abc123.js"`) {
+		t.Fatal("the page should load the entry chunk of the new build")
 	}
 }
 
@@ -539,6 +631,9 @@ func TestStaticAssets(t *testing.T) {
 	expectStatus(t, f.get("/static/assets/old.js"), http.StatusBadRequest)
 	expectStatus(t, f.get("/static/"), http.StatusBadRequest)
 	expectStatus(t, f.get("/static/assets"), http.StatusBadRequest)
+
+	// Hidden files, such as the build manifest, are not served.
+	expectStatus(t, f.get("/static/.vite/manifest.json"), http.StatusBadRequest)
 }
 
 func TestDevelopmentLoadsVite(t *testing.T) {
@@ -552,6 +647,7 @@ func TestDevelopmentLoadsVite(t *testing.T) {
 	if csp := res.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "http://localhost:3001") {
 		t.Fatalf("policy = %q", csp)
 	}
+
 	// Vite serves /static in development.
 	res = f.get("/static/assets/index.abc123.js")
 	expectStatus(t, res, http.StatusOK)

@@ -24,7 +24,11 @@ func publicEnv(cfg Config, appName, lang string) map[string]any {
 	}
 	if u := cfg.Auth.URL; u != "" {
 		env["URL"] = u
-		env["COLLABORATION_URL"] = collaborationURL(cmp.Or(getenv("COLLABORATION_URL"), u))
+	}
+
+	// Without a URL setting, render derives both URLs from the request.
+	if u := cmp.Or(getenv("COLLABORATION_URL"), cfg.Auth.URL); u != "" {
+		env["COLLABORATION_URL"] = collaborationURL(u)
 	}
 	optional := map[string]string{
 		"CDN_URL":             cfg.CDNURL,
@@ -48,12 +52,24 @@ func publicEnv(cfg Config, appName, lang string) map[string]any {
 			env[k] = v
 		}
 	}
+
 	// toOptionalBoolean: any JSON value, by truthiness.
 	var disableRedirect any
 	if v := getenv("OIDC_DISABLE_REDIRECT"); v != "" && json.Unmarshal([]byte(v), &disableRedirect) == nil {
 		env["OIDC_DISABLE_REDIRECT"] = truthy(disableRedirect)
 	}
 	return env
+}
+
+// envBool is toBoolean in server/env.ts: the variable name read as a JSON
+// value, by truthiness, so "1" and "0" work as well as "true" and "false".
+// It returns def when the variable is not set or not JSON.
+func envBool(getenv func(string) string, name string, def bool) bool {
+	var v any
+	if s := getenv(name); s != "" && json.Unmarshal([]byte(s), &v) == nil {
+		return truthy(v)
+	}
+	return def
 }
 
 // collaborationURL is COLLABORATION_URL in server/env.ts: the websocket

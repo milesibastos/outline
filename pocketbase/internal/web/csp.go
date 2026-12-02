@@ -18,8 +18,10 @@ import (
 type cspPolicy struct {
 	// head ends with "script-src", tail starts after its sources.
 	head, tail string
+
 	// scriptSrc are the configured script sources.
 	scriptSrc []string
+
 	// unsafeInline replaces the nonce (DEVELOPMENT_UNSAFE_INLINE_CSP).
 	unsafeInline bool
 }
@@ -70,13 +72,14 @@ func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
 			directive("frame-src", "*", "data:"),
 			directive("worker-src", "'self'"),
 			directive("object-src", objectSrc...),
+
 			// Not limited: self plus websockets does not work in Safari
 			// (https://bugs.webkit.org/show_bug.cgi?id=201591).
 			directive("connect-src", "*"),
 			directive("frame-ancestors", "'self'"),
 		}, ";"),
 		scriptSrc:    scriptSrc,
-		unsafeInline: getenv("DEVELOPMENT_UNSAFE_INLINE_CSP") == "true",
+		unsafeInline: envBool(getenv, "DEVELOPMENT_UNSAFE_INLINE_CSP", false),
 	}
 }
 
@@ -99,8 +102,9 @@ func bucketOrigins(getenv func(string) string) []string {
 		host = strings.TrimPrefix(host, bucket+".")
 	}
 	origins := []string{u.Scheme + "://" + host}
+
 	// Without path-style the S3 client signs URLs on the bucket subdomain.
-	if bucket != "" && getenv("AWS_S3_FORCE_PATH_STYLE") == "false" {
+	if bucket != "" && !envBool(getenv, "AWS_S3_FORCE_PATH_STYLE", true) {
 		origins = append(origins, u.Scheme+"://"+bucket+"."+host)
 	}
 	return origins

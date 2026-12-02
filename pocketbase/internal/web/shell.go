@@ -18,6 +18,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
 
@@ -31,15 +32,20 @@ type server struct {
 	appName, lang, slackAppID string
 	csp                       cspPolicy
 	timingAllowOrigin         string
-	// headTail are the head tags after the shortcut icon, and entryFile
-	// the built entry chunk.
-	headTail, entryFile string
-	viteURL             string
+
+	// headTail are the head tags after the shortcut icon.
+	headTail string
+	viteURL  string
+
 	// canonicalHost is the URL setting's hostname.
 	canonicalHost string
 
-	indexMu sync.Mutex
-	index   []byte
+	// index is the page template and entryFile the built entry chunk. In
+	// production they are read together by the first request that finds
+	// both, so a build made after the server started is picked up.
+	indexMu   sync.Mutex
+	index     []byte
+	entryFile string
 }
 
 func newServer(cfg Config) *server {
@@ -59,6 +65,7 @@ func newServer(cfg Config) *server {
 		viteURL:    strings.Replace(cfg.Auth.URL, ":"+strconv.Itoa(cfg.Port), ":"+strconv.Itoa(cfg.Port+1), 1),
 	}
 	language := cmp.Or(cfg.Auth.DefaultLanguage, "en_US")
+
 	// unicodeCLDRtoISO639
 	s.lang, _, _ = strings.Cut(language, "_")
 	s.public = publicEnv(cfg, s.appName, language)
@@ -71,9 +78,7 @@ func newServer(cfg Config) *server {
 		s.canonicalHost = strings.ToLower(u.Hostname())
 	}
 
-	m := readManifest(cfg.Root)
-	s.entryFile = m[entry].File
-	s.headTail = s.prefetchTags(m) + s.staticHeadTags()
+	s.headTail = s.prefetchTags(readManifest(cfg.Root)) + s.staticHeadTags()
 	return s
 }
 
@@ -83,9 +88,11 @@ type renderOptions struct {
 	title        string
 	description  string
 	shortcutIcon string
+
 	// analytics are window.env.analytics: the service and settings of the
 	// workspace's analytics integrations.
 	analytics []analytics
+
 	// scriptSrc are the analytics script sources the policy must allow.
 	scriptSrc []string
 }
@@ -120,21 +127,32 @@ func (s *server) app(e *core.RequestEvent) error {
 		return notFound(e)
 	}
 
-	team, opts, err := s.workspace(e)
+	team, err := auth.TeamForRequest(e, s.cfg.Auth)
 	if err != nil {
-		return err
+		return internalError(e, "Failed to find the request's workspace", err)
 	}
 	if to := s.workspaceRedirect(e, team); to != "" {
 		return e.Redirect(http.StatusFound, to)
 	}
+	opts, err := s.renderOptions(e, team)
+	if err != nil {
+		return internalError(e, "Failed to load the workspace's render options", err)
+	}
 	return s.render(e, opts)
+}
+
+// internalError logs err and answers with a 500, as the API routes do for
+// errors they do not know, where PocketBase would answer with a 400.
+func internalError(e *core.RequestEvent, msg string, err error) error {
+	e.App.Logger().Error(msg, "path", e.Request.URL.Path, "error", err)
+	return e.InternalServerError("", nil)
 }
 
 // render is renderApp in server/routes/app.ts.
 func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
-	page, err := s.indexHTML()
+	page, entryFile, err := s.indexHTML()
 	if err != nil {
-		e.App.Logger().Error("Failed to read the web app's index.html", "path", s.indexPath(), "error", err)
+		e.App.Logger().Error("Failed to read the web app's build", "path", s.indexPath(), "error", err)
 		return e.InternalServerError("The web app is not built.", nil)
 	}
 
@@ -147,7 +165,9 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 	if _, ok := env["URL"]; !ok {
 		origin := requestOrigin(e)
 		env["URL"] = origin
-		env["COLLABORATION_URL"] = collaborationURL(origin)
+		if _, ok := env["COLLABORATION_URL"]; !ok {
+			env["COLLABORATION_URL"] = collaborationURL(origin)
+		}
 	}
 	env["EMAIL_ENABLED"] = mail.Enabled(e.App) || s.cfg.isDevelopment()
 	env["analytics"] = opts.analytics
@@ -169,7 +189,7 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 		"{cdn-url}", s.cfg.CDNURL,
 		"{head-tags}", s.headTags(cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png")),
 		"{slack-app-id}", s.slackAppID,
-		"{script-tags}", s.scriptTags(nonce),
+		"{script-tags}", s.scriptTags(nonce, entryFile),
 		"{csp-nonce}", nonce,
 	).Replace(string(page))
 	return e.HTML(http.StatusOK, body)
@@ -247,12 +267,12 @@ func (s *server) prefetchTags(m viteManifest) string {
 	return b.String()
 }
 
-// scriptTags loads the client: the built entry in production, otherwise
-// the Vite dev server with React refresh.
-func (s *server) scriptTags(nonce string) string {
+// scriptTags loads the client: the built entry chunk entryFile in
+// production, otherwise the Vite dev server with React refresh.
+func (s *server) scriptTags(nonce, entryFile string) string {
 	if s.cfg.isProduction() {
 		return fmt.Sprintf(`<script type="module" nonce="%s" src="%s/static/%s"></script>`,
-			nonce, s.cfg.CDNURL, s.entryFile)
+			nonce, s.cfg.CDNURL, entryFile)
 	}
 	return fmt.Sprintf(`<script type="module" nonce="%[1]s">
         import RefreshRuntime from "%[2]s/static/@react-refresh"
@@ -275,21 +295,28 @@ func (s *server) indexPath() string {
 	return filepath.Join(s.cfg.Root, "server", "static", "index.html")
 }
 
-// indexHTML reads the template; in production once it has been read.
-func (s *server) indexHTML() ([]byte, error) {
+// indexHTML reads the template and, in production, the file of the built
+// entry chunk from the manifest (readManifestFile in app.ts). In production
+// both are kept once read.
+func (s *server) indexHTML() ([]byte, string, error) {
 	if !s.cfg.isProduction() {
-		return os.ReadFile(s.indexPath())
+		b, err := os.ReadFile(s.indexPath())
+		return b, "", err
 	}
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
 	if s.index == nil {
 		b, err := os.ReadFile(s.indexPath())
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		s.index = b
+		file := readManifest(s.cfg.Root)[entry].File
+		if file == "" {
+			return nil, "", fmt.Errorf("the build manifest has no %s chunk", entry)
+		}
+		s.index, s.entryFile = b, file
 	}
-	return s.index, nil
+	return s.index, s.entryFile, nil
 }
 
 // chunk is an entry of Vite's build manifest (readManifestFile.ts).
