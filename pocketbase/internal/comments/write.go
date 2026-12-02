@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/google/uuid"
@@ -65,14 +66,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var anchor content.CommentAnchor
-	for key, dst := range map[string]*string{
-		"anchorText": &anchor.AnchorText, "anchorPrefix": &anchor.AnchorPrefix,
-		"anchorSuffix": &anchor.AnchorSuffix, "anchorNodeId": &anchor.AnchorNodeID,
-	} {
-		if *dst, err = b.String(key); err != nil {
-			return err
-		}
+	anchor, err := readAnchor(b)
+	if err != nil {
+		return err
 	}
 	if (anchor.AnchorPrefix != "" || anchor.AnchorSuffix != "") && anchor.AnchorText == "" {
 		return api.ValidationError("anchorPrefix and anchorSuffix require anchorText")
@@ -81,7 +77,8 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return api.ValidationError("anchorText and anchorNodeId are mutually exclusive")
 	}
 
-	if _, err := loadDocument(r, r.E.App, documentID, "comment"); err != nil {
+	d, err := loadDocument(r, r.E.App, documentID, "comment")
+	if err != nil {
 		return err
 	}
 	if data, err = h.prepare(r, data, text); err != nil {
@@ -90,57 +87,114 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if id == "" {
 		id = uuid.NewString()
 	}
+	anchor.CommentID, anchor.UserID = id, r.Actor.ID()
+	anchored := anchor.AnchorText != "" || anchor.AnchorNodeID != ""
 
 	var comment *core.Record
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if anchor.AnchorText != "" || anchor.AnchorNodeID != "" {
-			anchor.CommentID, anchor.UserID = id, r.Actor.ID()
-			if err := h.anchor(r, tx, documentID, anchor); err != nil {
+	for attempt := 0; ; attempt++ {
+		var marked *content.Anchored
+		if anchored {
+			if marked, err = h.anchor(r, d.Record, anchor); err != nil {
 				return err
 			}
 		}
-		c, err := records.NewIn(tx, commentsName)
-		if err != nil {
+		err = r.E.App.RunInTransaction(func(tx core.App) error {
+			if marked != nil {
+				if err := saveAnchored(r, tx, d.Record, marked); err != nil {
+					return err
+				}
+			}
+			c, err := newComment(r, tx, id, documentID, parentID, data)
+			comment = c
+			return err
+		})
+		if !errors.Is(err, errDocumentChanged) || attempt == maxAnchorAttempts-1 {
+			break
+		}
+		// Another write changed the document while the mark was added: add
+		// it again to what is stored now.
+		if d, err = loadDocument(r, r.E.App, documentID, "comment"); err != nil {
 			return err
 		}
-		c.Id = id
-		c.Set("data", data)
-		c.Set("createdById", r.Actor.ID())
-		c.Set("documentId", documentID)
-		c.Set("parentCommentId", parentID)
-		comment = c
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c)
-	})
+	}
 	if err != nil {
 		return err
 	}
 	return respond(r, []*core.Record{comment}, nil, nil)
 }
 
-// anchor adds the new comment's mark to the document, read again in the
-// transaction so a concurrent inline comment cannot be overwritten. The
-// save runs the document's hooks, which reload open editors, but is silent
-// so adding a comment does not mark the document as updated.
-func (h *handlers) anchor(r *service.Request, tx core.App, documentID string, a content.CommentAnchor) error {
-	d, err := loadDocument(r, tx, documentID, "comment")
+// newComment saves a new comment as the actor (Comment.createWithCtx).
+func newComment(r *service.Request, tx core.App, id, documentID, parentID string, data content.Data) (*core.Record, error) {
+	c, err := records.NewIn(tx, commentsName)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	a.DocumentSource = source(d.Record)
+	c.Id = id
+	c.Set("data", data)
+	c.Set("createdById", r.Actor.ID())
+	c.Set("documentId", documentID)
+	c.Set("parentCommentId", parentID)
+	return c, tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c)
+}
+
+// readAnchor reads where comments.create anchors an inline comment.
+func readAnchor(b api.Body) (a content.CommentAnchor, err error) {
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{
+		{"anchorText", &a.AnchorText}, {"anchorPrefix", &a.AnchorPrefix},
+		{"anchorSuffix", &a.AnchorSuffix}, {"anchorNodeId", &a.AnchorNodeID},
+	} {
+		if *f.dst, err = b.String(f.key); err != nil {
+			return a, err
+		}
+	}
+	return a, nil
+}
+
+// maxAnchorAttempts bounds how often a new comment's mark is added again
+// when the document keeps changing underneath it.
+const maxAnchorAttempts = 3
+
+// errDocumentChanged is a document written between reading it and saving
+// it with a new comment mark.
+var errDocumentChanged = errors.New("comments: the document changed while anchoring")
+
+// anchor asks the sidecar to add the new comment's mark to the document.
+// It runs outside the transaction, so the slow conversion does not hold the
+// database's only write slot; saveAnchored then checks nothing changed.
+func (h *handlers) anchor(r *service.Request, d *core.Record, a content.CommentAnchor) (*content.Anchored, error) {
+	a.DocumentSource = source(d, true)
 	anchored, err := h.conv.AnchorComment(r.Ctx, a)
 	if err != nil {
-		return sidecarError(err)
+		return nil, sidecarError(err)
 	}
 	if anchored == nil {
-		return api.ValidationError("Could not anchor comment to the provided location in the document")
+		return nil, api.ValidationError("Could not anchor comment to the provided location in the document")
 	}
-	updatedAt := d.GetDateTime("updatedAt")
-	d.Set("state", anchored.State)
-	d.Set("content", anchored.Content)
-	if err := tx.SaveWithContext(r.Ctx, d.Record); err != nil {
+	return anchored, nil
+}
+
+// saveAnchored saves the document with the comment mark, unless it changed
+// since it was read: Outline holds a row lock on it instead. The save runs
+// the document's hooks, which reload open editors, but is silent so adding
+// a comment does not mark the document as updated.
+func saveAnchored(r *service.Request, tx core.App, read *core.Record, a *content.Anchored) error {
+	d, err := tx.FindRecordById("documents", read.Id)
+	if err != nil {
 		return err
 	}
-	return keepUpdatedAt(tx, d.Record, updatedAt)
+	if d.GetString("state") != read.GetString("state") || d.GetString("content") != read.GetString("content") {
+		return errDocumentChanged
+	}
+	updatedAt := d.GetDateTime("updatedAt")
+	d.Set("state", a.State)
+	d.Set("content", a.Content)
+	if err := tx.SaveWithContext(r.Ctx, d); err != nil {
+		return err
+	}
+	return keepUpdatedAt(tx, d, updatedAt)
 }
 
 func (h *handlers) update(r *service.Request, b api.Body) error {
@@ -156,7 +210,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := authorizeComment(r, r.E.App, c, "update", "comment"); err != nil {
+	if _, err := authorizeComment(r, r.E.App, c, "update", "comment"); err != nil {
 		return err
 	}
 	if data, err = h.prepare(r, data, text); err != nil {
@@ -206,7 +260,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err := authorizeComment(r, tx, c, "delete", "comment"); err != nil {
+		if _, err := authorizeComment(r, tx, c, "delete", "comment"); err != nil {
 			return err
 		}
 		// destroyWithCtx on a paranoid model: deletedAt is set and the event
@@ -260,7 +314,7 @@ func (h *handlers) setResolved(r *service.Request, b api.Body, action string, ch
 		if c, err = findComment(tx, id); err != nil {
 			return err
 		}
-		if _, _, err := authorizeComment(r, tx, c, action, "update"); err != nil {
+		if _, err := authorizeComment(r, tx, c, action, "update"); err != nil {
 			return err
 		}
 		if err := change(c); err != nil {

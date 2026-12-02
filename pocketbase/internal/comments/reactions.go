@@ -49,28 +49,33 @@ func isEmoji(r rune) bool {
 	return false
 }
 
-// reactionTarget finds the comment of comments.add_reaction and
-// remove_reaction and checks the actor may comment on its document and take
-// the action on the comment.
-func reactionTarget(r *service.Request, app core.App, id, action string) (*core.Record, error) {
-	c, err := findComment(app, id)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := loadDocument(r, app, c.GetString("documentId"), "comment"); err != nil {
-		return nil, err
-	}
-	users, err := commentUsers(app, []*core.Record{c})
-	if err != nil {
-		return nil, err
-	}
-	if !policy.CanComment(r.Actor, action, c, users[c.GetString("createdById")]) {
-		return nil, api.AuthorizationError()
-	}
-	return c, nil
+func (h *handlers) addReaction(r *service.Request, b api.Body) error {
+	return h.react(r, b, "addReaction", func(tx core.App, id, emoji string, custom bool) error {
+		if custom {
+			e, err := tx.FindRecordById("emojis", emoji)
+			if err != nil || !policy.CanReadEmoji(r.Actor, e) {
+				return api.AuthorizationError()
+			}
+		}
+		return repo.New(tx).AddReaction(r.Ctx, id, emoji)
+	})
 }
 
-func (h *handlers) addReaction(r *service.Request, b api.Body) error {
+func (h *handlers) removeReaction(r *service.Request, b api.Body) error {
+	return h.react(r, b, "removeReaction", func(tx core.App, id, emoji string, _ bool) error {
+		// A missing reaction is authorize(user, "delete", null). The store
+		// removes the actor's own reaction, so the owner check holds.
+		err := repo.New(tx).RemoveReaction(r.Ctx, id, emoji)
+		if errors.Is(err, repo.ErrNotFound) {
+			return api.AuthorizationError()
+		}
+		return err
+	})
+}
+
+// react is comments.add_reaction and remove_reaction: the actor must be
+// able to comment on the document and take the action on the comment.
+func (h *handlers) react(r *service.Request, b api.Body, action string, write func(tx core.App, id, emoji string, custom bool) error) error {
 	id, err := b.UUID("id")
 	if err != nil {
 		return err
@@ -80,43 +85,14 @@ func (h *handlers) addReaction(r *service.Request, b api.Body) error {
 		return err
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if _, err := reactionTarget(r, tx, id, "addReaction"); err != nil {
+		c, err := findComment(tx, id)
+		if err != nil {
 			return err
 		}
-		if custom {
-			e, err := tx.FindRecordById("emojis", emoji)
-			if err != nil || !policy.CanReadEmoji(r.Actor, e) {
-				return api.AuthorizationError()
-			}
-		}
-		return repo.New(tx).AddReaction(r.Ctx, id, emoji)
-	})
-	if err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{"success": true})
-}
-
-func (h *handlers) removeReaction(r *service.Request, b api.Body) error {
-	id, err := b.UUID("id")
-	if err != nil {
-		return err
-	}
-	emoji, _, err := readEmoji(b)
-	if err != nil {
-		return err
-	}
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		if _, err := reactionTarget(r, tx, id, "removeReaction"); err != nil {
+		if _, err := authorizeComment(r, tx, c, action, "comment"); err != nil {
 			return err
 		}
-		// A missing reaction is authorize(user, "delete", null). The store
-		// removes the actor's own reaction, so the owner check holds.
-		err := repo.New(tx).RemoveReaction(r.Ctx, id, emoji)
-		if errors.Is(err, repo.ErrNotFound) {
-			return api.AuthorizationError()
-		}
-		return err
+		return write(tx, id, emoji, custom)
 	})
 	if err != nil {
 		return err
@@ -140,7 +116,7 @@ func (h *handlers) listReactions(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := authorizeComment(r, app, c, "readReaction", "read"); err != nil {
+	if _, err := authorizeComment(r, app, c, "readReaction", "read"); err != nil {
 		return err
 	}
 

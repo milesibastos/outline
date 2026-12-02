@@ -5,10 +5,10 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 func (h *handlers) info(r *service.Request, b api.Body) error {
@@ -24,7 +24,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, _, err := authorizeComment(r, r.E.App, c, "read", "read")
+	d, err := authorizeComment(r, r.E.App, c, "read", "read")
 	if err != nil {
 		return err
 	}
@@ -110,19 +110,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			policy.AccessibleDocuments(r.Actor, false),
 		}
 		if collectionID != "" {
-			c, err := records.FindByPk(app, "collections", collectionID, false)
+			c, err := collections.Load(r, app, collectionID, "readDocument", false)
 			if err != nil {
 				return err
-			}
-			if c == nil {
-				return api.AuthorizationError()
-			}
-			loaded, err := policy.LoadCollection(app, r.Actor, c)
-			if err != nil {
-				return err
-			}
-			if !policy.CanCollection(r.Actor, "readDocument", loaded) {
-				return api.AuthorizationError()
 			}
 			join = append(join, dbx.HashExp{"documents.outlineCollectionId": c.Id})
 		}

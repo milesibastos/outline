@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -67,6 +69,21 @@ type Comments interface {
 	// CommentMarks lists the comment marks of a document
 	// (DocumentHelper.getCommentMarks).
 	CommentMarks(ctx context.Context, doc DocumentSource) ([]CommentMark, error)
+}
+
+var (
+	_ Comments = (*Sidecar)(nil)
+	_ Comments = (*Stub)(nil)
+)
+
+// ValidationMessage returns the message of the sidecar refusing the input
+// (see IsValidation).
+func ValidationMessage(err error) (string, bool) {
+	var se *Error
+	if errors.As(err, &se) && se.Status == http.StatusBadRequest {
+		return se.Message, true
+	}
+	return "", false
 }
 
 // AnchorText is ProsemirrorHelper.getAnchorTextForComment: the texts of the
@@ -204,19 +221,16 @@ func (s *Stub) AnchorComment(ctx context.Context, a CommentAnchor) (*Anchored, e
 		return nil, err
 	}
 	mark := stubNode{Type: "comment", Attrs: map[string]any{"id": a.CommentID, "userId": a.UserID, "draft": false, "resolved": false}}
-	found := false
-	if a.AnchorText != "" {
-		found = doc.markText(a.AnchorText, mark)
-		if !found {
+	switch {
+	case a.AnchorText != "":
+		if !doc.markText(a.AnchorText, mark) {
 			return nil, validation("anchorText was not found in the document")
 		}
-	} else if a.AnchorNodeID != "" {
-		found = doc.markNode(a.AnchorNodeID, mark)
-		if !found {
+	case a.AnchorNodeID != "":
+		if !doc.markNode(a.AnchorNodeID, mark) {
 			return nil, validation("anchorNodeId was not found in the document")
 		}
-	}
-	if !found {
+	default:
 		return nil, nil
 	}
 	data, err := json.Marshal(doc)
@@ -256,15 +270,7 @@ func (s *Stub) CommentMarks(ctx context.Context, src DocumentSource) ([]CommentM
 }
 
 func (s *Stub) source(ctx context.Context, src DocumentSource) (*stubNode, error) {
-	data := src.Content
-	var err error
-	switch {
-	case len(data) > 0:
-	case src.State != "":
-		data, err = s.StateToProsemirror(ctx, src.State)
-	default:
-		data, err = s.MarkdownToProsemirror(ctx, src.Text)
-	}
+	data, err := DocumentData(ctx, s, src.Content, src.State, src.Text)
 	if err != nil {
 		return nil, err
 	}

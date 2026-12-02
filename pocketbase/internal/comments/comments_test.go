@@ -7,10 +7,12 @@ package comments_test
 // server/sidecar/comments.test.ts; here the content.Stub stands in.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -682,5 +684,57 @@ func TestListReactions(t *testing.T) {
 		if r["commentId"] != c.Id || r["user"].(map[string]any)["id"] != r["userId"] {
 			t.Fatalf("unexpected reaction %v", r)
 		}
+	}
+}
+
+// racingStub changes the document the first time a comment is anchored, as
+// an editor saving at the same moment would.
+type racingStub struct {
+	*content.Stub
+	app   core.App
+	raced bool
+}
+
+func (s *racingStub) AnchorComment(ctx context.Context, a content.CommentAnchor) (*content.Anchored, error) {
+	if !s.raced {
+		s.raced = true
+		var docID string
+		_ = s.app.DB().Select("id").From("documents").Where(dbx.NewExp("content LIKE '%brown fox%'")).Row(&docID)
+		d, err := s.app.FindRecordById("documents", docID)
+		if err != nil {
+			return nil, err
+		}
+		d.Set("content", map[string]any{"type": "doc", "content": []any{
+			paragraph("The quick brown fox jumps")["content"].([]any)[0],
+		}})
+		if err := s.app.Save(d); err != nil {
+			return nil, err
+		}
+	}
+	return s.Stub.AnchorComment(ctx, a)
+}
+
+func TestCreateAnchoredRetriesWhenTheDocumentChanges(t *testing.T) {
+	app := testutil.App(t)
+	stub := &racingStub{Stub: &content.Stub{}, app: app}
+	deps := service.Deps{Content: stub, Collab: stub.Stub, Jobs: &testutil.Jobs{}}.WithDefaults(app)
+	repo.RegisterHooks(app, deps.Events)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, comments.Audited)...)
+	collections.Register(app, deps)
+	documents.Register(app, deps)
+	comments.Register(app, deps)
+	f := &fixture{app: app, handler: testutil.Handler(t, app)}
+	f.team = testutil.Team(t, app, "Acme")
+	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
+	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
+	open := f.as(t, f.admin).Post("/api/collections.create", map[string]any{"name": "Open", "permission": "read_write"}).Expect(t, http.StatusOK).Data()
+	doc := f.document(t, f.find(t, "collections", open["id"].(string)), map[string]any{"content": imageDocument()})
+
+	res := f.as(t, f.member).Post("/api/comments.create", map[string]any{"documentId": doc.Id, "text": "x", "anchorText": "brown fox"}).Expect(t, http.StatusOK)
+	// The mark was added to the changed document, which keeps the edit.
+	stored := f.find(t, "documents", doc.Id)
+	marks, _ := stub.CommentMarks(t.Context(), content.DocumentSource{Content: content.Data(stored.GetString("content"))})
+	if len(marks) != 1 || marks[0].ID != res.Data()["id"] || !strings.Contains(stored.GetString("content"), "jumps") {
+		t.Fatalf("expected the mark on the changed document, got %s", stored.GetString("content"))
 	}
 }

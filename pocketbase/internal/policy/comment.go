@@ -55,10 +55,5 @@ func CommentPolicies(a *Actor, comments []*core.Record, users map[string]*core.R
 	return out
 }
 
-// CanDeleteReaction is "delete" on a reaction (isOwner).
-func CanDeleteReaction(a *Actor, reaction *core.Record) bool {
-	return reaction != nil && reaction.GetString("userId") == a.ID()
-}
-
 // CanReadEmoji is "read" on a custom emoji (isTeamModel).
 func CanReadEmoji(a *Actor, emoji *core.Record) bool { return a.inTeam(emoji) }

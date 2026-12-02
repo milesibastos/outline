@@ -14,10 +14,11 @@ package comments
 import (
 	"database/sql"
 	"errors"
+	"sync"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -83,10 +84,8 @@ func enabled(fn service.Handler) service.Handler {
 // findComment is Comment.findByPk with rejectOnEmpty: a missing or deleted
 // comment is not found.
 func findComment(app core.App, id string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(commentsName).
-		AndWhere(dbx.HashExp{"id": id, "deletedAt": ""}).Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
+	rec, err := records.FindByPk(app, commentsName, id, false)
+	if err == nil && rec == nil {
 		return nil, api.NotFoundError()
 	}
 	return rec, err
@@ -113,18 +112,17 @@ func loadDocument(r *service.Request, app core.App, id, action string) (*policy.
 	return d, nil
 }
 
-// authorizeComment loads the comment's author and checks the action on the
-// comment, then the document action on its document.
-func authorizeComment(r *service.Request, app core.App, c *core.Record, action, documentAction string) (*policy.Document, map[string]*core.Record, error) {
-	users, err := commentUsers(app, []*core.Record{c})
-	if err != nil {
-		return nil, nil, err
+// authorizeComment checks the action on the comment, then the document
+// action on its document, which it returns.
+func authorizeComment(r *service.Request, app core.App, c *core.Record, action, documentAction string) (*policy.Document, error) {
+	author, err := app.FindRecordById("users", c.GetString("createdById"))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
 	}
-	if !policy.CanComment(r.Actor, action, c, users[c.GetString("createdById")]) {
-		return nil, nil, api.AuthorizationError()
+	if !policy.CanComment(r.Actor, action, c, author) {
+		return nil, api.AuthorizationError()
 	}
-	d, err := loadDocument(r, app, c.GetString("documentId"), documentAction)
-	return d, users, err
+	return loadDocument(r, app, c.GetString("documentId"), documentAction)
 }
 
 // commentUsers loads the authors and resolvers of comments by id, deleted
@@ -137,34 +135,45 @@ func commentUsers(app core.App, comments []*core.Record) (map[string]*core.Recor
 	return present.ByID(app, "users", ids)
 }
 
-// source returns the stored forms of a document for the sidecar.
-func source(d *core.Record) content.DocumentSource {
-	s := content.DocumentSource{State: d.GetString("state"), Text: d.GetString("text")}
-	if !records.IsNull(d, "content") {
-		s.Content = content.Data(d.GetString("content"))
+// source returns the one stored form of a document the sidecar reads:
+// its content, else its state, else its text (DocumentHelper.toProsemirror).
+// preferState puts the state first, as DocumentHelper.toState does.
+func source(d *core.Record, preferState bool) content.DocumentSource {
+	state := d.GetString("state")
+	switch {
+	case preferState && state != "":
+		return content.DocumentSource{State: state}
+	case !records.IsNull(d, "content"):
+		return content.DocumentSource{Content: content.Data(d.GetString("content"))}
+	case state != "":
+		return content.DocumentSource{State: state}
 	}
-	return s
+	return content.DocumentSource{Text: d.GetString("text")}
 }
 
 // anchorTexts returns the anchor text of each comment that has marks in
 // its document, keyed by comment id. docs holds the comments' documents.
+// The marks of each document are read once, several documents at a time.
 func (h *handlers) anchorTexts(r *service.Request, comments []*core.Record, docs map[string]*core.Record) (map[string]string, error) {
-	marks := map[string][]content.CommentMark{}
+	var mu sync.Mutex
+	marks := make(map[string][]content.CommentMark, len(docs))
+	g, ctx := errgroup.WithContext(r.Ctx)
+	g.SetLimit(content.SidecarConcurrency)
+	for id, d := range docs {
+		g.Go(func() error {
+			m, err := h.conv.CommentMarks(ctx, source(d, false))
+			mu.Lock()
+			marks[id] = m
+			mu.Unlock()
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for _, c := range comments {
-		docID := c.GetString("documentId")
-		d := docs[docID]
-		if d == nil {
-			continue
-		}
-		if _, ok := marks[docID]; !ok {
-			m, err := h.conv.CommentMarks(r.Ctx, source(d))
-			if err != nil {
-				return nil, err
-			}
-			marks[docID] = m
-		}
-		if text, ok := content.AnchorText(marks[docID], c.Id); ok {
+		if text, ok := content.AnchorText(marks[c.GetString("documentId")], c.Id); ok {
 			out[c.Id] = text
 		}
 	}
@@ -200,9 +209,8 @@ func respond(r *service.Request, comments []*core.Record, anchors map[string]str
 // sidecarError reports the sidecar refusing the content as the request's
 // validation error.
 func sidecarError(err error) error {
-	var se *content.Error
-	if errors.As(err, &se) && content.IsValidation(err) {
-		return api.ValidationError("%s", se.Message)
+	if msg, ok := content.ValidationMessage(err); ok {
+		return api.ValidationError("%s", msg)
 	}
 	return err
 }
