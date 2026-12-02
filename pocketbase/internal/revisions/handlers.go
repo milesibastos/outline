@@ -286,12 +286,13 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	// Document.findByPk with rejectOnEmpty.
+	// Document.findByPk with rejectOnEmpty: unlike documents.Load, a
+	// missing document (deleted, or a template) is not found.
 	rec, err := documents.Find(r.E.App, rev.GetString("documentId"), false)
 	if err != nil {
 		return err
 	}
-	if rec == nil {
+	if rec == nil || rec.GetBool("template") {
 		return api.NotFoundError()
 	}
 	docs, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{rec}, false)
@@ -301,9 +302,5 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if !policy.CanDocument(r.Actor, "listRevisions", docs[0]) || !policy.CanDocument(r.Actor, "download", docs[0]) {
 		return api.AuthorizationError()
 	}
-	data, err := Data(r.Ctx, h.deps.Content, rev)
-	if err != nil {
-		return err
-	}
-	return documents.ExportRevision(r, h.deps, rec, rev, data)
+	return documents.ExportRevision(r, h.deps, rec, rev)
 }

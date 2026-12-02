@@ -1,11 +1,7 @@
 package revisions_test
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
-	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,8 +15,6 @@ import (
 )
 
 // --- revisions.export (revisions.test.ts) -----------------------------------
-
-var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
 
 const imageID = "6f1c1e3a-0000-4000-8000-000000000001"
 
@@ -57,28 +51,6 @@ func (f *fixture) export(t *testing.T, user *core.Record, accept, id string) tes
 	return c.Post("/api/revisions.export", map[string]any{"id": id})
 }
 
-// unzip returns the entries of a zip response.
-func unzip(t *testing.T, res testutil.Response) map[string]string {
-	t.Helper()
-	if ct := res.Header().Get("Content-Type"); ct != "application/zip" {
-		t.Fatalf("expected a zip, got %q: %s", ct, res.Body.String())
-	}
-	z, err := zip.NewReader(bytes.NewReader(res.Body.Bytes()), int64(res.Body.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, file := range z.File {
-		r, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(r)
-		out[file.Name] = string(b)
-	}
-	return out
-}
-
 // should stream a zip when the revision has attachments
 func TestExportZip(t *testing.T) {
 	f := setup(t)
@@ -89,8 +61,8 @@ func TestExportZip(t *testing.T) {
 		t.Fatalf("unexpected disposition %q", got)
 	}
 	location := "attachments/" + imageID + ".png"
-	entries := unzip(t, res)
-	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, []string{location, "export-test.md"}) {
+	entries := testutil.Unzip(t, res)
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{location, "export-test.md"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	md := entries["export-test.md"]
@@ -100,7 +72,7 @@ func TestExportZip(t *testing.T) {
 
 	// HTML inlines no images in a revision export: they go into the zip.
 	res = f.export(t, f.member, "text/html", rev.Id).Expect(t, http.StatusOK)
-	if got := slices.Sorted(maps.Keys(unzip(t, res))); !slices.Equal(got, []string{location, "export-test.html"}) {
+	if got := testutil.EntryNames(testutil.Unzip(t, res)); !slices.Equal(got, []string{location, "export-test.html"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 }
@@ -115,9 +87,9 @@ func TestExportTextBundle(t *testing.T) {
 		t.Fatalf("unexpected disposition %q", got)
 	}
 	const bundle = "export-test.textbundle"
-	entries := unzip(t, res)
+	entries := testutil.Unzip(t, res)
 	want := []string{bundle + "/assets/photo.png", bundle + "/info.json", bundle + "/text.markdown"}
-	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, want) {
+	if got := testutil.EntryNames(entries); !slices.Equal(got, want) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	if entries[bundle+"/assets/photo.png"] != "image-data" || !strings.Contains(entries[bundle+"/text.markdown"], "assets/photo.png") {
@@ -139,8 +111,8 @@ func TestExportTextBundle(t *testing.T) {
 	doc := f.doc(t, f.open, f.member)
 	f.save(t, doc, map[string]any{"title": "Plain Export"})
 	plain := f.revision(t, doc, f.member, nil)
-	entries = unzip(t, f.export(t, f.member, "application/x-textbundle", plain.Id).Expect(t, http.StatusOK))
-	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, []string{"plain-export.textbundle/info.json", "plain-export.textbundle/text.markdown"}) {
+	entries = testutil.Unzip(t, f.export(t, f.member, "application/x-textbundle", plain.Id).Expect(t, http.StatusOK))
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{"plain-export.textbundle/info.json", "plain-export.textbundle/text.markdown"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 }
@@ -196,7 +168,12 @@ func TestExportAuthorization(t *testing.T) {
 	f.save(t, f.team, map[string]any{"preferences": map[string]any{"viewersCanExport": false}})
 	f.export(t, f.viewer, "", rev.Id).Expect(t, http.StatusForbidden)
 
-	// A missing revision, or a revision of a deleted document, is not found.
+	// A missing revision, or a revision of a template or of a deleted
+	// document, is not found.
+	tmpl := f.doc(t, f.open, f.admin)
+	tmplRev := f.revision(t, tmpl, f.admin, nil)
+	f.save(t, tmpl, map[string]any{"template": true})
+	f.export(t, f.admin, "", tmplRev.Id).Expect(t, http.StatusNotFound)
 	f.export(t, f.admin, "", "0b4f1c1e-0000-4000-8000-00000000dead").Expect(t, http.StatusNotFound)
 	f.save(t, doc, map[string]any{"deletedAt": types.NowDateTime(), "deletedById": f.admin.Id})
 	f.export(t, f.admin, "", rev.Id).Expect(t, http.StatusNotFound)

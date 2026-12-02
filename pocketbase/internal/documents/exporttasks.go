@@ -318,7 +318,7 @@ func (t *treeExport) addDocument(z *files.Archive, id, pathInZip string) error {
 	}
 	var text string
 	if t.format == "html" {
-		text, err = documentHTML(t.ctx, t.deps.Content, d, d, data, false)
+		text, err = documentHTML(t.ctx, t.deps.Content, d.GetString("title"), d, data, false)
 	} else {
 		text, err = documentMarkdown(t.ctx, t.deps.Content, d, data)
 	}
