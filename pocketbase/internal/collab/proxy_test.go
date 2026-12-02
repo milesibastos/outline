@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -26,7 +28,7 @@ func upgradeEcho(t *testing.T, headers chan<- http.Header) *httptest.Server {
 			return
 		}
 		defer conn.Close()
-		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: " + r.Header.Get("Upgrade") + "\r\nConnection: Upgrade\r\n\r\n")
 		_ = brw.Flush()
 		_, _ = io.Copy(conn, brw)
 	}))
@@ -37,6 +39,13 @@ func upgradeEcho(t *testing.T, headers chan<- http.Header) *httptest.Server {
 // proxyServer serves the /collaboration proxy to the backend, trusting the
 // given client address headers like PocketBase's trusted proxy settings.
 func proxyServer(t *testing.T, backendURL string, trustedHeaders ...string) *httptest.Server {
+	t.Helper()
+	srv, _ := proxyApp(t, backendURL, trustedHeaders...)
+	return srv
+}
+
+// proxyApp is proxyServer, and the app that serves it.
+func proxyApp(t *testing.T, backendURL string, trustedHeaders ...string) (*httptest.Server, core.App) {
 	t.Helper()
 	app := testutil.App(t)
 	app.Settings().TrustedProxy.Headers = trustedHeaders
@@ -55,17 +64,23 @@ func proxyServer(t *testing.T, backendURL string, trustedHeaders ...string) *htt
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, app
 }
 
 func dialUpgrade(t *testing.T, srv *httptest.Server, extra string) {
+	t.Helper()
+	dialRoom(t, srv, "document.abc", "test", extra)
+}
+
+// dialRoom opens a connection to the room, switching to the protocol.
+func dialRoom(t *testing.T, srv *httptest.Server, room, protocol, extra string) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	_, _ = io.WriteString(conn, "GET /collaboration/document.abc HTTP/1.1\r\nHost: outline.test\r\nUpgrade: test\r\nConnection: Upgrade\r\n"+extra+"\r\n")
+	_, _ = io.WriteString(conn, "GET /collaboration/"+room+" HTTP/1.1\r\nHost: outline.test\r\nUpgrade: "+protocol+"\r\nConnection: Upgrade\r\n"+extra+"\r\n")
 	br := bufio.NewReader(conn)
 	res, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -74,6 +89,7 @@ func dialUpgrade(t *testing.T, srv *httptest.Server, extra string) {
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", res.StatusCode)
 	}
+	return conn
 }
 
 func TestProxyForwardsTheClientAddressOnly(t *testing.T) {
@@ -102,5 +118,52 @@ func TestProxyForwardsTheTrustedClientAddress(t *testing.T) {
 
 	if got := (<-headers).Get("X-Forwarded-For"); got != "203.0.113.9" {
 		t.Errorf("X-Forwarded-For = %q, want the client address behind the trusted proxy", got)
+	}
+}
+
+func TestProxyCountsCollaborationSessions(t *testing.T) {
+	headers := make(chan http.Header, 3)
+	srv, app := proxyApp(t, upgradeEcho(t, headers).URL)
+
+	first := dialRoom(t, srv, "document.abc.2", "websocket", "")
+	second := dialRoom(t, srv, "document.abc", "websocket", "")
+	// Other protocols and rooms are not collaboration sessions.
+	dialRoom(t, srv, "document.other", "test", "")
+	if !SessionExists(app, "abc") || SessionExists(app, "other") {
+		t.Fatal("expected a session of abc only")
+	}
+
+	first.Close()
+	second.Close()
+	waitFor(t, func() bool { return !SessionExists(app, "abc") })
+}
+
+// waitFor waits until cond holds, as a closed connection ends its proxied
+// request asynchronously.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDocumentIDOf(t *testing.T) {
+	for room, want := range map[string]string{
+		"document.abc":   "abc",
+		"document.abc.3": "abc",
+		"document.abc.x": "",
+		"document.":      "",
+		"collection.abc": "",
+		"document.a.1.2": "",
+		"":               "",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/collaboration/"+room, nil)
+		if got := documentIDOf(r); got != want {
+			t.Errorf("documentIDOf(%q) = %q, want %q", room, got, want)
+		}
 	}
 }

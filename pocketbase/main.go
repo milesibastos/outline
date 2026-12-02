@@ -71,6 +71,7 @@ func main() {
 	documents.RegisterTasks(queue)
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
+	collab.RegisterTasks(queue, deps)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
