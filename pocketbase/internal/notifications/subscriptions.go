@@ -235,7 +235,7 @@ func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	return e.Redirect(http.StatusFound, auth.TeamBaseURL(h.deps.Auth, e, team)+"/home?notice="+unsubscribeDocumentNotice)
+	return e.Redirect(http.StatusFound, auth.TeamBaseURL(e, h.deps.Auth, team)+"/home?notice="+unsubscribeDocumentNotice)
 }
 
 // find returns the user's subscription to the target, or nil. Deleted ones

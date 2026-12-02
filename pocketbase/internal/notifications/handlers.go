@@ -318,7 +318,7 @@ func (h *handlers) unsubscribeLink(e *core.RequestEvent) error {
 	if team == nil {
 		return e.Redirect(http.StatusFound, auth.BaseURL(h.deps.Auth, e)+"?notice=invalid-auth")
 	}
-	return e.Redirect(http.StatusFound, auth.TeamBaseURL(h.deps.Auth, e, team)+"/settings/notifications?success")
+	return e.Redirect(http.StatusFound, auth.TeamBaseURL(e, h.deps.Auth, team)+"/settings/notifications?success")
 }
 
 // unsubscribeOneClick is POST notifications.unsubscribe, the RFC 8058

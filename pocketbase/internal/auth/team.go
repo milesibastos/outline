@@ -11,6 +11,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // teamForHost is getTeamFromContext in server/utils/passport.ts. In a
@@ -24,7 +26,7 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	if !cfg.CloudHosted {
 		q = q.OrderBy("createdAt DESC")
 	} else {
-		base := baseDomain(cfg)
+		base := urls.BaseDomain(cfg.URL)
 		switch {
 		case host == "" || host == base:
 			return nil, nil
@@ -46,21 +48,6 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	return team, nil
 }
 
-// baseDomain is getBaseDomain in shared/utils/domains.ts: the host of the
-// URL setting without a reserved first label, so "app.example.com" gives
-// "example.com" and workspaces live at "<subdomain>.example.com".
-func baseDomain(cfg Config) string {
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	if first, rest, ok := strings.Cut(host, "."); ok && slices.Contains(reservedSubdomains, first) {
-		return rest
-	}
-	return host
-}
-
 // cookieDomain is getCookieDomain in shared/utils/domains.ts. When cloud
 // hosted, cookies set on the base domain or on a workspace subdomain are
 // shared by all of them, since sign-in finishes on the URL setting's host
@@ -69,37 +56,54 @@ func cookieDomain(cfg Config, host string) string {
 	if !cfg.CloudHosted {
 		return ""
 	}
-	base := baseDomain(cfg)
+	base := urls.BaseDomain(cfg.URL)
 	if base == "" || (host != base && !strings.HasSuffix(host, "."+base)) {
 		return ""
 	}
 	return base
 }
 
-// teamURL is Team.url for a workspace on a subdomain when cloud hosted, eg
-// "https://acme.example.com". It returns "" otherwise, where the workspace is
-// served from the URL setting's host.
+// teamURL is Team.url for a workspace on its custom domain, or on a
+// subdomain when cloud hosted, eg "https://acme.example.com". It returns ""
+// otherwise, where the workspace is served from the URL setting's host.
 func teamURL(cfg Config, team *core.Record) string {
-	subdomain := team.GetString("subdomain")
-	base := baseDomain(cfg)
+	if domain := team.GetString("domain"); domain != "" {
+		return hostURL(cfg, domain)
+	}
+	return subdomainURL(cfg, team)
+}
+
+// subdomainURL is the workspace's URL on its subdomain when cloud hosted,
+// where the session cookie set on the base domain reaches it. It returns ""
+// otherwise.
+func subdomainURL(cfg Config, team *core.Record) string {
+	subdomain, base := team.GetString("subdomain"), urls.BaseDomain(cfg.URL)
 	if !cfg.CloudHosted || subdomain == "" || base == "" {
 		return ""
 	}
+	return hostURL(cfg, subdomain+"."+base)
+}
+
+// hostURL is the URL setting's scheme and port on another host. It returns
+// "" when the URL setting is not set.
+func hostURL(cfg Config, host string) string {
 	u, err := url.Parse(cfg.URL)
-	if err != nil {
+	if err != nil || cfg.URL == "" {
 		return ""
 	}
-	host := subdomain + "." + base
 	if port := u.Port(); port != "" {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
 }
 
-// teamBaseURL is Team.url: the workspace's own URL when cloud hosted,
-// otherwise the URL setting.
+// teamBaseURL is Team.url: the workspace's own URL, otherwise the URL
+// setting.
 func (h *handlers) teamBaseURL(e *core.RequestEvent, team *core.Record) string {
-	return TeamBaseURL(h.cfg, e, team)
+	if u := teamURL(h.cfg, team); u != "" {
+		return u
+	}
+	return h.baseURL(e)
 }
 
 // tldSuffix matches a trailing top-level domain, as in Team.findAvailableSubdomain.
@@ -125,21 +129,8 @@ func normalizeSubdomain(requested string) string {
 		}
 	}
 	slug := strings.Join(words, "-")
-	if len(slug) < 3 || slices.Contains(reservedSubdomains, slug) {
+	if len(slug) < 3 || slices.Contains(urls.ReservedSubdomains, slug) {
 		return "team"
 	}
 	return slug
-}
-
-// reservedSubdomains is RESERVED_SUBDOMAINS in shared/utils/domains.ts.
-var reservedSubdomains = []string{
-	"about", "account", "admin", "advertising", "api", "app", "assets",
-	"archive", "beta", "billing", "blog", "cache", "cdn", "code", "community",
-	"dashboard", "developer", "developers", "forum", "help", "home", "http",
-	"https", "imap", "localhost", "mail", "marketing", "mcp", "mobile",
-	"multiplayer", "new", "news", "newsletter", "ns1", "ns2", "ns3", "ns4",
-	"password", "profile", "realtime", "sandbox", "script", "scripts", "setup",
-	"signin", "signup", "site", "smtp", "support", "status", "static", "stats",
-	"test", "update", "updates", "ws", "wss", "web", "websockets", "www",
-	"www1", "www2", "www3", "www4",
 }
