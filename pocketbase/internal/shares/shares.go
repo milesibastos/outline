@@ -59,6 +59,7 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 		{Name: "shares.revoke", Fn: h.revoke},
 	}
 	app.OnRecordValidate(sharesName).BindFunc(validateURLID)
+	app.OnRecordCreate(subscriptionsName).BindFunc(checkIPLimit)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
 		h.bindPublic(se.Router)
@@ -72,6 +73,15 @@ func (h *handlers) bindPublic(r *router.Router[*core.RequestEvent]) {
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.deps.Auth))
 	g.POST("/shares.info", h.public(h.info))
 	g.GET("/shares.sitemap", h.sitemap).Bind(api.RateLimit(25, time.Minute, api.ByIP))
+
+	// The subscription endpoints have no auth middleware in Node, so a
+	// session that would be refused, such as a suspended user's, does not
+	// get in their way.
+	anon := r.Group("/api").Bind(api.Envelope())
+	anon.POST("/shares.subscribe", h.public(h.subscribe)).Bind(api.RateLimit(10, time.Hour, api.ByIP))
+	anon.GET("/shares.confirmSubscription", h.confirmSubscription).Bind(api.RateLimit(10, time.Minute, api.ByIP))
+	anon.GET("/shares.unsubscribe", h.unsubscribeLink)
+	anon.POST("/shares.unsubscribe", h.unsubscribeOneClick)
 }
 
 // publicHandler serves a route whose request may have no actor.
