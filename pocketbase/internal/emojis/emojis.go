@@ -328,9 +328,13 @@ func redirect(cfg auth.Config, fc files.Config) func(e *core.RequestEvent) error
 		if shareID != "" {
 			// A looser check, as in Node: an emoji id and a published share
 			// of the same workspace.
-			teamID, err := auth.TeamIDForRequest(e, cfg)
+			team, err := auth.TeamForRequest(e, cfg)
 			if err != nil {
 				return err
+			}
+			teamID := ""
+			if team != nil {
+				teamID = team.Id
 			}
 			share, err := shares.LoadPublic(e.App, shareID, teamID)
 			if err != nil {
