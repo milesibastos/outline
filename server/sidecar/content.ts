@@ -175,24 +175,6 @@ export interface MarkdownUpdate extends DocumentSource {
 }
 
 /**
- * Changes a collaborative state to doc with a single change.
- *
- * @param state the state, base64 encoded, if there is one.
- * @param doc the new document.
- * @returns the new state, base64 encoded, or undefined without a state.
- */
-function applyToState(
-  state: string | null | undefined,
-  doc: Node
-): string | undefined {
-  return state
-    ? Buffer.from(
-        MarkdownEditHelper.applyToState(Buffer.from(state, "base64"), doc)
-      ).toString("base64")
-    : undefined;
-}
-
-/**
  * Applies Markdown to a document, like DocumentHelper.applyMarkdownToDocument.
  * Collaborative state is updated with a single change when the document has
  * state, so open editors receive the edit.
@@ -242,6 +224,7 @@ export function restoreRevision(restore: RevisionRestore): {
   state?: string;
 } {
   const revision = toNode(restore.revision);
+
   // match the editor's normalized form so open editors do not repair it
   const doc = withTrailingNode(revision);
   return {
@@ -288,4 +271,22 @@ export function serializeImport(
 ): { text: string; state: string } {
   const { text, state } = serializeForImport(toNode({ content }), title);
   return { text, state: state.toString("base64") };
+}
+
+/**
+ * Changes a collaborative state to doc with a single change.
+ *
+ * @param state the state, base64 encoded, if there is one.
+ * @param doc the new document.
+ * @returns the new state, base64 encoded, or undefined without a state.
+ */
+function applyToState(
+  state: string | null | undefined,
+  doc: Node
+): string | undefined {
+  return state
+    ? Buffer.from(
+        MarkdownEditHelper.applyToState(Buffer.from(state, "base64"), doc)
+      ).toString("base64")
+    : undefined;
 }

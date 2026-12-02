@@ -34,6 +34,12 @@ func InvalidRequestError(msg string) error {
 	return &Error{http.StatusBadRequest, "invalid_request", msg}
 }
 
+// ParamRequiredError is a required parameter that is missing, which a
+// handler checks itself rather than its schema.
+func ParamRequiredError(msg string) error {
+	return &Error{http.StatusBadRequest, "param_required", msg}
+}
+
 func AuthenticationError(msg string) error {
 	return &Error{http.StatusUnauthorized, "authentication_required", msg}
 }

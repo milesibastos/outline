@@ -95,7 +95,7 @@ describe("content", () => {
     });
     expect(restored.content).toEqual(previous);
     expect(restored.text).toEqual("original");
-    expect(stateToProsemirror(restored.state!)).toEqual(previous);
+    expect(stateToProsemirror(restored.state ?? "")).toEqual(previous);
   });
 
   it("adds the trailing paragraph when restoring a revision", () => {
@@ -105,9 +105,8 @@ describe("content", () => {
       revision: { content: markdownToProsemirror("- item") },
     });
     expect(restored.content.content?.at(-1)?.type).toEqual("paragraph");
-    expect(stateToProsemirror(restored.state!).content?.at(-1)?.type).toEqual(
-      "paragraph"
-    );
+    const restoredState = stateToProsemirror(restored.state ?? "");
+    expect(restoredState.content?.at(-1)?.type).toEqual("paragraph");
   });
 
   it("restores a revision of a document without state from its text", () => {

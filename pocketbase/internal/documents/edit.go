@@ -511,9 +511,13 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 
 // changedSince reports whether d changed after base was read, as Outline
 // rules out by reading the document under a row lock. Every save stamps
-// updatedAt; the collaboration server's first state changes only the state.
+// updatedAt, to the millisecond, and every save with hooks and every
+// collaborative save also counts a revision, so two saves in the same
+// millisecond are still told apart. The collaboration server's first state
+// changes only the state.
 func changedSince(base, d *core.Record) bool {
 	return d.GetString("updatedAt") != base.GetString("updatedAt") ||
+		d.GetInt("revisionCount") != base.GetInt("revisionCount") ||
 		d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
 		d.GetString("state") != base.GetString("state")
 }
