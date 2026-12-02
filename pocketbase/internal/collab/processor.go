@@ -6,6 +6,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -79,14 +80,14 @@ func DisconnectTargetFor(app core.App, ev events.Event) (content.DisconnectTarge
 		t = content.DisconnectTarget{UserIDs: []string{ev.UserID}}
 
 	case "collections.add_group", "collections.remove_group":
-		members, err := groupMembers(app, ev.ModelID)
+		members, err := collections.GroupUserIDs(app, ev.ModelID)
 		if err != nil || len(members) == 0 {
 			return t, false, err
 		}
 		t = content.DisconnectTarget{UserIDs: members, CollectionID: ev.CollectionID}
 
 	case "documents.add_group", "documents.remove_group", "groups.delete":
-		members, err := groupMembers(app, ev.ModelID)
+		members, err := collections.GroupUserIDs(app, ev.ModelID)
 		if err != nil || len(members) == 0 {
 			return t, false, err
 		}
@@ -144,12 +145,6 @@ func affectsAccess(ev events.Event) bool {
 		return changed
 	}
 	return true
-}
-
-func groupMembers(app core.App, groupID string) ([]string, error) {
-	var ids []string
-	err := app.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&ids)
-	return ids, err
 }
 
 // documentTree returns the document and all its descendants, archived and

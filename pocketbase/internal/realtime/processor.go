@@ -4,19 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Processor is WebsocketsProcessor: it turns events into live updates.
@@ -27,21 +28,48 @@ type Processor struct {
 	Auth auth.Config
 }
 
+// Events are the events WebsocketsProcessor sends live updates for.
+var Events = []string{
+	"templates.create", "templates.update", "templates.restore",
+	"templates.delete", "documents.create", "documents.publish",
+	"documents.restore", "documents.unpublish", "documents.unarchive",
+	"documents.permanent_delete", "documents.archive", "documents.delete",
+	"documents.update", "documents.move", "documents.add_user",
+	"documents.remove_user", "documents.add_group", "documents.remove_group",
+	"collections.create", "collections.update", "collections.delete",
+	"collections.archive", "collections.restore", "collections.move",
+	"collections.add_user", "collections.remove_user", "collections.add_group",
+	"collections.remove_group", "fileOperations.create",
+	"fileOperations.update", "imports.create", "imports.update", "pins.create",
+	"pins.update", "pins.delete", "shares.create", "shares.update",
+	"shares.revoke", "comments.create", "comments.update", "comments.delete",
+	"comments.add_reaction", "comments.remove_reaction", "notifications.create",
+	"notifications.update", "notifications.delete", "stars.delete",
+	"subscriptions.delete", "stars.create", "stars.update", "groups.create",
+	"groups.update", "groups.add_user", "groups.remove_user", "groups.delete",
+	"subscriptions.create", "teams.update", "users.update", "users.promote",
+	"users.demote", "users.signout", "users.suspend", "users.delete",
+	"userMemberships.update",
+}
+
 // Register sends live updates for the app's events: subscriptions to the
 // Topic are authenticated with deps.Auth, and every event published to the
 // queue is processed as WebsocketsProcessor does.
 func Register(app core.App, queue *jobs.Queue, deps service.Deps) *Hub {
 	hub := NewHub(app, deps.Auth)
 	p := &Processor{Hub: hub, Content: deps.Content, Auth: deps.Auth}
-	queue.Processor("WebsocketsProcessor", []string{"*"}, p.Perform)
+	queue.Processor("WebsocketsProcessor", Events, p.Perform)
 	return hub
 }
 
-// Perform sends the live updates of one event. Records that are already
+// Perform sends the live updates of one event, when anyone is listening. Records that are already
 // gone send nothing, as in the Node processor. Other failures are logged
 // and not retried: a late live update is worse than none, and the web app
 // refetches what it shows when it reconnects.
 func (p *Processor) Perform(ctx context.Context, app core.App, ev events.Event) error {
+	if !p.Hub.Active() {
+		return nil
+	}
 	if err := p.perform(ctx, app, ev); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		app.Logger().Error("Failed to send live updates", "event", ev.Name, "modelId", ev.ModelID, "error", err)
 	}
@@ -56,11 +84,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		channels, err := templateChannels(app, ev, t)
-		if err != nil {
-			return err
-		}
-		return h.Emit(channels, nil, "entities", map[string]any{
+		return h.Emit(templateChannels(app, ev, t), nil, "entities", map[string]any{
 			"event":               ev.Name,
 			"invalidatedPolicies": []string{t.Id},
 			"templateIds":         []any{descriptor(t)},
@@ -144,7 +168,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		channels = uniq(append(channels, collectionChannels(ev, src)...))
+		channels = append(channels, collectionChannels(ev, src)...)
 		collectionIDs := []any{}
 		if dest := findCollection(app, doc.GetString("outlineCollectionId"), false); dest != nil && dest.Id != src.Id {
 			collectionIDs = append(collectionIDs, descriptor(dest))
@@ -186,7 +210,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		for _, id := range collectionIDs {
 			channels = append(channels, collectionRoom(id))
 		}
-		channels = uniq(append(channels, collectionRoom(ev.CollectionID)))
+		channels = append(channels, collectionRoom(ev.CollectionID))
 		docs, err := app.FindRecordsByIds("documents", documentIDs)
 		if err != nil {
 			return err
@@ -391,29 +415,21 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		data, err := presentFileOperation(app, op)
-		if err != nil {
-			return err
-		}
-		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, data)
+		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, presentFileOperation(app, op))
 
 	case "imports.create", "imports.update":
 		imp, err := app.FindRecordById("imports", ev.ModelID)
 		if err != nil {
 			return err
 		}
-		data, err := presentImport(app, imp)
-		if err != nil {
-			return err
-		}
-		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, data)
+		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, presentImport(app, imp))
 
 	case "pins.create", "pins.update":
 		pin, err := app.FindRecordById("pins", ev.ModelID)
 		if err != nil {
 			return err
 		}
-		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentPin(pin))
+		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentStar(pin))
 
 	case "pins.delete":
 		return h.Emit([]string{pinRoom(ev.CollectionID, ev.TeamID)}, nil, ev.Name, map[string]any{"modelId": ev.ModelID})
@@ -465,11 +481,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				"emoji": ev.Data["emoji"], "commentId": ev.ModelID, "user": present.User(actor),
 			})
 		}
-		data, err := presentComment(app, comment)
-		if err != nil {
-			return err
-		}
-		return h.Emit(channels, nil, ev.Name, data)
+		return h.Emit(channels, nil, ev.Name, presentComment(app, comment))
 
 	case "notifications.create", "notifications.update":
 		n, err := app.FindRecordById("notifications", ev.ModelID)
@@ -510,11 +522,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		data, err := presentGroupUser(app, gu)
-		if err != nil {
-			return err
-		}
-		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, data); err != nil {
+		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, presentGroupUser(app, gu)); err != nil {
 			return err
 		}
 		// The user gains the group's collection and document memberships.
@@ -523,11 +531,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 			return err
 		}
 		for _, m := range memberships {
-			name := "documents.add_group"
-			if m.GetString("outlineCollectionId") != "" {
-				name = "collections.add_group"
-			}
-			if err := h.Emit([]string{userRoom(ev.UserID)}, nil, name, present.GroupMembership(m)); err != nil {
+			if err := h.Emit([]string{userRoom(ev.UserID)}, nil, groupMembershipEvent(m, "add_group"), present.GroupMembership(m)); err != nil {
 				return err
 			}
 		}
@@ -563,9 +567,8 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		var userIDs []string
-		if err := app.DB().Select("userId").From("group_users").
-			Where(dbx.HashExp{"groupId": ev.ModelID}).Column(&userIDs); err != nil {
+		userIDs, err := collections.GroupUserIDs(app, ev.ModelID)
+		if err != nil {
 			return err
 		}
 		rooms := make([]string, len(userIDs))
@@ -573,11 +576,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 			rooms[i] = userRoom(id)
 		}
 		for _, m := range memberships {
-			name := "documents.remove_group"
-			if m.GetString("outlineCollectionId") != "" {
-				name = "collections.remove_group"
-			}
-			if err := h.Emit(rooms, nil, name, present.GroupMembership(m)); err != nil {
+			if err := h.Emit(rooms, nil, groupMembershipEvent(m, "remove_group"), present.GroupMembership(m)); err != nil {
 				return err
 			}
 		}
@@ -653,70 +652,73 @@ func descriptor(r *core.Record) map[string]any {
 // Guests are never in the members room; they are in a collection's room
 // when they have a membership.
 func collectionChannels(ev events.Event, c *core.Record) []string {
-	var channels []string
-	if ev.ActorID != "" {
-		channels = append(channels, userRoom(ev.ActorID))
-	}
-	channels = append(channels, collectionRoom(c.Id))
+	channels := append(actorRooms(ev), collectionRoom(c.Id))
 	if c.GetString("permission") != "" {
 		channels = append(channels, membersRoom(c.GetString("teamId")))
 	}
 	return channels
 }
 
+// actorRooms is the actor's room, when the event has an actor.
+func actorRooms(ev events.Event) []string {
+	if ev.ActorID == "" {
+		return nil
+	}
+	return []string{userRoom(ev.ActorID)}
+}
+
+// collectionAudience is the channels of a collection, or only its room
+// when it is gone.
+func collectionAudience(app core.App, ev events.Event, id string) []string {
+	if c := findCollection(app, id, false); c != nil {
+		return collectionChannels(ev, c)
+	}
+	return []string{collectionRoom(id)}
+}
+
 // documentChannels is getDocumentEventChannels: the actor, the collection
 // of a published document, and the users and groups with a membership on
 // the document.
 func documentChannels(app core.App, ev events.Event, doc *core.Record) ([]string, error) {
-	var channels []string
-	if ev.ActorID != "" {
-		channels = append(channels, userRoom(ev.ActorID))
-	}
+	channels := actorRooms(ev)
 	if collectionID := doc.GetString("outlineCollectionId"); !doc.GetDateTime("publishedAt").IsZero() && collectionID != "" {
-		if c := findCollection(app, collectionID, false); c != nil {
-			channels = append(channels, collectionChannels(ev, c)...)
-		} else {
-			channels = append(channels, collectionRoom(collectionID))
-		}
+		channels = append(channels, collectionAudience(app, ev, collectionID)...)
 	}
+	members, err := documentMemberRooms(app, doc.Id)
+	return append(channels, members...), err
+}
 
+// documentMemberRooms is the rooms of the users and groups with a
+// membership on the document.
+func documentMemberRooms(app core.App, documentID string) ([]string, error) {
 	var userIDs, groupIDs []string
 	err := app.DB().Select("userId").From("user_permissions").
-		Where(dbx.HashExp{"documentId": doc.Id}).Column(&userIDs)
+		Where(dbx.HashExp{"documentId": documentID}).Column(&userIDs)
 	if err != nil {
 		return nil, err
 	}
 	err = app.DB().Select("groupId").From("group_permissions").
-		Where(dbx.HashExp{"documentId": doc.Id, "deletedAt": ""}).Column(&groupIDs)
+		Where(dbx.HashExp{"documentId": documentID, "deletedAt": ""}).Column(&groupIDs)
 	if err != nil {
 		return nil, err
 	}
+	rooms := make([]string, 0, len(userIDs)+len(groupIDs))
 	for _, id := range userIDs {
-		channels = append(channels, userRoom(id))
+		rooms = append(rooms, userRoom(id))
 	}
 	for _, id := range groupIDs {
-		channels = append(channels, groupRoom(id))
+		rooms = append(rooms, groupRoom(id))
 	}
-	return uniq(channels), nil
+	return rooms, nil
 }
 
 // templateChannels is getTemplateEventChannels: the actor, and the
 // template's collection or, for a workspace template, the team.
-func templateChannels(app core.App, ev events.Event, t *core.Record) ([]string, error) {
-	var channels []string
-	if ev.ActorID != "" {
-		channels = append(channels, userRoom(ev.ActorID))
-	}
+func templateChannels(app core.App, ev events.Event, t *core.Record) []string {
 	if collectionID := t.GetString("outlineCollectionId"); collectionID != "" {
-		if c := findCollection(app, collectionID, false); c != nil {
-			channels = append(channels, collectionChannels(ev, c)...)
-		} else {
-			channels = append(channels, collectionRoom(collectionID))
-		}
-	} else {
-		channels = append(channels, teamRoom(t.GetString("teamId")))
+		return append(actorRooms(ev), collectionAudience(app, ev, collectionID)...)
 	}
-	return uniq(channels), nil
+	return append(actorRooms(ev), teamRoom(t.GetString("teamId")))
 }
 
 // shareRooms is the audience of share events, as getShareEventOperator:
@@ -738,24 +740,20 @@ func shareRooms(app core.App, share *core.Record) ([]string, error) {
 	case doc != nil:
 		rooms = append(rooms, userRoom(doc.GetString("createdById")))
 	}
-	if doc != nil {
-		var userIDs, groupIDs []string
-		if err := app.DB().Select("userId").From("user_permissions").
-			Where(dbx.HashExp{"documentId": doc.Id}).Column(&userIDs); err != nil {
-			return nil, err
-		}
-		if err := app.DB().Select("groupId").From("group_permissions").
-			Where(dbx.HashExp{"documentId": doc.Id, "deletedAt": ""}).Column(&groupIDs); err != nil {
-			return nil, err
-		}
-		for _, id := range userIDs {
-			rooms = append(rooms, userRoom(id))
-		}
-		for _, id := range groupIDs {
-			rooms = append(rooms, groupRoom(id))
-		}
+	if doc == nil {
+		return rooms, nil
 	}
-	return uniq(rooms), nil
+	members, err := documentMemberRooms(app, doc.Id)
+	return append(rooms, members...), err
+}
+
+// groupMembershipEvent names the event of a group membership change by
+// whether the membership is on a collection or a document.
+func groupMembershipEvent(m *core.Record, action string) string {
+	if m.GetString("outlineCollectionId") != "" {
+		return "collections." + action
+	}
+	return "documents." + action
 }
 
 func pinRoom(collectionID, teamID string) string {
@@ -773,27 +771,18 @@ func groupMemberships(app core.App, groupID string) ([]*core.Record, error) {
 // findCollection returns a collection, or nil when it does not exist or is
 // deleted and withDeleted is not set.
 func findCollection(app core.App, id string, withDeleted bool) *core.Record {
-	if id == "" {
-		return nil
-	}
-	c, err := app.FindRecordById("collections", id)
-	if err != nil || (!withDeleted && !c.GetDateTime("deletedAt").IsZero()) {
-		return nil
-	}
+	c, _ := records.FindByPk(app, "collections", id, withDeleted)
 	return c
 }
 
 // activeDocument finds a document that is not deleted, as findByPk does
 // without paranoid: false.
 func activeDocument(app core.App, id string) (*core.Record, error) {
-	doc, err := app.FindRecordById("documents", id)
-	if err != nil {
-		return nil, err
+	doc, err := records.FindByPk(app, "documents", id, false)
+	if err == nil && doc == nil {
+		err = sql.ErrNoRows
 	}
-	if !doc.GetDateTime("deletedAt").IsZero() {
-		return nil, sql.ErrNoRows
-	}
-	return doc, nil
+	return doc, err
 }
 
 // changed returns a field's new value (attributes) or previous one.
@@ -841,16 +830,6 @@ func stringSlice(v any) []string {
 			if s, ok := x.(string); ok {
 				out = append(out, s)
 			}
-		}
-	}
-	return out
-}
-
-func uniq(s []string) []string {
-	out := s[:0:0]
-	for _, v := range s {
-		if !slices.Contains(out, v) {
-			out = append(out, v)
 		}
 	}
 	return out

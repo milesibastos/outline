@@ -2,12 +2,11 @@ package realtime
 
 import (
 	"context"
-	"net/url"
 	"path"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -17,7 +16,8 @@ import (
 // its comment; move it to the present package when that model's API is
 // ported, and call it from there.
 
-// presentStar is server/presenters/star.ts.
+// presentStar is server/presenters/star.ts, and pin.ts, which has the same
+// shape.
 func presentStar(s *core.Record) map[string]any {
 	return map[string]any{
 		"id":           s.Id,
@@ -28,9 +28,6 @@ func presentStar(s *core.Record) map[string]any {
 		"updatedAt":    present.Time(s.GetDateTime("updatedAt")),
 	}
 }
-
-// presentPin is server/presenters/pin.ts, the same shape as a star.
-func presentPin(p *core.Record) map[string]any { return presentStar(p) }
 
 // presentSubscription is server/presenters/subscription.ts.
 func presentSubscription(s *core.Record) map[string]any {
@@ -66,7 +63,7 @@ func findUser(app core.App, id string) *core.Record {
 }
 
 // presentGroupUser is server/presenters/groupUser.ts, with createdBy.
-func presentGroupUser(app core.App, gu *core.Record) (map[string]any, error) {
+func presentGroupUser(app core.App, gu *core.Record) map[string]any {
 	out := map[string]any{
 		"id":          gu.GetString("userId") + "-" + gu.GetString("groupId"),
 		"userId":      gu.GetString("userId"),
@@ -78,11 +75,11 @@ func presentGroupUser(app core.App, gu *core.Record) (map[string]any, error) {
 	if by := findUser(app, gu.GetString("createdById")); by != nil {
 		out["createdBy"] = present.User(by)
 	}
-	return out, nil
+	return out
 }
 
 // presentComment is server/presenters/comment.ts, without anchor text.
-func presentComment(app core.App, c *core.Record) (map[string]any, error) {
+func presentComment(app core.App, c *core.Record) map[string]any {
 	reactions := present.JSON(c, "reactions")
 	if reactions == nil {
 		reactions = []any{}
@@ -100,11 +97,11 @@ func presentComment(app core.App, c *core.Record) (map[string]any, error) {
 		"createdAt":       present.Time(c.GetDateTime("createdAt")),
 		"updatedAt":       present.Time(c.GetDateTime("updatedAt")),
 		"reactions":       reactions,
-	}, nil
+	}
 }
 
 // presentFileOperation is server/presenters/fileOperation.ts.
-func presentFileOperation(app core.App, op *core.Record) (map[string]any, error) {
+func presentFileOperation(app core.App, op *core.Record) map[string]any {
 	name := path.Base(op.GetString("key"))
 	if op.GetString("key") == "" {
 		name = ""
@@ -129,11 +126,11 @@ func presentFileOperation(app core.App, op *core.Record) (map[string]any, error)
 		"user":         present.User(findUser(app, op.GetString("userId"))),
 		"createdAt":    present.Time(op.GetDateTime("createdAt")),
 		"updatedAt":    present.Time(op.GetDateTime("updatedAt")),
-	}, nil
+	}
 }
 
 // presentImport is server/presenters/import.ts.
-func presentImport(app core.App, imp *core.Record) (map[string]any, error) {
+func presentImport(app core.App, imp *core.Record) map[string]any {
 	return map[string]any{
 		"id":            imp.Id,
 		"name":          imp.GetString("name"),
@@ -147,41 +144,14 @@ func presentImport(app core.App, imp *core.Record) (map[string]any, error) {
 		"createdById":   imp.GetString("createdById"),
 		"createdAt":     present.Time(imp.GetDateTime("createdAt")),
 		"updatedAt":     present.Time(imp.GetDateTime("updatedAt")),
-	}, nil
-}
-
-// teamURL is Team.url.
-func (p *Processor) teamURL(team *core.Record) string {
-	base, err := url.Parse(p.Auth.URL)
-	if err != nil || base.Host == "" {
-		return p.Auth.URL
 	}
-	if domain := team.GetString("domain"); domain != "" {
-		host := domain
-		if port := base.Port(); port != "" {
-			host += ":" + port
-		}
-		return base.Scheme + "://" + host
-	}
-	if sub := team.GetString("subdomain"); sub != "" && p.Auth.CloudHosted {
-		host := sub + "." + base.Hostname()
-		if port := base.Port(); port != "" {
-			host += ":" + port
-		}
-		return base.Scheme + "://" + host
-	}
-	return p.Auth.URL
 }
 
 // presentTeam is server/presenters/team.ts, without the billing plan.
 func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any, error) {
-	var domains []string
-	if err := app.DB().Select("name").From("team_domains").
-		Where(dbx.HashExp{"teamId": team.Id}).Column(&domains); err != nil {
+	domains, err := auth.AllowedDomains(app, team.Id)
+	if err != nil {
 		return nil, err
-	}
-	if domains == nil {
-		domains = []string{}
 	}
 	return map[string]any{
 		"id":                     team.Id,
@@ -197,7 +167,7 @@ func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any
 		"passkeysEnabled":        team.GetBool("passkeysEnabled"),
 		"subdomain":              present.Nullable(team.GetString("subdomain")),
 		"domain":                 present.Nullable(team.GetString("domain")),
-		"url":                    p.teamURL(team),
+		"url":                    auth.TeamURL(p.Auth, team),
 		"defaultUserRole":        team.GetString("defaultUserRole"),
 		"inviteRequired":         team.GetBool("inviteRequired"),
 		"allowedDomains":         domains,
@@ -254,20 +224,11 @@ func (p *Processor) presentShare(app core.App, share *core.Record) (map[string]a
 	}
 	switch {
 	case share.GetString("domain") != "":
-		base, _ := url.Parse(p.Auth.URL)
-		host := share.GetString("domain")
-		if base != nil && base.Port() != "" {
-			host += ":" + base.Port()
-		}
-		scheme := "https"
-		if base != nil && base.Scheme != "" {
-			scheme = base.Scheme
-		}
-		out["url"] = scheme + "://" + host
+		out["url"] = auth.DomainURL(p.Auth, share.GetString("domain"))
 	case share.GetString("urlId") != "":
-		out["url"] = p.teamURL(team) + "/s/" + share.GetString("urlId")
+		out["url"] = auth.TeamURL(p.Auth, team) + "/s/" + share.GetString("urlId")
 	default:
-		out["url"] = p.teamURL(team) + "/s/" + share.Id
+		out["url"] = auth.TeamURL(p.Auth, team) + "/s/" + share.Id
 	}
 	return out, nil
 }
@@ -302,9 +263,7 @@ func (p *Processor) presentNotification(ctx context.Context, app core.App, n *co
 	}
 	if id := n.GetString("commentId"); id != "" {
 		if c, err := app.FindRecordById("comments", id); err == nil {
-			if out["comment"], err = presentComment(app, c); err != nil {
-				return nil, err
-			}
+			out["comment"] = presentComment(app, c)
 		}
 	}
 	if id := n.GetString("documentId"); id != "" {
@@ -325,9 +284,7 @@ func (p *Processor) presentNotification(ctx context.Context, app core.App, n *co
 	}
 	if id := n.GetString("fileOperationId"); id != "" {
 		if op, err := app.FindRecordById("file_operations", id); err == nil {
-			if out["fileOperation"], err = presentFileOperation(app, op); err != nil {
-				return nil, err
-			}
+			out["fileOperation"] = presentFileOperation(app, op)
 		}
 	}
 	return out, nil

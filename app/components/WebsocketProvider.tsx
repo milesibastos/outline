@@ -120,19 +120,7 @@ async function revokeCollectionAccess(
 }
 
 function useConnectionHandlers() {
-  const { auth } = useStores();
-
   return (socket: SocketWithAuthentication) => {
-    // on reconnection, reset the transports option, as the Websocket
-    // connection may have failed (caused by proxy, firewall, browser, ...)
-    if (!(socket instanceof PocketBaseRealtime)) {
-      socket.io.on("reconnect_attempt", () => {
-        socket.io.opts.transports = auth?.team?.domain
-          ? ["websocket"]
-          : ["websocket", "polling"];
-      });
-    }
-
     socket.on("authenticated", () => {
       if (socket) {
         socket.authenticated = true;
@@ -921,6 +909,7 @@ function useImportHandlers() {
 }
 
 function WebsocketProvider({ children }: React.PropsWithChildren<object>) {
+  const { auth } = useStores();
   const [socket, setSocket] = useState<SocketWithAuthentication | null>(null);
 
   const registerConnectionHandlers = useConnectionHandlers();
@@ -943,16 +932,25 @@ function WebsocketProvider({ children }: React.PropsWithChildren<object>) {
     function createConnection() {
       // The Node server says it serves socket.io; the Go server serves
       // PocketBase realtime.
-      currentSocket =
-        env.REALTIME_TRANSPORT === "socket.io"
-          ? io(window.location.origin, {
-              path: "/realtime",
-              transports: ["websocket"],
-              reconnectionDelay: 1000,
-              reconnectionDelayMax: 30000,
-              withCredentials: true,
-            })
-          : new PocketBaseRealtime();
+      if (env.REALTIME_TRANSPORT === "socket.io") {
+        const socket = io(window.location.origin, {
+          path: "/realtime",
+          transports: ["websocket"],
+          reconnectionDelay: 1000,
+          reconnectionDelayMax: 30000,
+          withCredentials: true,
+        });
+        // on reconnection, reset the transports option, as the Websocket
+        // connection may have failed (caused by proxy, firewall, browser, ...)
+        socket.io.on("reconnect_attempt", () => {
+          socket.io.opts.transports = auth?.team?.domain
+            ? ["websocket"]
+            : ["websocket", "polling"];
+        });
+        currentSocket = socket;
+      } else {
+        currentSocket = new PocketBaseRealtime();
+      }
       invariant(currentSocket, "Socket should be defined");
 
       currentSocket.authenticated = false;

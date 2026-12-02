@@ -102,7 +102,7 @@ func (h *Hub) subscribe(e *core.RealtimeSubscribeRequestEvent) error {
 	if !h.cfg.CloudHosted && h.cfg.URL != "" {
 		origin := e.Request.Header.Get("Origin")
 		if origin == "" || !strings.HasPrefix(h.cfg.URL, origin) {
-			return e.JSON(http.StatusForbidden, errorBody("authorization_error", http.StatusForbidden, "Invalid origin"))
+			return auth.WriteError(e.RequestEvent, &auth.Error{ID: "authorization_error", Status: http.StatusForbidden, Message: "Invalid origin"})
 		}
 	}
 
@@ -110,7 +110,7 @@ func (h *Hub) subscribe(e *core.RealtimeSubscribeRequestEvent) error {
 	if err != nil {
 		var authErr *auth.Error
 		if errors.As(err, &authErr) {
-			return e.JSON(authErr.Status, errorBody(authErr.ID, authErr.Status, authErr.Error()))
+			return auth.WriteError(e.RequestEvent, authErr)
 		}
 		return err
 	}
@@ -120,10 +120,6 @@ func (h *Hub) subscribe(e *core.RealtimeSubscribeRequestEvent) error {
 	}
 	e.Client.Set(clientKey, &member{userID: s.User.Id, teamID: s.Team.Id, rooms: rooms})
 	return e.Next()
-}
-
-func errorBody(id string, status int, message string) map[string]any {
-	return map[string]any{"ok": false, "error": id, "status": status, "message": message}
 }
 
 // Rooms returns the rooms the Node server joins a user's socket to on
@@ -211,24 +207,43 @@ func (h *Hub) send(to []subscriptions.Client, name string, data any) error {
 	msg := subscriptions.Message{Name: Topic, Data: raw}
 
 	// Send blocks until the client's connection takes the message, so each
-	// client is sent to on its own and a stuck one is dropped.
-	var wg sync.WaitGroup
+	// client is sent to on its own, and those that miss the deadline are
+	// dropped. Discarding a client ends its pending Send.
+	done := make(chan subscriptions.Client, len(to))
 	for _, c := range to {
-		wg.Go(func() {
-			done := make(chan struct{})
-			go func() {
-				c.Send(msg)
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(sendTimeout):
+		go func() {
+			c.Send(msg)
+			done <- c
+		}()
+	}
+	pending := make(map[subscriptions.Client]bool, len(to))
+	for _, c := range to {
+		pending[c] = true
+	}
+	deadline := time.NewTimer(sendTimeout)
+	defer deadline.Stop()
+	for len(pending) > 0 {
+		select {
+		case c := <-done:
+			delete(pending, c)
+		case <-deadline.C:
+			for c := range pending {
 				c.Discard()
 			}
-		})
+			return nil
+		}
 	}
-	wg.Wait()
 	return nil
+}
+
+// Active reports whether any client is subscribed to the Topic.
+func (h *Hub) Active() bool {
+	for _, c := range h.app.SubscriptionsBroker().Clients() {
+		if c.Get(clientKey) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Disconnect closes the connections of a user, like disconnectSockets. The
@@ -247,26 +262,21 @@ func (h *Hub) Disconnect(userID string) {
 // the Node server's socketsJoin and socketsLeave calls amount to.
 func (h *Hub) Refresh(teamID, userID, room string) ([]subscriptions.Client, error) {
 	var left []subscriptions.Client
-	users := map[string]*core.Record{}
+	byUser := map[string]map[string]bool{}
 	for _, s := range h.members() {
 		if s.teamID != teamID || (userID != "" && s.userID != userID) {
 			continue
 		}
-		user, ok := users[s.userID]
+		rooms, ok := byUser[s.userID]
 		if !ok {
-			u, err := h.app.FindRecordById("users", s.userID)
-			if err != nil {
-				// The user is gone: leave every room but its own.
-				u = nil
+			// A user who is gone keeps only their own room.
+			rooms = map[string]bool{userRoom(s.userID): true}
+			if user, err := h.app.FindRecordById("users", s.userID); err == nil {
+				if rooms, err = Rooms(h.app, user); err != nil {
+					return nil, err
+				}
 			}
-			user, users[s.userID] = u, u
-		}
-		rooms := map[string]bool{userRoom(s.userID): true}
-		if user != nil {
-			var err error
-			if rooms, err = Rooms(h.app, user); err != nil {
-				return nil, err
-			}
+			byUser[s.userID] = rooms
 		}
 		s.mu.Lock()
 		if room != "" && s.rooms[room] && !rooms[room] {
