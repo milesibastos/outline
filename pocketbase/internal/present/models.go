@@ -277,7 +277,7 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			if data[i] == nil {
-				if data[i], errs[i] = p.documentData(ctx, d.Record); errs[i] != nil {
+				if data[i], errs[i] = DocumentData(ctx, p.Content, d.Record); errs[i] != nil {
 					return
 				}
 			}
@@ -290,13 +290,17 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 	return data, texts, errors.Join(errs...)
 }
 
-// documentData is DocumentHelper.toJSON for a document without stored
-// content: its Y.js state read by the sidecar, else its markdown text parsed.
-func (p *Presenter) documentData(ctx context.Context, d *core.Record) (content.Data, error) {
-	if state := d.GetString("state"); state != "" {
-		return p.Content.StateToProsemirror(ctx, state)
+// DocumentData is DocumentHelper.toJSON: the document's stored content, or
+// for a document without, its Y.js state read by the sidecar, else its
+// markdown text parsed.
+func DocumentData(ctx context.Context, conv content.Converter, d *core.Record) (content.Data, error) {
+	if data := rawJSON(d, "content"); data != nil {
+		return data, nil
 	}
-	return p.Content.MarkdownToProsemirror(ctx, d.GetString("text"))
+	if state := d.GetString("state"); state != "" {
+		return conv.StateToProsemirror(ctx, state)
+	}
+	return conv.MarkdownToProsemirror(ctx, d.GetString("text"))
 }
 
 // rawJSON returns a JSON field's stored bytes, or nil when it is empty.
