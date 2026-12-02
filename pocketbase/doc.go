@@ -59,8 +59,10 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
-  - internal/imports/: the imports.* endpoints and the Import model's rule
-    of one running import per workspace.
+  - internal/imports/: the imports.* endpoints, the Import model's rule
+    of one running import per workspace, and the processor and tasks that
+    read an import's source a few pages at a time and save it (JSON
+    exports so far).
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and

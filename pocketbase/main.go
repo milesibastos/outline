@@ -97,6 +97,7 @@ func main() {
 	documents.Register(app, deps)
 	fileoperations.Register(app, deps)
 	imports.Register(app, deps)
+	imports.RegisterTasks(app, queue, deps)
 	documents.RegisterTasks(queue)
 	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
