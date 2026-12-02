@@ -39,8 +39,8 @@ partial server/models/{Document,Template}.ts        pocketbase/internal/document
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
-ported  server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go
-ported  server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/shares/subscriptions.go # unsubscribeUrl comes with ShareSubscriptionNotificationsTask
+partial server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # all but the active scope, which comes with ShareSubscriptionNotificationsTask
+partial server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/shares/subscriptions.go # confirmUrl; unsubscribeUrl comes with ShareSubscriptionNotificationsTask
 partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
