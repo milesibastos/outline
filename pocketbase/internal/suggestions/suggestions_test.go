@@ -234,7 +234,6 @@ func TestSlowSection(t *testing.T) {
 	f := setup(t)
 	user := f.user(t, "member", nil)
 	other := f.user(t, "member", map[string]any{"name": "Elizabeth"})
-	f.h.limit = 50 * time.Millisecond
 	f.h.titles = func(r *service.Request, _ string, _, _ int) ([]*policy.Document, error) {
 		<-r.Ctx.Done()
 		return nil, r.Ctx.Err()
