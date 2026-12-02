@@ -524,6 +524,12 @@ func TestCreateComment(t *testing.T) {
 		t.Fatalf("anchored by urlId: %v", res.texts())
 	}
 
+	// Without anchorText, the prefix and suffix are ignored.
+	res = f.callTool(t, token, "create_comment", map[string]any{"documentId": doc.Id, "text": "General", "anchorPrefix": "Some"})
+	if res.isError() {
+		t.Fatalf("prefix without anchorText: %v", res.texts())
+	}
+
 	data = f.callTool(t, token, "create_comment", map[string]any{"documentId": doc.Id, "text": "Reply", "parentCommentId": parent.Id}).object(t)
 	if reply := f.record(t, "comments", data["id"].(string)); reply.GetString("parentCommentId") != parent.Id {
 		t.Fatalf("reply %v", reply.FieldsData())
@@ -574,6 +580,24 @@ func TestUpdateComment(t *testing.T) {
 	if !f.reload(t, comment).GetDateTime("resolvedAt").IsZero() {
 		t.Fatal("still resolved")
 	}
+
+	// A refused status change leaves the text as it was, as the Node tool
+	// authorizes both before saving either.
+	reply := f.comment(t, f.user, doc, map[string]any{"text": "Reply", "parentCommentId": comment.Id})
+	before := reply.GetString("data")
+	if res := f.callTool(t, token, "update_comment", map[string]any{"id": reply.Id, "text": "Edited reply", "status": "resolved"}); !res.isError() {
+		t.Fatal("resolved a reply")
+	}
+	if f.reload(t, reply).GetString("data") != before {
+		t.Fatal("text saved with a refused status change")
+	}
+
+	// A key scoped to comments.update only can still tell that nothing
+	// changed.
+	scoped := f.token(t, f.user, "/api/comments.update")
+	if res := f.callTool(t, scoped, "update_comment", map[string]any{"id": strings.ToUpper(comment.Id)}); !res.isError() || !strings.Contains(res.texts()[0], "no changes") {
+		t.Fatalf("scoped: %v", res.texts())
+	}
 }
 
 func TestDeleteComment(t *testing.T) {
@@ -616,6 +640,12 @@ func TestFetchCollection(t *testing.T) {
 	texts = f.callTool(t, f.token(t, admin), "fetch", map[string]any{"resource": "collection", "id": c.Id}).texts()
 	if len(texts) != 1 || strings.Contains(strings.Join(texts, ""), doc.Id) {
 		t.Fatalf("admin: %v", texts)
+	}
+
+	// A key scoped to collections.info gets the tree too.
+	texts = f.callTool(t, f.token(t, f.user, "/api/collections.info"), "fetch", map[string]any{"resource": "collection", "id": c.Id}).texts()
+	if len(texts) != 2 || !strings.Contains(texts[1], doc.Id) {
+		t.Fatalf("scoped: %v", texts)
 	}
 
 	share := testutil.Save(t, f.app, "shares", map[string]any{
@@ -669,6 +699,12 @@ func TestFetchDocument(t *testing.T) {
 	}
 	if metadata = f.callTool(t, token, "fetch", map[string]any{"resource": "document", "id": doc.Id}).object(t); metadata["shareUrl"] != nil {
 		t.Fatalf("revoked share: %v", metadata["shareUrl"])
+	}
+
+	// A deleted document is not found, even by who could restore it.
+	f.as(t, f.user).Post("/api/documents.delete", map[string]any{"id": doc.Id}).Expect(t, http.StatusOK)
+	if res := f.callTool(t, token, "fetch", map[string]any{"resource": "document", "id": doc.Id}); !res.isError() {
+		t.Fatalf("deleted document: %v", res.texts())
 	}
 }
 
