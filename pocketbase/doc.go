@@ -77,6 +77,8 @@ storage, search and collaboration follow.
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
+    doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.
