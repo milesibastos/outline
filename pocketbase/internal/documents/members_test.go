@@ -48,6 +48,12 @@ func TestUsers(t *testing.T) {
 	if f.count(t, "user_permissions", dbx.HashExp{"documentId": child.Id, "sourceId": source, "permission": "read_write"}) != 1 {
 		t.Fatal("expected the copy to follow the permission")
 	}
+	// Owner changes are saved silently, with a documents.update event.
+	const updatedAt = "2020-01-01 00:00:00.000Z"
+	if _, err := f.app.DB().Update("documents", dbx.Params{"updatedAt": updatedAt}, dbx.HashExp{"id": parent.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	updates := f.events(t, "documents.update", parent.Id)
 	data = admin.Post("/api/documents.add_user", map[string]any{"id": parent.Id, "userId": f.other.Id, "owner": true}).Expect(t, http.StatusOK).Data()
 	if len(data["documents"].([]any)) != 1 || !slices.Equal(f.find(t, "documents", parent.Id).GetStringSlice("ownerIds"), []string{f.other.Id}) {
 		t.Fatalf("expected an owner, got %v", data)
@@ -55,10 +61,17 @@ func TestUsers(t *testing.T) {
 	if f.find(t, "user_permissions", source).GetString("permission") != "admin" || f.events(t, "documents.add_owner", parent.Id) != 1 {
 		t.Fatal("expected the owner to manage the document")
 	}
+	if got := f.find(t, "documents", parent.Id).GetString("updatedAt"); got != updatedAt || f.events(t, "documents.update", parent.Id) != updates+1 {
+		t.Fatalf("expected a silent save with an event, got updatedAt %s", got)
+	}
+
 	// Other access removes the ownership.
 	admin.Post("/api/documents.add_user", map[string]any{"id": parent.Id, "userId": f.other.Id, "permission": "read"}).Expect(t, http.StatusOK)
 	if len(f.find(t, "documents", parent.Id).GetStringSlice("ownerIds")) != 0 {
 		t.Fatal("expected the ownership removed")
+	}
+	if got := f.find(t, "documents", parent.Id).GetString("updatedAt"); got != updatedAt || f.events(t, "documents.remove_owner", parent.Id) != 1 {
+		t.Fatalf("expected a silent save with a remove_owner event, got updatedAt %s", got)
 	}
 
 	// Inherited access is removed with its source.

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -271,7 +272,7 @@ func parentTeam(app core.App, documentID, collectionID string) string {
 func createChanges(rec, _ *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) || f.GetName() == core.FieldNameId {
+		if skipField(rec, f) || f.GetName() == core.FieldNameId {
 			continue
 		}
 		if v := rec.Get(f.GetName()); !isZero(v) {
@@ -285,7 +286,7 @@ func createChanges(rec, _ *core.Record) *Changes {
 func updateChanges(rec, orig *core.Record) *Changes {
 	c := &Changes{Attributes: map[string]any{}, Previous: map[string]any{}}
 	for _, f := range rec.Collection().Fields {
-		if skipField(f) {
+		if skipField(rec, f) {
 			continue
 		}
 		name := f.GetName()
@@ -298,10 +299,18 @@ func updateChanges(rec, orig *core.Record) *Changes {
 	return orNil(c)
 }
 
-func skipField(f core.Field) bool {
+// skippedChanges are the fields Outline marks @SkipChangeset, by
+// collection: a document's content, its derived text and Y.js state are
+// large and change with every edit, so events leave them out.
+var skippedChanges = map[string][]string{
+	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+}
+
+func skipField(rec *core.Record, f core.Field) bool {
 	// autodate fields change on every write and Outline leaves them out of
 	// changesets in practice; password-like hidden fields must never be logged.
-	return f.Type() == core.FieldTypeAutodate || f.GetHidden()
+	return f.Type() == core.FieldTypeAutodate || f.GetHidden() ||
+		slices.Contains(skippedChanges[rec.Collection().Name], f.GetName())
 }
 
 func orNil(c *Changes) *Changes {

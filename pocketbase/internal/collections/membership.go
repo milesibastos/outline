@@ -32,7 +32,10 @@ type MemberKind struct {
 }
 
 var (
-	UserMember  = MemberKind{table: usersMembers, key: "userId", members: "users", added: "add_user", removed: "remove_user"}
+	// UserMember is a user's membership (UserMembership).
+	UserMember = MemberKind{table: usersMembers, key: "userId", members: "users", added: "add_user", removed: "remove_user"}
+
+	// GroupMember is a group's membership (GroupMembership).
 	GroupMember = MemberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group", paranoid: true}
 )
 
@@ -43,8 +46,11 @@ type Scope struct {
 	Column, Namespace, ID string
 }
 
+// CollectionScope is the scope of the memberships of a collection.
 func CollectionScope(id string) Scope { return Scope{"outlineCollectionId", collectionsName, id} }
-func DocumentScope(id string) Scope   { return Scope{"documentId", documentsName, id} }
+
+// DocumentScope is the scope of the memberships of a document.
+func DocumentScope(id string) Scope { return Scope{"documentId", documentsName, id} }
 
 // live returns the condition that leaves out deleted memberships of the
 // kind, or nil when it keeps none.
