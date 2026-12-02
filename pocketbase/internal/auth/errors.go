@@ -99,6 +99,15 @@ func errAuth(message string) *Error {
 	return newError("auth_error", http.StatusBadRequest, message)
 }
 
+// errProviderUnavailable is the sign-in error for an OAuth provider that
+// answered 500 or more (server/middlewares/passport.ts). Its message is the
+// provider's id, such as "oidc", which fail sends as the provider query
+// parameter; the login page looks up the display name for that id in
+// auth.config. Log the cause before this error replaces it.
+func errProviderUnavailable(provider string) *Error {
+	return newError("provider_unavailable", http.StatusServiceUnavailable, provider)
+}
+
 func errGraph(message string) *Error {
 	return newError("graph_error", http.StatusBadRequest, message)
 }
