@@ -7,6 +7,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Helpers for the API endpoints that create workspaces and manage how
@@ -72,7 +73,7 @@ func AvailableSubdomain(app core.App, cfg Config, requested string) (string, err
 // ReservedSubdomain reports whether a subdomain is one of
 // RESERVED_SUBDOMAINS, which no workspace may take.
 func ReservedSubdomain(subdomain string) bool {
-	return slices.Contains(reservedSubdomains, subdomain)
+	return slices.Contains(urls.ReservedSubdomains, subdomain)
 }
 
 // SignInProvider is a sign-in provider configured for the deployment, as in
