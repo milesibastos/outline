@@ -3,13 +3,16 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"strconv"
 	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -20,29 +23,29 @@ import (
 type Body map[string]json.RawMessage
 
 // ReadBody reads a JSON body, or the query string of a GET request. An empty
-// body is an empty object.
+// body is an empty object. The fields of a multipart form are strings, as
+// koa-body gives them, and its files stay in e.Request.MultipartForm.
 func ReadBody(e *core.RequestEvent) (Body, error) {
 	b := Body{}
 	if e.Request.Method == "GET" {
-		for k, v := range e.Request.URL.Query() {
-			raw, _ := json.Marshal(v[0])
-			b[k] = raw
+		return stringValues(e.Request.URL.Query()), nil
+	}
+	mediaType, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type"))
+	if mediaType == "multipart/form-data" {
+		if err := parseMultipartBody(e); err != nil {
+			return nil, err
 		}
-		return b, nil
+		return stringValues(e.Request.MultipartForm.Value), nil
 	}
 
 	// The media type is matched without case, as koa-body and ParseForm do.
-	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
+	if mediaType == "application/x-www-form-urlencoded" {
 		// ParseForm keeps the form, so a form the CSRF check already read is
 		// still there.
 		if err := e.Request.ParseForm(); err != nil {
 			return nil, InvalidRequestError("invalid form body")
 		}
-		for k, v := range e.Request.PostForm {
-			enc, _ := json.Marshal(v[0])
-			b[k] = enc
-		}
-		return b, nil
+		return stringValues(e.Request.PostForm), nil
 	}
 	raw, err := io.ReadAll(e.Request.Body)
 	if err != nil {
@@ -55,6 +58,42 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		return nil, InvalidRequestError("request body must be a JSON object")
 	}
 	return b, nil
+}
+
+// ParseMultipart parses a multipart form, with its files over
+// router.DefaultMaxMemory on disk. A body over the route's limit is
+// apis.ErrRequestEntityTooLarge, which a body without a Content-Length
+// only hits while being read.
+func ParseMultipart(e *core.RequestEvent) error {
+	err := e.Request.ParseMultipartForm(router.DefaultMaxMemory)
+	if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+		return apis.ErrRequestEntityTooLarge
+	}
+	return err
+}
+
+// parseMultipartBody parses a multipart body once, for the CSRF check and
+// ReadBody alike: a body over the route's limit is
+// apis.ErrRequestEntityTooLarge, and any other failure an invalid_request.
+func parseMultipartBody(e *core.RequestEvent) error {
+	if err := ParseMultipart(e); err != nil {
+		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+			return err
+		}
+		return InvalidRequestError("invalid multipart body")
+	}
+	return nil
+}
+
+// stringValues is the first value of each key, as a string.
+func stringValues(values map[string][]string) Body {
+	b := Body{}
+	for k, v := range values {
+		if len(v) > 0 {
+			b[k], _ = json.Marshal(v[0])
+		}
+	}
+	return b
 }
 
 // Has reports whether the key was sent, null included.
@@ -165,6 +204,12 @@ type Pagination struct {
 // Paginate reads limit and offset from the query string or body, with the
 // defaults and limits of server/routes/api/middlewares/pagination.ts.
 func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
+	return PaginateDefault(e, b, 25)
+}
+
+// PaginateDefault is Paginate with another default limit, as
+// pagination({ defaultLimit }).
+func PaginateDefault(e *core.RequestEvent, b Body, defaultLimit int) (Pagination, error) {
 	q := e.Request.URL.Query()
 	read := func(key string, fallback int) (int, error) {
 		raw := q.Get(key)
@@ -180,7 +225,7 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 		}
 		return int(n), nil
 	}
-	limit, err := read("limit", 25)
+	limit, err := read("limit", defaultLimit)
 	if err != nil {
 		return Pagination{}, err
 	}

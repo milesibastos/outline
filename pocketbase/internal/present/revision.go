@@ -62,7 +62,7 @@ func (p *Presenter) Revisions(ctx context.Context, revs []*core.Record, includeC
 			if err != nil {
 				return nil, err
 			}
-			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, "")
+			text, err := p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{})
 			if err != nil {
 				return nil, err
 			}

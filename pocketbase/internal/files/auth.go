@@ -18,6 +18,11 @@ type Actor struct {
 	User, Team *core.Record
 }
 
+// ActorFor is the policy actor as a files Actor.
+func ActorFor(a *policy.Actor) *Actor {
+	return &Actor{ID: a.ID(), TeamID: a.TeamID(), IsAdmin: a.IsAdmin(), User: a.User, Team: a.Team}
+}
+
 // ActorResolver returns the user making a request, or nil when the request
 // is anonymous.
 type ActorResolver func(e *core.RequestEvent) (*Actor, error)
@@ -76,9 +81,9 @@ func policyActor(app core.App, actor *Actor) (*policy.Actor, error) {
 	return policy.ActorFor(app, user)
 }
 
-// canManageAttachment mirrors server/policies/attachment.ts: members of the
+// CanManageAttachment mirrors server/policies/attachment.ts: members of the
 // attachment's workspace who uploaded it, or workspace admins.
-func canManageAttachment(actor *Actor, attachment *core.Record) bool {
+func CanManageAttachment(actor *Actor, attachment *core.Record) bool {
 	if actor == nil || attachment.GetString("teamId") != actor.TeamID {
 		return false
 	}

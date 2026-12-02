@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/router"
@@ -43,9 +45,7 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineAttachCSRFToken",
 		Func: func(e *core.RequestEvent) error {
-			switch e.Request.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
-			default:
+			if !isSafeMethod(e) {
 				return e.Next()
 			}
 			name := csrfCookieName(e)
@@ -94,6 +94,15 @@ func RequireCSRFToken(secret, sessionCookie string) *hook.Handler[*core.RequestE
 	}
 }
 
+// isSafeMethod reports whether the request's method changes nothing.
+func isSafeMethod(e *core.RequestEvent) bool {
+	switch e.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
 // VerifyCSRFToken checks the double-submit CSRF token of a request that is
 // authenticated by the sessionCookie cookie, like verifyCSRFToken in
 // server/middlewares/csrf.ts. Safe methods, API routes that a read-only API
@@ -106,8 +115,7 @@ func RequireCSRFToken(secret, sessionCookie string) *hook.Handler[*core.RequestE
 // @param sessionCookie the name of the session cookie.
 // @return a CSRFError when the token is missing, invalid or mismatched.
 func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
-	switch e.Request.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	if isSafeMethod(e) {
 		return nil
 	}
 
@@ -132,14 +140,28 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 	}
 	input := e.Request.Header.Get(CSRFHeaderName)
 	if input == "" {
-		// A urlencoded form is parsed here; net/http keeps it for the route.
-		// Other bodies are only read when already parsed, so they are not
-		// consumed before the route binds them.
-		if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
-			_ = e.Request.ParseForm()
+		// Forms are parsed here, as koa-body parses the body before this
+		// check; net/http keeps the parsed form for ReadBody, so a form it
+		// cannot parse is refused here. JSON bodies are left unread for the
+		// route.
+		switch t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t {
+		case "application/x-www-form-urlencoded":
+			if err := e.Request.ParseForm(); err != nil {
+				if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+					return apis.ErrRequestEntityTooLarge
+				}
+				return InvalidRequestError("invalid form body")
+			}
+		case "multipart/form-data":
+			if err := parseMultipartBody(e); err != nil {
+				return err
+			}
 		}
+
+		// The body's field only, as Node reads it from the parsed body, not
+		// the query string.
 		if e.Request.MultipartForm != nil || e.Request.PostForm != nil {
-			input = e.Request.FormValue(CSRFFieldName)
+			input = e.Request.PostFormValue(CSRFFieldName)
 		}
 	}
 	if input == "" {

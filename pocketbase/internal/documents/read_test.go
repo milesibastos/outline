@@ -14,6 +14,8 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -34,18 +36,22 @@ type fixture struct {
 	jobs *testutil.Jobs
 }
 
+// testFiles is the file storage configuration of the tests.
+var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline", ImportMaxSize: 64 * 1024}
+
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	jobs := &testutil.Jobs{}
-	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
+	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs, Files: &testFiles}.WithDefaults(app)
 
 	// Registered as in main.go: repo audits the pins the endpoints delete.
 	repo.RegisterHooks(app, deps.Events)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
+	fileoperations.Register(app, deps)
 	f := &fixture{app: app, stub: stub, jobs: jobs}
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
