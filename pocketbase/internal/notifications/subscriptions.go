@@ -199,21 +199,22 @@ func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if answered, err := followOnClient(e); answered {
+	if answered, err := h.followOnClient(e); answered {
 		return err
 	}
-	if !validToken(token, urls.DocumentUnsubscribeToken(h.deps.SecretKey, userID, documentID)) {
+	if !h.validToken(token, urls.DocumentUnsubscribeToken(h.deps.SecretKey, userID, documentID)) {
 		return e.Redirect(http.StatusFound, auth.BaseURL(h.deps.Auth, e)+"?notice=invalid-auth")
 	}
 
-	var user *core.Record
+	var team *core.Record
 	err = e.App.RunInTransaction(func(tx core.App) error {
-		var err error
-		if user, err = tx.FindRecordById("users", userID); err != nil {
-			return api.NotFoundError()
+		user, t, err := findLinkUser(tx, userID)
+		if err != nil {
+			return err
 		}
-		t := Target{DocumentID: documentID}
-		sub, err := find(tx, t, userID, true)
+		team = t
+		target := Target{DocumentID: documentID}
+		sub, err := find(tx, target, userID, true)
 		if err != nil {
 			return err
 		}
@@ -223,7 +224,7 @@ func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
 		ctx := context.Background()
 		switch {
 		case sub == nil:
-			if sub, err = newSubscription(tx, userID, t); err != nil {
+			if sub, err = newSubscription(tx, userID, target); err != nil {
 				return err
 			}
 		case sub.GetDateTime("deletedAt").IsZero():
@@ -234,11 +235,7 @@ func (h *handlers) unsubscribeDocumentLink(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	teamURL, err := h.teamURL(e, user)
-	if err != nil {
-		return err
-	}
-	return e.Redirect(http.StatusFound, teamURL+"/home?notice="+unsubscribeDocumentNotice)
+	return e.Redirect(http.StatusFound, auth.TeamBaseURL(h.deps.Auth, e, team)+"/home?notice="+unsubscribeDocumentNotice)
 }
 
 // find returns the user's subscription to the target, or nil. Deleted ones
@@ -276,9 +273,17 @@ func newSubscription(app core.App, userID string, t Target) (*core.Record, error
 // subscription. A new subscription is audited as subscriptions.create. An
 // existing one is touched (updatedAt). One the user deleted, which records
 // that they opted out, is restored only with resubscribe; event processors
-// pass false so that a prior unsubscribe is respected.
+// pass false so that a prior unsubscribe is respected. It returns an error
+// when the target does not name exactly one document or collection, or when
+// ctx carries no actor.
 func Subscribe(ctx context.Context, app core.App, t Target, resubscribe bool) (*core.Record, error) {
-	actor, _ := reqctx.ActorFrom(ctx)
+	if (t.DocumentID == "") == (t.CollectionID == "") {
+		return nil, errors.New("notifications: a subscription target needs exactly one of DocumentID or CollectionID")
+	}
+	actor, ok := reqctx.ActorFrom(ctx)
+	if !ok || actor.UserID == "" {
+		return nil, errors.New("notifications: Subscribe needs an actor on the context")
+	}
 	audited := reqctx.WithEvent(ctx, reqctx.EventOptions{Name: "create"})
 	var sub *core.Record
 	err := app.RunInTransaction(func(tx core.App) error {

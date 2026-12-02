@@ -6,6 +6,7 @@ import "testing"
 // either server keep working.
 func TestLinkTokens(t *testing.T) {
 	const secret, user = "secret", "6f9619ff-8b86-4d11-b42d-00c04fc964ff"
+
 	// Computed with Node's crypto.createHash("sha256").
 	if got := UnsubscribeToken(secret, user, "documents.update"); got != "08843d3eafe9816285bd7b6162e6e12ded82d811f2552514450850f5b48b9dc2" {
 		t.Fatalf("unexpected token %q", got)
