@@ -410,10 +410,17 @@ reports the task's error, except failures that are not the import's own
 and answered without their details. The request may take 30 minutes, as
 files.create, and the sidecar's import calls five minutes each rather than
 the client's 30 seconds; as on Outline's worker, the import goes on when
-the client goes away. Images and data: links are not copied to
-attachments yet (ProsemirrorHelper.replaceImagesWithAttachments), and the
-sidecar takes bodies up to 50MB, the file base64 encoded, so a file over
-content.MaxImportSize is refused before it is read.
+the client goes away. Between the two sidecar calls the Go server copies
+the document's external images and videos, and the files of its data:
+links, to attachments, as ProsemirrorHelper.replaceImagesWithAttachments
+does: content.ImageSources finds them, files.CopyToAttachments downloads
+them on the SSRF-safe client of attachments.createFromUrl, ten at a time and
+sharing REQUEST_TIMEOUT (files.Config.RequestTimeout) at up to 10 seconds
+each, and content.ReplaceImageSources points the document at them. A file
+that fails to download keeps its URL. documents.create and documents.update
+do not copy the images of their text yet. The sidecar takes bodies up to
+50MB, the file base64 encoded, so a file over content.MaxImportSize is
+refused before it is read.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through

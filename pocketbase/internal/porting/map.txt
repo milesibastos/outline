@@ -161,7 +161,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go
-ported  server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go
+partial server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
@@ -170,7 +170,7 @@ ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/coll
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-partial server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; images are not copied to attachments yet
+ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; Go copies the images in between (content.ImageSources, files.CopyToAttachments)
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4

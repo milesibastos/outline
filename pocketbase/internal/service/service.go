@@ -86,6 +86,11 @@ func (d Deps) WithDefaults(app core.App) Deps {
 	if d.Files == nil {
 		cfg := files.ConfigFromEnv()
 		d.Files = &cfg
+	} else {
+		// A copy, so the caller's configuration is left as it is.
+		cfg := *d.Files
+		cfg.WithDefaults()
+		d.Files = &cfg
 	}
 	if d.Storage == nil {
 		d.Storage = files.NewStorage(app, d.Files.KeyPrefix)

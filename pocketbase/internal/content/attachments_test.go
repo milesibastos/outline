@@ -24,6 +24,31 @@ func TestAttachmentIDs(t *testing.T) {
 	if got := content.AttachmentIDs(content.Data("not json")); got != nil {
 		t.Fatalf("expected no ids for invalid content, got %v", got)
 	}
+
+	// A text that is not a string does not hide the other nodes' links.
+	loose := content.Data(`{"type":"doc","content":[{"type":"text","text":5},{"type":"image","attrs":{"src":"/api/attachments.redirect?id=` + b + `"}}]}`)
+	if got := content.AttachmentIDs(loose); !slices.Equal(got, []string{b}) {
+		t.Fatalf("unexpected attachment ids %v", got)
+	}
+}
+
+func TestImageSources(t *testing.T) {
+	doc := content.Data(`{"type":"doc","content":[
+		{"type":"paragraph","content":[
+			{"type":"text","text":"first","marks":[{"type":"link","attrs":{"href":"https://x.test"}},{"type":"link","attrs":{"href":"data:text/plain;base64,eA=="}}]},
+			{"type":"text","text":"spec","marks":[{"type":"bold"},{"type":"link","attrs":{"href":"data:application/pdf;base64,eA=="}}]}
+		]},
+		{"type":"image","attrs":{"src":"https://x.test/a.png","alt":null}}
+	]}`)
+	want := []content.ImageSource{
+		{URL: "https://x.test/a.png", Name: "image"},
+		{URL: "data:application/pdf;base64,eA==", Name: "spec"},
+	}
+
+	// Only a node's first link mark counts, as in Outline.
+	if got := content.ImageSources(doc); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
 }
 
 func TestSignAttachmentURLs(t *testing.T) {
