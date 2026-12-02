@@ -106,13 +106,17 @@ func TestEmojisCreate(t *testing.T) {
 func TestEmojisCreateRejectsAttachments(t *testing.T) {
 	f := setup(t)
 	doc := testutil.Document(t, f.app, testutil.Collection(t, f.app, f.user, "Open", "read_write"), f.user, "Doc", nil)
-	for name, extra := range map[string]map[string]any{
-		"a document":   {"documentId": doc.Id},
-		"an SVG":       {"contentType": "image/svg+xml"},
-		"an oversized": {"size": 100_000_000},
+	for name, tc := range map[string]struct {
+		extra   map[string]any
+		message string
+	}{
+		"a document":   {map[string]any{"documentId": doc.Id}, "Attachment cannot be used as an emoji"},
+		"an SVG":       {map[string]any{"contentType": "image/svg+xml"}, "Emoji must be a PNG, WebP, GIF, or JPEG image"},
+		"an oversized": {map[string]any{"size": 100_000_000}, "Emoji is too large – the maximum size is 976.56 KB"},
 	} {
 		// should not allow using <kind> attachment
-		f.as(t, f.user).Post("/api/emojis.create", map[string]any{"name": "party", "attachmentId": f.attachment(t, f.user, extra).Id}).Expect(t, http.StatusBadRequest)
+		f.as(t, f.user).Post("/api/emojis.create", map[string]any{"name": "party", "attachmentId": f.attachment(t, f.user, tc.extra).Id}).
+			ExpectError(t, http.StatusBadRequest, tc.message)
 		if testutil.Count(t, f.app, "emojis") != 0 {
 			t.Fatalf("expected no emoji from %s attachment", name)
 		}
@@ -151,10 +155,15 @@ func TestEmojisUpdate(t *testing.T) {
 	f.as(t, f.other).Post("/api/emojis.update", map[string]any{"id": emoji.Id, "attachmentId": f.attachment(t, f.other, nil).Id}).Expect(t, http.StatusForbidden)
 	f.as(t, f.outsider).Post("/api/emojis.update", map[string]any{"id": emoji.Id, "attachmentId": f.attachment(t, f.outsider, nil).Id}).Expect(t, http.StatusForbidden)
 
-	// should return 404 for non-existent emoji and attachment
-	f.as(t, f.user).Post("/api/emojis.update", map[string]any{"id": "550e8400-e29b-41d4-a716-446655440000", "attachmentId": next.Id}).Expect(t, http.StatusNotFound)
+	// should return 404 for non-existent emoji and attachment. The attachment
+	// exists, so the 404 is the emoji's: next went with the admin's update.
+	f.as(t, f.user).Post("/api/emojis.update", map[string]any{"id": "550e8400-e29b-41d4-a716-446655440000", "attachmentId": f.attachment(t, f.user, nil).Id}).
+		ExpectError(t, http.StatusNotFound, "Resource not found")
 	mine := f.emoji(t, f.user, "mine")
 	f.as(t, f.user).Post("/api/emojis.update", map[string]any{"id": mine.Id, "attachmentId": "550e8400-e29b-41d4-a716-446655440000"}).Expect(t, http.StatusNotFound)
+
+	// The emoji is authorized before the attachment is checked, as in Node.
+	f.as(t, f.other).Post("/api/emojis.update", map[string]any{"id": mine.Id, "attachmentId": "550e8400-e29b-41d4-a716-446655440000"}).Expect(t, http.StatusForbidden)
 
 	// should not allow using a document attachment, nor another emoji's
 	doc := testutil.Document(t, f.app, testutil.Collection(t, f.app, f.user, "Open", "read_write"), f.user, "Doc", nil)
@@ -164,6 +173,20 @@ func TestEmojisUpdate(t *testing.T) {
 		ExpectError(t, http.StatusBadRequest, "Attachment is already used by another emoji")
 	if !f.exists(t, "emojis", other.Id) || !f.exists(t, "attachments", mine.GetString("attachmentId")) {
 		t.Fatal("expected both emojis and their attachments kept")
+	}
+
+	// A writer that renames an emoji gets the model's name validations.
+	mine.Set("name", "Mine!")
+	if err := f.app.Save(mine); err == nil || !strings.Contains(err.Error(), "can only contain lowercase letters") {
+		t.Fatalf("expected the name refused, got %v", err)
+	}
+	mine.Set("name", "other")
+	if err := f.app.Save(mine); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("expected the taken name refused, got %v", err)
+	}
+	mine.Set("name", "mine")
+	if err := f.app.Save(mine); err != nil {
+		t.Fatalf("expected an unchanged name kept, got %v", err)
 	}
 }
 
