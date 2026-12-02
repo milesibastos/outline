@@ -80,6 +80,7 @@ func TestEventsListActivity(t *testing.T) {
 	if len(data) != 1 || data[0]["id"] != publish.Id {
 		t.Fatalf("unexpected events %v", data)
 	}
+
 	// The actor's IP and the changes are for the audit log only.
 	ev := data[0]
 	if _, ok := ev["actorIpAddress"]; ok || ev["changes"] != nil || ev["actor"].(map[string]any)["id"] != f.admin.Id ||
@@ -96,11 +97,14 @@ func TestEventsListActivity(t *testing.T) {
 
 func TestEventsListAuditLog(t *testing.T) {
 	f := setup(t)
+
 	// should require the audit log entitlement: self-hosted teams are on
 	// the Community plan, which has no audit log
 	f.as(t, f.admin).Post("/api/events.list", map[string]any{"auditLog": true}).Expect(t, http.StatusForbidden)
+
 	// should require authorization for audit events
 	f.as(t, f.user).Post("/api/events.list", map[string]any{"auditLog": true}).Expect(t, http.StatusForbidden)
+
 	// should require authentication
 	testutil.Anonymous(t, f.handler).Post("/api/events.list", nil).Expect(t, http.StatusUnauthorized)
 }
@@ -113,6 +117,7 @@ func TestEventsListFilters(t *testing.T) {
 
 	// should not allow members to filter by actorId
 	f.as(t, f.user).Post("/api/events.list", map[string]any{"actorId": f.admin.Id, "collectionId": f.collection.Id}).Expect(t, http.StatusForbidden)
+
 	// should allow filtering by actorId when it's the current user
 	if got := f.list(t, f.user, map[string]any{"actorId": f.user.Id, "collectionId": f.collection.Id}); !slices.Equal(got, []string{byUser.Id}) {
 		t.Fatalf("unexpected events by the user %v", got)
@@ -121,6 +126,13 @@ func TestEventsListFilters(t *testing.T) {
 		t.Fatalf("unexpected events by the admin %v", got)
 	}
 
+	// should allow filtering by actorId: an admin reads the details of
+	// another user of the team
+	if got := f.list(t, f.admin, map[string]any{"actorId": f.user.Id}); !slices.Equal(got, []string{byUser.Id}) {
+		t.Fatalf("unexpected events by the member %v", got)
+	}
+	f.as(t, f.admin).Post("/api/events.list", map[string]any{"actorId": "00000000-0000-4000-8000-000000000000"}).Expect(t, http.StatusForbidden)
+
 	// should allow filtering by event name, and by the events param
 	if got := f.list(t, f.admin, map[string]any{"name": "documents.publish"}); !slices.Equal(got, []string{byUser.Id}) {
 		t.Fatalf("unexpected events by name %v", got)
@@ -128,6 +140,7 @@ func TestEventsListFilters(t *testing.T) {
 	if got := f.list(t, f.admin, map[string]any{"events": []string{"documents.publish"}}); !slices.Equal(got, []string{byUser.Id}) {
 		t.Fatalf("unexpected events by events %v", got)
 	}
+
 	// An audit-only name is not in the activity stream.
 	if got := f.list(t, f.admin, map[string]any{"events": []string{"users.promote"}}); len(got) != 0 {
 		t.Fatalf("expected no audit events, got %v", got)
@@ -171,4 +184,8 @@ func TestEventsListDeletedActor(t *testing.T) {
 	if len(data) != 1 || data[0]["id"] != ev.Id || data[0]["actor"].(map[string]any)["id"] != f.user.Id {
 		t.Fatalf("unexpected events %v", data)
 	}
+
+	// User.findByPk leaves deleted users out, so filtering by one is not
+	// authorized.
+	f.as(t, f.admin).Post("/api/events.list", map[string]any{"actorId": f.user.Id}).Expect(t, http.StatusForbidden)
 }
