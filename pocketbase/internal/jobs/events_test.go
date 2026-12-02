@@ -66,3 +66,29 @@ func TestEventsAreQueuedInTheChangesTransaction(t *testing.T) {
 		t.Fatalf("event: %+v", ev)
 	}
 }
+
+// A processor with shouldQueue only gets a job for the events it accepts,
+// and shouldQueue sees the publishing transaction's app.
+func TestProcessorIfFiltersEvents(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	var seen atomic.Int32
+	q.ProcessorIf("PickyProcessor", []string{"*"}, func(tx core.App, ev events.Event) bool {
+		seen.Add(1)
+		return tx != nil && ev.ModelID == "wanted"
+	}, func(context.Context, core.App, events.Event) error { return nil })
+	q.Processor("AllProcessor", []string{"*"}, func(context.Context, core.App, events.Event) error { return nil })
+
+	for _, id := range []string{"wanted", "other"} {
+		if err := q.Publish(app, events.Event{Name: "stars.create", ModelID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(name string) int64 {
+		n, _ := app.CountRecords(jobs.Collection, dbx.HashExp{"name": name})
+		return n
+	}
+	if seen.Load() != 2 || count("PickyProcessor") != 1 || count("AllProcessor") != 2 {
+		t.Fatalf("shouldQueue ran %d times; jobs: picky %d, all %d", seen.Load(), count("PickyProcessor"), count("AllProcessor"))
+	}
+}
