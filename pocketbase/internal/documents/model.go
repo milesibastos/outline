@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -22,6 +23,33 @@ const documentsName = "documents"
 // Find is Document.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
 	return records.FindByPk(app, documentsName, id, withDeleted)
+}
+
+// summaryOf is Document.getSummary for a document whose content is data:
+// its summary, or else the first line of its plain text with a version,
+// the second without one, as Outline does.
+func summaryOf(ctx context.Context, conv content.Converter, d *core.Record, data content.Data) (string, error) {
+	if summary := d.GetString("summary"); summary != "" {
+		return summary, nil
+	}
+	text, err := conv.ProsemirrorToPlainText(ctx, data)
+	if err != nil {
+		return "", err
+	}
+	want := 1
+	if d.GetInt("version") != 0 {
+		want = 0
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if line == "" {
+			continue
+		}
+		if want == 0 {
+			return line, nil
+		}
+		want--
+	}
+	return "", nil
 }
 
 // Load is Document.findByPk with the actor's memberships followed by

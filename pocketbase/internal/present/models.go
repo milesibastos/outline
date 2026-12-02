@@ -280,7 +280,7 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 				return
 			}
 			if withText {
-				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], "")
+				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], content.MarkdownOptions{})
 			}
 		}()
 	}

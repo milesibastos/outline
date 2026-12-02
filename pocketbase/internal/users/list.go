@@ -13,7 +13,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -201,10 +200,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 	if q.query != "" {
 		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		params := dbx.Params{"query": repo.LikeContains(q.query)}
-		search := []dbx.Expression{dbx.NewExp(`[[name]] LIKE {:query} ESCAPE '\'`, params)}
+		search := []dbx.Expression{api.LikeContains("name", q.query)}
 		if canReadEmails {
-			search = append(search, dbx.NewExp(`[[email]] LIKE {:query} ESCAPE '\'`, params))
+			search = append(search, api.LikeContains("email", q.query))
 		}
 		conds = append(conds, dbx.Or(search...))
 	}

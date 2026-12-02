@@ -8,6 +8,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -43,11 +44,13 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.restore", Fn: h.restore, Limit: perMinute(100), Role: policy.RoleMember},
 		{Name: "documents.move", Fn: h.move, Limit: perMinute(100)},
 		{Name: "documents.create", Fn: h.create, Limit: perMinute(25)},
+		{Name: "documents.import", Fn: h.importDocument, Limit: perMinute(25), BodyLimit: deps.Files.ImportMaxSize + files.FormOverhead, Timeout: importRequestTimeout},
 		{Name: "documents.update", Fn: h.update, Limit: perMinute(100)},
 		{Name: "documents.add_user", Fn: h.addUser, Limit: perHour(100)},
 		{Name: "documents.remove_user", Fn: h.removeUser, Limit: perHour(100)},
 		{Name: "documents.add_group", Fn: h.addGroup, Limit: perHour(100)},
 		{Name: "documents.remove_group", Fn: h.removeGroup, Limit: perHour(100)},
+		{Name: "documents.export", Fn: h.export, Limit: perMinute(25)},
 		{Name: "documents.duplicate", Fn: h.duplicate, Limit: perMinute(25)},
 		{Name: "documents.templatize", Fn: h.templatize, Limit: perMinute(25), Role: policy.RoleMember},
 		{Name: "templates.create", Fn: h.createTemplateHandler, Limit: perMinute(25)},
