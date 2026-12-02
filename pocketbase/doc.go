@@ -267,9 +267,11 @@ the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
 main.go builds one service.Deps for every group and registers auditing once
-for the collections the groups write (collections.Audited). Writes go
-through SaveWithContext with event options, so each one is audited like
-Outline's insertEvent. Model behavior that every writer needs is a record
+for the collections the groups write (collections.Audited). Pins, which the
+groups also delete, are audited by repo.RegisterHooks, so it must be
+registered with them; events.Register panics if a collection is registered
+twice. Writes go through SaveWithContext with event options, so each one is
+audited like Outline's insertEvent. Model behavior that every writer needs is a record
 hook, such as Collection.onBeforeSave keeping description and content in
 step; handlers convert content before their transaction, so no sidecar
 call holds SQLite's write lock. Membership events take the

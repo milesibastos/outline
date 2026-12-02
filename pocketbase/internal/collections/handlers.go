@@ -55,7 +55,8 @@ const (
 
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
-var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "pins", "imports", "file_operations"}
+// Pins are left out: repo.RegisterHooks audits them.
+var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports", "file_operations"}
 
 // Register binds the collections.* endpoints and the Collection model's
 // save hook. deps must have its defaults filled (service.Deps.WithDefaults).
