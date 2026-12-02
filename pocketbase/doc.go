@@ -388,7 +388,9 @@ events are named templates.* and carry no documentId (events.Record).
 
 Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
-UserMembership and GroupMembership do.
+UserMembership and GroupMembership do. DocumentMovedProcessor
+(internal/documents/moved.go) rebuilds those copies when a move, a
+restore or an unarchive changes a document's place.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
