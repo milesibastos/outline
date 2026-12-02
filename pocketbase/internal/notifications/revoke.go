@@ -32,6 +32,15 @@ var revokeEvents = []string{
 	"groups.remove_user", "groups.delete", "users.demote",
 }
 
+// readBatch is how many documents or collections one policy query loads,
+// well under SQLite's limit of 32766 bound variables.
+const readBatch = 1000
+
+// deleteBatch is how many notifications one transaction deletes, so a
+// check of every notification of a user does not hold the write
+// connection for long.
+const deleteBatch = 100
+
 // revokeScope is RevokeUserNotificationsTask's payload: the user whose
 // notifications are checked, limited to a document and the documents
 // nested beneath it, or to a collection and its documents, or neither.
@@ -44,6 +53,9 @@ type revokeScope struct {
 // scheduleRevoke queues RevokeUserNotificationsTask for each user in
 // scope, once per user and scope like its jobId, in one transaction.
 func (t *tasks) scheduleRevoke(app core.App, scope revokeScope, userIDs ...string) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
 	return app.RunInTransaction(func(tx core.App) error {
 		for _, id := range userIDs {
 			scope.UserID = id
@@ -99,11 +111,7 @@ func (t *tasks) revoke(_ context.Context, app core.App, ev events.Event) error {
 		if err != nil || d == nil {
 			return err
 		}
-		ids, err := documentTree(app, d.Id, true)
-		if err != nil {
-			return err
-		}
-		return t.revokeRecipients(app, dbx.In("documentId", list.ToInterfaceSlice(ids)...), revokeScope{DocumentID: d.Id})
+		return t.revokeRecipients(app, inDocumentTree(d.Id, true), revokeScope{DocumentID: d.Id})
 	}
 	return nil
 }
@@ -128,22 +136,22 @@ func (t *tasks) revokeRecipients(app core.App, where dbx.Expression, scope revok
 	return t.scheduleRevoke(app, scope, userIDs...)
 }
 
-// documentTree returns the document's id and the ids of the documents
-// nested beneath it, only the ones not deleted when live is set.
-func documentTree(app core.App, id string, live bool) ([]string, error) {
+// inDocumentTree matches the notifications about the document or one of
+// the documents nested beneath it, only the ones not deleted when live is
+// set. The tree is a subquery, so its size is not bound to SQLite's limit
+// of variables.
+func inDocumentTree(id string, live bool) dbx.Expression {
 	filter := ""
 	if live {
 		filter = " AND d.deletedAt = ''"
 	}
-	var ids []string
-	err := app.DB().NewQuery(`
+	return dbx.NewExp(`documentId IN (
 		WITH RECURSIVE tree(id) AS (
-			SELECT {:id}
+			SELECT {:tree}
 			UNION
-			SELECT d.id FROM documents d JOIN tree ON d.parentDocumentId = tree.id` + filter + `
+			SELECT d.id FROM documents d JOIN tree ON d.parentDocumentId = tree.id`+filter+`
 		)
-		SELECT id FROM tree`).Bind(dbx.Params{"id": id}).Column(&ids)
-	return ids, err
+		SELECT id FROM tree)`, dbx.Params{"tree": id})
 }
 
 // revokeUserNotifications is RevokeUserNotificationsTask: it deletes the
@@ -154,17 +162,14 @@ func (t *tasks) revokeUserNotifications(ctx context.Context, app core.App, s rev
 	if err != nil || user == nil {
 		return err
 	}
+
 	// Only what the checks and the delete events read.
 	q := app.RecordQuery(notificationsName).
 		Select("id", "userId", "teamId", "documentId", "outlineCollectionId").
 		AndWhere(dbx.HashExp{"teamId": user.GetString("teamId"), "userId": user.Id})
 	switch {
 	case s.DocumentID != "":
-		ids, err := documentTree(app, s.DocumentID, false)
-		if err != nil {
-			return err
-		}
-		q.AndWhere(dbx.In("documentId", list.ToInterfaceSlice(ids)...))
+		q.AndWhere(inDocumentTree(s.DocumentID, false))
 	case s.CollectionID != "":
 		q.AndWhere(inCollection(s.CollectionID))
 	}
@@ -181,17 +186,26 @@ func (t *tasks) revokeUserNotifications(ctx context.Context, app core.App, s rev
 	// stored, like Event.schedule.
 	ctx = reqctx.WithEvent(reqctx.WithActor(ctx, reqctx.Actor{TeamID: user.GetString("teamId")}),
 		reqctx.EventOptions{SkipPersist: true})
-	return app.RunInTransaction(func(tx core.App) error {
-		for _, n := range revoke {
-			if err := tx.DeleteWithContext(reqctx.WithoutEvent(ctx), n); err != nil {
-				return err
+
+	// In batches, so other writes are not held up behind a long check. A
+	// retry after a failed batch reads the notifications left.
+	for batch := range slices.Chunk(revoke, deleteBatch) {
+		err := app.RunInTransaction(func(tx core.App) error {
+			for _, n := range batch {
+				if err := tx.DeleteWithContext(reqctx.WithoutEvent(ctx), n); err != nil {
+					return err
+				}
+				if err := events.Record(ctx, tx, t.pub, n, "delete", nil); err != nil {
+					return err
+				}
 			}
-			if err := events.Record(ctx, tx, t.pub, n, "delete", nil); err != nil {
-				return err
-			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // unreadable returns the notifications about a live document, or else a
@@ -211,10 +225,13 @@ func unreadable(app core.App, user *core.Record, ns []*core.Record) ([]*core.Rec
 		return nil, err
 	}
 	canRead := map[string]bool{}
-	if len(docIDs) > 0 {
+
+	// In batches, as a check of every notification of a user can name more
+	// documents than SQLite binds in one query.
+	for batch := range slices.Chunk(list.ToUniqueStringSlice(docIDs), readBatch) {
 		var docs []*core.Record
 		err := app.RecordQuery("documents").Select(policyColumns(app)...).
-			AndWhere(dbx.HashExp{"id": list.ToInterfaceSlice(list.ToUniqueStringSlice(docIDs)), "deletedAt": ""}).All(&docs)
+			AndWhere(dbx.HashExp{"id": list.ToInterfaceSlice(batch), "deletedAt": ""}).All(&docs)
 		if err != nil {
 			return nil, err
 		}
@@ -226,9 +243,9 @@ func unreadable(app core.App, user *core.Record, ns []*core.Record) ([]*core.Rec
 			canRead[d.Id] = policy.CanDocument(actor, "read", d)
 		}
 	}
-	if len(collectionIDs) > 0 {
+	for batch := range slices.Chunk(list.ToUniqueStringSlice(collectionIDs), readBatch) {
 		recs, err := app.FindAllRecords("collections",
-			dbx.HashExp{"id": list.ToInterfaceSlice(list.ToUniqueStringSlice(collectionIDs)), "deletedAt": ""})
+			dbx.HashExp{"id": list.ToInterfaceSlice(batch), "deletedAt": ""})
 		if err != nil {
 			return nil, err
 		}

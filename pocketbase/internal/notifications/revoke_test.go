@@ -60,6 +60,26 @@ func TestRevokeUserNotifications(t *testing.T) {
 		}
 	})
 
+	t.Run("revokes notifications across delete batches", func(t *testing.T) {
+		f := setup(t)
+		c := f.bareCollection(t, nil)
+		d := f.doc(t, c, f.actor, "Private", nil)
+		var ns []*core.Record
+		for range 101 {
+			ns = append(ns, f.notified(t, c, d))
+		}
+		r := newRunner(f)
+		r.revoke(t, notifications.RevokeScope{})
+		for _, n := range ns {
+			if f.exists(t, n) {
+				t.Fatal("not revoked")
+			}
+		}
+		if len(r.pub.events) != len(ns) {
+			t.Fatalf("published %d events, want %d", len(r.pub.events), len(ns))
+		}
+	})
+
 	t.Run("keeps notifications when the user can still read the document", func(t *testing.T) {
 		f := setup(t)
 		c := f.bareCollection(t, map[string]any{"permission": "read"})
@@ -88,9 +108,13 @@ func TestRevokeUserNotifications(t *testing.T) {
 		parent := f.doc(t, c, f.actor, "Parent", nil)
 		child := f.doc(t, c, f.actor, "Child", map[string]any{"parentDocumentId": parent.Id})
 		n := f.notified(t, c, child)
+		outside := f.notified(t, c, f.doc(t, c, f.actor, "Sibling", nil))
 		newRunner(f).revoke(t, notifications.RevokeScope{DocumentID: parent.Id})
 		if f.exists(t, n) {
 			t.Fatal("not revoked")
+		}
+		if !f.exists(t, outside) {
+			t.Fatal("revoked a notification outside of the document")
 		}
 	})
 
