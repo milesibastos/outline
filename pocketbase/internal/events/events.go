@@ -93,8 +93,16 @@ var namespaces = map[string]string{
 
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options. Register each collection once.
+// event options. Register each collection once: a second registration would
+// audit every write twice, so it panics.
 func Register(app core.App, pub Publisher, collections ...string) {
+	for _, c := range collections {
+		key := "outlineEventsRegistered:" + c
+		if app.Store().Has(key) {
+			panic("events: " + c + " is already registered")
+		}
+		app.Store().Set(key, true)
+	}
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
 	} {

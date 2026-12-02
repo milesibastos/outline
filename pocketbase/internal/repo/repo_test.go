@@ -445,3 +445,15 @@ func reactions(t *testing.T, app core.App, commentID string) map[string][]string
 	}
 	return out
 }
+
+// A collection audited twice would get two events per write, so a second
+// registration panics (main.go once registered pins twice).
+func TestRegisteringACollectionTwicePanics(t *testing.T) {
+	f := setup(t, 1, 0)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected a panic")
+		}
+	}()
+	events.Register(f.app, f.pub, "pins")
+}
