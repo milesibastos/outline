@@ -12,7 +12,9 @@
 //   - CleanupDeletedTeamsTask with CleanupDeletedTeamTask, which permanently
 //     delete teams 30 days after they were deleted (teamPermanentDeleter);
 //   - document insights: RollupDocumentInsightsTask,
-//     RollupWeeklyDocumentInsightsTask and UpdateDocumentsPopularityScoreTask.
+//     RollupWeeklyDocumentInsightsTask and UpdateDocumentsPopularityScoreTask;
+//   - InviteReminderTask, which emails invited users who have not signed in
+//     after two days.
 //
 // Outline splits some of these runs into partitions spread over a window so
 // that several workers share them. One process owns the SQLite database here,
@@ -28,6 +30,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
@@ -112,9 +115,21 @@ type cronTask struct {
 	run func(ctx context.Context, app core.App, now time.Time, limit int) (int, error)
 }
 
-// Register registers the cleanup tasks on q. storage holds the files that
-// expired file operations and deleted OAuth clients leave behind.
-func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig) {
+// Config is what the cleanup tasks need from the rest of the server.
+type Config struct {
+	// Storage holds the files that expired file operations and deleted OAuth
+	// clients leave behind.
+	Storage *files.Storage
+
+	// Auth builds the workspace URLs of invite reminders.
+	Auth auth.Config
+
+	// Popularity tunes UpdateDocumentsPopularityScoreTask.
+	Popularity PopularityConfig
+}
+
+// Register registers the cleanup tasks on q.
+func Register(q *jobs.Queue, cfg Config) {
 	for _, t := range pruneTasks {
 		q.Cron(t.name, t.every, t.limit, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 			limit := 0
@@ -140,7 +155,7 @@ func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig
 			}},
 		{"CleanupExpiredFileOperationsTask", jobs.Hourly, "Expired file operations",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
-				return ExpireFileOperations(ctx, app, storage, now, limit)
+				return ExpireFileOperations(ctx, app, cfg.Storage, now, limit)
 			}},
 		{"CleanupDeletedDocumentsTask", jobs.Hourly, "Destroyed deleted documents",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
@@ -148,10 +163,14 @@ func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig
 			}},
 		{"CleanupDynamicOAuthClientsTask", jobs.Daily, "Deleted dynamic OAuth clients",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
-				return DeleteDynamicOAuthClients(ctx, app, storage, now, limit)
+				return DeleteDynamicOAuthClients(ctx, app, cfg.Storage, now, limit)
 			}},
 		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
 		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
+		{"InviteReminderTask", jobs.Daily, "Reminded invited users",
+			func(ctx context.Context, app core.App, now time.Time, _ int) (int, error) {
+				return SendInviteReminders(ctx, app, cfg.Auth, now)
+			}},
 	}
 	for _, t := range tasks {
 		q.Cron(t.name, t.every, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
@@ -166,10 +185,10 @@ func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig
 	registerTeams(q)
 	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 		now := time.Now()
-		if !popularity.due(props.ScheduledAt, now) {
+		if !cfg.Popularity.due(props.ScheduledAt, now) {
 			return nil
 		}
-		n, err := UpdatePopularityScores(ctx, app, popularity, now)
+		n, err := UpdatePopularityScores(ctx, app, cfg.Popularity, now)
 		if n > 0 {
 			app.Logger().Info("Updated document popularity scores", "count", n)
 		}
