@@ -153,7 +153,7 @@ ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
 partial server/policies/reaction.ts                 pocketbase/internal/repo # the store checks ownership; endpoint policies are F3.4
-ported  server/policies/{star,pins}.ts             pocketbase/internal/policy/star.go
+ported  server/policies/{star,pins}.ts              pocketbase/internal/policy/star.go pocketbase/internal/repo # the store enforces isOwner on stars.update and stars.delete (ownStar)
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
@@ -182,7 +182,7 @@ todo    server/routes/api/{users,userMemberships}/** # F3.1
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
 todo    server/routes/api/shares/**                 # F3.3
 todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
-ported  server/routes/api/{stars,pins}/**           pocketbase/internal/stars
+ported  server/routes/api/{stars,pins}/**           pocketbase/internal/stars pocketbase/internal/repo # the store reads and writes stars and pins
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
@@ -209,7 +209,8 @@ todo    server/{routes/,}mcp/**                     # F7.4
 todo    server/emails/**                            # F6.1, F6.2
 partial server/emails/mailer.tsx                    pocketbase/internal/mail # SMTP settings; templates are F6.1
 partial server/env.ts                               pocketbase/internal/auth pocketbase/internal/files pocketbase/internal/mail pocketbase/internal/collab pocketbase/internal/jobs pocketbase/internal/web # the Go server reads the same variables; @Public ones go in window.env (internal/web/env.go)
-dropped server/{index,main,onerror,onupgrade,context,types,validation}.ts # Koa process plumbing
+dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plumbing
+partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
 dropped server/{logging,typings,__mocks__,test}/**  # Node logging, types and test setup
 todo    server/converters/**                        # F2.11 imports (DocumentConverter runs in Node)
 todo    server/onboarding/**                        # F3.7 onboarding documents of a new workspace
@@ -230,7 +231,7 @@ ported  shared/utils/color.ts                       pocketbase/internal/present
 ported  shared/utils/naturalSort.ts                 pocketbase/internal/natural
 ported  shared/helpers/FilterHelper.ts              pocketbase/internal/filter
 partial shared/helpers/AuthenticationHelper.ts      pocketbase/internal/auth/apikeys.go # API key scopes
-partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections # limits and cookie names copied to Go
+partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/repo pocketbase/internal/users pocketbase/internal/files pocketbase/internal/filter # limits and cookie names copied to Go
 partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth # URL and file type checks
 partial shared/i18n/index.ts                        pocketbase/internal/web/assets.go # the languages served under /locales
 partial shared/types/**                             pocketbase/internal/policy pocketbase/internal/present # enums such as roles and permissions
