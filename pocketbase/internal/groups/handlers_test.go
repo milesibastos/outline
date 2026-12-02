@@ -220,6 +220,37 @@ func TestCreate(t *testing.T) {
 			t.Fatalf("unexpected error: %v", res.JSON)
 		}
 	})
+
+	t.Run("not a name in use, ignoring the case of non-ASCII letters", func(t *testing.T) {
+		admin.Post("/api/groups.create", map[string]any{"name": "Équipe"}).Expect(t, http.StatusOK)
+		res := admin.Post("/api/groups.create", map[string]any{"name": "équipe"}).Expect(t, http.StatusBadRequest)
+		if res.JSON["message"] != "The name of this group is already in use (isUniqueNameInTeam)" {
+			t.Fatalf("unexpected error: %v", res.JSON)
+		}
+	})
+
+	t.Run("not a name with a URL", func(t *testing.T) {
+		admin.Post("/api/groups.create", map[string]any{"name": "Team www.acme.com"}).Expect(t, http.StatusBadRequest)
+	})
+}
+
+// A group stored before a validation existed, as an import can bring in, is
+// validated only on the attributes a save changes.
+func TestLegacyGroup(t *testing.T) {
+	f := setup(t)
+	admin := f.as(t, f.admin)
+	g := f.group(t, f.team, nil)
+	_, err := f.app.DB().Update("groups", dbx.Params{"name": "Team www.acme.com"}, dbx.HashExp{"id": g.Id}).Execute()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data := admin.Post("/api/groups.update", map[string]any{"id": g.Id, "disableMentions": true}).Expect(t, http.StatusOK).Data()
+	if data["disableMentions"] != true {
+		t.Fatalf("unexpected group: %v", data)
+	}
+	admin.Post("/api/groups.update", map[string]any{"id": g.Id, "name": "Team www.acme.org"}).Expect(t, http.StatusBadRequest)
+	admin.Post("/api/groups.delete", map[string]any{"id": g.Id}).Expect(t, http.StatusOK)
 }
 
 // --- groups.update ---------------------------------------------------------
@@ -338,6 +369,7 @@ func TestUpdateSyncedGroup(t *testing.T) {
 		if eg["externalId"] != "ext-1" || eg["provider"] != "google" || eg["displayName"] != "Google" {
 			t.Fatalf("unexpected external group: %v", data["externalGroup"])
 		}
+
 		// A synced group cannot be deleted.
 		if a := abilities(policies(res)[0]); a["update"] != true || a["delete"] != false {
 			t.Fatalf("unexpected abilities: %v", a)
@@ -410,6 +442,7 @@ func TestList(t *testing.T) {
 		another := f.group(t, f.team, nil)
 		f.addMember(t, g, f.member, "")
 		f.addMember(t, g, f.other, "")
+
 		// Adding members touched g, so it is the most recently updated.
 		f.setUpdatedAt(t, g, "2020-01-01 00:00:00.000Z")
 		member := f.as(t, f.member)
@@ -531,6 +564,42 @@ func TestList(t *testing.T) {
 	t.Run("refuses an unknown sort", func(t *testing.T) {
 		f := setup(t)
 		f.as(t, f.member).Post("/api/groups.list", map[string]any{"sort": "nope"}).Expect(t, http.StatusBadRequest)
+		f.as(t, f.member).Post("/api/groups.list", map[string]any{"sort": ""}).Expect(t, http.StatusBadRequest)
+	})
+
+	t.Run("names a provider by its configured display name", func(t *testing.T) {
+		f := setup(t)
+		accounts, err := f.app.FindCollectionByNameOrId("accounts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts.OAuth2.Providers = append(accounts.OAuth2.Providers, core.OAuth2ProviderConfig{
+			Name: "oidc", ClientId: "client", ClientSecret: "secret", DisplayName: "Okta",
+			AuthURL: "https://idp.test/auth", TokenURL: "https://idp.test/token", UserInfoURL: "https://idp.test/userinfo",
+		})
+		if err := f.app.Save(accounts); err != nil {
+			t.Fatal(err)
+		}
+		g := f.group(t, f.team, nil)
+		f.sync(t, g, f.provider(t, f.team, "oidc"), "ext-oidc")
+		data := f.as(t, f.member).Post("/api/groups.info", map[string]any{"id": g.Id}).Expect(t, http.StatusOK).Data()
+		if eg, _ := data["externalGroup"].(map[string]any); eg["displayName"] != "Okta" {
+			t.Fatalf("unexpected external group: %v", data["externalGroup"])
+		}
+	})
+
+	t.Run("presents an external group whose provider is gone", func(t *testing.T) {
+		f := setup(t)
+		g := f.group(t, f.team, nil)
+		provider := f.provider(t, f.team, "google")
+		f.sync(t, g, provider, "ext-gone")
+		if _, err := f.app.DB().Delete("authentication_providers", dbx.HashExp{"id": provider.Id}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+		data := f.as(t, f.member).Post("/api/groups.info", map[string]any{"id": g.Id}).Expect(t, http.StatusOK).Data()
+		if eg, _ := data["externalGroup"].(map[string]any); eg["externalId"] != "ext-gone" || eg["provider"] != nil {
+			t.Fatalf("unexpected external group: %v", data["externalGroup"])
+		}
 	})
 }
 
@@ -621,6 +690,7 @@ func TestDelete(t *testing.T) {
 		if !slices.Equal(last.UserIDs, []string{f.member.Id}) {
 			t.Fatalf("members not disconnected: %v", f.stub.Disconnected)
 		}
+
 		// A deleted group is gone for everyone.
 		f.as(t, f.admin).Post("/api/groups.info", map[string]any{"id": g.Id}).Expect(t, http.StatusForbidden)
 	})

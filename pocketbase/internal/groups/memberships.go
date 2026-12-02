@@ -82,6 +82,7 @@ func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
 		return err
 	}
 	presentedMemberships := make([]any, len(memberships))
+
 	// GroupMembership has no abilities, so its policies are empty.
 	policies := policy.DocumentPolicies(r.Actor, docs)
 	for i, m := range memberships {
