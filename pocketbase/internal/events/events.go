@@ -324,6 +324,7 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // large and change with every edit, so events leave them out.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+	"comments":  {"data"},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {
