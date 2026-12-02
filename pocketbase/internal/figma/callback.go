@@ -31,7 +31,7 @@ var scopes = []string{"current_user:read", "file_metadata:read"}
 // there is no admin check.
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
-		Name: "Figma", SettingsPath: settingsPath, NonceCookie: nonceCookie, FailureReason: "unknown", Install: p.install,
+		Name: "Figma", SettingsPath: settingsPath, NonceCookie: nonceCookie, Authorize: integrations.AnyMember, FailureReason: "unknown", Install: p.install,
 	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateExclusiveCallback)...)
 }
 
