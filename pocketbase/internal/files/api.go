@@ -256,7 +256,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 
 	maxUploadSize := h.cfg.MaxUploadSize(body.Preset)
 	if *body.Size > maxUploadSize {
-		return api.ValidationError("Sorry, this file is too large – the maximum size is %s", humanBytes(maxUploadSize))
+		return api.ValidationError("Sorry, this file is too large – the maximum size is %s", HumanBytes(maxUploadSize))
 	}
 
 	id := body.ID
@@ -478,7 +478,7 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	declared := int64(rec.GetInt("size"))
 	if fh.Size > declared {
 		_ = h.app.Delete(rec)
-		return api.ValidationError("The uploaded file exceeds the declared size of %s", humanBytes(declared))
+		return api.ValidationError("The uploaded file exceeds the declared size of %s", HumanBytes(declared))
 	}
 
 	if err := h.storage.StoreMultipart(key, fh); err != nil {
@@ -624,9 +624,9 @@ func present(rec *core.Record) map[string]any {
 	}
 }
 
-// humanBytes formats a size like bytesToHumanReadable in shared/utils/files
+// HumanBytes formats a size like bytesToHumanReadable in shared/utils/files
 // does on the server (binary units).
-func humanBytes(n int64) string {
+func HumanBytes(n int64) string {
 	units := []string{"Bytes", "KB", "MB", "GB", "TB"}
 	f := float64(n)
 	i := 0

@@ -23,11 +23,12 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-const collectionName = "file_operations"
+// Collection is the file operations collection.
+const Collection = "file_operations"
 
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
-var Audited = []string{collectionName}
+var Audited = []string{Collection}
 
 // sortColumns maps FileOperation's attributes, which fileOperations.list
 // sorts by, to their columns.
@@ -62,7 +63,7 @@ type handlers struct {
 // find is FileOperation.findByPk with rejectOnEmpty: a file operation that
 // is not deleted.
 func find(app core.App, id string) (*core.Record, error) {
-	rec, err := records.FindByPk(app, collectionName, id, false)
+	rec, err := records.FindByPk(app, Collection, id, false)
 	if err == nil && rec == nil {
 		err = api.NotFoundError()
 	}
@@ -143,8 +144,8 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	app := r.E.App
 	var recs []*core.Record
 	err = listQuery(app, r.Actor, typ).
-		Select(collectionName + ".*").
-		OrderBy(collectionName + "." + column + " " + direction).
+		Select(Collection + ".*").
+		OrderBy(Collection + "." + column + " " + direction).
 		Offset(int64(page.Offset)).
 		Limit(int64(page.Limit)).
 		All(&recs)
@@ -179,19 +180,19 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 // the export of a document in one, or an export whose source was personal
 // when it was made.
 func listQuery(app core.App, actor *policy.Actor, typ string) *dbx.SelectQuery {
-	return app.RecordQuery(collectionName).
-		LeftJoin("collections c", dbx.NewExp("[[c.id]] = [["+collectionName+".outlineCollectionId]]")).
-		LeftJoin("documents d", dbx.NewExp("[[d.id]] = [["+collectionName+".documentId]]")).
+	return app.RecordQuery(Collection).
+		LeftJoin("collections c", dbx.NewExp("[[c.id]] = [["+Collection+".outlineCollectionId]]")).
+		LeftJoin("documents d", dbx.NewExp("[[d.id]] = [["+Collection+".documentId]]")).
 		LeftJoin("collections dc", dbx.NewExp("[[dc.id]] = [[d.outlineCollectionId]]")).
 		AndWhere(dbx.HashExp{
-			collectionName + ".teamId":    actor.TeamID(),
-			collectionName + ".type":      typ,
-			collectionName + ".deletedAt": "",
+			Collection + ".teamId":    actor.TeamID(),
+			Collection + ".type":      typ,
+			Collection + ".deletedAt": "",
 		}).
 		AndWhere(dbx.NewExp(
 			"COALESCE([[c.ownerId]], '') IN ('', {:user}) AND "+
 				"COALESCE([[dc.ownerId]], '') IN ('', {:user}) AND "+
-				"COALESCE(json_extract(CASE WHEN json_valid([["+collectionName+".options]]) THEN [["+collectionName+".options]] END, '$.personalOwnerId'), '') IN ('', {:user})",
+				"COALESCE(json_extract(CASE WHEN json_valid([["+Collection+".options]]) THEN [["+Collection+".options]] END, '$.personalOwnerId'), '') IN ('', {:user})",
 			dbx.Params{"user": actor.ID()},
 		))
 }
@@ -277,7 +278,7 @@ type ExportSource struct {
 // fileOperations.create event, as in FileOperationCreatedProcessor.
 func CreateExport(r *service.Request, format string, source ExportSource) error {
 	app := r.E.App
-	op, err := records.NewIn(app, collectionName)
+	op, err := records.NewIn(app, Collection)
 	if err != nil {
 		return err
 	}
@@ -362,6 +363,12 @@ func displayName(op *policy.FileOperation) string {
 		return "Untitled"
 	}
 	return path.Base(op.GetString("key"))
+}
+
+// Present is presentFileOperation for an operation with its source loaded
+// and its user.
+func Present(op *policy.FileOperation, user *core.Record) map[string]any {
+	return presentOne(op.Record, displayName(op), user)
 }
 
 // presentOne is presentFileOperation.

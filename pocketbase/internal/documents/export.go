@@ -1,10 +1,10 @@
 package documents
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -102,12 +102,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	var text, contentType, ext string
 	if format == "html" {
 		contentType, ext = "text/html", "html"
-		prefs := map[string]any{}
-		_ = d.UnmarshalJSONField("preferences", &prefs)
-		prefix, _ := prefs["headingPrefix"].(string)
-		text, err = h.deps.Content.ProsemirrorToHTML(r.Ctx, data, content.HTMLOptions{
-			Title: d.GetString("title"), Centered: true, IncludeMermaid: true, HeadingPrefix: prefix,
-		})
+		text, err = documentHTML(r.Ctx, h.deps.Content, d.Record, data, true)
 	} else {
 		contentType, ext = "text/markdown", "md"
 		text, err = h.exportMarkdown(r, d.Record, data, attachments, time.Duration(signedURLs)*time.Second)
@@ -128,10 +123,10 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	var replacements []string
 	inlined := 0
 	for _, a := range attachments {
-		if format == "html" && canInlineImage(text, a, inlined) {
-			if buf, err := h.deps.Storage.Read(a.GetString("key")); err == nil && len(buf) <= maxInlineImageSize && inlined+len(buf) <= maxTotalInlineImageSize {
-				replacements = append(replacements, files.RedirectURL(a.Id), "data:"+a.GetString("contentType")+";base64,"+base64.StdEncoding.EncodeToString(buf))
-				inlined += len(buf)
+		if format == "html" {
+			if uri, size, ok := inlineImage(h.deps.Storage, text, a, inlined); ok {
+				replacements = append(replacements, files.RedirectURL(a.Id), uri)
+				inlined += size
 				continue
 			}
 		}
@@ -143,7 +138,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 		used := map[string]bool{}
 		return h.streamArchive(r, fileName+".textpack", external, replacements, func(a *core.Record) (string, string) {
 			ref := textBundleAssetPath(files.AttachmentName(a), used)
-			return path.Join(root, ref), (&url.URL{Path: ref}).EscapedPath()
+			return path.Join(root, ref), urls.EncodeURI(ref)
 		}, func(z *files.Archive, text string) error {
 			if err := z.File(path.Join(root, textBundleInfo), textBundleInfoJSON(h.deps.Files.URL, d.Record), modified); err != nil {
 				return err
@@ -166,9 +161,8 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	}, text)
 }
 
-// exportMarkdown is DocumentHelper.toMarkdown for an export: CommonMark
-// with the title, and the attachments' URLs signed for expiresIn when it
-// is set.
+// exportMarkdown is documentMarkdown with the attachments' URLs signed for
+// expiresIn when it is set.
 func (h *handlers) exportMarkdown(r *service.Request, d *core.Record, data content.Data, attachments []*core.Record, expiresIn time.Duration) (string, error) {
 	if expiresIn > 0 && len(attachments) > 0 {
 		signed := make(map[string]string, len(attachments))
@@ -184,8 +178,25 @@ func (h *handlers) exportMarkdown(r *service.Request, d *core.Record, data conte
 			return "", err
 		}
 	}
+	return documentMarkdown(r.Ctx, h.deps.Content, d, data)
+}
+
+// documentMarkdown is DocumentHelper.toMarkdown with commonMark: CommonMark
+// with the title.
+func documentMarkdown(ctx context.Context, conv content.Converter, d *core.Record, data content.Data) (string, error) {
 	title := content.MarkdownTitle(d.GetString("title"), d.GetString("icon"))
-	return h.deps.Content.ProsemirrorToMarkdown(r.Ctx, data, content.MarkdownOptions{Title: title, CommonMark: true})
+	return conv.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{Title: title, CommonMark: true})
+}
+
+// documentHTML is DocumentHelper.toHTML with centered: the document with
+// its title and heading prefix.
+func documentHTML(ctx context.Context, conv content.Converter, d *core.Record, data content.Data, includeMermaid bool) (string, error) {
+	prefs := map[string]any{}
+	_ = d.UnmarshalJSONField("preferences", &prefs)
+	prefix, _ := prefs["headingPrefix"].(string)
+	return conv.ProsemirrorToHTML(ctx, data, content.HTMLOptions{
+		Title: d.GetString("title"), Centered: true, IncludeMermaid: includeMermaid, HeadingPrefix: prefix,
+	})
 }
 
 // storedContent is a document's content column, nil when it is null.
@@ -204,14 +215,22 @@ func displayTitle(d *core.Record) string {
 	return "Untitled"
 }
 
-// canInlineImage is HTMLHelper.canInlineImage: an image of at most 100KB,
-// within the 1MB the export inlines in total, that html references once.
-func canInlineImage(html string, a *core.Record, inlined int) bool {
-	size := a.GetInt("size")
-	if !strings.HasPrefix(a.GetString("contentType"), "image/") || size == 0 || size > maxInlineImageSize || inlined+size > maxTotalInlineImageSize {
-		return false
+// inlineImage is HTMLHelper.canInlineImage and inlineImage: the data URI
+// of an image of at most 100KB, within the 1MB an export inlines in total
+// after inlined bytes, that html references once, and its size. ok is
+// false when the image is not inlined, including when its file cannot be
+// read.
+func inlineImage(storage *files.Storage, html string, a *core.Record, inlined int) (uri string, size int, ok bool) {
+	size = a.GetInt("size")
+	if !strings.HasPrefix(a.GetString("contentType"), "image/") || size == 0 || size > maxInlineImageSize || inlined+size > maxTotalInlineImageSize ||
+		strings.Count(html, files.RedirectURL(a.Id)) != 1 {
+		return "", 0, false
 	}
-	return strings.Count(html, files.RedirectURL(a.Id)) == 1
+	buf, err := storage.Read(a.GetString("key"))
+	if err != nil || len(buf) > maxInlineImageSize || inlined+len(buf) > maxTotalInlineImageSize {
+		return "", 0, false
+	}
+	return "data:" + a.GetString("contentType") + ";base64," + base64.StdEncoding.EncodeToString(buf), len(buf), true
 }
 
 // textBundleAssetPath is TextBundleHelper.assetPath: a name for an asset
