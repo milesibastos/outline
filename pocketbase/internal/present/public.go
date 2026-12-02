@@ -180,7 +180,7 @@ func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign 
 	if data, err = content.Public(data, content.PublicOptions{SignedURLs: signed}); err != nil {
 		return "", err
 	}
-	return p.Content.ProsemirrorToMarkdown(ctx, data, title)
+	return p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{Title: &title, CommonMark: true})
 }
 
 // Summary is Document.getSummary: the document's summary, or else the first
