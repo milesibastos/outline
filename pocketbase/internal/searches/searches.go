@@ -45,7 +45,7 @@ func list(r *service.Request, b api.Body) error {
 	}
 	var searches []*core.Record
 	err = r.E.App.RecordQuery(collection).AndWhere(where).
-		OrderBy("createdAt DESC").
+		OrderBy("createdAt DESC", "id DESC").
 		Offset(int64(p.Offset)).Limit(int64(p.Limit)).
 		All(&searches)
 	if err != nil {
@@ -113,6 +113,7 @@ func remove(r *service.Request, b api.Body) error {
 	default:
 		return api.ValidationError("id or query is required")
 	}
+
 	// SearchQuery.destroy: a bulk delete, without hooks or events.
 	if _, err := r.E.App.NonconcurrentDB().Delete(collection, where).Execute(); err != nil {
 		return err
