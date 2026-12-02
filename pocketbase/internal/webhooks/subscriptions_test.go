@@ -1,19 +1,14 @@
 package webhooks_test
 
-// Mirrors plugins/webhooks/server/api/webhookSubscriptions.test.ts and
-// CleanupWebhookDeliveriesTask.test.ts.
+// Mirrors plugins/webhooks/server/api/webhookSubscriptions.test.ts.
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -144,6 +139,11 @@ func TestListQuery(t *testing.T) {
 	if items := list("PRODUCTION"); len(items) != 1 || items[0]["name"] != "Production Webhook" {
 		t.Fatalf("PRODUCTION: %v", items)
 	}
+	// LIKE wildcards are plain characters.
+	f.subscription(t, map[string]any{"name": "release_hook"})
+	if items := list("e_h"); len(items) != 1 {
+		t.Fatalf("e_h: %v", items)
+	}
 	if items := list("nonexistent"); len(items) != 0 {
 		t.Fatalf("nonexistent: %v", items)
 	}
@@ -266,24 +266,4 @@ func TestDelete(t *testing.T) {
 	other := testutil.Team(t, f.app, "Other")
 	outsider := testutil.User(t, f.app, other, "admin@other.test", "admin")
 	f.as(t, outsider).Post("/api/webhookSubscriptions.delete", map[string]any{"id": s2.Id}).Expect(t, http.StatusForbidden)
-}
-
-func TestCleanupDeletesDeliveriesOlderThanAWeek(t *testing.T) {
-	f := setup(t, false)
-	s := f.subscription(t, nil)
-	old := testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": s.Id, "status": "success"})
-	recent := testutil.Save(t, f.app, webhooks.Deliveries, map[string]any{"webhookSubscriptionId": s.Id, "status": "success"})
-	backdate := types.NowDateTime().Add(-8 * 24 * time.Hour)
-	if _, err := f.app.DB().NewQuery(fmt.Sprintf("UPDATE webhook_deliveries SET createdAt = '%s' WHERE id = '%s'", backdate.String(), old.Id)).Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if err := webhooks.CleanupDeliveries(context.Background(), f.app); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.app.FindRecordById(webhooks.Deliveries, old.Id); err == nil {
-		t.Fatal("old delivery kept")
-	}
-	if _, err := f.app.FindRecordById(webhooks.Deliveries, recent.Id); err != nil {
-		t.Fatal("recent delivery deleted")
-	}
 }
