@@ -23,6 +23,11 @@ func RedirectOnClient(e *core.RequestEvent, url string) error {
 }
 
 // QueryUUID reads a required uuid from the query string (z.uuid()).
+//
+// @param e the request.
+// @param key the query string key.
+// @return the uuid in canonical form.
+// @throws a ValidationError when the key is missing or not a uuid.
 func QueryUUID(e *core.RequestEvent, key string) (string, error) {
 	id, ok := urls.CanonicalUUID(e.Request.URL.Query().Get(key))
 	if !ok {
@@ -32,6 +37,11 @@ func QueryUUID(e *core.RequestEvent, key string) (string, error) {
 }
 
 // QueryString reads a required string from the query string (z.string()).
+//
+// @param e the request.
+// @param key the query string key.
+// @return the key's value.
+// @throws a ValidationError when the key is missing or empty.
 func QueryString(e *core.RequestEvent, key string) (string, error) {
 	v := e.Request.URL.Query().Get(key)
 	if v == "" {

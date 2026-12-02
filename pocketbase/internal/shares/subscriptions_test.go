@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -318,6 +319,38 @@ func TestUnsubscribe(t *testing.T) {
 	if f.find(t, "share_subscriptions", sub.Id).GetDateTime("unsubscribedAt").IsZero() {
 		t.Fatal("expected the subscription unsubscribed")
 	}
+}
+
+func TestUnsubscribeIgnoresTheSession(t *testing.T) {
+	f := setup(t)
+	share := f.subscribable(t, nil)
+	sub := f.subscription(t, share, map[string]any{"confirmedAt": types.NowDateTime()})
+
+	// The links have no auth middleware in Node: a suspended user's session
+	// is not refused.
+	session := testutil.Session(t, f.app, f.viewer)
+	f.viewer.Set("suspendedAt", types.NowDateTime())
+	if err := f.app.Save(f.viewer); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"id": {sub.Id}, "token": {token(sub, "unsubscribe")}, "follow": {"true"}}
+	req := httptest.NewRequest(http.MethodGet, "/api/shares.unsubscribe?"+q.Encode(), nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: session})
+	res := httptest.NewRecorder()
+	f.handler.ServeHTTP(res, req)
+	expectRedirect(t, res, "http://outline.test/s/"+share.Id+"?notice=unsubscribed")
+}
+
+func TestUnsubscribeWithAnEmptyFollow(t *testing.T) {
+	f := setup(t)
+	share := f.subscribable(t, nil)
+	sub := f.subscription(t, share, map[string]any{"confirmedAt": types.NowDateTime()})
+
+	// The page that follows the link adds follow=true after the empty one,
+	// which must not answer with the page again.
+	q := url.Values{"id": {sub.Id}, "token": {token(sub, "unsubscribe")}}
+	expectRedirect(t, f.get(t, "/api/shares.unsubscribe?follow=&"+q.Encode()+"&follow=true"),
+		"http://outline.test/s/"+share.Id+"?notice=unsubscribed")
 }
 
 func TestUnsubscribeWithOneClick(t *testing.T) {

@@ -208,6 +208,17 @@ func subscriptionLink(e *core.RequestEvent) (id, token string, err error) {
 	return id, token, err
 }
 
+// findRecord is findByPk: the record with id, or nil when there is none.
+// Other errors are returned, so a failing database is not taken for a bad
+// link.
+func findRecord(app core.App, collection, id string) (*core.Record, error) {
+	rec, err := app.FindRecordById(collection, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return rec, err
+}
+
 // confirmSubscription is the link of the confirmation email: it confirms the
 // subscription and sends the reader back to the share.
 func (h *handlers) confirmSubscription(e *core.RequestEvent) error {
@@ -237,12 +248,18 @@ func (h *handlers) confirmSubscription(e *core.RequestEvent) error {
 // confirm confirms the subscription when the token is valid and returns it
 // with its share and the notice to show.
 func confirm(tx core.App, id, token string) (sub, share *core.Record, notice string, err error) {
-	sub, err = tx.FindRecordById(subscriptionsName, id)
-	if err != nil || !sub.GetDateTime("unsubscribedAt").IsZero() || !security.Equal(token, subscriptionToken(sub, "confirm")) {
+	sub, err = findRecord(tx, subscriptionsName, id)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if sub == nil || !sub.GetDateTime("unsubscribedAt").IsZero() || !security.Equal(token, subscriptionToken(sub, "confirm")) {
 		return nil, nil, noticeInvalidAuth, nil
 	}
-	share, err = tx.FindRecordById(sharesName, sub.GetString("shareId"))
-	if err != nil || !share.GetBool("allowSubscriptions") {
+	share, err = findRecord(tx, sharesName, sub.GetString("shareId"))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if share == nil || !share.GetBool("allowSubscriptions") {
 		return nil, nil, noticeInvalidAuth, nil
 	}
 	if sub.GetDateTime("confirmedAt").IsZero() && sub.GetDateTime("updatedAt").Time().Before(time.Now().Add(-confirmTokenTTL)) {
@@ -277,9 +294,9 @@ func (h *handlers) subscriptionURL(app core.App, share *core.Record, documentID 
 // unsubscribe marks the subscription unsubscribed when the token is valid,
 // and returns it, or nil.
 func unsubscribe(app core.App, id, token string) (*core.Record, error) {
-	sub, err := app.FindRecordById(subscriptionsName, id)
-	if err != nil || !security.Equal(token, subscriptionToken(sub, "unsubscribe")) {
-		return nil, nil
+	sub, err := findRecord(app, subscriptionsName, id)
+	if err != nil || sub == nil || !security.Equal(token, subscriptionToken(sub, "unsubscribe")) {
+		return nil, err
 	}
 	sub.Set("unsubscribedAt", types.NowDateTime())
 	return sub, app.Save(sub)
