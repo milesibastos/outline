@@ -13,6 +13,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -46,8 +47,8 @@ func writeData(_ context.Context, _ core.App, _, _ *core.Record, w io.Writer) er
 	return err
 }
 
-// perform runs ExportTask for a new export with extra columns.
-func (f *exportFixture) perform(t *testing.T, write ExportWriter, extra map[string]any) (*core.Record, error) {
+// save saves a new export with extra columns, as buildFileOperation does.
+func (f *exportFixture) save(t *testing.T, extra map[string]any) *core.Record {
 	t.Helper()
 	data := map[string]any{
 		"type": "export", "state": "creating", "format": "outline-markdown",
@@ -56,13 +57,31 @@ func (f *exportFixture) perform(t *testing.T, write ExportWriter, extra map[stri
 	for k, v := range extra {
 		data[k] = v
 	}
-	op := testutil.Save(t, f.app, collectionName, data)
-	err := (&exporter{deps: f.deps, write: write}).perform(context.Background(), f.app, op.Id)
-	fresh, ferr := f.app.FindRecordById(collectionName, op.Id)
-	if ferr != nil {
-		t.Fatal(ferr)
+	return testutil.Save(t, f.app, collectionName, data)
+}
+
+// fresh reads the file operation again.
+func (f *exportFixture) fresh(t *testing.T, id string) *core.Record {
+	t.Helper()
+	rec, err := f.app.FindRecordById(collectionName, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return fresh, err
+	return rec
+}
+
+// perform runs ExportTask for a new export with extra columns.
+func (f *exportFixture) perform(t *testing.T, write ExportWriter, extra map[string]any) (*core.Record, error) {
+	t.Helper()
+	return f.performContext(t, context.Background(), write, extra)
+}
+
+// performContext is perform with the job's context.
+func (f *exportFixture) performContext(t *testing.T, ctx context.Context, write ExportWriter, extra map[string]any) (*core.Record, error) {
+	t.Helper()
+	op := f.save(t, extra)
+	err := (&exporter{deps: f.deps, write: write}).perform(ctx, f.app, op.Id)
+	return f.fresh(t, op.Id), err
 }
 
 func (f *exportFixture) notifications(t *testing.T) []*core.Record {
@@ -165,6 +184,79 @@ func TestExportTaskUnsubscribed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := f.notifications(t); len(n) != 0 {
+		t.Fatalf("unexpected notifications %v", n)
+	}
+}
+
+func TestExportTaskKeepsDelete(t *testing.T) {
+	f := newExportFixture(t)
+
+	// The task's updates do not undo a delete made while the export runs,
+	// as Sequelize's update writes only the changed columns.
+	deleteDuring := func(ctx context.Context, app core.App, op, user *core.Record, w io.Writer) error {
+		rec, err := app.FindRecordById(collectionName, op.Id)
+		if err != nil {
+			return err
+		}
+		rec.Set("deletedAt", types.NowDateTime())
+		if err := app.Save(rec); err != nil {
+			return err
+		}
+		return writeData(ctx, app, op, user, w)
+	}
+	op, err := f.perform(t, deleteDuring, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op.GetString("deletedAt") == "" || op.GetString("state") != "complete" {
+		t.Fatalf("unexpected file operation %v", op.PublicExport())
+	}
+}
+
+func TestExportTaskCancelled(t *testing.T) {
+	f := newExportFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := func(ctx context.Context, _ core.App, _, _ *core.Record, _ io.Writer) error {
+		cancel()
+		return ctx.Err()
+	}
+
+	// A job cancelled as the server stops runs again on the next start, so
+	// the export is neither failed nor notified.
+	op, err := f.performContext(t, ctx, stop, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if op.GetString("state") != "creating" || op.GetString("error") != "" {
+		t.Fatalf("unexpected file operation %v", op.PublicExport())
+	}
+	if n := f.notifications(t); len(n) != 0 {
+		t.Fatalf("unexpected notifications %v", n)
+	}
+}
+
+func TestExportTaskOnFailed(t *testing.T) {
+	f := newExportFixture(t)
+	e := &exporter{deps: f.deps, write: writeData}
+
+	// A job that failed before perform finished, as after the server
+	// stopped during its only attempt, fails its export. A panic's stack
+	// is not kept.
+	op := f.save(t, nil)
+	e.onFailed(f.app, op.Id, errors.New("no attempts left\ngoroutine 1 [running]:"))
+	if fresh := f.fresh(t, op.Id); fresh.GetString("state") != "error" || fresh.GetString("error") != "no attempts left" {
+		t.Fatalf("unexpected file operation %v", fresh.PublicExport())
+	}
+	if n := f.notifications(t); len(n) != 1 {
+		t.Fatalf("unexpected notifications %v", n)
+	}
+
+	// An export that perform finished is left as it is.
+	e.onFailed(f.app, op.Id, errors.New("again"))
+	if fresh := f.fresh(t, op.Id); fresh.GetString("error") != "no attempts left" {
+		t.Fatalf("unexpected file operation %v", fresh.PublicExport())
+	}
+	if n := f.notifications(t); len(n) != 1 {
 		t.Fatalf("unexpected notifications %v", n)
 	}
 }
