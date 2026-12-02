@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -52,6 +53,16 @@ func IntegrationAuthentication(app core.App, secretKey string, integration *core
 		return nil, err
 	}
 	return LoadAuthentication(rec, secretKey)
+}
+
+// AccessToken is the integration's access token, refreshed with refresh
+// when it is about to expire, or empty when it has no authentication.
+func AccessToken(ctx context.Context, app core.App, secretKey string, integration *core.Record, refresh func(ctx context.Context, refreshToken string) (*TokenResponse, error)) (string, error) {
+	authn, err := IntegrationAuthentication(app, secretKey, integration)
+	if err != nil || authn == nil {
+		return "", err
+	}
+	return RefreshTokenIfNeeded(ctx, app, secretKey, authn, refresh), nil
 }
 
 // Pending matches the user's IntegrationAuthentications of the service

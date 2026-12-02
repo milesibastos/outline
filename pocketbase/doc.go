@@ -96,6 +96,8 @@ storage, search and collaboration follow.
   - internal/linear/: the Linear plugin (connecting a workspace, unfurling
     issues and projects, revoking the token on uninstall). The workspace
     logo is copied by integrations.RegisterLogoTask (UploadIntegrationLogoTask).
+  - internal/figma/: the Figma plugin (linking a user's Figma account and
+    unfurling the files it can open).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.

@@ -338,8 +338,9 @@ ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase
 ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab pocketbase/internal/web/env.go # the mention provider is the editor's, in the sidecar
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
-todo    plugins/{figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env
+todo    plugins/{notion,diagrams,slab}/server/** # F7.3
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
-partial plugins/{github,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
+partial plugins/{github,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
