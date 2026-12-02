@@ -89,14 +89,6 @@ func (f *backlinksFixture) backlinks(t *testing.T, d *core.Record) []string {
 	return ids
 }
 
-func (f *backlinksFixture) setContent(t *testing.T, d *core.Record, data map[string]any) {
-	t.Helper()
-	d.Set("content", data)
-	if err := f.app.Save(d); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestBacklinksPublish(t *testing.T) {
 	f := newBacklinksFixture(t)
 
@@ -120,10 +112,7 @@ func TestBacklinksPublish(t *testing.T) {
 
 	// should not fail when linked document is destroyed
 	gone := f.doc(t, "Gone", nil)
-	gone.Set("deletedAt", types.NowDateTime())
-	if err := f.app.Save(gone); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Set(t, f.app, gone, "deletedAt", types.NowDateTime())
 	d = f.doc(t, "Linking", paragraphs(link(gone)))
 	f.perform(t, "documents.publish", d)
 	if got := f.backlinks(t, d); len(got) != 0 {
@@ -153,7 +142,7 @@ func TestBacklinksPublish(t *testing.T) {
 	// A document does not link to itself, and templates are not linked.
 	tmpl := testutil.Document(t, f.app, f.c, f.user, "Template", map[string]any{"template": true})
 	self := f.doc(t, "Self", nil)
-	f.setContent(t, self, paragraphs(mention(self), link(tmpl)))
+	testutil.Set(t, f.app, self, "content", paragraphs(mention(self), link(tmpl)))
 	f.perform(t, "documents.publish", self)
 	if got := f.backlinks(t, self); len(got) != 0 {
 		t.Fatalf("expected no backlinks, got %v", got)
@@ -166,7 +155,7 @@ func TestBacklinksUpdate(t *testing.T) {
 	// should create new backlink records (also without previous revisions)
 	other := f.doc(t, "Other", nil)
 	d := f.doc(t, "Linking", nil)
-	f.setContent(t, d, paragraphs(link(other)))
+	testutil.Set(t, f.app, d, "content", paragraphs(link(other)))
 	f.perform(t, "documents.update", d)
 	if got := f.backlinks(t, d); !slices.Equal(got, []string{other.Id}) {
 		t.Fatalf("expected a backlink to %s, got %v", other.Id, got)
@@ -176,14 +165,14 @@ func TestBacklinksUpdate(t *testing.T) {
 	another := f.doc(t, "Another", nil)
 	d = f.doc(t, "Linking", paragraphs(link(other), link(another)))
 	f.perform(t, "documents.publish", d)
-	f.setContent(t, d, paragraphs(map[string]any{"type": "text", "text": "First link is gone"}, link(another)))
+	testutil.Set(t, f.app, d, "content", paragraphs(map[string]any{"type": "text", "text": "First link is gone"}, link(another)))
 	f.perform(t, "documents.update", d)
 	if got := f.backlinks(t, d); !slices.Equal(got, []string{another.Id}) {
 		t.Fatalf("expected a backlink to %s, got %v", another.Id, got)
 	}
 
 	// Removing every link removes every backlink.
-	f.setContent(t, d, paragraphs(map[string]any{"type": "text", "text": "No links"}))
+	testutil.Set(t, f.app, d, "content", paragraphs(map[string]any{"type": "text", "text": "No links"}))
 	f.perform(t, "documents.update", d)
 	if got := f.backlinks(t, d); len(got) != 0 {
 		t.Fatalf("expected no backlinks, got %v", got)
@@ -191,10 +180,7 @@ func TestBacklinksUpdate(t *testing.T) {
 
 	// Backlinks are only created for published documents.
 	draft := f.doc(t, "Draft", paragraphs(link(other)))
-	draft.Set("publishedAt", "")
-	if err := f.app.Save(draft); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Set(t, f.app, draft, "publishedAt", "")
 	f.perform(t, "documents.update", draft)
 	if got := f.backlinks(t, draft); len(got) != 0 {
 		t.Fatalf("expected no backlinks for a draft, got %v", got)
@@ -207,7 +193,7 @@ func TestBacklinksDelete(t *testing.T) {
 	// should destroy related backlinks, both ways
 	other := f.doc(t, "Other", nil)
 	d := f.doc(t, "Linking", nil)
-	f.setContent(t, d, paragraphs(link(other)))
+	testutil.Set(t, f.app, d, "content", paragraphs(link(other)))
 	f.perform(t, "documents.update", d)
 	back := f.doc(t, "Back", paragraphs(mention(d)))
 	f.perform(t, "documents.publish", back)

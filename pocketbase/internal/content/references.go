@@ -142,7 +142,7 @@ func Apply(data Data, rewrites ...Rewrite) (Data, error) {
 // document mentions and links point at, each once, in document order. A
 // mention gives an id, a link the segment after /doc/, an id or a slug.
 func DocumentIDs(data Data) []string {
-	var doc referenceNode
+	var doc pmNode
 	if json.Unmarshal(data, &doc) != nil {
 		return nil
 	}
@@ -154,15 +154,16 @@ func DocumentIDs(data Data) []string {
 			ids = append(ids, id)
 		}
 	}
-	var walk func(n referenceNode)
-	walk = func(n referenceNode) {
-		if n.Type == "mention" && n.Attrs.Type == "document" {
-			add(n.Attrs.ModelID)
+	var walk func(n pmNode)
+	walk = func(n pmNode) {
+		if n.Type == "mention" && n.Attrs["type"] == "document" {
+			id, _ := n.Attrs["modelId"].(string)
+			add(id)
 		}
 		if n.Type == "text" {
 			for _, m := range n.Marks {
-				if m.Type == "link" {
-					add(documentSlug(m.Attrs.Href))
+				if href, ok := m.Attrs["href"].(string); ok && m.Type == "link" {
+					add(documentSlug(href))
 				}
 			}
 		}
@@ -172,21 +173,6 @@ func DocumentIDs(data Data) []string {
 	}
 	walk(doc)
 	return ids
-}
-
-type referenceNode struct {
-	Type  string `json:"type"`
-	Attrs struct {
-		Type    string `json:"type"`
-		ModelID string `json:"modelId"`
-	} `json:"attrs"`
-	Marks []struct {
-		Type  string `json:"type"`
-		Attrs struct {
-			Href string `json:"href"`
-		} `json:"attrs"`
-	} `json:"marks"`
-	Content []referenceNode `json:"content"`
 }
 
 // documentSlug is parseDocumentSlug: the path segment after "doc" in a URL

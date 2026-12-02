@@ -102,7 +102,7 @@ func main() {
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
-	relationships.RegisterTasks(queue, deps.Content)
+	relationships.RegisterTasks(queue, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
 	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))

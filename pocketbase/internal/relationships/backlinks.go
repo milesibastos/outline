@@ -2,6 +2,7 @@ package relationships
 
 import (
 	"context"
+	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -10,6 +11,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -22,8 +24,8 @@ type Backlinks struct {
 }
 
 // RegisterTasks registers BacklinksProcessor on the queue.
-func RegisterTasks(q *jobs.Queue, conv content.Converter) {
-	b := Backlinks{Content: conv}
+func RegisterTasks(q *jobs.Queue, deps service.Deps) {
+	b := Backlinks{Content: deps.Content}
 	q.Processor("BacklinksProcessor", []string{"documents.publish", "documents.update", "documents.delete"}, b.Perform)
 }
 
@@ -42,36 +44,38 @@ func (b Backlinks) Perform(ctx context.Context, app core.App, ev events.Event) e
 		if ev.Name == "documents.update" && d.GetString("publishedAt") == "" {
 			return nil
 		}
-		linked, err := b.create(ctx, app, d)
-		if err != nil || ev.Name == "documents.publish" {
+		data, err := content.DocumentData(ctx, b.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
+		if err != nil {
 			return err
 		}
-		// Backlinks that no longer exist go.
-		where := dbx.And(backlinks, dbx.HashExp{"reverseDocumentId": ev.DocumentID}, dbx.NotIn("documentId", list.ToInterfaceSlice(linked)...))
-		_, err = app.DB().Delete("relationships", where).Execute()
-		return err
+		return app.RunInTransaction(func(tx core.App) error {
+			linked, err := createBacklinks(tx, d, content.DocumentIDs(data))
+			if err != nil || ev.Name == "documents.publish" {
+				return err
+			}
+			// Backlinks that no longer exist go.
+			where := dbx.And(backlinks, dbx.HashExp{"reverseDocumentId": ev.DocumentID}, dbx.NotIn("documentId", list.ToInterfaceSlice(linked)...))
+			_, err = tx.DB().Delete(collection, where).Execute()
+			return err
+		})
 
 	case "documents.delete":
 		where := dbx.And(backlinks, dbx.Or(dbx.HashExp{"reverseDocumentId": ev.DocumentID}, dbx.HashExp{"documentId": ev.DocumentID}))
-		_, err := app.DB().Delete("relationships", where).Execute()
+		_, err := app.DB().Delete(collection, where).Execute()
 		return err
 	}
 	return nil
 }
 
-// create is createBacklinks: a backlink from every document of the team
-// that d references, by id or by slug, that has none yet. It returns the
-// ids of the referenced documents.
-func (b Backlinks) create(ctx context.Context, app core.App, d *core.Record) ([]string, error) {
-	data, err := content.DocumentData(ctx, b.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
-	if err != nil {
-		return nil, err
-	}
+// createBacklinks adds a backlink from every document of the team that d
+// references (refs, ids or slugs) and has none yet. It returns the ids of
+// the referenced documents.
+func createBacklinks(tx core.App, d *core.Record, refs []string) ([]string, error) {
 	var ids, urlIDs []any
-	for _, ref := range content.DocumentIDs(data) {
-		if id, ok := urls.CanonicalUUID(ref); ok {
+	for _, ref := range refs {
+		if id, urlID := urls.ParseID(ref); id != "" {
 			ids = append(ids, id)
-		} else if _, urlID := urls.ParseID(ref); urlID != "" {
+		} else if urlID != "" {
 			urlIDs = append(urlIDs, urlID)
 		}
 	}
@@ -80,7 +84,7 @@ func (b Backlinks) create(ctx context.Context, app core.App, d *core.Record) ([]
 	}
 
 	var linked []string
-	err = app.DB().Select("id").From("documents").Where(dbx.And(
+	err := tx.DB().Select("id").From("documents").Where(dbx.And(
 		dbx.HashExp{"teamId": d.GetString("teamId"), "template": false, "deletedAt": ""},
 		dbx.Not(dbx.HashExp{"id": d.Id}),
 		dbx.Or(dbx.In("id", ids...), dbx.In("urlId", urlIDs...)),
@@ -90,27 +94,26 @@ func (b Backlinks) create(ctx context.Context, app core.App, d *core.Record) ([]
 	}
 
 	var existing []string
-	err = app.DB().Select("documentId").From("relationships").Where(dbx.And(
+	err = tx.DB().Select("documentId").From(collection).Where(dbx.And(
 		dbx.HashExp{"reverseDocumentId": d.Id, "type": "backlink"},
 		dbx.In("documentId", list.ToInterfaceSlice(linked)...),
 	)).Column(&existing)
 	if err != nil {
 		return nil, err
 	}
-	collection, err := app.FindCollectionByNameOrId("relationships")
-	if err != nil {
-		return nil, err
-	}
 	for _, id := range linked {
-		if list.ExistInSlice(id, existing) {
+		if slices.Contains(existing, id) {
 			continue
 		}
-		rel := core.NewRecord(collection)
+		rel, err := records.NewIn(tx, collection)
+		if err != nil {
+			return nil, err
+		}
 		rel.Load(map[string]any{
 			"documentId": id, "reverseDocumentId": d.Id,
 			"userId": d.GetString("lastModifiedById"), "type": "backlink",
 		})
-		if err := app.Save(rel); err != nil {
+		if err := tx.Save(rel); err != nil {
 			return nil, err
 		}
 	}
