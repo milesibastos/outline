@@ -144,6 +144,59 @@ func TestSlackSignIn(t *testing.T) {
 	if loc := e.browser().signInWith("slack"); loc != "/?notice=auth-error" {
 		t.Fatalf("expected an auth error, got %q", loc)
 	}
+
+	// A profile without the Slack workspace is refused.
+	slack.set("/users.identity", map[string]any{
+		"ok":   true,
+		"user": map[string]any{"id": "U9", "name": "Eve", "email": "eve@acme.com"},
+	})
+	if loc := e.browser().signInWith("slack"); loc != "/?notice=invalid-authentication" {
+		t.Fatalf("expected invalid-authentication, got %q", loc)
+	}
+}
+
+func TestSlackSignInFromSecondSlackWorkspace(t *testing.T) {
+	e := setup(t, auth.Config{})
+	slack := func(team, user string) auth.Profile {
+		return auth.Profile{
+			Provider: "slack", ProviderDisplayName: "Slack", ProviderID: team, Subject: user,
+			Email: "ada@acme.com", EmailVerified: true, Name: "Ada", Domain: "acme.com", Subdomain: "acme", TeamName: "Acme",
+		}
+	}
+	first, err := auth.Provision(e.app, auth.Config{}, "", slack("T1", "U1"), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Slack user ids are per Slack workspace, so the same person signs in
+	// with another id. The account keeps its first Slack identity.
+	for range 2 {
+		second, err := auth.Provision(e.app, auth.Config{}, first.Team.Id, slack("T2", "U2"), "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.Account.Id != first.Account.Id || second.User.Id != first.User.Id {
+			t.Fatalf("expected the same account and user")
+		}
+	}
+	if n := count(t, e.app, core.CollectionNameExternalAuths, dbx.HashExp{"recordRef": first.Account.Id, "provider": "slack"}); n != 1 {
+		t.Fatalf("expected one linked Slack identity, got %d", n)
+	}
+	if n := count(t, e.app, "user_authentications", dbx.HashExp{"userId": first.User.Id}); n != 2 {
+		t.Fatalf("expected both Slack identities on the user, got %d", n)
+	}
+
+	// In another workspace, the account found by email is used too.
+	cloud := auth.Config{CloudHosted: true}
+	other := slack("T3", "U3")
+	other.Subdomain = "other"
+	third, err := auth.Provision(e.app, cloud, "", other, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Account.Id != first.Account.Id || third.Team.Id == first.Team.Id {
+		t.Fatalf("expected the same account in a new workspace")
+	}
 }
 
 func TestAzureSignIn(t *testing.T) {
@@ -172,6 +225,7 @@ func TestAzureSignIn(t *testing.T) {
 	if _, data := b.info(); field(data, "user", "name") != "Ada Lovelace" || field(data, "user", "email") != "ada@contoso.com" {
 		t.Fatalf("unexpected user: %v", data["user"])
 	}
+
 	// The UPN matched the email, so it is verified and the account has it.
 	account := onlyRecord(t, e.app, auth.AccountsCollection, nil)
 	if account.Email() != "ada@contoso.com" {
@@ -185,11 +239,52 @@ func TestAzureSignIn(t *testing.T) {
 	}
 }
 
+func TestAzureEmailMatchFromAnotherTenant(t *testing.T) {
+	e := setup(t, auth.Config{})
+	cloud := auth.Config{CloudHosted: true}
+	azure := func(tenant, oid, email string) auth.Profile {
+		return auth.Profile{
+			Provider: "azure", ProviderDisplayName: "Microsoft", ProviderID: tenant, Subject: oid,
+			Email: email, EmailVerified: true, Name: "Ada", Domain: emailDomainOf(email), Subdomain: "contoso", TeamName: "Contoso",
+		}
+	}
+	first, err := auth.Provision(e.app, cloud, "", azure("tenant-1", "oid-1", "ada@contoso.com"), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, _ := e.app.FindCollectionByNameOrId("users")
+	invite := core.NewRecord(users)
+	invite.Load(map[string]any{"teamId": first.Team.Id, "email": "bob@fabrikam.com", "name": "Bob", "role": "member"})
+	if err := e.app.Save(invite); err != nil {
+		t.Fatal(err)
+	}
+
+	// As in the plugin, an invited person from another tenant signs in to
+	// their user by email.
+	result, err := auth.Provision(e.app, cloud, first.Team.Id, azure("tenant-2", "oid-2", "bob@fabrikam.com"), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.Id != invite.Id {
+		t.Fatalf("expected the invited user, got %s", result.User.Id)
+	}
+
+	// Without a matching user it is still refused.
+	if _, err := auth.Provision(e.app, cloud, first.Team.Id, azure("tenant-2", "oid-3", "eve@fabrikam.com"), "127.0.0.1"); err == nil {
+		t.Fatal("expected a person from another tenant without a user to be refused")
+	}
+}
+
+func emailDomainOf(email string) string {
+	return email[strings.LastIndex(email, "@")+1:]
+}
+
 func TestAzureEmailVerification(t *testing.T) {
 	e := setup(t, auth.Config{})
 	azure := newFakeAPI(t)
 	azure.configure(t, e, "azure", "/v1.0/me", nil)
 	azure.set("/v1.0/organization", map[string]any{"value": []any{map[string]any{"displayName": "Contoso"}}})
+
 	// Graph's mail is editable and the UPN differs, so the email is not
 	// verified without an id_token claim.
 	azure.set("/v1.0/me", map[string]any{"id": "oid-2", "displayName": "Bob", "mail": "bob@contoso.com", "userPrincipalName": "bob_contoso.com#EXT#@tenant.onmicrosoft.com"})
@@ -267,6 +362,23 @@ func TestDiscordSignInWithoutServer(t *testing.T) {
 	}
 	if _, data := b.info(); field(data, "user", "name") != "ada" {
 		t.Fatalf("expected the username, got %v", data["user"])
+	}
+}
+
+func TestDiscordServerSettingThatIsNotAString(t *testing.T) {
+	e := setup(t, auth.Config{})
+	discord := newFakeAPI(t)
+	discord.configure(t, e, "discord", "/api/users/@me", map[string]any{"serverId": 123456789012345678})
+	discord.set("/api/users/@me", map[string]any{"id": "d1", "username": "ada", "email": "ada@acme.com", "verified": true})
+	discord.set("/api/users/@me/guilds", []any{map[string]any{"id": "G0", "name": "Other"}})
+
+	// The setting is not skipped: the person is not in the server, so the
+	// sign-in is refused.
+	if loc := e.browser().signInWith("discord"); loc != "/?notice=discord-guild-error" {
+		t.Fatalf("expected a server error, got %q", loc)
+	}
+	if n := count(t, e.app, "teams", nil); n != 0 {
+		t.Fatalf("expected no workspace, got %d", n)
 	}
 }
 
