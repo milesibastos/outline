@@ -10,6 +10,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -207,10 +208,17 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		if rt.GET {
 			methods = append(methods, http.MethodGet)
 		}
+
+		// One limiter per route, so that its methods share the count, as the
+		// Node server's limiters are per path.
+		var limit *hook.Handler[*core.RequestEvent]
+		if rt.Limit != nil {
+			limit = api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser)
+		}
 		for _, method := range methods {
 			route := g.Route(method, "/"+rt.Name, handle)
-			if rt.Limit != nil {
-				route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+			if limit != nil {
+				route.Bind(limit)
 			}
 			if rt.BodyLimit > 0 {
 				route.Bind(apis.BodyLimit(rt.BodyLimit))

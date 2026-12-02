@@ -23,21 +23,9 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-const collectionName = "file_operations"
-
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
 var Audited = []string{collectionName}
-
-// sortColumns maps FileOperation's attributes, which fileOperations.list
-// sorts by, to their columns.
-var sortColumns = map[string]string{
-	"id": "id", "type": "type", "format": "format", "state": "state", "key": "key",
-	"url": "url", "error": "error", "size": "size", "options": "options",
-	"userId": "userId", "teamId": "teamId", "collectionId": "outlineCollectionId",
-	"documentId": "documentId", "createdAt": "createdAt", "updatedAt": "updatedAt",
-	"deletedAt": "deletedAt",
-}
 
 // Register binds the fileOperations.* endpoints. deps must have its
 // defaults filled (service.Deps.WithDefaults).
@@ -53,6 +41,75 @@ func Register(app core.App, deps service.Deps) {
 		service.Bind(se.Router, deps, routes)
 		return se.Next()
 	})
+}
+
+// --- FileOperation.createExport --------------------------------------------
+
+// ExportSource is what an export copies: a collection, a document, or
+// the workspace when it has neither.
+type ExportSource struct {
+	// Name names the export's file, and the export unless it is the
+	// workspace's.
+	Name         string
+	CollectionID string
+	DocumentID   string
+
+	// IncludeAttachments is left to the column's default when nil.
+	IncludeAttachments *bool
+	Options            map[string]any
+}
+
+// CreateExport is FileOperation.createExport: it saves an export of the
+// source and responds with it. The export task runs from the
+// fileOperations.create event, as in FileOperationCreatedProcessor.
+func CreateExport(r *service.Request, format string, source ExportSource) error {
+	app := r.E.App
+	op, err := records.NewIn(app, collectionName)
+	if err != nil {
+		return err
+	}
+	op.Load(map[string]any{
+		"type":                "export",
+		"state":               "creating",
+		"format":              format,
+		"key":                 exportKey(source.Name, r.Actor.TeamID(), format),
+		"size":                0,
+		"userId":              r.Actor.ID(),
+		"teamId":              r.Actor.TeamID(),
+		"outlineCollectionId": source.CollectionID,
+		"documentId":          source.DocumentID,
+	})
+	if source.Options != nil {
+		op.Set("options", source.Options)
+	}
+	if source.IncludeAttachments != nil {
+		op.Set("includeAttachments", *source.IncludeAttachments)
+	}
+	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
+		return err
+	}
+
+	// presentFileOperation names a workspace export after its file.
+	name := source.Name
+	if source.CollectionID == "" && source.DocumentID == "" {
+		name = path.Base(op.GetString("key"))
+	}
+	return api.OK(r.E, map[string]any{
+		"success": true,
+		"data":    map[string]any{"fileOperation": presentOne(op, name, r.Actor.User)},
+	})
+}
+
+const collectionName = "file_operations"
+
+// sortColumns maps FileOperation's attributes, which fileOperations.list
+// sorts by, to their columns.
+var sortColumns = map[string]string{
+	"id": "id", "type": "type", "format": "format", "state": "state", "key": "key",
+	"url": "url", "error": "error", "size": "size", "options": "options",
+	"userId": "userId", "teamId": "teamId", "collectionId": "outlineCollectionId",
+	"documentId": "documentId", "createdAt": "createdAt", "updatedAt": "updatedAt",
+	"deletedAt": "deletedAt",
 }
 
 type handlers struct {
@@ -151,6 +208,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// A first page that is not full holds every operation.
 	total := len(recs)
 	if page.Offset > 0 || total == page.Limit {
@@ -200,16 +258,21 @@ func listQuery(app core.App, actor *policy.Actor, typ string) *dbx.SelectQuery {
 
 func (h *handlers) redirect(r *service.Request, b api.Body) error {
 	// The body's id, or else the query string's (a GET's body is its
-	// query string already).
-	if !b.Set("id") {
-		if q := r.E.Request.URL.Query().Get("id"); q != "" {
-			raw, _ := json.Marshal(q)
-			b = api.Body{"id": raw}
-		}
-	}
+	// query string already). Both must be valid when sent, as Node
+	// validates the body and the query.
 	id, err := b.OptionalUUID("id")
 	if err != nil {
 		return err
+	}
+	if q := r.E.Request.URL.Query(); q.Has("id") {
+		raw, _ := json.Marshal(q.Get("id"))
+		queryID, err := api.Body{"id": raw}.OptionalUUID("id")
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			id = queryID
+		}
 	}
 	if id == "" {
 		return api.ValidationError("id is required")
@@ -235,13 +298,21 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// Deleting needs no source (FileOperation.unscoped()).
-	rec, err := find(r.E.App, id)
+	authorize := func(app core.App) (*core.Record, error) {
+		rec, err := find(app, id)
+		if err != nil {
+			return nil, err
+		}
+		if !policy.CanFileOperation(r.Actor, "delete", &policy.FileOperation{Record: rec}) {
+			return nil, api.AuthorizationError()
+		}
+		return rec, nil
+	}
+	rec, err := authorize(r.E.App)
 	if err != nil {
 		return err
-	}
-	if !policy.CanFileOperation(r.Actor, "delete", &policy.FileOperation{Record: rec}) {
-		return api.AuthorizationError()
 	}
 
 	// FileOperation's BeforeDestroy hook removes the file first. It is
@@ -250,68 +321,21 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	if err := h.deps.Storage.Delete(rec.GetString("key")); err != nil {
 		return err
 	}
-	rec.Set("deletedAt", types.NowDateTime())
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec); err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{"success": true})
-}
 
-// --- FileOperation.createExport --------------------------------------------
-
-// ExportSource is what an export copies: a collection, a document, or
-// the workspace when it has neither.
-type ExportSource struct {
-	// Name names the export's file, and the export unless it is the
-	// workspace's.
-	Name         string
-	CollectionID string
-	DocumentID   string
-
-	// IncludeAttachments is left to the column's default when nil.
-	IncludeAttachments *bool
-	Options            map[string]any
-}
-
-// CreateExport is FileOperation.createExport: it saves an export of the
-// source and responds with it. The export task runs from the
-// fileOperations.create event, as in FileOperationCreatedProcessor.
-func CreateExport(r *service.Request, format string, source ExportSource) error {
-	app := r.E.App
-	op, err := records.NewIn(app, collectionName)
+	// The operation is found again in the transaction, as Node locks it: a
+	// concurrent delete then finds it gone, and is not audited twice.
+	err = r.E.App.RunInTransaction(func(tx core.App) error {
+		rec, err := authorize(tx)
+		if err != nil {
+			return err
+		}
+		rec.Set("deletedAt", types.NowDateTime())
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec)
+	})
 	if err != nil {
 		return err
 	}
-	op.Load(map[string]any{
-		"type":                "export",
-		"state":               "creating",
-		"format":              format,
-		"key":                 exportKey(source.Name, r.Actor.TeamID(), format),
-		"size":                0,
-		"userId":              r.Actor.ID(),
-		"teamId":              r.Actor.TeamID(),
-		"outlineCollectionId": source.CollectionID,
-		"documentId":          source.DocumentID,
-	})
-	if source.Options != nil {
-		op.Set("options", source.Options)
-	}
-	if source.IncludeAttachments != nil {
-		op.Set("includeAttachments", *source.IncludeAttachments)
-	}
-	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
-		return err
-	}
-
-	// presentFileOperation names a workspace export after its file.
-	name := source.Name
-	if source.CollectionID == "" && source.DocumentID == "" {
-		name = path.Base(op.GetString("key"))
-	}
-	return api.OK(r.E, map[string]any{
-		"success": true,
-		"data":    map[string]any{"fileOperation": presentOne(op, name, r.Actor.User)},
-	})
+	return api.OK(r.E, map[string]any{"success": true})
 }
 
 // exportKey is FileOperation.getExportKey.
@@ -362,7 +386,12 @@ func displayName(op *policy.FileOperation) string {
 		}
 		return "Untitled"
 	}
-	return path.Base(op.GetString("key"))
+
+	// path.basename("") is "", where path.Base("") is ".".
+	if key := op.GetString("key"); key != "" {
+		return path.Base(key)
+	}
+	return ""
 }
 
 // presentOne is presentFileOperation.
