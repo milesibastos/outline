@@ -91,6 +91,13 @@ var namespaces = map[string]string{
 	"webhook_subscriptions":     "webhookSubscriptions",
 }
 
+// modelIDs are the models whose events carry another field as modelId
+// (their modelId getter): group memberships are events of their group.
+var modelIDs = map[string]string{
+	"group_permissions": "groupId",
+	"group_users":       "groupId",
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
 // event options. Register each collection once: a second registration would
@@ -180,6 +187,10 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		Changes:      changes,
 		Data:         opts.Data,
 		CreatedAt:    time.Now().UTC(),
+	}
+
+	if field, ok := modelIDs[rec.Collection().Name]; ok {
+		ev.ModelID = rec.GetString(field)
 	}
 
 	// Like insertEvent, a document, collection or team is its own parent.
