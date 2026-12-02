@@ -59,6 +59,10 @@ storage, search and collaboration follow.
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
