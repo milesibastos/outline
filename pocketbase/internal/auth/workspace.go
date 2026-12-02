@@ -50,19 +50,17 @@ func NewTransferToken(user *core.Record, service string) (string, error) {
 	return newTransferToken(user, service)
 }
 
-// SignIn signs a workspace user in, as signIn in server/utils/authentication.ts:
-// it records the sign-in, links the user to an account when it has none,
-// sets the session cookie and sends the browser to the workspace.
-func SignIn(e *core.RequestEvent, cfg Config, user, team *core.Record, service string) error {
-	var account *core.Record
-	err := e.App.RunInTransaction(func(tx core.App) error {
-		var err error
-		account, err = signInUser(tx, user, team, e.RealIP(), service, false)
-		return err
-	})
-	if err != nil {
-		return err
-	}
+// RecordSignIn is the first half of signIn in server/utils/authentication.ts:
+// in tx, it records a workspace user's sign-in and links the user to an
+// account when it has none. It returns the account to pass to StartSession
+// once tx commits.
+func RecordSignIn(tx core.App, e *core.RequestEvent, user, team *core.Record, service string) (*core.Record, error) {
+	return signInUser(tx, user, team, e.RealIP(), service, false)
+}
+
+// StartSession is the second half of signIn: it sets the session cookie of
+// the account in the workspace and sends the browser to the workspace.
+func StartSession(e *core.RequestEvent, cfg Config, account, team *core.Record, service string) error {
 	return (&handlers{cfg: cfg}).startSession(e, account, team, service)
 }
 
@@ -82,6 +80,7 @@ func ReservedSubdomain(subdomain string) bool {
 type SignInProvider struct {
 	// Name is the provider's id, eg "google".
 	Name string
+
 	// DisplayName names it, eg "Google".
 	DisplayName string
 }

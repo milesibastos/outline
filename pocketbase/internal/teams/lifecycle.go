@@ -82,6 +82,7 @@ func (h *handlers) createTeam(ctx context.Context, tx core.App, name string, pro
 	if err != nil {
 		return nil, err
 	}
+
 	// The Team model's defaults, which differ from the columns' for these,
 	// and its setPreferences hook.
 	team.Load(map[string]any{
@@ -134,8 +135,10 @@ func (h *handlers) createAdmin(ctx context.Context, tx core.App, team *core.Reco
 	if err := tx.Save(user); err != nil {
 		return nil, err
 	}
-	// Users are audited here rather than through events.Register, which
-	// the users endpoints will own.
+
+	// The save above carries no event options, so the users audit hook
+	// (users.Register) skips it and the event is written here, whether or
+	// not that hook is registered.
 	return user, events.Record(ctx, tx, h.deps.Events, user, "create", nil)
 }
 
@@ -227,7 +230,7 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 	}
 
 	ctx := reqctx.WithEvent(reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()}), reqctx.EventOptions{})
-	var team, user *core.Record
+	var team, account *core.Record
 	err = e.App.RunInTransaction(func(tx core.App) error {
 		n, err := tx.CountRecords("teams", dbx.HashExp{"deletedAt": ""})
 		if err != nil {
@@ -239,13 +242,20 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 		if team, err = h.createTeam(ctx, tx, teamName, nil); err != nil {
 			return err
 		}
-		user, err = h.createAdmin(ctx, tx, team, userName, userEmail, "")
+		user, err := h.createAdmin(ctx, tx, team, userName, userEmail, "")
+		if err != nil {
+			return err
+		}
+
+		// The sign-in is recorded in the same transaction, as in Node, so a
+		// failed sign-in leaves no workspace that refuses a second attempt.
+		account, err = auth.RecordSignIn(tx, e, user, team, "email")
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	return auth.SignIn(e, h.cfg, user, team, "email")
+	return auth.StartSession(e, h.cfg, account, team, "email")
 }
 
 // requiredLength returns a string key of 1 to max characters.

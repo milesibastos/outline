@@ -57,16 +57,6 @@ func TeamPreference(team *core.Record, key string) any {
 	return preference(prefs, key)
 }
 
-func preference(prefs map[string]any, key string) any {
-	if v := prefs[key]; v != nil {
-		return v
-	}
-	if v, ok := TeamPreferenceDefaults[key]; ok {
-		return v
-	}
-	return false
-}
-
 // TeamActions are the abilities serialized for a team, in the order
 // Outline registers them.
 var TeamActions = []string{
@@ -174,4 +164,16 @@ func AuthenticationProviderPolicies(a *Actor, providers []*core.Record) []Policy
 		out[i] = Policy{ID: p.Id, Abilities: abilities}
 	}
 	return out
+}
+
+// preference is a preference from the team's preferences, else its
+// default, else false.
+func preference(prefs map[string]any, key string) any {
+	if v := prefs[key]; v != nil {
+		return v
+	}
+	if v, ok := TeamPreferenceDefaults[key]; ok {
+		return v
+	}
+	return false
 }
