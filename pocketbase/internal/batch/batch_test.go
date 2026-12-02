@@ -5,6 +5,8 @@ package batch_test
 // SQLite has no counterpart for).
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +19,8 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -27,6 +31,9 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
+
+// secretKey signs the CSRF tokens of cookie sessions.
+const secretKey = "batch-test-secret"
 
 // fixture is a workspace with an admin and a member, and a collection
 // every member can edit holding two documents, wired as in main.go.
@@ -43,7 +50,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
-	deps := service.Deps{Content: stub, Collab: stub, Jobs: &testutil.Jobs{}}.WithDefaults(app)
+	deps := service.Deps{SecretKey: secretKey, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}}.WithDefaults(app)
 	repo.RegisterHooks(app, deps.Events)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
@@ -230,6 +237,17 @@ func TestRejectsUnknownMethod(t *testing.T) {
 	}
 }
 
+// An empty method is a call that is not permitted, as z.string() lets it
+// through in the Node server; a missing method fails the batch.
+func TestRejectsEmptyMethodInItsResult(t *testing.T) {
+	f := setup(t)
+	results := f.batch(t, f.member, call{"method": "", "body": map[string]any{}}, update(f.one.Id, "After"))
+	expectFailure(t, results[0], http.StatusBadRequest, "invalid_request")
+	expectOK(t, results[1], "title", "After")
+	f.as(t, f.member).Post("/api/batch", map[string]any{"requests": []call{{"body": map[string]any{}}}}).
+		Expect(t, http.StatusBadRequest)
+}
+
 // documents.list is a real route, but reads are not allowed in a batch.
 func TestRejectsMethodNotAllowed(t *testing.T) {
 	f := setup(t)
@@ -297,6 +315,26 @@ func TestHidesUnexpectedErrors(t *testing.T) {
 	}
 }
 
+// A call whose route does not answer with JSON fails alone, and the calls
+// that already ran keep their results.
+func TestIsolatesResponsesThatAreNotJSON(t *testing.T) {
+	f := setup(t)
+	f.app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		se.Router.BindFunc(func(e *core.RequestEvent) error {
+			if e.Request.URL.Path == "/api/pins.delete" {
+				return e.String(http.StatusOK, "not json")
+			}
+			return e.Next()
+		})
+		return se.Next()
+	})
+	f.handler = testutil.Handler(t, f.app)
+
+	results := f.batch(t, f.admin, update(f.one.Id, "Saved"), call{"method": "pins.delete", "body": map[string]any{"id": f.one.Id}})
+	expectOK(t, results[0], "title", "Saved")
+	expectFailure(t, results[1], http.StatusInternalServerError, "internal_server_error")
+}
+
 func TestSurfacesValidationErrors(t *testing.T) {
 	f := setup(t)
 	expectFailure(t, f.batch(t, f.member, call{"method": "documents.update", "body": map[string]any{}})[0], http.StatusBadRequest, "")
@@ -341,4 +379,71 @@ func TestIgnoresTokenInRequestBody(t *testing.T) {
 	if got := f.find(t, "documents", other.Id).GetString("title"); got != other.GetString("title") {
 		t.Fatalf("title changed to %q", got)
 	}
+}
+
+// PocketBase's router middleware runs around the batch as around any other
+// route, and its errors are answered in Outline's envelope.
+func TestEnvelopesPocketBaseErrors(t *testing.T) {
+	f := setup(t)
+	s := f.app.Settings()
+	s.RateLimits.Enabled = true
+	s.RateLimits.Rules = []core.RateLimitRule{{Label: "/api/batch", MaxRequests: 1, Duration: 60}}
+	if err := f.app.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	f.batch(t, f.member, update(f.one.Id, "One"))
+	res := f.as(t, f.member).Post("/api/batch", map[string]any{"requests": []call{update(f.one.Id, "Two")}}).
+		Expect(t, http.StatusTooManyRequests)
+	if res.JSON["ok"] != false || res.JSON["error"] != "rate_limit_exceeded" {
+		t.Fatalf("expected Outline's envelope, got %v", res.JSON)
+	}
+}
+
+// The web client signs in with a cookie, so the batch and each of its calls
+// need the CSRF token, which the calls get from the batch's headers.
+func TestChecksCSRFForCookieSessions(t *testing.T) {
+	f := setup(t)
+	f.app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		api.BindCSRFToken(se.Router, secretKey)
+		return se.Next()
+	})
+	f.handler = testutil.Handler(t, f.app)
+
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	var csrf *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "csrfToken" {
+			csrf = c
+		}
+	}
+	if csrf == nil {
+		t.Fatalf("no CSRF cookie in %v", rec.Result().Cookies())
+	}
+	session := &http.Cookie{Name: auth.SessionCookie, Value: testutil.Session(t, f.app, f.member)}
+	post := func(token string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"requests": []call{update(f.one.Id, "Cookie")}})
+		req := httptest.NewRequest(http.MethodPost, "/api/batch", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(session)
+		req.AddCookie(csrf)
+		if token != "" {
+			req.Header.Set(api.CSRFHeaderName, token)
+		}
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := post(""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "csrf_error") {
+		t.Fatalf("without the token: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = post(csrf.Value)
+	var res struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != http.StatusOK || err != nil || len(res.Data) != 1 {
+		t.Fatalf("with the token: %d %s", rec.Code, rec.Body.String())
+	}
+	expectOK(t, res.Data[0], "title", "Cookie")
 }

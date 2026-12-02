@@ -23,7 +23,6 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -71,6 +70,7 @@ func Register(app core.App, deps service.Deps) {
 		service.Bind(se.Router, deps, []service.Route{{
 			Name: "batch", Fn: h.batch,
 			Limit: &service.Limit{Requests: 25, Window: time.Minute},
+
 			// Calls run as the batch's session, which an API key cannot be.
 			Middleware: []*hook.Handler[*core.RequestEvent]{auth.RequireAppSession()},
 		}})
@@ -82,9 +82,11 @@ type handler struct {
 	mux func() (http.Handler, error)
 }
 
-// call is one entry of the requests field.
+// call is one entry of the requests field. Method is nil when it was not
+// sent, which fails validation; an empty method is a call that is not
+// permitted, as in the Node server.
 type call struct {
-	Method string                     `json:"method"`
+	Method *string                    `json:"method"`
 	Body   map[string]json.RawMessage `json:"body"`
 }
 
@@ -112,7 +114,7 @@ func (h *handler) batch(r *service.Request, b api.Body) error {
 		return api.ValidationError("requests: A batch may contain at most %d requests", MaxRequests)
 	}
 	for i, c := range calls {
-		if c.Method == "" {
+		if c.Method == nil {
 			return api.ValidationError("requests.%d.method: Required", i)
 		}
 	}
@@ -123,39 +125,48 @@ func (h *handler) batch(r *service.Request, b api.Body) error {
 	}
 	data := make([]result, len(calls))
 	for i, c := range calls {
-		if data[i], err = dispatch(mux, r.E.Request, c); err != nil {
+		if data[i], err = dispatch(r.E, mux, *c.Method, c.Body); err != nil {
 			return err
 		}
 	}
 	return api.OK(r.E, map[string]any{"data": data})
 }
 
-// dispatch runs one call through its route, as the parent request.
-func dispatch(mux http.Handler, parent *http.Request, c call) (result, error) {
-	if !slices.Contains(Methods, c.Method) {
+// dispatch runs one call through its route, as the parent request. A call
+// that fails, however it fails, is reported in its own result, so the
+// results of the calls that ran before it are not lost.
+func dispatch(parent *core.RequestEvent, mux http.Handler, method string, b map[string]json.RawMessage) (result, error) {
+	if !slices.Contains(Methods, method) {
 		return result{
 			Status: http.StatusBadRequest, Error: "invalid_request",
-			Message: "Method not permitted in batch: " + c.Method,
+			Message: "Method not permitted in batch: " + method,
 		}, nil
 	}
+
 	// The batch's credential is the actor of every call, so a token in a
 	// call's body must not authenticate it as someone else.
-	delete(c.Body, "token")
-	body, err := json.Marshal(c.Body)
+	delete(b, "token")
+	body, err := json.Marshal(b)
 	if err != nil {
 		return result{}, err
 	}
-	req := httptest.NewRequestWithContext(parent.Context(), http.MethodPost, "/api/"+c.Method, bytes.NewReader(body))
-	req.Header = parent.Header.Clone()
+	req := httptest.NewRequestWithContext(parent.Request.Context(), http.MethodPost, "/api/"+method, bytes.NewReader(body))
+	req.Header = parent.Request.Header.Clone()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Del("Content-Length")
-	req.Host, req.RemoteAddr, req.TLS = parent.Host, parent.RemoteAddr, parent.TLS
+	req.Host, req.RemoteAddr, req.TLS = parent.Request.Host, parent.Request.RemoteAddr, parent.Request.TLS
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	var res result
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
-		return result{}, fmt.Errorf("batch: %s answered with a body that is not JSON: %w", c.Method, err)
+	if raw := bytes.TrimSpace(rec.Body.Bytes()); len(raw) > 0 {
+		if err := json.Unmarshal(raw, &res); err != nil {
+			parent.App.Logger().Error("Batch call answered with a body that is not a JSON object",
+				"method", method, "status", rec.Code, "error", err)
+			return result{
+				Status: http.StatusInternalServerError, Error: "internal_server_error", Message: "Internal error",
+			}, nil
+		}
 	}
 	res.Status, res.OK = rec.Code, rec.Code < http.StatusBadRequest
 	return res, nil
