@@ -165,6 +165,12 @@ type Pagination struct {
 // Paginate reads limit and offset from the query string or body, with the
 // defaults and limits of server/routes/api/middlewares/pagination.ts.
 func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
+	return PaginateDefault(e, b, 25)
+}
+
+// PaginateDefault is Paginate with another default limit, as
+// pagination({ defaultLimit }).
+func PaginateDefault(e *core.RequestEvent, b Body, defaultLimit int) (Pagination, error) {
 	q := e.Request.URL.Query()
 	read := func(key string, fallback int) (int, error) {
 		raw := q.Get(key)
@@ -180,7 +186,7 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 		}
 		return int(n), nil
 	}
-	limit, err := read("limit", 25)
+	limit, err := read("limit", defaultLimit)
 	if err != nil {
 		return Pagination{}, err
 	}
