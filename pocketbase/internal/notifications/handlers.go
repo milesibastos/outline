@@ -2,8 +2,11 @@ package notifications
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"mime"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -54,6 +57,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// Both counts in one scan.
 	var counts struct {
 		Total  int `db:"total"`
@@ -138,11 +142,13 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 		viewedAt.apply(n, "viewedAt")
 		archivedAt.apply(n, "archivedAt")
+
 		// Like Sequelize's save, an unchanged notification is neither
 		// written nor audited.
 		if !records.Changed(n) {
 			return nil
 		}
+
 		// Only dates change, so the relations need no validation.
 		return tx.SaveNoValidateWithContext(r.Audited(reqctx.EventOptions{}), n)
 	})
@@ -217,7 +223,7 @@ type unsubscribeParams struct {
 }
 
 func readUnsubscribe(e *core.RequestEvent) (unsubscribeParams, error) {
-	b, err := api.ReadBody(e)
+	b, err := readLinkBody(e)
 	if err != nil {
 		return unsubscribeParams{}, err
 	}
@@ -236,26 +242,52 @@ func readUnsubscribe(e *core.RequestEvent) (unsubscribeParams, error) {
 		return p, api.ValidationError("userId: Invalid UUID")
 	}
 	if p.eventType != "" && !slices.Contains(EventTypes, p.eventType) {
-		return p, api.ValidationError("eventType: must be one of %s", EventTypes)
+		return p, api.ValidationError("eventType: must be one of %s", strings.Join(EventTypes, ", "))
 	}
 	return p, nil
 }
 
-// unsubscribe turns off the event type for the user when the token is
-// valid, and returns the user, or nil when it is not.
-func (h *handlers) unsubscribe(e *core.RequestEvent) (*core.Record, error) {
-	p, err := readUnsubscribe(e)
-	if err != nil {
-		return nil, err
+// maxLinkFormMemory bounds a multipart body of a link, which carries only
+// "List-Unsubscribe=One-Click" and the link's parameters.
+const maxLinkFormMemory = 1 << 20
+
+// readLinkBody is api.ReadBody that also reads multipart/form-data, which
+// RFC 8058 allows mail clients to post one-click unsubscribes with (the
+// Node server's koa-body parses multipart bodies).
+func readLinkBody(e *core.RequestEvent) (api.Body, error) {
+	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t != "multipart/form-data" {
+		return api.ReadBody(e)
 	}
-	if p.eventType == "" || !validToken(p.token, urls.UnsubscribeToken(h.deps.SecretKey, p.userID, p.eventType)) {
+	if err := e.Request.ParseMultipartForm(maxLinkFormMemory); err != nil {
+		return nil, api.InvalidRequestError("invalid form body")
+	}
+	b := api.Body{}
+	for k, v := range e.Request.MultipartForm.Value {
+		if len(v) == 0 {
+			continue
+		}
+		raw, err := json.Marshal(v[0])
+		if err != nil {
+			return nil, api.InvalidRequestError("invalid form body")
+		}
+		b[k] = raw
+	}
+	return b, nil
+}
+
+// unsubscribe turns off the event type for the user when the token is
+// valid, and returns the user's workspace, or nil when it is not.
+func (h *handlers) unsubscribe(e *core.RequestEvent, p unsubscribeParams) (*core.Record, error) {
+	if p.eventType == "" || !h.validToken(p.token, urls.UnsubscribeToken(h.deps.SecretKey, p.userID, p.eventType)) {
 		return nil, nil
 	}
-	var user *core.Record
-	err = e.App.RunInTransaction(func(tx core.App) error {
-		if user, err = tx.FindRecordById("users", p.userID); err != nil {
-			return api.NotFoundError()
+	var team *core.Record
+	err := e.App.RunInTransaction(func(tx core.App) error {
+		user, t, err := findLinkUser(tx, p.userID)
+		if err != nil {
+			return err
 		}
+		team = t
 		var settings map[string]any
 		_ = user.UnmarshalJSONField("notificationSettings", &settings)
 		if settings == nil {
@@ -265,40 +297,45 @@ func (h *handlers) unsubscribe(e *core.RequestEvent) (*core.Record, error) {
 		user.Set("notificationSettings", settings)
 		return tx.Save(user)
 	})
-	return user, err
+	return team, err
 }
 
 // unsubscribeLink is GET notifications.unsubscribe, the link in an email's
-// footer.
+// footer. Its parameters are validated before the page that follows it, as
+// in the Node server.
 func (h *handlers) unsubscribeLink(e *core.RequestEvent) error {
-	if answered, err := followOnClient(e); answered {
-		return err
-	}
-	user, err := h.unsubscribe(e)
+	p, err := readUnsubscribe(e)
 	if err != nil {
 		return err
 	}
-	if user == nil {
+	if answered, err := h.followOnClient(e); answered {
+		return err
+	}
+	team, err := h.unsubscribe(e, p)
+	if err != nil {
+		return err
+	}
+	if team == nil {
 		return e.Redirect(http.StatusFound, auth.BaseURL(h.deps.Auth, e)+"?notice=invalid-auth")
 	}
-	teamURL, err := h.teamURL(e, user)
-	if err != nil {
-		return err
-	}
-	return e.Redirect(http.StatusFound, teamURL+"/settings/notifications?success")
+	return e.Redirect(http.StatusFound, auth.TeamBaseURL(e, h.deps.Auth, team)+"/settings/notifications?success")
 }
 
 // unsubscribeOneClick is POST notifications.unsubscribe, the RFC 8058
 // one-click unsubscribe of the List-Unsubscribe header.
 func (h *handlers) unsubscribeOneClick(e *core.RequestEvent) error {
-	user, err := h.unsubscribe(e)
+	p, err := readUnsubscribe(e)
 	if err != nil {
 		return err
 	}
-	if user == nil {
+	team, err := h.unsubscribe(e, p)
+	if err != nil {
+		return err
+	}
+	if team == nil {
 		return api.AuthenticationError("Invalid unsubscribe token")
 	}
-	return e.JSON(http.StatusOK, map[string]any{"success": true})
+	return api.OK(e, map[string]any{"success": true})
 }
 
 // pixel is notifications.pixel, an image in notification emails that marks
@@ -312,21 +349,37 @@ func (h *handlers) pixel(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+
 	// Reads stay off the writer: most loads of the image change nothing.
 	n, err := e.App.FindRecordById(notificationsName, id)
 	if err != nil {
 		return api.NotFoundError()
 	}
-	if !validToken(token, urls.PixelToken(h.deps.SecretKey, n.Id)) {
+	if !h.validToken(token, urls.PixelToken(h.deps.SecretKey, n.Id)) {
 		return api.AuthenticationError("Authentication required")
 	}
 	if n.GetDateTime("viewedAt").IsZero() {
-		user, err := e.App.FindRecordById("users", n.GetString("userId"))
-		if err == nil && user.GetDateTime("deletedAt").IsZero() {
-			n.Set("viewedAt", types.NowDateTime())
-			if err := e.App.SaveNoValidateWithContext(linkContext(e, user, ""), n); err != nil {
-				return err
+		err = e.App.RunInTransaction(func(tx core.App) error {
+			// Read again in the transaction, which SQLite serializes with
+			// other writers, so concurrent loads of the image mark the
+			// notification viewed, and audit it, once (the Node server
+			// locks the row).
+			n, err := tx.FindRecordById(notificationsName, id)
+			if err != nil {
+				return api.NotFoundError()
 			}
+			if !n.GetDateTime("viewedAt").IsZero() {
+				return nil
+			}
+			user, err := tx.FindRecordById("users", n.GetString("userId"))
+			if err != nil || !user.GetDateTime("deletedAt").IsZero() {
+				return nil
+			}
+			n.Set("viewedAt", types.NowDateTime())
+			return tx.SaveNoValidateWithContext(linkContext(e, user, ""), n)
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return e.Blob(http.StatusOK, "image/gif", pixel)
