@@ -128,7 +128,11 @@ func (f Field) typeSchema() map[string]any {
 	case Boolean:
 		return map[string]any{"type": "boolean"}
 	case StringArray:
-		out := map[string]any{"type": "array", "items": formatSchema(map[string]any{"type": "string"}, f.Format)}
+		items := formatSchema(map[string]any{"type": "string"}, f.Format)
+		if len(f.Enum) > 0 {
+			items["enum"] = f.Enum
+		}
+		out := map[string]any{"type": "array", "items": items}
 		if f.MaxLength > 0 {
 			out["maxItems"] = f.MaxLength
 		}
@@ -279,6 +283,9 @@ func (f Field) parse(v any, present bool) (any, bool, string) {
 		for i, item := range items {
 			s, ok := item.(string)
 			msg := checkFormat(s, f.Format)
+			if len(f.Enum) > 0 && !slices.Contains(f.Enum, s) {
+				msg = f.enumIssue()
+			}
 			if !ok {
 				msg = "Invalid input: expected string, received " + typeName(item)
 			}
@@ -297,11 +304,7 @@ func (f Field) parse(v any, present bool) (any, bool, string) {
 		s = strings.TrimSpace(s)
 	}
 	if len(f.Enum) > 0 && !slices.Contains(f.Enum, s) {
-		quoted := make([]string, len(f.Enum))
-		for i, e := range f.Enum {
-			quoted[i] = strconv.Quote(e)
-		}
-		return issue("", "Invalid option: expected one of "+strings.Join(quoted, "|"))
+		return issue("", f.enumIssue())
 	}
 	if f.MaxLength > 0 && utf8.RuneCountInString(s) > f.MaxLength {
 		return issue("", fmt.Sprintf("Too big: expected string to have <=%d characters", f.MaxLength))
@@ -315,6 +318,15 @@ func (f Field) parse(v any, present bool) (any, bool, string) {
 		}
 	}
 	return s, true, ""
+}
+
+// enumIssue is zod's message for a value outside the enum.
+func (f Field) enumIssue() string {
+	quoted := make([]string, len(f.Enum))
+	for i, e := range f.Enum {
+		quoted[i] = strconv.Quote(e)
+	}
+	return "Invalid option: expected one of " + strings.Join(quoted, "|")
 }
 
 func (f Field) expected() string {

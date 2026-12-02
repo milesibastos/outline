@@ -3,6 +3,7 @@ package mcp
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -24,6 +25,10 @@ func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	limit := api.RateLimit(1000, time.Hour, rateLimitKey)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		// Tools call API routes through the router, built once every route
+		// is bound.
+		h.mux = sync.OnceValues(se.Router.BuildMux)
+
 		// Bound for every method and path below /mcp, so clients probing
 		// for transports that are not served (such as the legacy HTTP+SSE
 		// endpoints) get a 404 instead of the app shell.
@@ -36,6 +41,7 @@ func Register(app core.App, deps service.Deps) {
 
 type handlers struct {
 	deps service.Deps
+	mux  func() (http.Handler, error)
 }
 
 // rateLimitKey keys the rate limit by address and, for a bearer token, by
@@ -79,7 +85,7 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 		return err
 	}
 
-	c := newCall(e, h.deps)
+	c := newCall(e, h.deps, h.mux)
 	s, err := c.server()
 	if err != nil {
 		return err
