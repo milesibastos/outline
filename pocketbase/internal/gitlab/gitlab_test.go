@@ -64,11 +64,7 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
+	return testutil.Serve(f.handler, req)
 }
 
 // integration saves a GitLab integration of the admin on the instance

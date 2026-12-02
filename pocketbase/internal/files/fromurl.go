@@ -114,7 +114,7 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 
 	// Download in full before storing, as storeFromUrl does: the download
 	// timeout then covers only the download, not a slow write to S3.
-	content, contentType, err := h.download(rawURL, maxSize)
+	content, contentType, err := h.download(rawURL, maxSize, nil)
 	if err != nil {
 		return err
 	}
@@ -131,9 +131,10 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 }
 
 // download returns the content and content type at rawURL: a data: URL, or a
-// remote URL fetched with the browser user agent. It fails once the content
+// remote URL fetched with header and, unless it sets one, the browser user
+// agent. It fails once the content
 // is over maxSize bytes, without reading the rest.
-func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error) {
+func (h *handlers) download(rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
@@ -146,7 +147,12 @@ func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("User-Agent", fetch.UserAgent)
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", fetch.UserAgent)
+	}
 	res, err := h.cfg.FetchClient.Do(req)
 	if err != nil {
 		return nil, "", err

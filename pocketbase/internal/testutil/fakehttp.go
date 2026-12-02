@@ -9,11 +9,13 @@ import (
 
 // FakeHTTP is an http.RoundTripper that answers a service's API from
 // routes keyed by "METHOD host/path", the path as sent, followed by
-// "?page=N" when the request names a page. It records the requests.
+// "?page=N" when the request names a page. A route can also be a handler,
+// for APIs such as GraphQL that answer one path. It records the requests.
 // Unknown routes answer 404.
 type FakeHTTP struct {
 	mu       sync.Mutex
 	routes   map[string]FakeRoute
+	handlers map[string]func(req *http.Request, body string) FakeRoute
 	requests []*http.Request
 	bodies   []string
 }
@@ -43,6 +45,9 @@ func (f *FakeHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		key += "?page=" + page
 	}
 	route, ok := f.routes[key]
+	if h := f.handlers[key]; h != nil {
+		route, ok = h(req, body), true
+	}
 	if !ok {
 		route = FakeRoute{Status: http.StatusNotFound, Body: `{"message":"Not Found"}`}
 	}
@@ -66,6 +71,17 @@ func (f *FakeHTTP) SetRoute(key string, route FakeRoute) {
 		f.routes = map[string]FakeRoute{}
 	}
 	f.routes[key] = route
+}
+
+// Handle answers the route with what h makes of each request and its
+// body.
+func (f *FakeHTTP) Handle(key string, h func(req *http.Request, body string) FakeRoute) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.handlers == nil {
+		f.handlers = map[string]func(*http.Request, string) FakeRoute{}
+	}
+	f.handlers[key] = h
 }
 
 // Last is the last request to the route, without its page, and its body,

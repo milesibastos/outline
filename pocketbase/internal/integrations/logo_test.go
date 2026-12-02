@@ -1,0 +1,88 @@
+package integrations
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+)
+
+func TestSetPath(t *testing.T) {
+	got := setPath(map[string]any{"linear": map[string]any{"workspace": map[string]any{"id": "1"}}, "other": true}, []string{"linear", "workspace", "logoUrl"}, "u")
+	want := map[string]any{"linear": map[string]any{"workspace": map[string]any{"id": "1", "logoUrl": "u"}}, "other": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("setPath = %v", got)
+	}
+	if got := setPath(nil, []string{"figma", "account", "avatarUrl"}, "u"); !reflect.DeepEqual(got, map[string]any{"figma": map[string]any{"account": map[string]any{"avatarUrl": "u"}}}) {
+		t.Errorf("setPath(nil) = %v", got)
+	}
+}
+
+// Covers UploadIntegrationLogoTask.
+func TestUploadLogo(t *testing.T) {
+	const secretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	app := testutil.App(t)
+	team := testutil.Team(t, app, "Acme")
+	admin := testutil.User(t, app, team, "admin@acme.test", "admin")
+	remote := &testutil.FakeHTTP{}
+	remote.Set("GET cdn.test/logo.png", 200, "\x89PNG\r\n\x1a\nfake image")
+	remote.Set("GET cdn.test/page.html", 200, "<html></html>")
+	storage := files.NewStorage(app, "")
+	creator := files.NewCreator(app, files.Config{SecretKey: "secret", FetchClient: remote.Client()}, storage)
+
+	authn, err := SaveAuthentication(app, secretKey, map[string]any{"service": "linear", "userId": admin.Id, "teamId": team.Id, "token": "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	integration := testutil.Save(t, app, Collection, map[string]any{
+		"service": "linear", "type": policy.IntegrationTypeEmbed, "teamId": team.Id, "userId": admin.Id, "authenticationId": authn.Id,
+		"settings": map[string]any{"linear": map[string]any{"workspace": map[string]any{"id": "org", "logoUrl": "https://cdn.test/logo.png"}}},
+	})
+	path := []string{"linear", "workspace", "logoUrl"}
+
+	// Not an image: nothing is stored.
+	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/page.html", SettingsPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if n := testutil.Count(t, app, "attachments"); n != 0 {
+		t.Errorf("attachments for a page = %d", n)
+	}
+
+	// Older jobs without a settings path do nothing.
+	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := testutil.Count(t, app, "attachments"); n != 0 {
+		t.Errorf("attachments without a path = %d", n)
+	}
+
+	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "Bearer token" {
+		t.Errorf("download headers %v", req.Header)
+	}
+	attachments, err := app.FindAllRecords("attachments")
+	if err != nil || len(attachments) != 1 {
+		t.Fatalf("attachments %d %v", len(attachments), err)
+	}
+	a := attachments[0]
+	if a.GetString("userId") != admin.Id || a.GetString("teamId") != team.Id || a.GetString("contentType") != "image/png" || a.GetString("acl") != "public-read" {
+		t.Errorf("attachment %v", a.FieldsData())
+	}
+	fresh, err := app.FindRecordById(Collection, integration.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]map[string]map[string]any
+	_ = fresh.UnmarshalJSONField("settings", &s)
+	if got := s["linear"]["workspace"]; got["logoUrl"] != files.AttachmentURL(a) || got["id"] != "org" {
+		t.Errorf("settings %v", got)
+	}
+	if _, err := storage.Read(a.GetString("key")); err != nil {
+		t.Errorf("stored file: %v", err)
+	}
+
+}

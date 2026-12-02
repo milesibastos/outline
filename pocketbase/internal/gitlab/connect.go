@@ -21,7 +21,10 @@ import (
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	service.Bind(se.Router, p.deps, []service.Route{{Name: "gitlab.connect", Fn: p.connect}})
-	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, "Gitlab", settingsPath, nonceCookie, p.install)).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
+	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
+		Name: "Gitlab", SettingsPath: settingsPath, NonceCookie: nonceCookie,
+		Authorize: policy.CanCreateIntegration, FailureReason: "unauthenticated", Install: p.install,
+	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
 	se.Router.POST("/api/gitlab.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
 		integrations.ValidateWebhook(integrations.WebhookCheck{

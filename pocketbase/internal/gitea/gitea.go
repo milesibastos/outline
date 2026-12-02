@@ -118,7 +118,7 @@ func (p *Plugin) token(ctx context.Context, app core.App, integration *core.Reco
 			"client_id":     authn.ClientID,
 			"client_secret": authn.ClientSecret,
 			"grant_type":    "refresh_token",
-		})
+		}, nil)
 	}), nil
 }
 

@@ -266,11 +266,7 @@ func TestFetchSources(t *testing.T) {
 
 func (f *fixture) serve(t *testing.T, req *http.Request) testutil.Response {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	res := testutil.Response{ResponseRecorder: rec}
-	_ = json.Unmarshal(rec.Body.Bytes(), &res.JSON)
-	return res
+	return testutil.Serve(f.handler, req)
 }
 
 // connect calls gitea.connect as the user, and returns the response and
