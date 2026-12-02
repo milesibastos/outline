@@ -40,7 +40,9 @@ storage, search and collaboration follow.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
   - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
-    stuck imports and exports, emptying the trash after 30 days.
+    stuck imports and exports, emptying the trash after 30 days, destroying
+    deleted workspaces, document insights and popularity scores, and invite
+    reminders.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
@@ -60,7 +62,11 @@ storage, search and collaboration follow.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
+  - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
+    clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
@@ -69,6 +75,9 @@ storage, search and collaboration follow.
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/notifications/: the notifications.* and subscriptions.*
+    endpoints, the unsubscribe and tracking links in emails, and the
+    processors that create notifications and subscriptions from events.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
@@ -79,6 +88,8 @@ storage, search and collaboration follow.
     calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
+  - internal/realtime/: live updates over PocketBase realtime (SSE), in place
+    of socket.io and WebsocketsProcessor.
   - internal/testutil/: a migrated app, record helpers and an API client
     for tests.
   - internal/pgimport/: the import-postgres command, which copies an
@@ -287,7 +298,10 @@ file routes and the collaboration server.
 Each ported endpoint group binds its routes under /api with the same
 middleware as the Node server: the response envelope, a signed-in user,
 CSRF for cookie sessions and Outline's rate limits. Request bodies are
-read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+read like Koa's: JSON, a form, or the query string of a GET. Links in
+emails (notifications.unsubscribe, notifications.pixel, the GET form of
+subscriptions.delete) are the exception: a token signed with SECRET_KEY
+(internal/urls) replaces the session and CSRF check. Responses keep
 the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
