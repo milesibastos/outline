@@ -22,12 +22,16 @@ import (
 // history, collaborators and revision count of each save, the collection's
 // documentStructure, the owner events, and the reload of editors when the
 // state changes. It also binds the memberships' hooks (see
-// bindMembershipHooks).
+// bindMembershipHooks). Templates share the documents table but are
+// Outline's Template model, which has none of these hooks besides the urlId.
 func bindHooks(app core.App, deps service.Deps) {
 	app.OnRecordCreate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d := e.Record
 		if d.GetString("urlId") == "" {
 			d.Set("urlId", urls.NewURLID())
+		}
+		if d.GetBool("template") {
+			return e.Next()
 		}
 		if d.GetInt("version") == 0 {
 			d.Set("version", documentVersion)
@@ -42,6 +46,9 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
+		if d.GetBool("template") {
+			return e.Next()
+		}
 		if err := processUpdate(e, deps.Content); err != nil {
 			return err
 		}
@@ -57,6 +64,7 @@ func bindHooks(app core.App, deps service.Deps) {
 		if err := e.Next(); err != nil {
 			return err
 		}
+
 		if _, ok := reqctx.ActorFrom(e.Context); !ok {
 			return nil
 		}
@@ -146,15 +154,14 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 }
 
 // onDestroy is what ParanoidModel and Document's BeforeDestroy hooks do
-// when a document is soft-deleted: deletedById records the actor, and the
-// document's pins are removed.
+// when a document is soft-deleted: deletedById records the actor, replacing
+// any earlier deleter, and the document's pins are removed.
 func onDestroy(e *core.RecordEvent) error {
 	d, orig := e.Record, e.Record.Original()
 	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
 		return nil
 	}
-	actor, ok := reqctx.ActorFrom(e.Context)
-	if ok && d.GetString("deletedById") == "" {
+	if actor, ok := reqctx.ActorFrom(e.Context); ok {
 		d.Set("deletedById", actor.UserID)
 	}
 	var pins []*core.Record
@@ -171,10 +178,11 @@ func onDestroy(e *core.RecordEvent) error {
 }
 
 // inStructure reports whether the document appears in its collection's
-// structure: published, not archived or deleted, and in a collection.
+// structure: a published document, not a template, not archived or
+// deleted, and in a collection.
 func inStructure(d *core.Record) bool {
-	return d.GetString("publishedAt") != "" && d.GetString("archivedAt") == "" && d.GetString("deletedAt") == "" &&
-		d.GetString("outlineCollectionId") != ""
+	return d.GetString("publishedAt") != "" && !d.GetBool("template") && d.GetString("archivedAt") == "" &&
+		d.GetString("deletedAt") == "" && d.GetString("outlineCollectionId") != ""
 }
 
 // editStructure applies edit to the structure of the document's live
