@@ -30,8 +30,18 @@ import { getArg } from "./utils/args";
 import { Public, PublicEnvironmentRegister } from "./utils/decorators/Public";
 
 export class Environment {
+  /**
+   * Whether the configuration is checked once the process has loaded. The
+   * collaboration sidecar turns this off, as it reads only a few of these
+   * variables and runs without the database, Redis and URLs the check requires.
+   */
+  static validateOnStart = true;
+
   constructor() {
     process.nextTick(() => {
+      if (!Environment.validateOnStart) {
+        return;
+      }
       void validate(this).then((errors) => {
         if (errors.length > 0) {
           let output =

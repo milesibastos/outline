@@ -46,15 +46,13 @@ import parseDocumentSlug from "@shared/utils/parseDocumentSlug";
 import { isRTL } from "@shared/utils/rtl";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import { isInternalUrl } from "@shared/utils/urls";
-import attachmentCreator from "@server/commands/attachmentCreator";
-import { plugins, schema, parser } from "@server/editor";
+import { plugins, schema, parser, serializer } from "@server/editor";
 import env from "@server/env";
 import { ValidationError } from "@server/errors";
 import Logger from "@server/logging/Logger";
 import { trace } from "@server/logging/tracing";
-import Attachment from "@server/models/Attachment";
-import User from "@server/models/User";
-import FileStorage from "@server/storage/files";
+import type Attachment from "@server/models/Attachment";
+import type User from "@server/models/User";
 import type { Context } from "@server/types";
 
 export type HTMLOptions = {
@@ -183,6 +181,45 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
     } finally {
       ydoc.destroy();
     }
+  }
+
+  /**
+   * Returns the content of a Y.Doc as a Prosemirror Node.
+   *
+   * @param ydoc the Y.Doc to read.
+   * @param fieldName the field that holds the content.
+   * @returns the content as a Prosemirror Node.
+   */
+  static fromYDoc(ydoc: Y.Doc, fieldName = "default"): Node {
+    return Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, fieldName));
+  }
+
+  /**
+   * Returns a node as canonical JSON, the form content is stored in. The raw
+   * y-prosemirror output has empty `attrs: {}` on every mark, properties in a
+   * different order and undefined-valued attrs, which would otherwise make
+   * unchanged content look edited.
+   *
+   * @param node the node to convert.
+   * @returns the node as plain JSON.
+   */
+  static toCanonicalJSON(node: Node): ProsemirrorData {
+    return JSON.parse(JSON.stringify(node.toJSON())) as ProsemirrorData;
+  }
+
+  /**
+   * Serializes a node as Markdown. This is lossy and meant for export.
+   *
+   * @param node the node to serialize.
+   * @param options.commonMark whether to write portable CommonMark in place of
+   * Outline's internal representation.
+   * @returns the Markdown.
+   */
+  static toMarkdown(node: Node, options?: { commonMark?: boolean }) {
+    return serializer
+      .serialize(node, { commonMark: options?.commonMark })
+      .replace(/(^|\n)\\(\n|$)/g, "\n\n")
+      .trim();
   }
 
   /**
@@ -489,6 +526,11 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
       return json;
     }
 
+    const [{ default: Attachment }, { default: FileStorage }] =
+      await Promise.all([
+        import("@server/models/Attachment"),
+        import("@server/storage/files"),
+      ]);
     const attachments = await Attachment.findAll({
       where: {
         id: attachmentIds,
@@ -1038,6 +1080,7 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
     }
 
     // Load all users in a single query
+    const { default: User } = await import("@server/models/User");
     const users = await User.findAll({
       where: {
         id: [...new Set(userIds)],
@@ -1299,6 +1342,8 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
 
     const urlToAttachment: Map<string, Attachment> = new Map();
     const chunks = chunk(sources, 10);
+    const { default: attachmentCreator } =
+      await import("@server/commands/attachmentCreator");
 
     for (const sourceChunk of chunks) {
       await Promise.all(

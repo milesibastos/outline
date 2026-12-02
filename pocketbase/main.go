@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -36,6 +37,7 @@ func main() {
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
 	files.Register(app)
+	collab.Register(app, collab.ConfigFromEnv(authConfig))
 
 	// The API endpoint groups share one sidecar client, job queue and event
 	// publisher, and their writes are audited once.

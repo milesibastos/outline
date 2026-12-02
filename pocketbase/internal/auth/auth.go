@@ -331,6 +331,10 @@ func (h *handlers) config(e *core.RequestEvent) error {
 // signed in. The full presenters belong to the API port.
 func (h *handlers) info(e *core.RequestEvent) error {
 	user, team := CurrentUser(e)
+	collaborationToken, err := NewCollaborationToken(e.Auth, team.Id)
+	if err != nil {
+		return err
+	}
 	return e.JSON(http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"user": map[string]any{
@@ -347,6 +351,7 @@ func (h *handlers) info(e *core.RequestEvent) error {
 				"subdomain": team.GetString("subdomain"),
 				"avatarUrl": team.GetString("avatarUrl"),
 			},
+			"collaborationToken": collaborationToken,
 		},
 	})
 }
