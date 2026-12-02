@@ -41,6 +41,10 @@ func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, title stri
 	return text, err
 }
 
+func (s *Stub) ProsemirrorToRawMarkdown(_ context.Context, content Data) (string, error) {
+	return plainText(content)
+}
+
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {
 	return plainText(content)
 }

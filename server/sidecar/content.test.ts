@@ -22,6 +22,14 @@ describe("content", () => {
     );
   });
 
+  it("returns the serializer's output unnormalized when raw", () => {
+    const spaced = markdownToProsemirror("One\n\n\\\n\nTwo");
+    expect(prosemirrorToMarkdown(spaced)).toEqual("One\n\n\nTwo");
+    expect(prosemirrorToMarkdown(spaced, { raw: true })).toEqual(
+      "One\n\n\\\nTwo"
+    );
+  });
+
   it("returns plain text", () => {
     expect(prosemirrorToPlainText(content)).toContain("Hello world");
   });

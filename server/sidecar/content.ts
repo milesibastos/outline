@@ -4,7 +4,7 @@ import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
-import { parser, schema } from "@server/editor";
+import { parser, schema, serializer } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
@@ -91,13 +91,19 @@ export function markdownToProsemirror(markdown: string): ProsemirrorData {
  * @param options.title a title to prepend as a level 1 heading, with any
  * emoji icon already in front of it.
  * @param options.commonMark whether to write portable CommonMark.
+ * @param options.raw whether to return the serializer's output without
+ * normalizing it, which patch edits match against, as
+ * DocumentHelper.toMarkdownDiff does.
  * @returns the Markdown.
  */
 export function prosemirrorToMarkdown(
   content: ProsemirrorData,
-  options: { title?: string; commonMark?: boolean } = {}
+  options: { title?: string; commonMark?: boolean; raw?: boolean } = {}
 ): string {
-  const text = ProsemirrorHelper.toMarkdown(toNode({ content }), options);
+  const node = toNode({ content });
+  const text = options.raw
+    ? serializer.serialize(node)
+    : ProsemirrorHelper.toMarkdown(node, options);
   return options.title !== undefined ? `# ${options.title}\n\n${text}` : text;
 }
 

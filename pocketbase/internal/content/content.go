@@ -112,6 +112,9 @@ type Converter interface {
 	// ProsemirrorToMarkdown serializes content, with the title as a heading
 	// when title is set.
 	ProsemirrorToMarkdown(ctx context.Context, content Data, title string) (string, error)
+	// ProsemirrorToRawMarkdown is the serializer's output without the
+	// export normalization, which patch edits match against.
+	ProsemirrorToRawMarkdown(ctx context.Context, content Data) (string, error)
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
@@ -237,6 +240,12 @@ func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, title
 	}
 	var out struct{ Markdown string }
 	err := s.call(ctx, "prosemirror.toMarkdown", in, &out)
+	return out.Markdown, err
+}
+
+func (s *Sidecar) ProsemirrorToRawMarkdown(ctx context.Context, content Data) (string, error) {
+	var out struct{ Markdown string }
+	err := s.call(ctx, "prosemirror.toMarkdown", map[string]any{"content": content, "raw": true}, &out)
 	return out.Markdown, err
 }
 

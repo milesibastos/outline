@@ -63,6 +63,7 @@ export class Api {
         markdown: prosemirrorToMarkdown(content(body, "content"), {
           title: optionalString(body, "title"),
           commonMark: body.commonMark === true,
+          raw: body.raw === true,
         }),
       }),
       "prosemirror.toPlainText": (body) => ({
