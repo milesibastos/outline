@@ -32,6 +32,11 @@ type Config struct {
 	ImportMaxSize          int64
 	WorkspaceImportMaxSize int64
 
+	// ExportMaxSize is the most bytes of attachments a workspace export may
+	// include (MAXIMUM_EXPORT_SIZE). Outline defaults it to the machine's
+	// memory; here 0, the default, means no limit.
+	ExportMaxSize int64
+
 	// DefaultACL is the ACL of non-avatar attachments (AWS_S3_ACL).
 	DefaultACL string
 
@@ -67,6 +72,7 @@ func ConfigFromEnv() Config {
 		UploadMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE"),
 		ImportMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		WorkspaceImportMaxSize: firstInt(defaultMaxSize, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
+		ExportMaxSize:          firstInt(0, "MAXIMUM_EXPORT_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
 		Auth:                   auth.ConfigFromEnv(),
 	}

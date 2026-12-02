@@ -35,10 +35,8 @@ type EmptyTrashProps struct {
 // trash.
 const emptyTrashBatch = 100
 
-// RegisterTasks registers the documents' background tasks on q: emptying
-// the trash, and the exports with FileOperationCreatedProcessor.
-func RegisterTasks(q *jobs.Queue, deps service.Deps) {
-	registerExportTasks(q, deps)
+// RegisterTasks registers the documents' background tasks on q.
+func RegisterTasks(q *jobs.Queue) {
 	jobs.Define(q, emptyTrashTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, props EmptyTrashProps) error {
 		for batch := range slices.Chunk(props.DocumentIDs, emptyTrashBatch) {
 			if _, err := PermanentlyDelete(ctx, app, q, batch); err != nil {

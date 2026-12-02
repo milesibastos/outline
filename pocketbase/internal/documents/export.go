@@ -248,11 +248,18 @@ func textBundleAssetPath(name string, used map[string]bool) string {
 	if base == "" {
 		candidate, base = "file", "file"
 	}
-	for i := 1; used[candidate]; i++ {
-		candidate = base + " (" + strconv.Itoa(i) + ")" + ext
-	}
+	candidate = uniqueName(candidate, base, ext, used)
 	used[candidate] = true
 	return path.Join(textBundleAssets, candidate)
+}
+
+// uniqueName is name, or when taken has it, the first of "base (1)ext",
+// "base (2)ext" and so on that taken does not have.
+func uniqueName(name, base, ext string, taken map[string]bool) string {
+	for i := 1; taken[name]; i++ {
+		name = base + " (" + strconv.Itoa(i) + ")" + ext
+	}
+	return name
 }
 
 // textBundleInfoJSON is TextBundleHelper.info.

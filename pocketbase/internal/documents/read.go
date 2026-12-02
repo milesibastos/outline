@@ -658,11 +658,9 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var tree any
+	var tree *Node
 	if d.Collection != nil {
-		if node := documentTree(d.Collection.Record, d.Id); node != nil {
-			tree = node
-		}
+		tree = documentTree(d.Collection.Record, d.Id)
 	}
 	return api.OK(r.E, map[string]any{"data": tree})
 }

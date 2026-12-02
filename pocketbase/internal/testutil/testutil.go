@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -198,6 +199,34 @@ func (j *Jobs) Named(task string) []any {
 	for _, job := range j.jobs {
 		if job.task == task {
 			out = append(out, job.props)
+		}
+	}
+	return out
+}
+
+// Events is an event publisher (events.Publisher) that records the events
+// published.
+type Events struct {
+	mu     sync.Mutex
+	events []events.Event
+}
+
+// Publish records the event.
+func (e *Events) Publish(_ core.App, ev events.Event) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.events = append(e.events, ev)
+	return nil
+}
+
+// Named returns the events published as name, in order.
+func (e *Events) Named(name string) []events.Event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []events.Event
+	for _, ev := range e.events {
+		if ev.Name == name {
+			out = append(out, ev)
 		}
 	}
 	return out

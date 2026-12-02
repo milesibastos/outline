@@ -365,16 +365,18 @@ its source, and admins cannot read the exports of other users' personal
 collections, also after the document moved (options.personalOwnerId).
 Deleting removes the file and soft-deletes the record.
 
-The export tasks (internal/documents/exporttasks.go) run from
-fileOperations.create, which FileOperationCreatedProcessor turns into the
-task of the export's format, as in Outline. ExportMarkdownZipTask,
-ExportHTMLZipTask and ExportTextBundleZipTask write the document with its
-children, or the operation's collections, to a temporary zip
-(files.Archive), store it at the operation's key and notify the user. Each
-state change publishes fileOperations.update without storing it. The JSON
-and OKF tasks are not ported yet, so their jobs wait in the queue.
-MAXIMUM_EXPORT_SIZE limits the attachments of a workspace export only when
-it is set: Outline defaults it to the machine's memory.
+The export tasks run from fileOperations.create, which
+FileOperationCreatedProcessor turns into the task of the export's format,
+as in Outline. internal/fileoperations/exporttasks.go is ExportTask: it
+writes the export to a temporary zip, stores it at the operation's key and
+notifies the user, publishing fileOperations.update without storing it at
+each state change. The writers come from the packages that own the data:
+documents.ExportWriters ports ExportDocumentTreeTask for the Markdown,
+HTML and TextBundle zips (internal/documents/exporttasks.go). The JSON and
+OKF tasks are not ported yet, so their jobs wait in the queue.
+MAXIMUM_EXPORT_SIZE (files.Config.ExportMaxSize) limits the attachments of
+a workspace export only when it is set: Outline defaults it to the
+machine's memory.
 
 # Sign-in
 

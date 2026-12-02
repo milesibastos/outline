@@ -1,25 +1,26 @@
 package documents
 
-// These tests port server/queues/tasks/ExportTask.test.ts,
-// ExportMarkdownZipTask.test.ts and ExportTextBundleZipTask.test.ts, with
-// the Go server's own checks (HTML, a document tree, the queue) after them.
+// These tests port server/queues/tasks/ExportMarkdownZipTask.test.ts and
+// ExportTextBundleZipTask.test.ts, with the Go server's own checks (HTML,
+// a document tree, collection options, the queue) after them. ExportTask's
+// tests are in internal/fileoperations.
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -34,54 +35,25 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
-// recorder records the events the tasks publish.
-type recorder struct {
-	mu     sync.Mutex
-	events []events.Event
-}
-
-func (p *recorder) Publish(_ core.App, ev events.Event) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.events = append(p.events, ev)
-	return nil
-}
-
-func (p *recorder) named(name string) []events.Event {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []events.Event
-	for _, ev := range p.events {
-		if ev.Name == name {
-			out = append(out, ev)
-		}
-	}
-	return out
-}
-
 type exportFixture struct {
-	app       core.App
-	deps      service.Deps
-	published *recorder
-	team      *core.Record
-	user      *core.Record
-	urlIDs    int
+	app    core.App
+	deps   service.Deps
+	team   *core.Record
+	user   *core.Record
+	urlIDs int
 }
 
 func newExportFixture(t *testing.T) *exportFixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
-	p := &recorder{}
 	cfg := files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
-	f := &exportFixture{app: app, published: p}
-	f.deps = service.Deps{Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: p, Files: &cfg}.WithDefaults(app)
+	f := &exportFixture{app: app}
+	f.deps = service.Deps{Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: &testutil.Events{}, Files: &cfg}.WithDefaults(app)
 	f.team = testutil.Team(t, app, "Acme")
 	f.user = testutil.User(t, app, f.team, "ana@acme.test", "admin")
 	return f
 }
-
-func (f *exportFixture) exporter() *exporter { return &exporter{deps: f.deps} }
 
 // collection creates a collection every member can read.
 func (f *exportFixture) collection(t *testing.T, name string) *core.Record {
@@ -162,42 +134,43 @@ func (f *exportFixture) fileOperation(t *testing.T, format string, extra map[str
 	for k, v := range extra {
 		data[k] = v
 	}
-	return testutil.Save(t, f.app, fileoperations.Collection, data)
+	return testutil.Save(t, f.app, "file_operations", data)
 }
 
-// export runs loadDataAndExport for the operation and returns the
+// collectionOp saves an export of the collection.
+func (f *exportFixture) collectionOp(t *testing.T, c *core.Record, format string) *core.Record {
+	return f.fileOperation(t, format, map[string]any{"outlineCollectionId": c.Id})
+}
+
+// export runs the writer of the operation's format and returns the
 // archive's entries and their comments.
 func (f *exportFixture) export(t *testing.T, op *core.Record) (map[string]string, map[string]string, error) {
 	t.Helper()
-	file, err := os.CreateTemp(t.TempDir(), "export-*.zip")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	if err := f.exporter().export(context.Background(), f.app, op, f.user, op.GetString("format"), file); err != nil {
+	var buf bytes.Buffer
+	if err := exportTree(context.Background(), f.app, f.deps, op, f.user, op.GetString("format"), &buf); err != nil {
 		return nil, nil, err
 	}
-	entries, comments := unzipFile(t, file.Name())
+	entries, comments := unzip(t, buf.Bytes())
 	return entries, comments, nil
 }
 
 // exportCollection is ExportTask.exportCollections for one collection.
 func (f *exportFixture) exportCollection(t *testing.T, c *core.Record, format string) map[string]string {
 	t.Helper()
-	entries, _, err := f.export(t, f.fileOperation(t, format, map[string]any{"outlineCollectionId": c.Id}))
+	entries, _, err := f.export(t, f.collectionOp(t, c, format))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return entries
 }
 
-func unzipFile(t *testing.T, name string) (map[string]string, map[string]string) {
+// unzip returns the entries of an archive and their comments.
+func unzip(t *testing.T, data []byte) (map[string]string, map[string]string) {
 	t.Helper()
-	z, err := zip.OpenReader(name)
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer z.Close()
 	entries, comments := map[string]string{}, map[string]string{}
 	for _, file := range z.File {
 		r, err := file.Open()
@@ -212,142 +185,11 @@ func unzipFile(t *testing.T, name string) (map[string]string, map[string]string)
 	return entries, comments
 }
 
-func names(entries map[string]string) []string {
-	out := make([]string, 0, len(entries))
-	for name := range entries {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func (f *exportFixture) reload(t *testing.T, rec *core.Record) *core.Record {
+// wantEntries fails the test unless the archive has exactly the entries.
+func wantEntries(t *testing.T, entries map[string]string, want ...string) {
 	t.Helper()
-	fresh, err := f.app.FindRecordById(rec.Collection().Name, rec.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fresh
-}
-
-func (f *exportFixture) notifications(t *testing.T) []*core.Record {
-	t.Helper()
-	recs, err := f.app.FindAllRecords("notifications", dbx.HashExp{"userId": f.user.Id})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return recs
-}
-
-// --- ExportTask -------------------------------------------------------------
-
-func TestExportTaskNotifiesOnCompletion(t *testing.T) {
-	f := newExportFixture(t)
-	op := f.fileOperation(t, "outline-markdown", nil)
-
-	// should notify the user in the app when the export completes
-	if err := f.exporter().perform(context.Background(), f.app, op.Id, "outline-markdown"); err != nil {
-		t.Fatal(err)
-	}
-	notifications := f.notifications(t)
-	if len(notifications) != 1 || notifications[0].GetString("event") != "emails.export_completed" || notifications[0].GetString("fileOperationId") != op.Id {
-		t.Fatalf("unexpected notifications %v", notifications)
-	}
-	op = f.reload(t, op)
-	if op.GetString("state") != "complete" || op.GetString("url") != files.URLForKey(op.GetString("key")) || op.GetInt("size") == 0 {
-		t.Fatalf("unexpected file operation %v", op.PublicExport())
-	}
-	if ok, err := f.deps.Storage.Exists(op.GetString("key")); err != nil || !ok {
-		t.Fatalf("the export was not stored: %v", err)
-	}
-
-	// Each state change is sent to the client, and the notification is
-	// created with an event.
-	var states []any
-	for _, ev := range f.published.named("fileOperations.update") {
-		states = append(states, ev.Data["state"])
-		if ev.ModelID != op.Id || ev.ActorID != f.user.Id || ev.TeamID != f.team.Id || ev.Data["id"] != op.Id {
-			t.Fatalf("unexpected event %+v", ev)
-		}
-	}
-	if !slices.Equal(states, []any{"creating", "uploading", "complete"}) {
-		t.Fatalf("unexpected states %v", states)
-	}
-	if evs := f.published.named("notifications.create"); len(evs) != 1 || evs[0].ModelID != notifications[0].Id || evs[0].UserID != f.user.Id {
-		t.Fatalf("unexpected notification events %+v", evs)
-	}
-}
-
-func TestExportTaskNotifiesOnFailure(t *testing.T) {
-	f := newExportFixture(t)
-	c := f.collection(t, "Docs")
-
-	// A document that is not in its collection's structure cannot be
-	// exported.
-	d := f.doc(t, c, "Lost")
-	op := f.fileOperation(t, "outline-markdown", map[string]any{"documentId": d.Id})
-
-	// should notify the user in the app when the export fails
-	err := f.exporter().perform(context.Background(), f.app, op.Id, "outline-markdown")
-	if err == nil || err.Error() != "Document not found in collection tree" {
-		t.Fatalf("unexpected error %v", err)
-	}
-	notifications := f.notifications(t)
-	if len(notifications) != 1 || notifications[0].GetString("fileOperationId") != op.Id {
-		t.Fatalf("unexpected notifications %v", notifications)
-	}
-	op = f.reload(t, op)
-	if op.GetString("state") != "error" || op.GetString("error") != "Document not found in collection tree" {
-		t.Fatalf("unexpected file operation %v", op.PublicExport())
-	}
-}
-
-func TestExportTaskNotificationSource(t *testing.T) {
-	f := newExportFixture(t)
-	c := f.collection(t, "Private")
-	c.Set("permission", "")
-	if err := f.app.Save(c); err != nil {
-		t.Fatal(err)
-	}
-	op := f.fileOperation(t, "outline-markdown", map[string]any{"outlineCollectionId": c.Id})
-
-	// The notification keeps its source, so that it can be revoked when the
-	// user can no longer read it (RevokeUserNotificationsTask is not
-	// ported yet).
-	if err := f.exporter().perform(context.Background(), f.app, op.Id, "outline-markdown"); err != nil {
-		t.Fatal(err)
-	}
-	notifications := f.notifications(t)
-	if len(notifications) != 1 || notifications[0].GetString("outlineCollectionId") != c.Id {
-		t.Fatalf("unexpected notifications %v", notifications)
-	}
-}
-
-func TestExportTaskUnsubscribed(t *testing.T) {
-	f := newExportFixture(t)
-	f.user.Set("notificationSettings", map[string]any{"emails.export_completed": false})
-	if err := f.app.Save(f.user); err != nil {
-		t.Fatal(err)
-	}
-	op := f.fileOperation(t, "outline-markdown", nil)
-
-	// should not notify a user that is not subscribed
-	if err := f.exporter().perform(context.Background(), f.app, op.Id, "outline-markdown"); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.notifications(t); len(n) != 0 {
-		t.Fatalf("unexpected notifications %v", n)
-	}
-}
-
-func TestExportTaskTruncatesErrors(t *testing.T) {
-	// lodash's truncate with a length of 255.
-	long := strings.Repeat("a", 300)
-	if got := truncateWithEllipsis(long, 255); got != strings.Repeat("a", 252)+"..." {
-		t.Fatalf("unexpected %q", got)
-	}
-	if got := truncateWithEllipsis("short", 255); got != "short" {
-		t.Fatalf("unexpected %q", got)
+	if got := slices.Sorted(maps.Keys(entries)); !slices.Equal(got, want) {
+		t.Fatalf("unexpected entries %v", got)
 	}
 }
 
@@ -361,16 +203,12 @@ func TestExportMarkdownZipNoDuplicates(t *testing.T) {
 
 	// should not duplicate documents in the zip file
 	entries := f.exportCollection(t, c, "outline-markdown")
-	if got := names(entries); !slices.Equal(got, []string{"Docs/Test1.md", "Docs/Test2.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, entries, "Docs/Test1.md", "Docs/Test2.md")
 
 	// Documents with the same title get their own paths.
 	same := f.doc(t, c, "Test1")
 	f.structure(t, c, node(one), node(two), node(same))
-	if got := names(f.exportCollection(t, c, "outline-markdown")); !slices.Equal(got, []string{"Docs/Test1 (1).md", "Docs/Test1.md", "Docs/Test2.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, f.exportCollection(t, c, "outline-markdown"), "Docs/Test1 (1).md", "Docs/Test1.md", "Docs/Test2.md")
 }
 
 func TestExportMarkdownZipStreamsAttachments(t *testing.T) {
@@ -383,7 +221,7 @@ func TestExportMarkdownZipStreamsAttachments(t *testing.T) {
 	// should stream attachment contents into the zip file
 	entries := f.exportCollection(t, c, "outline-markdown")
 	if got := entries["Docs/"+a.GetString("key")]; got != "image-bytes" {
-		t.Fatalf("unexpected attachment entry %q in %v", got, names(entries))
+		t.Fatalf("unexpected attachment entry %q in %v", got, slices.Sorted(maps.Keys(entries)))
 	}
 	if text := entries["Docs/Test.md"]; !strings.Contains(text, a.GetString("key")) || strings.Contains(text, files.RedirectURL(a.Id)) {
 		t.Fatalf("the attachment is not referenced by its path: %q", text)
@@ -407,7 +245,7 @@ func TestExportMarkdownZipUnreadableAttachment(t *testing.T) {
 	}
 
 	// should fail the export when an attachment cannot be read
-	_, _, err := f.export(t, f.fileOperation(t, "outline-markdown", map[string]any{"outlineCollectionId": c.Id}))
+	_, _, err := f.export(t, f.collectionOp(t, c, "outline-markdown"))
 	if err == nil || !strings.Contains(err.Error(), "too many levels of symbolic links") {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -416,8 +254,8 @@ func TestExportMarkdownZipUnreadableAttachment(t *testing.T) {
 	// when the job is cancelled.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	op := f.fileOperation(t, "outline-markdown", map[string]any{"outlineCollectionId": c.Id})
-	if err := f.exporter().export(ctx, f.app, op, f.user, "outline-markdown", io.Discard); !errors.Is(err, context.Canceled) {
+	op := f.collectionOp(t, c, "outline-markdown")
+	if err := exportTree(ctx, f.app, f.deps, op, f.user, "outline-markdown", io.Discard); !errors.Is(err, context.Canceled) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
@@ -432,7 +270,7 @@ func TestExportMarkdownZipMissingAttachment(t *testing.T) {
 	// should write an empty entry when an attachment is missing from storage
 	entries := f.exportCollection(t, c, "outline-markdown")
 	if got, ok := entries["Docs/"+a.GetString("key")]; !ok || got != "" {
-		t.Fatalf("unexpected attachment entry %q in %v", got, names(entries))
+		t.Fatalf("unexpected attachment entry %q in %v", got, slices.Sorted(maps.Keys(entries)))
 	}
 }
 
@@ -453,9 +291,7 @@ func TestExportTextBundleZipLayout(t *testing.T) {
 		"Docs/Parent/Child.textbundle/info.json",
 		"Docs/Parent/Child.textbundle/text.markdown",
 	}
-	if got := names(entries); !slices.Equal(got, want) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, entries, want...)
 
 	// should declare the bundle as markdown in info.json
 	var info map[string]any
@@ -478,7 +314,7 @@ func TestExportTextBundleZipAssets(t *testing.T) {
 	entries := f.exportCollection(t, c, "textbundle")
 	bundle := "Docs/Test.textbundle"
 	if got := entries[bundle+"/assets/image.png"]; got != "image-bytes" {
-		t.Fatalf("unexpected asset %q in %v", got, names(entries))
+		t.Fatalf("unexpected asset %q in %v", got, slices.Sorted(maps.Keys(entries)))
 	}
 	text := entries[bundle+"/text.markdown"]
 	if !strings.Contains(text, "assets/image.png") || strings.Contains(text, files.RedirectURL(a.Id)) {
@@ -522,7 +358,7 @@ func TestExportHTMLZip(t *testing.T) {
 		t.Fatalf("the small image is not inlined: %q", html)
 	}
 	if entries["Docs/"+twice.GetString("key")] != "twice" || !strings.Contains(html, twice.GetString("key")) {
-		t.Fatalf("the image is not beside the page: %v", names(entries))
+		t.Fatalf("the image is not beside the page: %v", slices.Sorted(maps.Keys(entries)))
 	}
 	if _, ok := entries["Docs/"+small.GetString("key")]; ok {
 		t.Fatal("an inlined image is also written to the archive")
@@ -548,9 +384,7 @@ func TestExportDocumentTree(t *testing.T) {
 
 	// The document and its children are exported, not the rest of the
 	// collection.
-	if got := names(entries); !slices.Equal(got, []string{"Root Page.md", "Root Page/Child.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, entries, "Root Page.md", "Root Page/Child.md")
 	if text := entries["Root Page/Child.md"]; !strings.Contains(text, "Up to ./../Root%20Page.md") {
 		t.Fatalf("unexpected text %q", text)
 	}
@@ -586,36 +420,26 @@ func TestExportCollectionsOptions(t *testing.T) {
 	// A workspace export leaves out archived and personal collections, and
 	// private ones unless asked, and collections with the same name get
 	// their own directories.
-	run := func(options map[string]any) []string {
+	run := func(options map[string]any) map[string]string {
 		entries, _, err := f.export(t, f.fileOperation(t, "outline-markdown", map[string]any{"options": options}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return names(entries)
+		return entries
 	}
-	if got := run(map[string]any{"includePrivate": false}); !slices.Equal(got, []string{"Docs/Page.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
-	if got := run(map[string]any{"includePrivate": true}); !slices.Equal(got, []string{"Docs (1)/Page.md", "Docs/Page.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, run(map[string]any{"includePrivate": false}), "Docs/Page.md")
+	wantEntries(t, run(map[string]any{"includePrivate": true}), "Docs (1)/Page.md", "Docs/Page.md")
 
 	// Its owner can export a personal collection.
-	entries := f.exportCollection(t, personal, "outline-markdown")
-	if got := names(entries); !slices.Equal(got, []string{"Mine/Page.md"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	wantEntries(t, f.exportCollection(t, personal, "outline-markdown"), "Mine/Page.md")
 
-	// The attachments of a workspace export must fit in MAXIMUM_EXPORT_SIZE.
+	// The attachments of a workspace export that asks for them must fit in
+	// MAXIMUM_EXPORT_SIZE. Without the option the size is not checked, as
+	// in Outline.
 	f.attachment(t, "big.png", make([]byte, 2048))
-	e := &exporter{deps: f.deps, maxSize: 1024}
-	file, err := os.CreateTemp(t.TempDir(), "export-*.zip")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	op := f.fileOperation(t, "outline-markdown", map[string]any{"options": map[string]any{"includeAttachments": true}})
-	err = e.export(context.Background(), f.app, op, f.user, "outline-markdown", file)
+	f.deps.Files.ExportMaxSize = 1024
+	wantEntries(t, run(nil), "Docs/Page.md")
+	_, _, err := f.export(t, f.fileOperation(t, "outline-markdown", map[string]any{"options": map[string]any{"includeAttachments": true}}))
 	if err == nil || err.Error() != "2 KB of attachments in workspace is larger than maximum export size of 1 KB." {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -626,8 +450,8 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 	q := jobs.New(f.app, jobs.Config{PollInterval: 10 * time.Millisecond})
 	t.Cleanup(q.Stop)
 	f.deps.Jobs, f.deps.Events = q, q
-	events.Register(f.app, q, fileoperations.Collection)
-	RegisterTasks(q, f.deps)
+	events.Register(f.app, q, "file_operations")
+	fileoperations.RegisterTasks(q, f.deps, ExportWriters(f.deps))
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +460,7 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 
 	// An audited export is created with fileOperations.create, which
 	// FileOperationCreatedProcessor turns into the format's task.
-	ops, err := f.app.FindCachedCollectionByNameOrId(fileoperations.Collection)
+	ops, err := f.app.FindCachedCollectionByNameOrId("file_operations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,9 +473,16 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for f.reload(t, op).GetString("state") != "complete" {
+	for {
+		fresh, err := f.app.FindRecordById("file_operations", op.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fresh.GetString("state") == "complete" {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the export did not complete: %v", f.reload(t, op).PublicExport())
+			t.Fatalf("the export did not complete: %v", fresh.PublicExport())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -659,12 +490,6 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "export.zip")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := unzipFile(t, path)
-	if got := names(entries); !slices.Equal(got, []string{"Docs/Page.textbundle/info.json", "Docs/Page.textbundle/text.markdown"}) {
-		t.Fatalf("unexpected entries %v", got)
-	}
+	entries, _ := unzip(t, data)
+	wantEntries(t, entries, "Docs/Page.textbundle/info.json", "Docs/Page.textbundle/text.markdown")
 }
