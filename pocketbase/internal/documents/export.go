@@ -3,6 +3,8 @@ package documents
 import (
 	"encoding/base64"
 	"encoding/json"
+	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -16,6 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -33,6 +36,13 @@ const (
 	textBundleText   = "text.markdown"
 	textBundleInfo   = "info.json"
 	textBundleAssets = "assets"
+
+	// exportTimeout is how long an archive may take to send, past the
+	// server's five-minute write timeout, as files.create allows uploads.
+	exportTimeout = 30 * time.Minute
+
+	// maxSignedURLSeconds is the longest signedUrls a time.Duration holds.
+	maxSignedURLSeconds = float64(math.MaxInt64 / int64(time.Second))
 )
 
 // exportFormat is the file operation format the Accept header asks for, ""
@@ -64,7 +74,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, id, "download", false)
+	d, err := loadExport(r, id)
 	if err != nil {
 		return err
 	}
@@ -110,7 +120,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 		})
 	} else {
 		contentType, ext = "text/markdown", "md"
-		text, err = h.exportMarkdown(r, d.Record, data, attachments, time.Duration(signedURLs)*time.Second)
+		text, err = h.exportMarkdown(r, d.Record, data, attachments, signedURLsExpiry(signedURLs))
 	}
 	if err != nil {
 		return err
@@ -129,8 +139,12 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	inlined := 0
 	for _, a := range attachments {
 		if format == "html" && canInlineImage(text, a, inlined) {
-			if buf, err := h.deps.Storage.Read(a.GetString("key")); err == nil && len(buf) <= maxInlineImageSize && inlined+len(buf) <= maxTotalInlineImageSize {
-				replacements = append(replacements, files.RedirectURL(a.Id), "data:"+a.GetString("contentType")+";base64,"+base64.StdEncoding.EncodeToString(buf))
+			// The read stops at the limits, should the file be larger than
+			// its recorded size. An empty file is not inlined, as in
+			// HTMLHelper.inlineImage.
+			limit := int64(min(maxInlineImageSize, maxTotalInlineImageSize-inlined))
+			if buf, err := h.deps.Storage.ReadAtMost(r.Ctx, a.GetString("key"), limit); err == nil && len(buf) > 0 {
+				replacements = append(replacements, files.RedirectURL(a.Id), "data:"+inlineImageType(a)+";base64,"+base64.StdEncoding.EncodeToString(buf))
 				inlined += len(buf)
 				continue
 			}
@@ -184,8 +198,51 @@ func (h *handlers) exportMarkdown(r *service.Request, d *core.Record, data conte
 			return "", err
 		}
 	}
+	// An untitled document still gets its heading, as in Node.
 	title := content.MarkdownTitle(d.GetString("title"), d.GetString("icon"))
-	return h.deps.Content.ProsemirrorToMarkdown(r.Ctx, data, content.MarkdownOptions{Title: title, CommonMark: true})
+	return h.deps.Content.ProsemirrorToMarkdown(r.Ctx, data, content.MarkdownOptions{Title: &title, CommonMark: true})
+}
+
+// loadExport is documentLoader followed by authorize(user, "download"): a
+// missing document is not found, a deleted one is only exported to who can
+// restore it, and one imported during a trial needs a paid plan.
+func loadExport(r *service.Request, id string) (*policy.Document, error) {
+	rec, err := Find(r.E.App, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil || rec.GetBool("template") {
+		return nil, api.NotFoundError()
+	}
+	docs, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{rec}, true)
+	if err != nil {
+		return nil, err
+	}
+	d := docs[0]
+	action := "read"
+	if d.IsDeleted() {
+		action = "restore"
+	}
+	if !policy.CanDocument(r.Actor, action, d) {
+		return nil, api.AuthorizationError()
+	}
+	if isTrialImport(rec) {
+		return nil, api.PaymentRequiredError()
+	}
+	if !policy.CanDocument(r.Actor, "download", d) {
+		return nil, api.AuthorizationError()
+	}
+	return d, nil
+}
+
+// signedURLsExpiry is how long signed attachment URLs last for the
+// signedUrls seconds, zero for none. Any positive number signs, as in Node,
+// and a number too large for a time.Duration lasts as long as one can.
+func signedURLsExpiry(seconds float64) time.Duration {
+	if seconds <= 0 {
+		return 0
+	}
+	return max(time.Second, time.Duration(min(seconds, maxSignedURLSeconds)*float64(time.Second)))
 }
 
 // storedContent is a document's content column, nil when it is null.
@@ -208,10 +265,21 @@ func displayTitle(d *core.Record) string {
 // within the 1MB the export inlines in total, that html references once.
 func canInlineImage(html string, a *core.Record, inlined int) bool {
 	size := a.GetInt("size")
-	if !strings.HasPrefix(a.GetString("contentType"), "image/") || size == 0 || size > maxInlineImageSize || inlined+size > maxTotalInlineImageSize {
+	if inlineImageType(a) == "" || size == 0 || size > maxInlineImageSize || inlined+size > maxTotalInlineImageSize {
 		return false
 	}
 	return strings.Count(html, files.RedirectURL(a.Id)) == 1
+}
+
+// inlineImageType is the media type of an image attachment, without its
+// parameters, or "" for other attachments. The data URI of an inlined image
+// uses it, so that a stored content type cannot add markup to the HTML.
+func inlineImageType(a *core.Record) string {
+	t, _, err := mime.ParseMediaType(a.GetString("contentType"))
+	if err != nil || !strings.HasPrefix(t, "image/") {
+		return ""
+	}
+	return t
 }
 
 // textBundleAssetPath is TextBundleHelper.assetPath: a name for an asset
@@ -256,6 +324,11 @@ func textBundleInfoJSON(baseURL string, d *core.Record) []byte {
 // lets finish add text. Once the response has started, an error can only
 // cut it short.
 func (h *handlers) streamArchive(r *service.Request, fileName string, attachments []*core.Record, replacements []string, place func(a *core.Record) (entry, ref string), finish func(z *files.Archive, text string) error, text string) error {
+	// Large attachments can take longer to send than the server's write
+	// timeout allows. Not every ResponseWriter supports deadlines
+	// (httptest), so errors are ignored.
+	_ = http.NewResponseController(r.E.Response).SetWriteDeadline(time.Now().Add(exportTimeout))
+
 	hdr := r.E.Response.Header()
 	hdr.Set("Content-Type", "application/zip")
 	hdr.Set("Content-Disposition", files.ContentDisposition("attachment", fileName))
