@@ -12,15 +12,12 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-// inviteReminderSentFlag is UserFlag.InviteReminderSent, a counter in
-// users.flags.
-const inviteReminderSentFlag = "inviteReminderSent"
-
 // SendInviteReminders is InviteReminderTask: each user invited between two
 // and three days ago who has not signed in yet gets InviteReminderEmail once,
-// if whoever invited them still exists. The reminder is counted in the user's
-// inviteReminderSent flag, in the transaction that schedules the email. It
-// returns how many reminders it scheduled.
+// if whoever invited them and their workspace still exist. The reminder is
+// counted in the user's inviteReminderSent flag, in the transaction that
+// schedules the email. It returns how many users it reminded; their emails
+// are queued only when email is configured.
 func SendInviteReminders(ctx context.Context, app core.App, cfg auth.Config, now time.Time) (int, error) {
 	var ids []string
 	err := app.DB().Select("id").From("users").
@@ -51,25 +48,34 @@ func SendInviteReminders(ctx context.Context, app core.App, cfg auth.Config, now
 	return sent, nil
 }
 
+// inviteReminderSentFlag is UserFlag.InviteReminderSent, a counter in
+// users.flags.
+const inviteReminderSentFlag = "inviteReminderSent"
+
 // sendInviteReminder reminds the user id unless they were reminded already
-// or their inviter is gone, and reports whether it did.
+// or their inviter or workspace is gone, and reports whether it did.
 func sendInviteReminder(tx core.App, cfg auth.Config, id string) (bool, error) {
 	user, err := records.FindByPk(tx, "users", id, false)
 	if user == nil || err != nil {
 		return false, err
 	}
-	// Unreadable flags count as none, as User.getFlag.
-	flags := map[string]int{}
+
+	// Unreadable flags count as none, as User.getFlag. The other flags are
+	// written back as they were read, as User.incrementFlag.
+	flags := map[string]any{}
 	_ = user.UnmarshalJSONField("flags", &flags)
-	if flags[inviteReminderSentFlag] != 0 {
+	if v := flags[inviteReminderSentFlag]; v != nil && v != float64(0) {
 		return false, nil
 	}
 	inviter, err := records.FindByPk(tx, "users", user.GetString("invitedById"), false)
 	if inviter == nil || err != nil {
 		return false, err
 	}
-	team, err := tx.FindRecordById("teams", user.GetString("teamId"))
-	if err != nil {
+
+	// User.scope("withTeam") requires the paranoid team, so users of a
+	// deleted workspace are skipped.
+	team, err := records.FindByPk(tx, "teams", user.GetString("teamId"), false)
+	if team == nil || err != nil {
 		return false, err
 	}
 
@@ -84,7 +90,8 @@ func sendInviteReminder(tx core.App, cfg auth.Config, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	flags[inviteReminderSentFlag]++
+	count, _ := flags[inviteReminderSentFlag].(float64)
+	flags[inviteReminderSentFlag] = count + 1
 	user.Set("flags", flags)
 	if err := tx.Save(user); err != nil {
 		return false, err

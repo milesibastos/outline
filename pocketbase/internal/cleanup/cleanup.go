@@ -120,8 +120,10 @@ type Config struct {
 	// Storage holds the files that expired file operations and deleted OAuth
 	// clients leave behind.
 	Storage *files.Storage
+
 	// Auth builds the workspace URLs of invite reminders.
 	Auth auth.Config
+
 	// Popularity tunes UpdateDocumentsPopularityScoreTask.
 	Popularity PopularityConfig
 }
@@ -165,7 +167,7 @@ func Register(q *jobs.Queue, cfg Config) {
 			}},
 		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
 		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
-		{"InviteReminderTask", jobs.Daily, "Sent invite reminders",
+		{"InviteReminderTask", jobs.Daily, "Reminded invited users",
 			func(ctx context.Context, app core.App, now time.Time, _ int) (int, error) {
 				return SendInviteReminders(ctx, app, cfg.Auth, now)
 			}},

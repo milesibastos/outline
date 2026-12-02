@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // --- InviteReminderTask.test.ts -----------------------------------------------
@@ -103,8 +104,34 @@ func TestSendInviteReminders(t *testing.T) {
 		f.set(t, gone, dbx.Params{"deletedAt": f.now})
 		f.invite(t, gone, "orphan@example.com", f.ago(60*time.Hour))
 
+		// Users of a deleted workspace, which User.scope("withTeam") skips.
+		deletedTeam := testutil.Team(t, f.app, "Deleted")
+		deletedAdmin := testutil.User(t, f.app, deletedTeam, "deleted-admin@example.com", "admin")
+		f.createdAt(t, "users", f.ago(60*time.Hour), map[string]any{
+			"name": "Invited", "email": "invited@example.com", "teamId": deletedTeam.Id, "role": "member", "invitedById": deletedAdmin.Id,
+		})
+		f.set(t, deletedTeam, dbx.Params{"deletedAt": f.now})
+
 		if n := f.sendInviteReminders(t); n != 0 || len(f.reminders(t)) != 0 {
 			t.Fatalf("sent %d", n)
+		}
+	})
+
+	t.Run("keeps the other flags", func(t *testing.T) {
+		f := setup(t)
+		f.enableEmail(t)
+		due := f.invite(t, f.admin, "due@example.com", f.ago(60*time.Hour))
+		f.set(t, due, dbx.Params{"flags": `{"inviteSent":1,"desktop":true}`})
+
+		if n := f.sendInviteReminders(t); n != 1 {
+			t.Fatalf("sent %d", n)
+		}
+		var flags map[string]any
+		if err := f.get(t, "users", due.Id).UnmarshalJSONField("flags", &flags); err != nil {
+			t.Fatal(err)
+		}
+		if flags["inviteSent"] != float64(1) || flags["desktop"] != true || flags["inviteReminderSent"] != float64(1) {
+			t.Fatalf("flags %v", flags)
 		}
 	})
 }

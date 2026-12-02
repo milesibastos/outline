@@ -31,6 +31,10 @@ func CleanupDemotedUser(ctx context.Context, app core.App, userID string) error 
 	if user == nil || err != nil {
 		return err
 	}
+
+	// FindByPk reads userID as Outline does, so the queries below use the
+	// id it found.
+	userID = user.Id
 	actor, err := policy.ActorFor(app, user)
 	if err != nil {
 		return err
