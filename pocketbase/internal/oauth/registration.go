@@ -204,7 +204,7 @@ func (h *handlers) presentDCRClient(e *core.RequestEvent, team *core.Record, c C
 	}
 	if token != "" {
 		out["registration_access_token"] = token
-		out["registration_client_uri"] = auth.TeamURL(e, h.deps.Auth, team) + "/oauth/register/" + c.ClientID()
+		out["registration_client_uri"] = auth.RequestTeamURL(e, h.deps.Auth, team) + "/oauth/register/" + c.ClientID()
 	}
 	return out, nil
 }
