@@ -64,6 +64,8 @@ storage, search and collaboration follow.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
+  - internal/batch/: the batch endpoint, which runs several allowlisted API
+    calls through the router in one request.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client

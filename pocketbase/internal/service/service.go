@@ -5,9 +5,14 @@ package service
 
 import (
 	"context"
+	"math"
+	"net/http"
+	"slices"
 	"time"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -152,19 +157,33 @@ type Route struct {
 	// Role is the lowest role allowed, as auth({ role }) (member lets
 	// admins and members in).
 	Role string
+
+	// Middleware runs after the shared middleware and the rate limit, such
+	// as auth.RequireAppSession for a route an API key must not reach.
+	Middleware []*hook.Handler[*core.RequestEvent]
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
 // response envelope, a signed-in user, CSRF for cookie sessions and the
 // route's rate limit per user.
+//
+// A route whose path PocketBase already serves (POST /api/batch, its record
+// batch API) takes that path's requests in router middleware instead, since
+// PocketBase's route cannot be removed.
 func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
-	g := r.Group("/api").Bind(
+	shared := []*hook.Handler[*core.RequestEvent]{
 		api.Envelope(),
 		auth.RequireUser(d.Auth),
 		api.RequireCSRFToken(d.SecretKey, auth.SessionCookie),
-	)
+	}
+	g := r.Group("/api").Bind(shared...)
 	for _, rt := range routes {
-		route := g.POST("/"+rt.Name, func(e *core.RequestEvent) error {
+		var middleware []*hook.Handler[*core.RequestEvent]
+		if rt.Limit != nil {
+			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+		}
+		middleware = append(middleware, rt.Middleware...)
+		action := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
 				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
 					return api.RoleRequiredError(rt.Role)
@@ -175,10 +194,28 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 				return err
 			}
 			return rt.Fn(NewRequest(e, d), b)
-		})
-		if rt.Limit != nil {
-			route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
 		}
+		path := "/api/" + rt.Name
+		if !r.HasRoute(http.MethodPost, path) {
+			g.POST("/"+rt.Name, action).Bind(middleware...)
+			continue
+		}
+		// PocketBase's route drops the body limit, so add it back.
+		chain := &hook.Hook[*core.RequestEvent]{}
+		for _, h := range slices.Concat(shared, []*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
+			chain.Bind(h)
+		}
+		r.Bind(&hook.Handler[*core.RequestEvent]{
+			Id: "outlineRoute:" + rt.Name,
+			// After every other router middleware, as for a route of its own.
+			Priority: math.MaxInt32,
+			Func: func(e *core.RequestEvent) error {
+				if e.Request.Method == http.MethodPost && e.Request.URL.Path == path {
+					return chain.Trigger(e, action)
+				}
+				return e.Next()
+			},
+		})
 	}
 }
 
