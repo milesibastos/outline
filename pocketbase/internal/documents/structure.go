@@ -39,8 +39,8 @@ func shallowNode(d *core.Record, children []Node) Node {
 }
 
 // navigationNode is Document.toNavigationNode: the document with its
-// published descendants, loaded one level at a time. Archived descendants
-// are included with includeArchived.
+// published descendants that are not deleted, loaded one level at a time.
+// Archived descendants are included with includeArchived.
 func navigationNode(app core.App, d *core.Record, includeArchived bool) (Node, error) {
 	type row struct {
 		ID, Title, URLID, Icon, Color, Parent string
@@ -51,7 +51,7 @@ func navigationNode(app core.App, d *core.Record, includeArchived bool) (Node, e
 		var rows []row
 		q := app.DB().Select("id", "title", "urlId AS urlid", "icon", "color", "parentDocumentId AS parent").
 			From(documentsName).
-			Where(dbx.HashExp{"teamId": d.GetString("teamId")}).
+			Where(dbx.HashExp{"teamId": d.GetString("teamId"), "deletedAt": ""}).
 			AndWhere(dbx.In("parentDocumentId", list.ToInterfaceSlice(parents)...)).
 			AndWhere(isPublished).
 			OrderBy("createdAt ASC")
@@ -150,8 +150,9 @@ func removeNode(nodes []Node, id string) ([]Node, *Node, int) {
 }
 
 // insertNode is the placement of Collection.addDocumentToStructure: node
-// goes under parentID, or at the root when parentID is empty or not in the
-// structure, at index, or appended when index is nil.
+// goes under parentID, or at the root when parentID is empty, at index, or
+// appended when index is nil. As in Outline, a node whose parent is not in
+// the structure is left out.
 func insertNode(nodes []Node, parentID string, node Node, index *int) []Node {
 	place := func(siblings []Node) []Node {
 		at := len(siblings)
