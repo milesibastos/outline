@@ -29,6 +29,21 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// TestEmptyValues reads the values Encrypted.ts's getter treats as the
+// column's default as no value.
+func TestEmptyValues(t *testing.T) {
+	for _, v := range []any{nil, map[string]any{}, []string{}} {
+		enc, err := vault.Encrypt(key, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := "unchanged"
+		if err := vault.Decrypt(key, enc, &got); err != nil || got != "unchanged" {
+			t.Fatalf("%v: got %q, %v", v, got, err)
+		}
+	}
+}
+
 // TestReadsNodeValues decrypts a value encrypted by Encrypted.ts's encrypt,
 // when node is installed.
 func TestReadsNodeValues(t *testing.T) {

@@ -1,6 +1,7 @@
 // Package webhooks ports Outline's webhooks plugin (plugins/webhooks): the
-// webhookSubscriptions.* endpoints and the deliveries of events to the
-// subscribed urls. CleanupWebhookDeliveriesTask is in internal/cleanup.
+// webhookSubscriptions.* endpoints. The deliveries of events to the
+// subscribed urls are not ported yet (F7.2). CleanupWebhookDeliveriesTask is
+// in internal/cleanup.
 //
 // A subscription's signing secret is encrypted with SECRET_KEY as the Node
 // server's @Encrypted columns are (see internal/vault), so subscriptions
@@ -8,9 +9,14 @@
 package webhooks
 
 import (
+	"net"
+	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -60,6 +66,9 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "webhookSubscriptions.delete", Fn: apiOrApp(h.delete), Role: policy.RoleAdmin},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		if err := vault.CheckKey(deps.SecretKey); err != nil {
+			se.App.Logger().Warn("SECRET_KEY is not 64 hex characters: webhook subscriptions with a signing secret cannot be saved or listed")
+		}
 		service.Bind(se.Router, deps, routes)
 		return se.Next()
 	})
@@ -74,7 +83,7 @@ type handlers struct {
 func apiOrApp(fn service.Handler) service.Handler {
 	return func(r *service.Request, b api.Body) error {
 		if t := auth.CurrentAuthType(r.E); t != auth.AuthTypeAPI && t != auth.AuthTypeApp {
-			return api.AuthenticationError("Invalid authentication type")
+			return &api.Error{Status: http.StatusForbidden, ID: "authorization_error", Message: "Invalid authentication type"}
 		}
 		return fn(r, b)
 	}
@@ -126,6 +135,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 type input struct {
 	name, url string
 	events    []string
+
 	// secret is set when the body sent one; an empty string or null clears
 	// it.
 	secret *string
@@ -143,15 +153,25 @@ func (h *handlers) readInput(b api.Body) (input, error) {
 	if err := h.checkURL(in.url); err != nil {
 		return in, err
 	}
-	events, ok, err := api.Get[[]string](b, "events")
+	events, ok, err := api.Get[[]*string](b, "events")
 	if err != nil {
 		return in, err
 	}
 	if !ok {
 		return in, api.ValidationError("events: Required")
 	}
-	// compact() drops empty names.
-	in.events = slices.DeleteFunc(append([]string{}, events...), func(e string) bool { return e == "" })
+	in.events = []string{}
+	for _, e := range events {
+		// z.array(z.string()) refuses null items.
+		if e == nil {
+			return in, api.ValidationError("events: invalid value")
+		}
+
+		// compact() drops empty names.
+		if *e != "" {
+			in.events = append(in.events, *e)
+		}
+	}
 	if b.Has("secret") {
 		s, err := b.String("secret")
 		if err != nil {
@@ -159,7 +179,7 @@ func (h *handlers) readInput(b api.Body) (input, error) {
 		}
 		in.secret = &s
 	}
-	if len(in.name) == 0 {
+	if strings.TrimFunc(in.name, isJSSpace) == "" {
 		return in, api.ValidationError("name: Validation notEmpty on name failed")
 	}
 	if len([]rune(in.name)) > maxNameLength {
@@ -169,26 +189,64 @@ func (h *handlers) readInput(b api.Body) (input, error) {
 }
 
 // checkURL is the url schema (z.url(), its length, https when cloud hosted)
-// and the model's IsUrl: http or https, with a top-level domain when cloud
-// hosted.
+// and the model's IsUrl (validator's isURL): http or https, a valid host
+// name or IP address and port, with a top-level domain when cloud hosted.
 func (h *handlers) checkURL(raw string) error {
 	if len([]rune(raw)) > maxURLLength {
 		return api.ValidationError("url: Webhook url must be %d characters or less", maxURLLength)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || !api.IsURL(raw) || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || !api.IsURL(raw) || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return api.ValidationError("url: Invalid URL")
 	}
-	if h.deps.Auth.CloudHosted {
-		if u.Scheme != "https" {
-			return api.ValidationError("url: Webhook url must use https")
-		}
-		if !strings.Contains(u.Hostname(), ".") {
-			return api.ValidationError("url: Must be a valid url")
-		}
+	if h.deps.Auth.CloudHosted && u.Scheme != "https" {
+		return api.ValidationError("url: Webhook url must use https")
+	}
+	if strings.ContainsFunc(raw, isJSSpace) || strings.ContainsAny(raw, "<>") ||
+		!validPort(u.Port()) || !validHost(u.Hostname(), h.deps.Auth.CloudHosted) {
+		return api.ValidationError("url: Must be a valid url")
 	}
 	return nil
 }
+
+// tldPattern is the top-level domain isFQDN requires with require_tld.
+var tldPattern = regexp.MustCompile(`^(?i:[a-z\x{00A1}-\x{00A8}\x{00AA}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFEF}]{2,}|xn[a-z0-9-]{2,})$`)
+
+// labelPattern is the characters isFQDN allows in a host name's label.
+var labelPattern = regexp.MustCompile(`^(?i:[a-z\x{00A1}-\x{10FFFF}0-9-]+)$`)
+
+// validHost is isURL's host check: an IP address, or a host name whose
+// labels are not empty, at most 63 characters, without underscores or
+// leading and trailing hyphens, ending in a top-level domain when
+// requireTLD.
+func validHost(host string, requireTLD bool) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	labels := strings.Split(host, ".")
+	if requireTLD && (len(labels) < 2 || !tldPattern.MatchString(labels[len(labels)-1])) {
+		return false
+	}
+	for _, l := range labels {
+		if len([]rune(l)) > 63 || !labelPattern.MatchString(l) || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+// validPort is isURL's port check: none, or 1 to 65535.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535
+}
+
+// isJSSpace is JavaScript's \s, which Sequelize's notEmpty and validator's
+// isURL test for.
+func isJSSpace(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
 	in, err := h.readInput(b)
@@ -364,7 +422,9 @@ func presentSubscriptions(app core.App, secretKey string, subs []*core.Record, k
 			"createdAt":   present.Time(s.GetDateTime("createdAt")),
 			"updatedAt":   present.Time(s.GetDateTime("updatedAt")),
 		}
-		if u := creators[s.GetString("createdById")]; u != nil {
+
+		// The createdBy include leaves out deleted users, as User is paranoid.
+		if u := creators[s.GetString("createdById")]; u != nil && u.GetDateTime("deletedAt").IsZero() {
 			m["createdBy"] = present.User(u)
 		}
 		out[i] = m

@@ -139,6 +139,7 @@ func TestListQuery(t *testing.T) {
 	if items := list("PRODUCTION"); len(items) != 1 || items[0]["name"] != "Production Webhook" {
 		t.Fatalf("PRODUCTION: %v", items)
 	}
+
 	// LIKE wildcards are plain characters.
 	f.subscription(t, map[string]any{"name": "release_hook"})
 	if items := list("e_h"); len(items) != 1 {
@@ -161,6 +162,7 @@ func TestCreate(t *testing.T) {
 	if ev := d["events"].([]any); len(ev) != 1 || ev[0] != "comments" {
 		t.Fatalf("events = %v", ev)
 	}
+
 	// The secret is stored encrypted.
 	rec, _ := f.app.FindRecordById(webhooks.Subscriptions, d["id"].(string))
 	if stored := rec.GetString("secret"); stored == "" || strings.Contains(stored, "Test secret") {
@@ -168,6 +170,26 @@ func TestCreate(t *testing.T) {
 	}
 	if !f.events.Has("webhookSubscriptions.create") {
 		t.Fatalf("events = %v", f.events.All())
+	}
+
+	// Like a BLOB column in Node's changesets, the secret is not audited.
+	for _, e := range f.events.All() {
+		if e.Changes == nil {
+			continue
+		}
+		if _, ok := e.Changes.Attributes["secret"]; ok {
+			t.Fatalf("%s changes include the secret", e.Name)
+		}
+	}
+}
+
+func TestCreateInputRules(t *testing.T) {
+	f := setup(t, false)
+	for _, body := range []map[string]any{
+		{"name": "   ", "url": "https://www.example.com", "events": []string{"*"}},
+		{"name": "Test webhook", "url": "https://www.example.com", "events": []any{"*", nil}},
+	} {
+		f.as(t, f.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, http.StatusBadRequest)
 	}
 }
 
@@ -180,9 +202,26 @@ func TestCreateURLRules(t *testing.T) {
 	if res.Data()["url"] != "http://www.example.com" {
 		t.Fatalf("data = %v", res.Data())
 	}
-	for _, url := range []string{"not a url", "ftp://example.com", "https://" + strings.Repeat("a", 1024) + ".com"} {
+	for _, url := range []string{
+		"not a url", "ftp://example.com", "https://" + strings.Repeat("a", 1024) + ".com",
+		"http://:80", "http://example.com/a b", "http://example.com:99999", "http://exa_mple.com",
+	} {
 		body["url"] = url
 		self.as(t, self.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, http.StatusBadRequest)
+	}
+	for _, url := range []string{"http://localhost:3000/hook", "http://10.0.0.1/hook", "http://[::1]:8080/"} {
+		body["url"] = url
+		self.as(t, self.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, http.StatusOK)
+	}
+
+	// Cloud hosted urls need a top-level domain or an IP address.
+	for _, url := range []string{"https://intranet", "https://.com", "https://host.123", "https://intranet."} {
+		body["url"] = url
+		cloud.as(t, cloud.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, http.StatusBadRequest)
+	}
+	for _, url := range []string{"https://hooks.example.com/x", "https://[2001:db8::1]/"} {
+		body["url"] = url
+		cloud.as(t, cloud.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, http.StatusOK)
 	}
 }
 
@@ -261,6 +300,7 @@ func TestDelete(t *testing.T) {
 	if n := len(f.as(t, f.admin).Post("/api/webhookSubscriptions.list", nil).Expect(t, http.StatusOK).List()); n != 0 {
 		t.Fatalf("listed %d", n)
 	}
+
 	// Another team's admin cannot touch it.
 	s2 := f.subscription(t, nil)
 	other := testutil.Team(t, f.app, "Other")
