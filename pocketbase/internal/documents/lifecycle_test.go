@@ -34,11 +34,7 @@ func ids(nodes []documents.Node) []string {
 
 func (f *fixture) events(t *testing.T, name, documentID string) int {
 	t.Helper()
-	n, err := f.app.CountRecords("events", dbx.HashExp{"name": name, "documentId": documentID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return int(n)
+	return f.count(t, "events", dbx.HashExp{"name": name, "documentId": documentID})
 }
 
 func TestHooks(t *testing.T) {

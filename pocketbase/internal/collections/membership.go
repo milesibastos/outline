@@ -16,6 +16,203 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
+// MemberKind is a kind of membership: a user's or a group's.
+type MemberKind struct {
+	table string
+
+	// key is the member's column and members its table.
+	key, members string
+
+	// added and removed name the events (collections.add_user).
+	added, removed string
+
+	// paranoid is set when deleted memberships are kept with a deletedAt,
+	// like GroupMembership's ParanoidModel. They grant nothing.
+	paranoid bool
+}
+
+var (
+	// UserMember is a user's membership (UserMembership).
+	UserMember = MemberKind{table: usersMembers, key: "userId", members: "users", added: "add_user", removed: "remove_user"}
+
+	// GroupMember is a group's membership (GroupMembership).
+	GroupMember = MemberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group", paranoid: true}
+)
+
+// Scope is the collection or document a membership grants access to.
+type Scope struct {
+	// Column is the membership column that points at it, and Namespace
+	// the namespace of the membership events (collections.add_user).
+	Column, Namespace, ID string
+}
+
+// CollectionScope is the scope of the memberships of a collection.
+func CollectionScope(id string) Scope { return Scope{"outlineCollectionId", collectionsName, id} }
+
+// DocumentScope is the scope of the memberships of a document.
+func DocumentScope(id string) Scope { return Scope{"documentId", documentsName, id} }
+
+// live returns the condition that leaves out deleted memberships of the
+// kind, or nil when it keeps none.
+func (k MemberKind) live() dbx.Expression {
+	if !k.paranoid {
+		return nil
+	}
+	return dbx.HashExp{k.table + ".deletedAt": ""}
+}
+
+// membershipEvent is the event options of a membership change: it belongs
+// to the collection or document ("collections.add_user"), as in
+// UserMembership and GroupMembership.insertEvent. Group events carry the
+// membership's id.
+func membershipEvent(ctx context.Context, k MemberKind, s Scope, name string, m *core.Record, data map[string]any) context.Context {
+	if k == GroupMember {
+		if data == nil {
+			data = map[string]any{}
+		}
+		data["membershipId"] = m.Id
+	}
+	return reqctx.WithEvent(ctx, reqctx.EventOptions{Namespace: s.Namespace, Name: name, Data: data})
+}
+
+// FindMembership returns the membership of a user or group on the
+// collection or document, or nil.
+func FindMembership(app core.App, k MemberKind, s Scope, id string) (*core.Record, error) {
+	rec := &core.Record{}
+	err := app.RecordQuery(k.table).
+		AndWhere(dbx.HashExp{s.Column: s.ID, k.key: id}).
+		AndWhere(k.live()).
+		Limit(1).One(rec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return rec, err
+}
+
+// checkLastManager refuses to remove the manage permission of a
+// membership of kind k when it is the collection's last one: the last user
+// manager while no group manages it, or the last group manager while no
+// user does (UserMembership and GroupMembership.validateLastAdminPermission).
+func checkLastManager(app core.App, k MemberKind, collectionID string) error {
+	var counts struct {
+		Users  int `db:"users"`
+		Groups int `db:"groups"`
+	}
+	err := app.DB().NewQuery(`SELECT
+		(SELECT count(*) FROM user_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS users,
+		(SELECT count(*) FROM group_permissions WHERE outlineCollectionId = {:c} AND permission = {:p} AND deletedAt = '') AS groups`).
+		Bind(dbx.Params{"c": collectionID, "p": policy.PermissionAdmin}).One(&counts)
+	if err != nil {
+		return err
+	}
+	last := counts.Users == 1 && counts.Groups == 0
+	if k == GroupMember {
+		last = counts.Users == 0 && counts.Groups == 1
+	}
+	if last {
+		return api.ValidationError("At least one user or group must have manage permissions")
+	}
+	return nil
+}
+
+// SaveMembership creates the membership of a user or group with the
+// permission, or gives an existing one the permission and detaches it from
+// its source, and records add_user or add_group. An empty permission keeps
+// an existing one and creates with fallback. onCreate, when set, gives more
+// fields of a new membership.
+func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id, permission, fallback, actorID string, onCreate func() (map[string]any, error)) (*core.Record, error) {
+	m, err := FindMembership(app, k, s, id)
+	if err != nil {
+		return nil, err
+	}
+	if m != nil {
+		if permission == "" || (permission == m.GetString("permission") && m.GetString("sourceId") == "") {
+			return m, nil
+		}
+		if s.Namespace == collectionsName && m.GetString("permission") == policy.PermissionAdmin {
+			if err := checkLastManager(app, k, s.ID); err != nil {
+				return nil, err
+			}
+		}
+		m.Set("permission", permission)
+		m.Set("sourceId", "")
+		return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": false}), m)
+	}
+	if permission == "" {
+		permission = fallback
+	}
+	if m, err = records.NewIn(app, k.table); err != nil {
+		return nil, err
+	}
+	if onCreate != nil {
+		fields, err := onCreate()
+		if err != nil {
+			return nil, err
+		}
+		m.Load(fields)
+	}
+	m.Load(map[string]any{
+		s.Column:      s.ID,
+		k.key:         id,
+		"permission":  permission,
+		"createdById": actorID,
+	})
+	return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": true}), m)
+}
+
+// DeleteMembership deletes a membership and records remove_user or
+// remove_group.
+func DeleteMembership(ctx context.Context, app core.App, k MemberKind, s Scope, m *core.Record) error {
+	return app.DeleteWithContext(membershipEvent(ctx, k, s, k.removed, m, nil), m)
+}
+
+// GroupUserIDs returns the ids of the group's members.
+func GroupUserIDs(app core.App, groupID string) ([]string, error) {
+	var ids []string
+	err := app.DB().Select("userId").From("group_users").Where(dbx.HashExp{"groupId": groupID}).Column(&ids)
+	return ids, err
+}
+
+// GrantOwnerAccess gives owners the manage permission (grantOwnerAccess).
+func GrantOwnerAccess(ctx context.Context, app core.App, s Scope, userIDs []string, actorID string) error {
+	for _, id := range userIDs {
+		if _, err := SaveMembership(ctx, app, UserMember, s, id, policy.PermissionAdmin, policy.PermissionAdmin, actorID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureManager gives a user the manage permission when they have no
+// membership, without an event: the creator of a collection
+// (Collection.onAfterCreate), or the user who makes it private.
+func ensureManager(ctx context.Context, app core.App, collectionID, userID string) error {
+	existing, err := FindMembership(app, UserMember, CollectionScope(collectionID), userID)
+	if err != nil || existing != nil {
+		return err
+	}
+	m, err := records.NewIn(app, usersMembers)
+	if err != nil {
+		return err
+	}
+	m.Load(map[string]any{
+		"outlineCollectionId": collectionID,
+		"userId":              userID,
+		"permission":          policy.PermissionAdmin,
+		"createdById":         userID,
+	})
+	return app.SaveWithContext(reqctx.WithoutEvent(ctx), m)
+}
+
+// UserDefaultPermission is User.defaultCollectionPermission and
+// defaultDocumentPermission.
+func UserDefaultPermission(u *core.Record) string {
+	if u.GetString("role") == policy.RoleViewer {
+		return policy.PermissionRead
+	}
+	return policy.PermissionReadWrite
+}
+
 // MembershipQuery is a collections.memberships or documents.memberships
 // request (and their group_memberships): the model's id, the member name
 // and permission filters, and the page.
@@ -46,7 +243,7 @@ func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error
 // clientPaging pages like paginateQuery, see api.PageQuery; otherwise the
 // page is counted.
 func ListUserMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
-	pagination, ms, err := pageMemberships(r, q, userMember, scope, clientPaging)
+	pagination, ms, err := pageMemberships(r, q, UserMember, scope, clientPaging)
 	if err != nil {
 		return err
 	}
@@ -72,7 +269,7 @@ func ListUserMemberships(r *service.Request, q MembershipQuery, scope dbx.HashEx
 
 // ListGroupMemberships is ListUserMemberships for group memberships.
 func ListGroupMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
-	pagination, ms, err := pageMemberships(r, q, groupMember, scope, clientPaging)
+	pagination, ms, err := pageMemberships(r, q, GroupMember, scope, clientPaging)
 	if err != nil {
 		return err
 	}
@@ -100,167 +297,10 @@ func ListGroupMemberships(r *service.Request, q MembershipQuery, scope dbx.HashE
 	})
 }
 
-// memberKind is a kind of membership: a user's or a group's.
-type memberKind struct {
-	table string
-
-	// key is the member's column and members its table.
-	key, members string
-
-	// added and removed name the events (collections.add_user).
-	added, removed string
-
-	// paranoid is set when deleted memberships are kept with a deletedAt,
-	// like GroupMembership's ParanoidModel. They grant nothing.
-	paranoid bool
-}
-
-var (
-	userMember  = memberKind{table: usersMembers, key: "userId", members: "users", added: "add_user", removed: "remove_user"}
-	groupMember = memberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group", paranoid: true}
-)
-
-// live returns the condition that leaves out deleted memberships of the
-// kind, or nil when it keeps none.
-func (k memberKind) live() dbx.Expression {
-	if !k.paranoid {
-		return nil
-	}
-	return dbx.HashExp{k.table + ".deletedAt": ""}
-}
-
-// membershipEvent is the event options of a membership change: it belongs
-// to the collection ("collections.add_user"), as in UserMembership and
-// GroupMembership.insertEvent. Group events carry the membership's id.
-func membershipEvent(ctx context.Context, k memberKind, name string, m *core.Record, data map[string]any) context.Context {
-	if k == groupMember {
-		if data == nil {
-			data = map[string]any{}
-		}
-		data["membershipId"] = m.Id
-	}
-	return reqctx.WithEvent(ctx, reqctx.EventOptions{Namespace: collectionsName, Name: name, Data: data})
-}
-
-// findMembership returns the membership of a user or group on the
-// collection, or nil.
-func findMembership(app core.App, k memberKind, collectionID, id string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(k.table).
-		AndWhere(dbx.HashExp{"outlineCollectionId": collectionID, k.key: id}).
-		AndWhere(k.live()).
-		Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
-}
-
-// checkLastManager refuses to remove the manage permission of a
-// membership of kind k when it is the collection's last one: the last user
-// manager while no group manages it, or the last group manager while no
-// user does (UserMembership and GroupMembership.validateLastAdminPermission).
-func checkLastManager(app core.App, k memberKind, collectionID string) error {
-	var counts struct {
-		Users  int `db:"users"`
-		Groups int `db:"groups"`
-	}
-	err := app.DB().NewQuery(`SELECT
-		(SELECT count(*) FROM user_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS users,
-		(SELECT count(*) FROM group_permissions WHERE outlineCollectionId = {:c} AND permission = {:p} AND deletedAt = '') AS groups`).
-		Bind(dbx.Params{"c": collectionID, "p": policy.PermissionAdmin}).One(&counts)
-	if err != nil {
-		return err
-	}
-	last := counts.Users == 1 && counts.Groups == 0
-	if k == groupMember {
-		last = counts.Users == 0 && counts.Groups == 1
-	}
-	if last {
-		return api.ValidationError("At least one user or group must have manage permissions")
-	}
-	return nil
-}
-
-// saveMembership creates the membership of a user or group on the
-// collection with the permission, or changes the permission of an existing
-// one, and records collections.add_user or add_group. An empty permission
-// keeps an existing one and creates with fallback.
-func saveMembership(ctx context.Context, app core.App, k memberKind, collectionID, id, permission, fallback, actorID string) (*core.Record, error) {
-	m, err := findMembership(app, k, collectionID, id)
-	if err != nil {
-		return nil, err
-	}
-	if m != nil {
-		if permission == "" || permission == m.GetString("permission") {
-			return m, nil
-		}
-		if m.GetString("permission") == policy.PermissionAdmin {
-			if err := checkLastManager(app, k, collectionID); err != nil {
-				return nil, err
-			}
-		}
-		m.Set("permission", permission)
-		return m, app.SaveWithContext(membershipEvent(ctx, k, k.added, m, map[string]any{"isNew": false}), m)
-	}
-	if permission == "" {
-		permission = fallback
-	}
-	if m, err = records.NewIn(app, k.table); err != nil {
-		return nil, err
-	}
-	m.Load(map[string]any{
-		"outlineCollectionId": collectionID,
-		k.key:                 id,
-		"permission":          permission,
-		"createdById":         actorID,
-	})
-	return m, app.SaveWithContext(membershipEvent(ctx, k, k.added, m, map[string]any{"isNew": true}), m)
-}
-
-// grantOwnerAccess gives owners the manage permission (grantOwnerAccess).
-func grantOwnerAccess(ctx context.Context, app core.App, collectionID string, userIDs []string, actorID string) error {
-	for _, id := range userIDs {
-		if _, err := saveMembership(ctx, app, userMember, collectionID, id, policy.PermissionAdmin, policy.PermissionAdmin, actorID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ensureManager gives a user the manage permission when they have no
-// membership, without an event: the creator of a collection
-// (Collection.onAfterCreate), or the user who makes it private.
-func ensureManager(ctx context.Context, app core.App, collectionID, userID string) error {
-	existing, err := findMembership(app, userMember, collectionID, userID)
-	if err != nil || existing != nil {
-		return err
-	}
-	m, err := records.NewIn(app, usersMembers)
-	if err != nil {
-		return err
-	}
-	m.Load(map[string]any{
-		"outlineCollectionId": collectionID,
-		"userId":              userID,
-		"permission":          policy.PermissionAdmin,
-		"createdById":         userID,
-	})
-	return app.SaveWithContext(reqctx.WithoutEvent(ctx), m)
-}
-
-// userDefaultPermission is User.defaultCollectionPermission.
-func userDefaultPermission(u *core.Record) string {
-	if u.GetString("role") == policy.RoleViewer {
-		return policy.PermissionRead
-	}
-	return policy.PermissionReadWrite
-}
-
 // pageMemberships reads a page of memberships of a kind in scope, newest
 // first, filtered by permission and by the member's name. Deleted members
 // are left out.
-func pageMemberships(r *service.Request, q MembershipQuery, k memberKind, scope dbx.HashExp, clientPaging bool) (map[string]any, []*core.Record, error) {
+func pageMemberships(r *service.Request, q MembershipQuery, k MemberKind, scope dbx.HashExp, clientPaging bool) (map[string]any, []*core.Record, error) {
 	app := r.E.App
 	where := func(sq *dbx.SelectQuery) *dbx.SelectQuery {
 		sq = sq.InnerJoin(k.members+" member", dbx.NewExp("member.id = [["+k.table+"."+k.key+"]] AND member.deletedAt = ''"))
