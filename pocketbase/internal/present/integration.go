@@ -8,22 +8,19 @@ import (
 
 // IntegrationPlugin is a plugin's Hook.IntegrationSettings registration
 // (plugins/*/server/index.ts): the settings keys it stores on its
-// service's integrations, which presentSettings exposes, and the schema
-// integrations.create and update accept for them.
+// service's integrations, which presentSettings exposes.
 type IntegrationPlugin struct {
 	Service string
 	Keys    []string
+
 	// VisibleToGuests exposes the keys to guests too.
 	VisibleToGuests bool
-	// Shape validates settings sent for the plugin, keeping only the keys
-	// it names, like a zod object. nil when the plugin has no schema.
-	Shape func(in map[string]any) (map[string]any, bool)
 }
 
 // IntegrationPlugins are the registrations, in the order plugins load, which
-// is the order the request schema's union tries their shapes. The
-// integrations package fills in the shapes.
-var IntegrationPlugins = []*IntegrationPlugin{
+// is also the order the request schema's union tries the plugins' schemas
+// (internal/integrations/settings.go).
+var IntegrationPlugins = []IntegrationPlugin{
 	{Service: "diagrams", Keys: []string{"diagrams"}, VisibleToGuests: true},
 	{Service: "figma", Keys: []string{"figma"}},
 	{Service: "gitea", Keys: []string{"gitea"}},
@@ -36,7 +33,7 @@ var IntegrationPlugins = []*IntegrationPlugin{
 // integration is presented to, or nil (webhook payloads), which sees no
 // linked account settings.
 func Integration(i *core.Record, viewer *core.Record) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"id":               i.Id,
 		"type":             i.GetString("type"),
 		"userId":           Nullable(i.GetString("userId")),
@@ -44,16 +41,20 @@ func Integration(i *core.Record, viewer *core.Record) map[string]any {
 		"authenticationId": Nullable(i.GetString("authenticationId")),
 		"service":          i.GetString("service"),
 		"events":           JSON(i, "events"),
-		"settings":         integrationSettings(i, viewer),
 		"createdAt":        Time(i.GetDateTime("createdAt")),
 		"updatedAt":        Time(i.GetDateTime("updatedAt")),
 	}
+	if settings := integrationSettings(i, viewer); settings != nil {
+		out["settings"] = settings
+	}
+	return out
 }
 
 // integrationSettings is Integration.presentSettings: each type exposes only
 // the fields its client reads, so secrets such as a Slack webhook url never
-// leave the server. nil leaves the key out, as undefined does in Node.
-func integrationSettings(i *core.Record, viewer *core.Record) any {
+// leave the server. nil leaves the key out of the response, as undefined
+// does in Node.
+func integrationSettings(i *core.Record, viewer *core.Record) map[string]any {
 	var settings map[string]any
 	_ = i.UnmarshalJSONField("settings", &settings)
 	pick := func(keys ...string) map[string]any {
@@ -65,6 +66,7 @@ func integrationSettings(i *core.Record, viewer *core.Record) any {
 		}
 		return out
 	}
+
 	// presentPluginSettings: the keys plugins registered for the service.
 	plugin := func(guest bool) map[string]any {
 		var keys []string

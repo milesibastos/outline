@@ -23,6 +23,12 @@ import (
 // ErrKey is returned when SECRET_KEY is not 32 bytes of hex.
 var ErrKey = errors.New("vault: SECRET_KEY must be 64 hex characters")
 
+// CheckKey returns ErrKey when secretKey cannot encrypt values.
+func CheckKey(secretKey string) error {
+	_, err := block(secretKey)
+	return err
+}
+
 func block(secretKey string) (cipher.Block, error) {
 	key, err := hex.DecodeString(secretKey)
 	if err != nil || len(key) != 32 {
@@ -53,7 +59,9 @@ func Encrypt(secretKey string, value any) (string, error) {
 	return base64.StdEncoding.EncodeToString(out), nil
 }
 
-// Decrypt decrypts stored base64 text and JSON decodes it into dest.
+// Decrypt decrypts stored base64 text and JSON decodes it into dest. As in
+// Encrypted.ts's getter, an empty value, null, or an empty object or array
+// reads as no value and leaves dest unchanged.
 func Decrypt(secretKey, stored string, dest any) error {
 	b, err := block(secretKey)
 	if err != nil {
@@ -70,8 +78,34 @@ func Decrypt(secretKey, stored string, dest any) error {
 		// Node's decipher fails here with "bad decrypt": the key changed.
 		return errors.New("vault: bad decrypt, SECRET_KEY may have changed since the value was written")
 	}
-	if err := json.Unmarshal(plain[:len(plain)-pad], dest); err != nil {
+	body := plain[:len(plain)-pad]
+	if isEmpty(body) {
+		return nil
+	}
+	if err := json.Unmarshal(body, dest); err != nil {
 		return fmt.Errorf("vault: %w", err)
 	}
 	return nil
+}
+
+// isEmpty reports whether the decrypted JSON is a value Encrypted.ts reads
+// as the column's default: no JSON at all ("Unexpected end of JSON input"),
+// or null, {} or [] (isEmpty(value) && typeof value === "object").
+func isEmpty(body []byte) bool {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		return false
+	}
+	switch v := v.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		return len(v) == 0
+	case []any:
+		return len(v) == 0
+	}
+	return false
 }

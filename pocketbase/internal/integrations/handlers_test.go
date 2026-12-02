@@ -77,11 +77,26 @@ func slackPost(f *fixture) map[string]any {
 
 func TestUpdatePreservesOmittedSettingsAndEvents(t *testing.T) {
 	f := setup(t)
-	i := f.integration(t, nil)
+	i := f.reload(t, f.integration(t, nil))
 	f.as(t, f.admin).Post("/api/integrations.update", map[string]any{"id": i.Id}).Expect(t, http.StatusOK)
 	got := f.reload(t, i)
 	if got.GetString("settings") != i.GetString("settings") || got.GetString("events") != i.GetString("events") {
 		t.Fatalf("settings/events changed: %s %s", got.GetString("settings"), got.GetString("events"))
+	}
+
+	// Like Sequelize, an update that changes nothing is not saved.
+	if !got.GetDateTime("updatedAt").Equal(i.GetDateTime("updatedAt")) || f.events.Has("integrations.update") {
+		t.Fatalf("no-op update saved: updatedAt %s, events %v", got.GetDateTime("updatedAt"), f.events.All())
+	}
+}
+
+func TestUpdateReportsTheIDFirst(t *testing.T) {
+	f := setup(t)
+	res := f.as(t, f.admin).Post("/api/integrations.update", map[string]any{
+		"id": "nope", "settings": map[string]any{},
+	}).Expect(t, http.StatusBadRequest)
+	if res.JSON["message"] != "id: Invalid UUID" {
+		t.Fatalf("message = %v", res.JSON["message"])
 	}
 }
 
@@ -252,6 +267,35 @@ func TestListLinkedAccountsAreTheirOwners(t *testing.T) {
 		t.Fatalf("total = %v", total)
 	}
 	f.as(t, f.member).Post("/api/integrations.list", map[string]any{"sort": "bogus"}).Expect(t, http.StatusBadRequest)
+}
+
+func TestListLeavesOutSettingsTypesDoNotExpose(t *testing.T) {
+	f := setup(t)
+	f.integration(t, map[string]any{"type": "command"})
+	items := f.as(t, f.admin).Post("/api/integrations.list", nil).Expect(t, http.StatusOK).List()
+	if len(items) != 1 {
+		t.Fatalf("listed %d", len(items))
+	}
+	if s, ok := items[0]["settings"]; ok {
+		t.Fatalf("settings = %v, want no key as Node's undefined", s)
+	}
+}
+
+func TestListSortsNullsLikePostgres(t *testing.T) {
+	f := setup(t)
+	c := testutil.Save(t, f.app, "collections", map[string]any{
+		"name": "Open", "permission": "read_write", "teamId": f.team.Id, "createdById": f.admin.Id, "urlId": "open000001",
+	})
+	none := f.integration(t, map[string]any{"service": "diagrams", "type": "embed", "settings": map[string]any{"url": "https://example.com"}})
+	with := f.integration(t, map[string]any{"outlineCollectionId": c.Id})
+	for direction, first := range map[string]string{"ASC": with.Id, "DESC": none.Id} {
+		items := f.as(t, f.admin).Post("/api/integrations.list", map[string]any{
+			"sort": "collectionId", "direction": direction,
+		}).Expect(t, http.StatusOK).List()
+		if len(items) != 2 || items[0]["id"] != first {
+			t.Fatalf("%s: items = %v", direction, items)
+		}
+	}
 }
 
 func TestInfoLinkedAccount(t *testing.T) {

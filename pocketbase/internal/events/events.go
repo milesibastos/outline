@@ -343,13 +343,15 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // large and change with every edit, so events leave them out. A user's
 // jwtSecret is a BLOB column, which Outline's changesets also leave out:
 // it signs email sign-in and email change tokens and derives the account
-// deletion code, so it must never be logged.
+// deletion code, so it must never be logged. A webhook subscription's
+// signing secret is an encrypted BLOB column too.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
 	"users": {
 		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
 		"lastSigninEmailSentAt",
 	},
+	"webhook_subscriptions": {"secret"},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {

@@ -35,6 +35,7 @@ var tasks = []task{
 	// OAuth authorization codes, a month after they expire.
 	{"CleanupOAuthAuthorizationCodeTask", jobs.Daily, 0, "oauth_authorization_codes", "expiresAt",
 		func(now types.DateTime) types.DateTime { return now.AddDate(0, -1, 0) }},
+
 	// Webhook deliveries, a week after they were made.
 	{"CleanupWebhookDeliveriesTask", jobs.Daily, 0, "webhook_deliveries", "createdAt",
 		func(now types.DateTime) types.DateTime { return now.AddDate(0, 0, -7) }},
