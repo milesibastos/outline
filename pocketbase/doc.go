@@ -37,8 +37,8 @@ storage, search and collaboration follow.
   - internal/cache/: in-memory cache with expiry, in place of CacheHelper.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
-  - internal/cleanup/: cron tasks that prune old events, search queries
-    and OAuth authorization codes.
+  - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
+    stuck imports and exports, emptying the trash after 30 days.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
