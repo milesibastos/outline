@@ -405,11 +405,13 @@ content is rebuilt from that markdown and the imported state is kept. Any
 failure of the import is an invalid_request with its message, as Outline
 reports the task's error, except failures that are not the import's own
 (the sidecar or storage unreachable, a database error), which are logged
-and answered without their details. The sidecar's import calls may take
-five minutes rather than the client's 30 seconds. Images and data: links
-are not copied to attachments yet
-(ProsemirrorHelper.replaceImagesWithAttachments), and the sidecar takes
-bodies up to 50MB, the file base64 encoded.
+and answered without their details. The request may take 30 minutes, as
+files.create, and the sidecar's import calls five minutes each rather than
+the client's 30 seconds; as on Outline's worker, the import goes on when
+the client goes away. Images and data: links are not copied to
+attachments yet (ProsemirrorHelper.replaceImagesWithAttachments), and the
+sidecar takes bodies up to 50MB, the file base64 encoded, so a file over
+content.MaxImportSize is refused before it is read.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through

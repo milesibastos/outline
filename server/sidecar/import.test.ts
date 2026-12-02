@@ -1,7 +1,7 @@
 import path from "node:path";
 import fs from "fs-extra";
+import { ZipFile } from "yazl";
 import { DocumentValidation } from "@shared/validations";
-import { buildZip } from "@server/test/support";
 import { convertImport, serializeImport } from "./content";
 
 // These are the documentImporter tests (server/commands/documentImporter.test.ts)
@@ -10,6 +10,29 @@ import { convertImport, serializeImport } from "./content";
 
 const fixture = (fileName: string) =>
   fs.readFile(path.resolve(__dirname, "..", "test", "fixtures", fileName));
+
+/**
+ * Zips files, as buildZip in server/test/support does. That module loads the
+ * database and the web service, which the sidecar's tests run without.
+ */
+function buildZip(files: Record<string, string | Buffer>): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const zip = new ZipFile();
+    const chunks: Buffer[] = [];
+
+    zip.outputStream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    zip.outputStream.on("end", () => resolve(Buffer.concat(chunks)));
+    zip.outputStream.on("error", reject);
+
+    for (const [name, contents] of Object.entries(files)) {
+      zip.addBuffer(
+        Buffer.isBuffer(contents) ? contents : Buffer.from(contents, "utf8"),
+        name
+      );
+    }
+    zip.end();
+  });
+}
 
 /** documentImporter without the image copy. */
 async function importFile(
