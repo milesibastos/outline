@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,9 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		}
 		return b, nil
 	}
-	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+
+	// The media type is matched without case, as koa-body and ParseForm do.
+	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
 		// ParseForm keeps the form, so a form the CSRF check already read is
 		// still there.
 		if err := e.Request.ParseForm(); err != nil {

@@ -162,6 +162,7 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	if clientID == "" {
 		return api.ValidationError("Missing client_id")
 	}
+
 	// A metadata document client is fetched again when its cached copy has
 	// expired, so that the redirect URI check uses fresh data.
 	client, err := FindOrFetchClient(e.App, clientID, actor)
@@ -171,6 +172,7 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	if client == nil || !policy.CanOAuthClient(actor, "read", client.Record) {
 		return api.AuthorizationError()
 	}
+
 	// Metadata document clients are public and cannot prove a loopback
 	// redirect URI, so PKCE with S256 is required.
 	if client.IsCIMD() && (body.Get("code_challenge") == "" || strings.TrimSpace(body.Get("code_challenge_method")) != "S256") {
@@ -190,11 +192,13 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	if err := requireParam("state", state); err != nil {
 		return err
 	}
-	if param(body, query, "allowed") == "false" {
+	if body.Get("allowed") == "false" || query.Get("allowed") == "false" {
 		return errAccessDenied("Access denied: user denied access to application")
 	}
-	_, scopeInBody := body["scope"]
-	scopeSent := scopeInBody || query.Has("scope")
+
+	// As `body.scope || query.scope`, an empty scope in the body falls back
+	// to the query, and is no scope when the query has none.
+	scopeSent := body.Get("scope") != "" || query.Has("scope")
 	requested, err := parseScope(param(body, query, "scope"), scopeSent)
 	if err != nil {
 		return err
@@ -269,6 +273,7 @@ func tokenResponse(t Token) map[string]any {
 	return map[string]any{
 		"access_token":  t.AccessToken,
 		"refresh_token": t.RefreshToken,
+
 		// RFC 6749 gives expires_in in seconds.
 		"expires_in": int(time.Until(t.AccessTokenExpiresAt).Round(time.Second).Seconds()),
 		"token_type": "Bearer",
@@ -357,6 +362,7 @@ func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.
 	clientID := body.Get("client_id")
 	secret := body.Get("client_secret")
 	pkce := grantType == "authorization_code" && body.Get("code_verifier") != ""
+
 	// Client authentication is required except to refresh.
 	authRequired := grantType != "refresh_token"
 	if clientID == "" || (secret == "" && authRequired && !pkce) {
@@ -376,7 +382,7 @@ func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.
 		}
 	}
 	if client == nil {
-		return nil, errInvalidClient("Invalid client: client is invalid")
+		return nil, invalidTokenClient(e)
 	}
 	if secret != "" {
 		stored, err := client.Secret(h.deps.SecretKey)
@@ -384,10 +390,22 @@ func (h *handlers) tokenClient(e *core.RequestEvent, grantType string, body url.
 			return nil, err
 		}
 		if subtle.ConstantTimeCompare([]byte(stored), []byte(secret)) != 1 {
-			return nil, errInvalidClient("Invalid client: client is invalid")
+			return nil, invalidTokenClient(e)
 		}
 	}
 	return client, nil
+}
+
+// invalidTokenClient is the library's error for unknown client credentials:
+// a client that sent an Authorization header is answered 401 with a
+// challenge (RFC 6749 §5.2), others 400.
+func invalidTokenClient(e *core.RequestEvent) error {
+	const msg = "Invalid client: client is invalid"
+	if e.Request.Header.Get("Authorization") == "" {
+		return errInvalidClient(msg)
+	}
+	e.Response.Header().Set("WWW-Authenticate", `Basic realm="Service"`)
+	return &Error{http.StatusUnauthorized, "invalid_client", msg}
 }
 
 // codeGrant is the authorization_code grant: the code is consumed before

@@ -76,7 +76,10 @@ func findLive(app core.App, collection string, where dbx.Expression) (*core.Reco
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return r, err
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // liveUser returns the user unless it is missing or deleted.

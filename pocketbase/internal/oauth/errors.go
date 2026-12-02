@@ -18,6 +18,8 @@ type Error struct {
 	Description string
 }
 
+// Error returns the error's description, which clients read as
+// error_description.
 func (e *Error) Error() string { return e.Description }
 
 // The library's error classes.

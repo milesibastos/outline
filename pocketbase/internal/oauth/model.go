@@ -159,7 +159,7 @@ func FindClientByRegistrationToken(app core.App, token string) (*Client, error) 
 // findClient returns the first live client matching where, or nil.
 func findClient(app core.App, where dbx.Expression) (*Client, error) {
 	r, err := findLive(app, ClientsCollection, where)
-	if r == nil {
+	if err != nil || r == nil {
 		return nil, err
 	}
 	return &Client{r}, nil

@@ -3,7 +3,9 @@ package oauth_test
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -310,6 +312,35 @@ func TestUpdateRegistration(t *testing.T) {
 		f.manage(t, http.MethodPut, r.clientID, "", update).Expect(t, http.StatusUnauthorized)
 	})
 
+	t.Run("rotates the token for one of concurrent updates", func(t *testing.T) {
+		f := cloudFixture(t, oauth.Config{}, nil)
+		r := f.registered(t, nil)
+		var wg sync.WaitGroup
+		statuses := make([]int, 2)
+		for i := range statuses {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				statuses[i] = f.manage(t, http.MethodPut, r.clientID, r.token, update).Code
+			}()
+		}
+		wg.Wait()
+		slices.Sort(statuses)
+		if !slices.Equal(statuses, []int{http.StatusOK, http.StatusUnauthorized}) {
+			t.Fatalf("statuses = %v", statuses)
+		}
+	})
+
+	t.Run("does not restore a client deleted meanwhile", func(t *testing.T) {
+		f := cloudFixture(t, oauth.Config{}, nil)
+		r := f.registered(t, nil)
+		f.manage(t, http.MethodDelete, r.clientID, r.token, nil).Expect(t, http.StatusNoContent)
+		f.manage(t, http.MethodPut, r.clientID, r.token, update).Expect(t, http.StatusUnauthorized)
+		if f.storedClient(t, r.clientID) != nil {
+			t.Fatal("the deleted client was restored")
+		}
+	})
+
 	t.Run("rejects an invalid redirect_uri", func(t *testing.T) {
 		f := cloudFixture(t, oauth.Config{}, nil)
 		r := f.registered(t, nil)
@@ -428,6 +459,14 @@ func TestAuthorizationServerMetadata(t *testing.T) {
 		// A self-hosted deployment has one workspace, so it may register.
 		if _, ok := b["registration_endpoint"]; !ok {
 			t.Fatal("registration is not advertised")
+		}
+	})
+
+	t.Run("an origin without the default port when self-hosted", func(t *testing.T) {
+		f := setupWith(t, auth.Config{URL: "https://Example.com:443/"}, oauth.Config{})
+		b := f.get(t, path, "example.com").Expect(t, http.StatusOK).JSON
+		if b["issuer"] != "https://example.com" || b["token_endpoint"] != "https://example.com/oauth/token" {
+			t.Fatalf("unexpected body %v", b)
 		}
 	})
 }

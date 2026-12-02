@@ -311,6 +311,24 @@ func TestRefreshTokenGrant(t *testing.T) {
 		expectOAuthError(t, res, http.StatusBadRequest, "invalid_request", "Invalid request: content must be application/x-www-form-urlencoded")
 	})
 
+	t.Run("form with an upper case media type", func(t *testing.T) {
+		g := f.grant(t, public, f.user, "", "read")
+		values := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.refresh}, "client_id": {public.ClientID()}}
+		res := f.do(t, request{path: "/oauth/token", form: values, header: map[string]string{"Content-Type": "Application/X-WWW-Form-Urlencoded"}})
+		expectTokens(t, res)
+	})
+
+	t.Run("wrong client secret with an Authorization header", func(t *testing.T) {
+		g := f.grant(t, confidential, f.user, "", "read")
+		values := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.refresh},
+			"client_id": {confidential.ClientID()}, "client_secret": {"ol_sk_wrong"}}
+		res := f.do(t, request{path: "/oauth/token", form: values, header: map[string]string{"Authorization": "Bearer other"}})
+		expectOAuthError(t, res, http.StatusUnauthorized, "invalid_client", "Invalid client: client is invalid")
+		if res.Header().Get("WWW-Authenticate") == "" {
+			t.Fatal("no WWW-Authenticate challenge")
+		}
+	})
+
 	t.Run("unsupported grant type", func(t *testing.T) {
 		res := f.token(t, map[string]string{"grant_type": "client_credentials", "client_id": confidential.ClientID(), "client_secret": f.secret(t, confidential)})
 		expectOAuthError(t, res, http.StatusBadRequest, "unauthorized_client", "Unauthorized client: `grant_type` is invalid")
@@ -585,6 +603,22 @@ func TestAuthorize(t *testing.T) {
 			client := f.client(t, clientOpts{team: team, creator: admin})
 			f.authorize(t, user, authorizeBody(client)).Expect(t, http.StatusFound)
 		})
+	})
+
+	t.Run("an empty scope in the body is no scope", func(t *testing.T) {
+		client := f.client(t, clientOpts{team: f.team, creator: f.admin})
+		body := authorizeBody(client)
+		body["scope"] = ""
+		f.authorize(t, f.user, body).Expect(t, http.StatusFound)
+	})
+
+	t.Run("denied in the query", func(t *testing.T) {
+		client := f.client(t, clientOpts{team: f.team, creator: f.admin})
+		body := authorizeBody(client)
+		body["allowed"] = "true"
+		res := f.do(t, request{path: "/oauth/authorize?allowed=false", json: body,
+			header: map[string]string{"Authorization": "Bearer " + testutil.Session(t, f.app, f.user)}})
+		expectOAuthError(t, res, http.StatusBadRequest, "access_denied", "Access denied")
 	})
 
 	t.Run("to a private-use scheme redirect URI", func(t *testing.T) {
