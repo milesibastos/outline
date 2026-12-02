@@ -27,26 +27,6 @@ type ImportResult = {
 };
 
 /**
- * Converts document content to state and validates size constraints.
- *
- * @param content The document content as Prosemirror JSON.
- * @param title The document title (used in error messages).
- * @returns The Y.Doc state buffer.
- */
-function convertToState(content: ProsemirrorData, title: string): Buffer {
-  const ydoc = ProsemirrorHelper.toYDoc(content);
-  const state = ProsemirrorHelper.toState(ydoc);
-
-  if (state.length > DocumentValidation.maxStateLength) {
-    throw InvalidRequestError(
-      `The document "${title}" is too large to import, please reduce the length and try again`
-    );
-  }
-
-  return state;
-}
-
-/**
  * Converts a file to a document, the half of the import that runs before
  * images are copied: its content, and its title, from the file or else its
  * name without the extension, truncated.
@@ -122,8 +102,28 @@ export function serializeForImport(
     text = "";
   }
 
-  const state = convertToState(doc.toJSON() as ProsemirrorData, title);
+  const state = convertToState(doc.toJSON(), title);
   return { text, state };
+}
+
+/**
+ * Converts document content to state and validates size constraints.
+ *
+ * @param content The document content as Prosemirror JSON.
+ * @param title The document title (used in error messages).
+ * @returns The Y.Doc state buffer.
+ */
+function convertToState(content: ProsemirrorData, title: string): Buffer {
+  const ydoc = ProsemirrorHelper.toYDoc(content);
+  const state = ProsemirrorHelper.toState(ydoc);
+
+  if (state.length > DocumentValidation.maxStateLength) {
+    throw InvalidRequestError(
+      `The document "${title}" is too large to import, please reduce the length and try again`
+    );
+  }
+
+  return state;
 }
 
 async function documentImporter({
