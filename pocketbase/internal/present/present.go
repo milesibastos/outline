@@ -14,6 +14,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/records"
 	"github.com/pocketbase/pocketbase/tools/types"
 )
 
@@ -37,11 +39,10 @@ func Nullable(s string) any {
 
 // JSON returns a JSON field's value, or null when it is empty.
 func JSON(rec *core.Record, field string) any {
-	raw := rec.GetString(field)
-	if raw == "" || raw == "null" {
+	if records.IsNull(rec, field) {
 		return nil
 	}
-	return json.RawMessage(raw)
+	return json.RawMessage(rec.GetString(field))
 }
 
 // palette is shared/utils/color.ts's palette: the brand colors, then the
@@ -114,24 +115,45 @@ func GroupMembership(m *core.Record) map[string]any {
 	}
 }
 
-// Group is presentGroup, without the external group of synced groups.
-func Group(app core.App, g *core.Record) (map[string]any, error) {
-	count, err := app.CountRecords("group_users", dbx.HashExp{"groupId": g.Id})
+// Groups is presentGroup for each group, without the external group of
+// synced groups. Member counts are read in one query.
+func Groups(app core.App, groups []*core.Record) ([]any, error) {
+	out := make([]any, len(groups))
+	if len(groups) == 0 {
+		return out, nil
+	}
+	ids := make([]any, len(groups))
+	for i, g := range groups {
+		ids[i] = g.Id
+	}
+	var rows []struct {
+		GroupID string `db:"groupId"`
+		Count   int    `db:"count"`
+	}
+	err := app.DB().Select("groupId", "count(*) AS count").From("group_users").
+		Where(dbx.In("groupId", ids...)).GroupBy("groupId").All(&rows)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"id":              g.Id,
-		"name":            g.GetString("name"),
-		"description":     Nullable(g.GetString("description")),
-		"icon":            Nullable(g.GetString("icon")),
-		"color":           Nullable(g.GetString("color")),
-		"externalId":      Nullable(g.GetString("externalId")),
-		"memberCount":     count,
-		"disableMentions": g.GetBool("disableMentions"),
-		"createdAt":       Time(g.GetDateTime("createdAt")),
-		"updatedAt":       Time(g.GetDateTime("updatedAt")),
-	}, nil
+	counts := make(map[string]int, len(rows))
+	for _, r := range rows {
+		counts[r.GroupID] = r.Count
+	}
+	for i, g := range groups {
+		out[i] = map[string]any{
+			"id":              g.Id,
+			"name":            g.GetString("name"),
+			"description":     Nullable(g.GetString("description")),
+			"icon":            Nullable(g.GetString("icon")),
+			"color":           Nullable(g.GetString("color")),
+			"externalId":      Nullable(g.GetString("externalId")),
+			"memberCount":     counts[g.Id],
+			"disableMentions": g.GetBool("disableMentions"),
+			"createdAt":       Time(g.GetDateTime("createdAt")),
+			"updatedAt":       Time(g.GetDateTime("updatedAt")),
+		}
+	}
+	return out, nil
 }
 
 // APIVersion reads the x-api-version header the web app sends ("4"). The

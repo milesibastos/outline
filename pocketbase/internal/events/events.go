@@ -76,9 +76,21 @@ type Publisher interface {
 	Publish(ctx context.Context, e Event)
 }
 
+// namespaces are the models whose eventNamespace is not their table name.
+var namespaces = map[string]string{
+	"apiKeys":                   "api_keys",
+	"file_operations":           "fileOperations",
+	"group_users":               "groups",
+	"oauth_authentications":     "oauthAuthentications",
+	"oauth_authorization_codes": "oauthAuthorizationCodes",
+	"oauth_clients":             "oauthClients",
+	"user_passkeys":             "passkeys",
+	"webhook_subscriptions":     "webhookSubscriptions",
+}
+
 // Register runs every create, update and delete of records in the given
 // collections in a transaction, and audits the ones whose context carries
-// event options.
+// event options. Register each collection once.
 func Register(app core.App, pub Publisher, collections ...string) {
 	for _, bind := range []func(...string) *hook.TaggedHook[*core.RecordEvent]{
 		app.OnRecordCreate, app.OnRecordUpdate, app.OnRecordDelete,
@@ -127,6 +139,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 	actor, _ := reqctx.ActorFrom(ctx)
 	namespace := rec.Collection().Name
+	if ns, ok := namespaces[namespace]; ok {
+		namespace = ns
+	}
+	if opts.Namespace != "" {
+		namespace = opts.Namespace
+	}
 
 	ev := Event{
 		Name:         namespace + "." + name,
@@ -144,7 +162,9 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	}
 
 	// Like insertEvent, a document, collection or team is its own parent.
-	switch namespace {
+	// This depends on the model, not on the event's namespace: a membership
+	// event is named collections.add_user but its parent is its collection.
+	switch rec.Collection().Name {
 	case "documents":
 		ev.DocumentID = rec.Id
 	case "collections":
