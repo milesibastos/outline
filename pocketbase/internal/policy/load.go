@@ -66,8 +66,11 @@ func (a *Actor) IsAdmin() bool  { return a.role() == RoleAdmin }
 func (a *Actor) IsViewer() bool { return a.role() == RoleViewer }
 func (a *Actor) IsGuest() bool  { return a.role() == RoleGuest }
 
-// Preference is Team.getPreference.
+// Preference is Team.getPreference. Nobody (a nil actor) has the defaults.
 func (a *Actor) Preference(key string) any {
+	if a == nil {
+		return preference(nil, key)
+	}
 	if a.prefs == nil {
 		a.prefs = map[string]any{}
 		if a.Team != nil {
@@ -79,7 +82,7 @@ func (a *Actor) Preference(key string) any {
 
 // Entitled is teamHasEntitlement for the actor's team.
 func (a *Actor) Entitled(feature string) bool {
-	return a.Team != nil && slices.Contains(Entitlements, feature)
+	return a != nil && a.Team != nil && slices.Contains(Entitlements, feature)
 }
 
 // Membership is a user or group membership of the actor that grants a

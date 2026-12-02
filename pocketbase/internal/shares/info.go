@@ -2,6 +2,7 @@ package shares
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -13,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // --- shares.info -----------------------------------------------------------
@@ -37,6 +39,15 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if id == "" && collectionID == "" && documentID == "" {
 		return api.ValidationError("body: one of id, collectionId, or documentId is required")
 	}
+
+	// Shares store canonical ids, so a slug or an uppercase uuid is resolved
+	// before it is compared with them.
+	if collectionID, err = canonicalID(r.E.App, "collections", collectionID); err != nil {
+		return err
+	}
+	if documentID, err = canonicalID(r.E.App, "documents", documentID); err != nil {
+		return err
+	}
 	if id != "" {
 		return h.publicInfo(r, id, collectionID, documentID)
 	}
@@ -57,17 +68,35 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	})
 }
 
-// readShareID reads a zodShareIdType key: a uuid or a share slug. It is ""
-// when the key is not set and optional.
+// readShareID reads a zodShareIdType key: a uuid, in the lowercase form ids
+// are stored in, or a share slug. It is "" when the key is not set and
+// optional.
 func readShareID(b api.Body, key string, optional bool) (string, error) {
 	if optional && !b.Set(key) {
 		return "", nil
 	}
 	id, _, _ := api.Get[string](b, key)
-	if _, ok := urls.CanonicalUUID(id); !ok && !slugRe.MatchString(id) {
+	if canonical, ok := urls.CanonicalUUID(id); ok {
+		return canonical, nil
+	}
+	if !slugRe.MatchString(id) {
 		return "", api.ValidationError("%s: Must be a valid UUID or share slug", key)
 	}
 	return id, nil
+}
+
+// canonicalID is the stored id of the collection or document that id, a
+// uuid in any letter case or a slug, names, deleted ones included. An id
+// that names nothing is returned as it was sent.
+func canonicalID(app core.App, table, id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	rec, err := records.FindByPk(app, table, id, true)
+	if err != nil || rec == nil {
+		return id, err
+	}
+	return rec.Id, nil
 }
 
 // publicInfo answers shares.info for a public link.
@@ -234,11 +263,13 @@ func loadPublic(app core.App, id, collectionID, documentID string, team *core.Re
 	}
 	ps.document = shared
 	if documentID != "" && documentID != rec.GetString("documentId") {
+		// Document.findByPk includes drafts. They are not in the shared
+		// tree, so a draft other than the shared document is refused below.
 		doc, err := findDocument(app, documentID)
 		if err != nil {
 			return nil, err
 		}
-		if doc == nil || doc.GetDateTime("publishedAt").IsZero() {
+		if doc == nil {
 			return nil, api.NotFoundError()
 		}
 		accessible := rec.GetString("documentId") == doc.Id
@@ -361,9 +392,10 @@ func (h *handlers) withParent(r *service.Request, collectionID, documentID strin
 }
 
 // parentShare is the published, unexpired share a document inherits: its
-// collection's, when the actor can read it, else the first of its parent
-// documents' shares that include children. Drafts and archived documents
-// are not in the shared tree, so they inherit none from a parent document.
+// collection's, when the actor can read it, else the share that includes
+// children of its nearest parent document, the oldest first. Drafts and
+// archived documents are not in the shared tree, so they inherit none from
+// a parent document.
 func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, error) {
 	app, a := r.E.App, r.Actor
 	collectionID := d.GetString("outlineCollectionId")
@@ -401,6 +433,16 @@ func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, 
 	if err != nil {
 		return nil, err
 	}
+
+	// parents is nearest first; the stable sort keeps the oldest share of
+	// each parent first.
+	depth := make(map[string]int, len(parents))
+	for i, id := range parents {
+		depth[id] = i
+	}
+	slices.SortStableFunc(recs, func(x, y *core.Record) int {
+		return depth[x.GetString("documentId")] - depth[y.GetString("documentId")]
+	})
 	shares, err := load(app, a, recs...)
 	if err != nil {
 		return nil, err
