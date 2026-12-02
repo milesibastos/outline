@@ -23,9 +23,12 @@ func init() {
 }
 
 var azureSpec = providerSpec{
-	authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
-	fetchExtra:  fetchAzureExtra,
-	shape:       shapeAzure,
+	// As in the plugin, a person from a tenant the workspace is not
+	// connected to can still sign in to an existing user by email.
+	allowEmailMatch: true,
+	authOptions:     []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
+	fetchExtra:      fetchAzureExtra,
+	shape:           shapeAzure,
 }
 
 // Keys under which fetchAzureExtra adds to the Graph profile.
@@ -40,6 +43,9 @@ func fetchAzureExtra(provider pbauth.Provider, token *oauth2.Token, user *pbauth
 	claims := idTokenClaims(token)
 	if claims == nil {
 		return errGraph("Microsoft did not return an id_token")
+	}
+	if user.RawUser == nil {
+		user.RawUser = map[string]any{}
 	}
 	user.RawUser[azureClaims] = map[string]any(claims)
 
@@ -101,6 +107,7 @@ func azureEmailVerified(email string, claims map[string]any, upn string) bool {
 	if strings.EqualFold(upn, email) {
 		return true
 	}
+
 	// Verification claims are about the token's email, not a Graph fallback.
 	if tokenEmail, _ := claims["email"].(string); !strings.EqualFold(tokenEmail, email) {
 		return false
