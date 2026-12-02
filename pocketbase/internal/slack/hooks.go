@@ -168,17 +168,18 @@ func (p *plugin) unfurlLink(r *service.Request, link string) (map[string]any, er
 	if err != nil || comment == nil || comment.GetString("documentId") != doc.Id {
 		return nil, err
 	}
-	author, err := auth.LiveRecord(r.E.App, "users", comment.GetString("createdById"))
-	if err != nil {
+	// As comment.createdBy (paranoid: false), a deleted author keeps their name.
+	name := ""
+	author, err := r.E.App.FindRecordById("users", comment.GetString("createdById"))
+	switch {
+	case err == nil:
+		name = author.GetString("name")
+	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
 	text, err := p.deps.Content.ProsemirrorToPlainText(r.Ctx, content.Data(comment.GetString("data")))
 	if err != nil {
 		return nil, err
-	}
-	name := ""
-	if author != nil {
-		name = author.GetString("name")
 	}
 	return map[string]any{
 		"title": p.cfg.Translator.T(r.Actor.User, "Comment by {{ author }} on “{{ title }}”", "author", name, "title", doc.GetString("title")),
@@ -187,11 +188,13 @@ func (p *plugin) unfurlLink(r *service.Request, link string) (map[string]any, er
 }
 
 // commandToken is the decrypted token of the team's newest Slack command
-// integration, or "" when there is none.
+// integration with an authentication (the withAuthentication scope), or ""
+// when there is none.
 func (p *plugin) commandToken(app core.App, teamID string) (string, error) {
 	rec := &core.Record{}
 	err := app.RecordQuery(integrations.Collection).
 		AndWhere(dbx.HashExp{"service": Service, "type": policy.IntegrationTypeCommand, "teamId": teamID, "deletedAt": ""}).
+		AndWhere(dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")).
 		OrderBy("createdAt DESC").Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -226,10 +229,12 @@ func (p *plugin) interactive(e *core.RequestEvent) error {
 			ID *string `json:"id"`
 		} `json:"team"`
 	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil ||
+	err = json.Unmarshal([]byte(raw), &payload)
+	if err != nil ||
 		payload.Type == nil || payload.CallbackID == nil || payload.Token == nil ||
 		(payload.User != nil && payload.User.ID == nil) || (payload.Team != nil && payload.Team.ID == nil) {
-		e.App.Logger().Error("Failed to parse Slack interactive payload", "payload", raw)
+		// The raw payload carries the verification token, so it is not logged.
+		e.App.Logger().Error("Failed to parse Slack interactive payload", "error", err, "size", len(raw))
 		return api.ValidationError("Invalid payload")
 	}
 	if err := p.verifyToken(*payload.Token); err != nil {

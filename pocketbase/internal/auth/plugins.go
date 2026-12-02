@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/subtle"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -39,10 +40,6 @@ func VerifyOAuthStateNonce(e *core.RequestEvent, cfg Config, cookieName, stateNo
 	return nil
 }
 
-func errOAuthStateMismatch(message string) *Error {
-	return newError("state_mismatch", http.StatusBadRequest, message)
-}
-
 // ApexAuthRedirect is the apexAuthRedirect middleware, for the callbacks of
 // external flows that return to the URL setting's host. A request with a
 // session goes through. Without one, the user is sent on to their
@@ -72,7 +69,19 @@ func ApexAuthRedirect(cfg Config, teamID func(e *core.RequestEvent) string, redi
 			if sub, ok := strings.CutSuffix(requestHost(e), "."+base); ok && base != "" && sub == team.GetString("subdomain") {
 				return e.Redirect(http.StatusFound, "/")
 			}
-			return api.RedirectOnClient(e, redirectPath(e, team))
+
+			// The workspace may be served from this very host (self-hosted,
+			// or a custom domain), where there is no session either: sending
+			// the browser there again would loop, so it signs in instead.
+			target := redirectPath(e, team)
+			if u, err := url.Parse(target); err == nil && (u.Host == "" || strings.EqualFold(u.Hostname(), requestHost(e))) {
+				return e.Redirect(http.StatusFound, "/")
+			}
+			return api.RedirectOnClient(e, target)
 		},
 	}
+}
+
+func errOAuthStateMismatch(message string) *Error {
+	return newError("state_mismatch", http.StatusBadRequest, message)
 }

@@ -127,7 +127,15 @@ func (p *plugin) documentUpdated(ctx context.Context, app core.App, ev events.Ev
 	if ev.Name == "revisions.create" && doc.GetDateTime("updatedAt").Time().Sub(published.Time()) < time.Minute {
 		return nil
 	}
-	integration, err := postIntegration(app, doc.GetString("teamId"), doc.GetString("outlineCollectionId"), integrationEvent(ev.Name))
+
+	// Post integrations belong to a collection, so a document outside one is
+	// never posted (Node looks for collectionId IS NULL). postIntegration
+	// would otherwise match the post integration of any collection.
+	collectionID := doc.GetString("outlineCollectionId")
+	if collectionID == "" {
+		return nil
+	}
+	integration, err := postIntegration(app, doc.GetString("teamId"), collectionID, integrationEvent(ev.Name))
 	if err != nil || integration == nil {
 		return err
 	}

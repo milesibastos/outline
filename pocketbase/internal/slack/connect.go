@@ -3,6 +3,7 @@ package slack
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -85,7 +86,7 @@ func validateConnect(e *core.RequestEvent) error {
 func (p *plugin) connect(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
 	if errParam := q.Get("error"); errParam != "" {
-		return e.Redirect(http.StatusFound, settingsPath+"?error="+errParam)
+		return e.Redirect(http.StatusFound, settingsPath+"?error="+url.QueryEscape(errParam))
 	}
 	state := parseState(q.Get("state"))
 	if state == nil {
@@ -96,14 +97,20 @@ func (p *plugin) connect(e *core.RequestEvent) error {
 	}
 
 	r := service.NewRequest(e, p.deps)
+
+	// The state may name the collection by its slug, so the loaded
+	// collection's id is the one saved.
+	collectionID := ""
 	switch state.Type {
 	case policy.IntegrationTypePost:
 		if state.CollectionID == "" {
 			return api.ValidationError("collectionId is required")
 		}
-		if _, err := collections.Load(r, e.App, state.CollectionID, "read", false); err != nil {
+		c, err := collections.Load(r, e.App, state.CollectionID, "read", false)
+		if err != nil {
 			return err
 		}
+		collectionID = c.Id
 	case policy.IntegrationTypeCommand, policy.IntegrationTypeLinkedAccount:
 	default:
 		return api.ValidationError("Invalid integration type")
@@ -121,7 +128,7 @@ func (p *plugin) connect(e *core.RequestEvent) error {
 	integration := map[string]any{"service": Service, "type": state.Type, "userId": user.Id, "teamId": teamID}
 	switch state.Type {
 	case policy.IntegrationTypePost:
-		integration["outlineCollectionId"] = state.CollectionID
+		integration["outlineCollectionId"] = collectionID
 		integration["events"] = []string{"documents.update", "documents.publish"}
 		integration["settings"] = map[string]any{
 			"url": data.IncomingWebhook.URL, "channel": data.IncomingWebhook.Channel, "channelId": data.IncomingWebhook.ChannelID,

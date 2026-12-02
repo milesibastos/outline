@@ -341,6 +341,36 @@ func TestUnfurlNeedsCommandIntegration(t *testing.T) {
 	}
 }
 
+func TestUnfurlSkipsCommandIntegrationWithoutAuthentication(t *testing.T) {
+	f := setup(t)
+	doc := f.doc(t, f.user, "Doc", nil)
+	f.integration(t, f.user, "command", "old-token", map[string]any{"createdAt": types.NowDateTime().Add(-time.Hour)})
+	f.integration(t, f.user, "command", "", nil)
+
+	f.unfurl(t, f.user, baseURL+docURL(doc)).Expect(t, http.StatusOK)
+	if tokens, _ := f.unfurled(t); len(tokens) != 1 || tokens[0] != "old-token" {
+		t.Fatalf("expected the token of the integration with an authentication, got %v", tokens)
+	}
+}
+
+func TestUnfurlCommentOfDeletedAuthor(t *testing.T) {
+	f := setup(t)
+	doc := f.doc(t, f.user, "Commented", nil)
+	f.integration(t, f.user, "command", "command-token", nil)
+	author := f.member(t, map[string]any{"deletedAt": types.NowDateTime()})
+	comment := testutil.Save(t, f.app, "comments", map[string]any{
+		"documentId": doc.Id, "createdById": author.Id, "data": content.EmptyDoc,
+	})
+
+	link := baseURL + docURL(doc) + "?commentId=" + comment.Id
+	f.unfurl(t, f.user, link).Expect(t, http.StatusOK)
+	_, bodies := f.unfurled(t)
+	u := bodies[0]["unfurls"].(map[string]any)[link].(map[string]any)
+	if u["title"] != "Comment by "+author.GetString("name")+" on “Commented”" {
+		t.Fatalf("expected the deleted author's name, got %v", u)
+	}
+}
+
 func TestUnfurlSkipsUnreadableDocuments(t *testing.T) {
 	f := setup(t)
 	f.integration(t, f.user, "command", "command-token", nil)
@@ -620,4 +650,37 @@ func TestInteractiveValidation(t *testing.T) {
 		"user": map[string]any{"id": slackUserID(f.user), "name": "User"},
 	}).Expect(t, http.StatusUnauthorized)
 	f.post(t, "/api/hooks.interactive", map[string]string{"payload": "not json"}).Expect(t, http.StatusBadRequest)
+}
+
+func TestMessageActionsFromEnv(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "true": true, "1": true, "false": false, "0": false, "yes": false} {
+		t.Setenv("SLACK_MESSAGE_ACTIONS", value)
+		if got := ConfigFromEnv().MessageActions; got != want {
+			t.Errorf("SLACK_MESSAGE_ACTIONS=%q: got %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestDecodeAPIResponseStopsAtLimit(t *testing.T) {
+	// A body that never ends: decoding must stop at the limit rather than
+	// buffer all of it.
+	body := io.NopCloser(io.MultiReader(strings.NewReader(`{"ok":true,"x":"`), endless{}))
+	err := decodeAPIResponse(&http.Response{Body: body}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("err = %v, want a too-large error", err)
+	}
+	small := io.NopCloser(strings.NewReader(`{"ok":true}`))
+	if err := decodeAPIResponse(&http.Response{Body: small}, nil, nil); err != nil {
+		t.Fatalf("small response: %v", err)
+	}
+}
+
+// endless is a reader of 'a' bytes that never ends.
+type endless struct{}
+
+func (endless) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = 'a'
+	}
+	return len(b), nil
 }
