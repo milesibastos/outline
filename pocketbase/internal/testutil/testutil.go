@@ -193,6 +193,11 @@ func (c *Client) send(path, contentType string, body []byte) Response {
 	c.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", contentType)
+	return c.do(req)
+}
+
+// do sends the request as the client's user, with its headers.
+func (c *Client) do(req *http.Request) Response {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
