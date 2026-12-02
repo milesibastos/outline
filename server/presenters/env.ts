@@ -15,6 +15,7 @@ export default function present(
   return {
     ROOT_SHARE_ID: options.rootShareId || undefined,
     isShare: options.isShare || undefined,
+    REALTIME_TRANSPORT: "socket.io",
     analytics: (options.analytics ?? []).map((integration) => ({
       service: integration?.service,
       settings: integration?.settings,
