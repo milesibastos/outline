@@ -33,7 +33,7 @@ import (
 
 // AccessRequestStatus.
 const (
-	statusPending   = "pending"
+	StatusPending   = "pending"
 	statusApproved  = "approved"
 	statusDismissed = "dismissed"
 )
@@ -75,7 +75,7 @@ func findDocument(app core.App, id string) (*core.Record, error) {
 func checkNoPendingRequest(e *core.RecordEvent) error {
 	r := e.Record
 	pending, err := e.App.CountRecords(collection, dbx.HashExp{
-		"documentId": r.GetString("documentId"), "userId": r.GetString("userId"), "status": statusPending,
+		"documentId": r.GetString("documentId"), "userId": r.GetString("userId"), "status": StatusPending,
 	})
 	if err != nil {
 		return err
@@ -148,7 +148,7 @@ func create(r *service.Request, b api.Body) error {
 		"documentId": d.Id,
 		"teamId":     r.Actor.TeamID(),
 		"userId":     r.Actor.ID(),
-		"status":     statusPending,
+		"status":     StatusPending,
 	})
 	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), request); err != nil {
 		return err
@@ -190,7 +190,7 @@ func info(r *service.Request, b api.Body) error {
 			return requestNotFound
 		}
 		where = dbx.HashExp{
-			"access_requests.documentId": d.Id, "access_requests.userId": r.Actor.ID(), "access_requests.status": statusPending,
+			"access_requests.documentId": d.Id, "access_requests.userId": r.Actor.ID(), "access_requests.status": StatusPending,
 		}
 	}
 	request, err := find(r.E.App, where)
@@ -236,7 +236,7 @@ func approve(r *service.Request, b api.Body) error {
 		permission = policy.PermissionRead
 	}
 	return answer(r, b, func(tx core.App, request *core.Record) error {
-		if request.GetString("status") != statusPending {
+		if request.GetString("status") != StatusPending {
 			return api.InvalidRequestError("Access request has already been responded to")
 		}
 		scope := collections.DocumentScope(request.GetString("documentId"))
@@ -258,7 +258,7 @@ func approve(r *service.Request, b api.Body) error {
 // it is.
 func dismiss(r *service.Request, b api.Body) error {
 	return answer(r, b, func(tx core.App, request *core.Record) error {
-		if request.GetString("status") != statusPending {
+		if request.GetString("status") != StatusPending {
 			return nil
 		}
 		return respondTo(r, tx, request, statusDismissed)
