@@ -230,8 +230,10 @@ var mentionables = map[string]struct {
 	collection string
 	canRead    func(*policy.Actor, *core.Record) bool
 }{
-	"user":  {"users", policy.CanReadUser},
-	"group": {"groups", policy.CanReadGroup},
+	"user": {"users", func(a *policy.Actor, u *core.Record) bool { return policy.CanUser(a, "read", u) }},
+	"group": {"groups", func(a *policy.Actor, g *core.Record) bool {
+		return policy.CanGroup(a, "read", &policy.Group{Record: g})
+	}},
 }
 
 func (u *unfurler) mention(e *core.RequestEvent, actor *policy.Actor, raw, documentID string) error {
@@ -272,7 +274,7 @@ func (u *unfurler) mention(e *core.RequestEvent, actor *policy.Actor, raw, docum
 		lastActive += " • " + viewed
 	}
 	var email any
-	if policy.CanReadUserEmail(actor, model) {
+	if policy.CanUser(actor, "readEmail", model) {
 		email = model.GetString("email")
 	}
 	return api.OK(e, present.UnfurlMention(model, email, lastActive))
