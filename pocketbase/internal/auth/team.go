@@ -107,14 +107,19 @@ func subdomainURL(cfg Config, team *core.Record) string {
 	return hostURL(cfg, subdomain+"."+base)
 }
 
-// hostURL is the URL setting's scheme and port on another host. It returns
-// "" when the URL setting is not set.
+// hostURL is the URL setting's scheme and port on another host. The
+// scheme's default port is left out, as JavaScript's URL.port is empty for
+// it. It returns "" when the URL setting is not set.
 func hostURL(cfg Config, host string) string {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || cfg.URL == "" {
 		return ""
 	}
-	if port := u.Port(); port != "" {
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()

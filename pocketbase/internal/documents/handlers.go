@@ -89,7 +89,7 @@ func listMemberships(r *service.Request, b api.Body, list func(*service.Request,
 	if err != nil {
 		return err
 	}
-	d, err := load(r, r.E.App, q.ID, "update", false)
+	d, err := Load(r, r.E.App, q.ID, "update", false)
 	if err != nil {
 		return err
 	}

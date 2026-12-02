@@ -1,0 +1,103 @@
+package integrations
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+)
+
+// UploadLogoTask is UploadIntegrationLogoTask, which copies the logo of a
+// connected account, such as a Linear workspace's, into file storage.
+const UploadLogoTask = "UploadIntegrationLogoTask"
+
+// LogoProps are the props of UploadLogoTask.
+type LogoProps struct {
+	IntegrationID string `json:"integrationId"`
+
+	// LogoURL is the logo at the service.
+	LogoURL string `json:"logoUrl"`
+
+	// SettingsPath is where in the integration's settings the copy's URL
+	// goes, such as ["linear", "workspace", "logoUrl"].
+	SettingsPath []string `json:"settingsPath"`
+}
+
+// RegisterLogoTask registers UploadLogoTask. It downloads the logo with
+// the integration's token as an avatar attachment of the user who
+// connected it, and saves the attachment's URL in the integration's
+// settings.
+func RegisterLogoTask(q *jobs.Queue, creator *files.Creator, secretKey string) {
+	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityNormal}, func(ctx context.Context, app core.App, props LogoProps) error {
+		return uploadLogo(ctx, app, creator, secretKey, props)
+	})
+}
+
+func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secretKey string, props LogoProps) error {
+	if len(props.SettingsPath) == 0 {
+		return nil
+	}
+	integration, err := auth.LiveRecord(app, Collection, props.IntegrationID)
+	if err != nil || integration == nil {
+		return err
+	}
+	authn, err := IntegrationAuthentication(app, secretKey, integration)
+	if err != nil || authn == nil {
+		return err
+	}
+	user, err := auth.LiveRecord(app, "users", integration.GetString("userId"))
+	if err != nil || user == nil {
+		return err
+	}
+	attachment, err := creator.CreateFromURL(ctx, &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
+		http.Header{"Authorization": {"Bearer " + authn.Token}})
+	if err != nil || attachment == nil {
+		return err
+	}
+
+	// The download took a while, so the integration is read again to keep
+	// what changed meanwhile.
+	kept := false
+	err = app.RunInTransaction(func(tx core.App) error {
+		fresh, err := auth.LiveRecord(tx, Collection, integration.Id)
+		if err != nil || fresh == nil {
+			return err
+		}
+		var settings map[string]any
+		_ = fresh.UnmarshalJSONField("settings", &settings)
+		fresh.Set("settings", setPath(settings, props.SettingsPath, files.AttachmentURL(attachment)))
+		if err := tx.Save(fresh); err != nil {
+			return err
+		}
+		kept = true
+		return nil
+	})
+
+	// A copy no integration points at, because it is gone or was not
+	// saved, is deleted rather than left behind; a retry makes another.
+	if err != nil || !kept {
+		if delErr := app.Delete(attachment); delErr != nil {
+			app.Logger().Warn("Failed to delete an unused integration logo", "attachmentId", attachment.Id, "error", delErr)
+		}
+	}
+	return err
+}
+
+// setPath sets the value at path in m, making the maps on the way, as
+// lodash's set does.
+func setPath(m map[string]any, path []string, value any) map[string]any {
+	if m == nil {
+		m = map[string]any{}
+	}
+	if len(path) == 1 {
+		m[path[0]] = value
+		return m
+	}
+	child, _ := m[path[0]].(map[string]any)
+	m[path[0]] = setPath(child, path[1:], value)
+	return m
+}

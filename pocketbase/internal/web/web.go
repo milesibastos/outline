@@ -34,9 +34,11 @@
 // entry chunk is read from it with index.html by the first request that
 // finds both, so a build made after the server started is picked up.
 //
-// Not ported yet: public share pages (/s/..., server/routes/shares.ts), the
-// embeds routes (/embeds/...), and the sessions cookie that sends a
-// cloud-hosted root domain to a signed-in workspace.
+// Public share pages (server/routes/shares.ts) are in share.go: /s/...,
+// the legacy /share/... links, and a cloud-hosted share on its own domain.
+//
+// Not ported yet: the embeds routes (/embeds/...), and the sessions cookie
+// that sends a cloud-hosted root domain to a signed-in workspace.
 package web
 
 import (
@@ -50,6 +52,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
@@ -63,8 +66,12 @@ type Config struct {
 	// Auth finds the workspace of a request; its URL is the canonical URL.
 	Auth auth.Config
 
-	// Files signs the URL of a private workspace avatar and limits imports.
+	// Files signs the URL of a private workspace avatar and of the
+	// attachments of a share's markdown, and limits imports.
 	Files files.Config
+
+	// Content converts a shared document to markdown and plain text.
+	Content content.Converter
 
 	// Root is the directory holding build/app, public and
 	// shared/i18n/locales (WEB_ROOT). When empty it is the working directory
@@ -131,6 +138,8 @@ func Register(app core.App, cfg Config) {
 			get("/static/{path...}", s.staticAsset)
 		}
 		get("/locales/{file}", s.locale)
+		get("/share/{path...}", legacyShare)
+		get("/s/{path...}", s.sharePage)
 		get("/robots.txt", s.robots)
 		get("/opensearch.xml", s.opensearch)
 		get("/sse", notFound)

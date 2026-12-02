@@ -17,11 +17,9 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 const (
@@ -102,19 +100,6 @@ func findLinkUser(app core.App, id string) (user, team *core.Record, err error) 
 	return user, team, nil
 }
 
-// followOnClient answers a link without follow with a page that follows it
-// in the browser (ctx.redirectOnClient(href + "&follow=true")). Emails leave
-// follow out so that link scanners that fetch them do not act on them. It
-// reports whether it answered. The page links to the URL setting, as the
-// email does, so a proxy that rewrites the Host header does not break it.
-func (h *handlers) followOnClient(e *core.RequestEvent) (bool, error) {
-	if e.Request.URL.Query().Get("follow") != "" {
-		return false, nil
-	}
-	href := auth.BaseURL(h.deps.Auth, e) + e.Request.URL.RequestURI() + "&follow=true"
-	return true, api.RedirectOnClient(e, href)
-}
-
 // linkContext is createContext({ user, ip }) for a request made from an
 // email link, with writes audited as the user under the event name.
 func linkContext(e *core.RequestEvent, user *core.Record, event string) context.Context {
@@ -122,22 +107,4 @@ func linkContext(e *core.RequestEvent, user *core.Record, event string) context.
 		UserID: user.Id, TeamID: user.GetString("teamId"), IP: e.RealIP(),
 	})
 	return reqctx.WithEvent(ctx, reqctx.EventOptions{Name: event})
-}
-
-// queryUUID reads a required uuid from the query string (z.uuid()).
-func queryUUID(e *core.RequestEvent, key string) (string, error) {
-	id, ok := urls.CanonicalUUID(e.Request.URL.Query().Get(key))
-	if !ok {
-		return "", api.ValidationError("%s: Invalid UUID", key)
-	}
-	return id, nil
-}
-
-// queryString reads a required string from the query string (z.string()).
-func queryString(e *core.RequestEvent, key string) (string, error) {
-	v := e.Request.URL.Query().Get(key)
-	if v == "" {
-		return "", api.ValidationError("%s: Invalid input: expected string, received undefined", key)
-	}
-	return v, nil
 }

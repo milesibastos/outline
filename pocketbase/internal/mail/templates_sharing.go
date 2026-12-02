@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -32,14 +33,6 @@ func collectionPath(collection *core.Record) string {
 // documentPath is Document.path (and Document.url).
 func documentPath(document *core.Record) string {
 	return urls.DocumentPath(document.GetString("title"), document.GetString("urlId"))
-}
-
-// displayTitle is Document.displayTitle.
-func displayTitle(document *core.Record) string {
-	if title := document.GetString("title"); title != "" {
-		return title
-	}
-	return "Untitled"
 }
 
 // findDocument is Document.unscoped().findByPk: the document with id, or
@@ -198,7 +191,7 @@ func (e *CollectionSharedEmail) Build(c *Context) (*Content, error) {
 // it ("View Document" when empty); intro is the sentence before the
 // document's link in the body, and more follows its paragraph.
 func documentEmail(c *Context, document *core.Record, teamURL, query, text, textLink, intro string, out *Content, more ...HTML) *Content {
-	title := displayTitle(document)
+	title := content.DisplayTitle(document)
 	url := teamURL + documentPath(document)
 	link := url + query
 	view := c.T("View Document")
@@ -246,7 +239,7 @@ func (e *DocumentAccessRequestEmail) Build(c *Context) (*Content, error) {
 		return nil, err
 	}
 	actorName := actor.GetString("name")
-	title := displayTitle(document)
+	title := content.DisplayTitle(document)
 	open := c.T("Open the document to share it with them")
 	return documentEmail(c, document, e.TeamURL, "?ref=notification-email&notifications=true",
 		c.T("{{ actorName }} is requesting access to “{{ documentTitle }}”.", "actorName", actorName, "documentTitle", title),
@@ -273,7 +266,7 @@ func (e *DocumentOwnerAddedEmail) Build(c *Context) (*Content, error) {
 	if err != nil || document == nil || !isOwner(document, e.UserID) {
 		return nil, err
 	}
-	title := displayTitle(document)
+	title := content.DisplayTitle(document)
 	return documentEmail(c, document, e.TeamURL, "?ref=notification-email",
 		c.T("{{ actorName }} made you an owner of “{{ documentTitle }}”.", "actorName", e.ActorName, "documentTitle", title), "",
 		c.T("{{ actorName }} made you an owner of the", "actorName", e.ActorName),
@@ -313,7 +306,7 @@ func (e *DocumentSharedEmail) Build(c *Context) (*Content, error) {
 	if membership.GetString("permission") == policy.PermissionRead {
 		permission = c.T("view")
 	}
-	title := displayTitle(document)
+	title := content.DisplayTitle(document)
 	return documentEmail(c, document, e.TeamURL, "?ref=notification-email",
 		c.T("{{ actorName }} shared “{{ documentTitle }}” with you.", "actorName", e.ActorName, "documentTitle", title), "",
 		c.T("{{ actorName }} invited you to {{ permission }} the", "actorName", e.ActorName, "permission", permission),

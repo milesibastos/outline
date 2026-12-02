@@ -145,7 +145,7 @@ func exportTree(ctx context.Context, app core.App, deps service.Deps, op, user *
 	roots := map[string]bool{}
 	var index []okfIndexEntry
 	for _, c := range collections {
-		nodes := structureOf(c)
+		nodes := Structure(c)
 		if len(nodes) == 0 {
 			continue
 		}
