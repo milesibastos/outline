@@ -2,6 +2,7 @@ package users
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // locales are the languages of shared/utils/date.ts locales.
@@ -27,11 +29,6 @@ var (
 	// urlRe is containsUrl, which NotContainsUrl rejects in names.
 	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
 
-	booleanPreferences = []string{
-		"rememberLastPath", "useCursorPointer", "codeBlockLineNumbers",
-		"seamlessEdit", "fullWidthDocuments", "sortCommentsByOrderInDocument",
-		"commentsInGutter", "enableSmartText", "showDocumentStats",
-	}
 	notificationBadges = []string{"disabled", "count", "indicator"}
 	sidebarSections    = []string{"starred", "shared", "collections", "personal"}
 )
@@ -103,20 +100,17 @@ func readPreferences(raw json.RawMessage) (map[string]any, error) {
 	out := make(map[string]any, len(prefs))
 	for key, value := range prefs {
 		invalid := api.ValidationError("preferences.%s: invalid value", key)
-		switch {
-		case slices.Contains(booleanPreferences, key):
-			var v bool
-			if json.Unmarshal(value, &v) != nil {
-				return nil, invalid
-			}
-			out[key] = v
-		case key == "notificationBadge":
+		if !slices.Contains(present.UserPreferences, key) {
+			return nil, api.ValidationError("preferences: Unrecognized key: %q", key)
+		}
+		switch key {
+		case "notificationBadge":
 			var v string
 			if json.Unmarshal(value, &v) != nil || !slices.Contains(notificationBadges, v) {
 				return nil, invalid
 			}
 			out[key] = v
-		case key == "sidebarSectionOrder":
+		case "sidebarSectionOrder":
 			var v []string
 			if json.Unmarshal(value, &v) != nil || v == nil {
 				return nil, invalid
@@ -128,7 +122,11 @@ func readPreferences(raw json.RawMessage) (map[string]any, error) {
 			}
 			out[key] = v
 		default:
-			return nil, api.ValidationError("preferences: Unrecognized key: %q", key)
+			var v bool
+			if json.Unmarshal(value, &v) != nil {
+				return nil, invalid
+			}
+			out[key] = v
 		}
 	}
 	return out, nil
@@ -157,14 +155,8 @@ func (p profile) apply(u *core.Record) error {
 		u.Set("timezone", p.timezone)
 	}
 	if p.preferences != nil {
-		merged := map[string]any{}
-		_ = u.UnmarshalJSONField("preferences", &merged)
-		if merged == nil {
-			merged = map[string]any{}
-		}
-		for k, v := range p.preferences {
-			merged[k] = v
-		}
+		merged := jsonObject[any](u, "preferences")
+		maps.Copy(merged, p.preferences)
 		u.Set("preferences", merged)
 	}
 	return nil
@@ -203,19 +195,9 @@ func validAvatarURL(s string) bool {
 	return false
 }
 
-// flags reads a user's flags (UserFlag counters).
-func flags(u *core.Record) map[string]int {
-	out := map[string]int{}
-	_ = u.UnmarshalJSONField("flags", &out)
-	if out == nil {
-		out = map[string]int{}
-	}
-	return out
-}
-
 // setFlag is User.setFlag: the flag set to 1 or 0.
 func setFlag(u *core.Record, flag string, value bool) {
-	f := flags(u)
+	f := jsonObject[int](u, "flags")
 	v := 0
 	if value {
 		v = 1

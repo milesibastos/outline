@@ -97,8 +97,8 @@ func (h *handlers) updateMembership(r *service.Request, b api.Body) error {
 		if m, err = tx.FindRecordById(membershipsName, id); err != nil {
 			return api.NotFoundError()
 		}
-		if member, err = tx.FindRecordById(collectionName, m.GetString("userId")); err != nil {
-			return api.NotFoundError()
+		if member, err = mustFindUser(tx, m.GetString("userId")); err != nil {
+			return err
 		}
 		if !policy.CanManageMembership(r.Actor, m, member) {
 			return api.AuthorizationError()

@@ -582,6 +582,9 @@ func TestSuspendAndActivate(t *testing.T) {
 	if data["isSuspended"] != true || f.reload(t, user).GetString("suspendedById") != admin.Id || f.events(t, "users.suspend", user.Id) != 1 {
 		t.Fatalf("expected the user suspended, got %v", data)
 	}
+	if ev, err := f.app.FindFirstRecordByData("events", "name", "users.suspend"); err != nil || ev.GetString("userId") != user.Id || ev.GetString("actorId") != admin.Id {
+		t.Fatalf("expected the event about the user, got %v", ev)
+	}
 	res := c.Post("/api/users.suspend", map[string]any{"id": admin.Id}).Expect(t, http.StatusForbidden)
 	if res.JSON["error"] != "authorization_error" {
 		t.Fatalf("unexpected error %v", res.JSON)

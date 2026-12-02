@@ -9,8 +9,8 @@
 package users
 
 import (
+	"html"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -110,24 +110,47 @@ func mustFindUser(app core.App, id string) (*core.Record, error) {
 	return u, err
 }
 
-// userEvent returns the options that audit a write to u under the event
-// name ("users.<name>", "users.update" when empty), about u.
-func userEvent(u *core.Record, name string) reqctx.EventOptions {
-	return reqctx.EventOptions{Name: name, UserID: u.Id}
+// saveUser loads a user in a transaction, checks the actor may take the
+// action on them, changes them with edit and saves them audited under the
+// event name ("users.<event>", "users.update" when empty).
+func (h *handlers) saveUser(r *service.Request, id, action, event string, edit func(tx core.App, u *core.Record) error) (*core.Record, error) {
+	var u *core.Record
+	err := r.E.App.RunInTransaction(func(tx core.App) error {
+		var err error
+		if u, err = mustFindUser(tx, id); err != nil {
+			return err
+		}
+		if !policy.CanUser(r.Actor, action, u) {
+			return api.AuthorizationError()
+		}
+		if err := edit(tx, u); err != nil {
+			return err
+		}
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: event}), u)
+	})
+	return u, err
+}
+
+// targetID reads the optional id of the user an endpoint acts on, the actor
+// by default.
+func targetID(r *service.Request, b api.Body) (string, error) {
+	id, err := b.OptionalUUID("id")
+	if id == "" && err == nil {
+		id = r.Actor.ID()
+	}
+	return id, err
 }
 
 // --- users.info ------------------------------------------------------------
 
 func (h *handlers) info(r *service.Request, b api.Body) error {
-	id, err := b.OptionalUUID("id")
+	id, err := targetID(r, b)
 	if err != nil {
 		return err
 	}
-	u := r.Actor.User
-	if id != "" {
-		if u, err = findUser(r.E.App, id); err != nil {
-			return err
-		}
+	u, err := findUser(r.E.App, id)
+	if err != nil {
+		return err
 	}
 	if !policy.CanUser(r.Actor, "read", u) {
 		return api.AuthorizationError()
@@ -138,7 +161,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 // --- users.update ----------------------------------------------------------
 
 func (h *handlers) update(r *service.Request, b api.Body) error {
-	id, err := b.OptionalUUID("id")
+	id, err := targetID(r, b)
 	if err != nil {
 		return err
 	}
@@ -146,24 +169,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var u *core.Record
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		u = r.Actor.User
-		if id != "" {
-			if u, err = mustFindUser(tx, id); err != nil {
-				return err
-			}
-		} else if u, err = mustFindUser(tx, u.Id); err != nil {
-			return err
-		}
-		if !policy.CanUser(r.Actor, "update", u) {
-			return api.AuthorizationError()
-		}
-		if err := in.apply(u); err != nil {
-			return err
-		}
-		return tx.SaveWithContext(r.Audited(userEvent(u, "")), u)
-	})
+	u, err := h.saveUser(r, id, "update", "", func(_ core.App, u *core.Record) error { return in.apply(u) })
 	if err != nil {
 		return err
 	}
@@ -182,29 +188,29 @@ func (h *handlers) notifications(subscribe bool) service.Handler {
 		if set {
 			types = []string{eventType}
 		}
-		var u *core.Record
-		err = r.E.App.RunInTransaction(func(tx core.App) error {
-			if u, err = mustFindUser(tx, r.Actor.ID()); err != nil {
-				return err
-			}
-			settings := map[string]any{}
-			_ = u.UnmarshalJSONField("notificationSettings", &settings)
-			if settings == nil {
-				settings = map[string]any{}
-			}
+		u, err := h.saveUser(r, r.Actor.ID(), "update", "", func(_ core.App, u *core.Record) error {
+			settings := jsonObject[any](u, "notificationSettings")
 			for _, t := range types {
 				settings[t] = subscribe
 			}
 			u.Set("notificationSettings", settings)
-			return tx.SaveWithContext(r.Audited(userEvent(u, "")), u)
+			return nil
 		})
 		if err != nil {
 			return err
 		}
-		return api.OK(r.E, map[string]any{"data": present.UserWith(u, present.UserOptions{
-			IncludeDetails: true, DefaultLanguage: h.defaultLanguage(),
-		})})
+		return api.OK(r.E, map[string]any{"data": h.present(r, u)})
 	}
+}
+
+// jsonObject reads a JSON object field, empty when it is not set.
+func jsonObject[V any](rec *core.Record, field string) map[string]V {
+	out := map[string]V{}
+	_ = rec.UnmarshalJSONField(field, &out)
+	if out == nil {
+		out = map[string]V{}
+	}
+	return out
 }
 
 // --- users.updateEmail (GET) -----------------------------------------------
@@ -234,6 +240,5 @@ func bindConfirmEmailUpdate(se *core.ServeEvent, h *handlers) {
 // the link from the browser, so link scanners that do not run pages do
 // not.
 func redirectOnClient(e *core.RequestEvent, url string) error {
-	escaped := strings.NewReplacer(`&`, "&amp;", `'`, "&#39;", `"`, "&quot;", "<", "&lt;", ">", "&gt;").Replace(url)
-	return e.HTML(http.StatusOK, `<html lang="en"><head><meta http-equiv="refresh" content="0;URL='`+escaped+`'" /></head></html>`)
+	return e.HTML(http.StatusOK, `<html lang="en"><head><meta http-equiv="refresh" content="0;URL='`+html.EscapeString(url)+`'" /></head></html>`)
 }

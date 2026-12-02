@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -73,11 +74,11 @@ func readEmailUpdateToken(app core.App, token string) (*core.Record, string, boo
 // checkNewEmail rejects an email outside the team's allowed domains or
 // already used in the team.
 func checkNewEmail(app core.App, teamID, email string) error {
-	allowed, err := isDomainAllowed(app, teamID, email)
+	domains, err := teamDomains(app, teamID)
 	if err != nil {
 		return err
 	}
-	if !allowed {
+	if !isDomainAllowed(domains, email) {
 		return api.ValidationError("The domain is not allowed for this workspace")
 	}
 	existing, err := app.FindRecordsByFilter(collectionName,
@@ -102,7 +103,7 @@ func (h *handlers) requestEmailUpdate(r *service.Request, b api.Body) error {
 	if !mail.Enabled(app) {
 		return errEmailDisabled()
 	}
-	id, err := b.OptionalUUID("id")
+	id, err := targetID(r, b)
 	if err != nil {
 		return err
 	}
@@ -114,11 +115,9 @@ func (h *handlers) requestEmailUpdate(r *service.Request, b api.Body) error {
 		return api.ValidationError("email: Invalid email address")
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	u := r.Actor.User
-	if id != "" {
-		if u, err = findUser(app, id); err != nil {
-			return err
-		}
+	u, err := findUser(app, id)
+	if err != nil {
+		return err
 	}
 	if !policy.CanUser(r.Actor, "update", u) {
 		return api.AuthorizationError()
@@ -171,7 +170,7 @@ func (h *handlers) confirmEmailUpdate(r *service.Request, b api.Body) error {
 			return err
 		}
 		u.Set("email", email)
-		return tx.SaveWithContext(r.Audited(userEvent(u, "")), u)
+		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), u)
 	})
 	if err == errExpiredToken {
 		return e.Redirect(http.StatusFound, "/?notice=expired-token")

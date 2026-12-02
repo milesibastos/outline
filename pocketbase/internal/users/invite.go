@@ -11,6 +11,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -48,6 +49,9 @@ func (h *handlers) invite(r *service.Request, b api.Body) error {
 		if !slices.Contains(roles, inv.Role) {
 			return api.ValidationError("invites.%d.role: Invalid option", i)
 		}
+		if err := validateName(inv.Name); err != nil {
+			return err
+		}
 	}
 	suppressEmail, err := b.Bool("suppressEmail", false)
 	if err != nil {
@@ -60,106 +64,87 @@ func (h *handlers) invite(r *service.Request, b api.Body) error {
 		return api.AuthorizationError()
 	}
 
-	var sent, unsent []Invite
-	var users []*core.Record
+	var res inviteResult
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		sent, unsent, users, err = h.inviteUsers(r, tx, invites, suppressEmail)
+		res, err = h.inviteUsers(r, tx, invites, suppressEmail)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	presented := make([]map[string]any, len(users))
-	for i, u := range users {
-		presented[i] = present.UserWith(u, present.UserOptions{IncludeEmail: policy.CanUser(r.Actor, "readEmail", u)})
+	users := make([]map[string]any, len(res.users))
+	for i, u := range res.users {
+		users[i] = present.UserWith(u, present.UserOptions{IncludeEmail: policy.CanUser(r.Actor, "readEmail", u)})
 	}
-	return api.OK(r.E, map[string]any{"data": map[string]any{
-		"sent":   nonNil(sent),
-		"unsent": nonNil(unsent),
-		"users":  presented,
-	}})
+	return api.OK(r.E, map[string]any{"data": map[string]any{"sent": res.sent, "unsent": res.unsent, "users": users}})
 }
 
-func nonNil(invites []Invite) []Invite {
-	if invites == nil {
-		return []Invite{}
-	}
-	return invites
+// inviteResult is what userInviter returns.
+type inviteResult struct {
+	sent, unsent []Invite
+	users        []*core.Record
 }
 
 // inviteUsers is userInviter: it creates a user for each invite whose email
 // is new to the team, and emails them unless suppressEmail.
-func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite, suppressEmail bool) (sent, unsent []Invite, users []*core.Record, err error) {
+func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite, suppressEmail bool) (inviteResult, error) {
+	res := inviteResult{sent: []Invite{}, unsent: []Invite{}}
 	actor := r.Actor
 	if slices.ContainsFunc(invites, func(i Invite) bool { return i.Role == policy.RoleGuest }) && !policy.CanAddGuest(actor) {
-		return nil, nil, nil, api.AuthorizationError()
+		return res, api.AuthorizationError()
 	}
 
 	// Drop empty and obvious non-emails, lowercase, and drop duplicates.
 	var normalized []Invite
-	seen := map[string]bool{}
+	emails := []any{}
 	for _, inv := range invites {
 		if strings.TrimSpace(inv.Email) == "" || !strings.Contains(inv.Email, "@") {
 			continue
 		}
 		inv.Email = strings.ToLower(inv.Email)
-		if !seen[inv.Email] {
-			seen[inv.Email] = true
+		if !slices.Contains(emails, any(inv.Email)) {
+			emails = append(emails, inv.Email)
 			normalized = append(normalized, inv)
 		}
 	}
 	teamID := actor.TeamID()
+	domains, err := teamDomains(tx, teamID)
+	if err != nil {
+		return res, err
+	}
 	if !policy.CanUpdateTeam(actor) {
 		for _, inv := range normalized {
-			allowed, err := isDomainAllowed(tx, teamID, inv.Email)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if !allowed {
-				return nil, nil, nil, errDomainNotAllowed()
+			if !isDomainAllowed(domains, inv.Email) {
+				return res, errDomainNotAllowed()
 			}
 		}
 	}
 
 	// Existing users of the team are not invited again.
-	emails := make([]any, len(normalized))
-	for i, inv := range normalized {
-		emails[i] = inv.Email
-	}
 	var existing []string
 	if len(emails) > 0 {
 		err = tx.DB().Select("lower(email)").From(collectionName).
 			Where(dbx.HashExp{"teamId": teamID, "deletedAt": ""}).AndWhere(dbx.In("lower(email)", emails...)).Column(&existing)
 		if err != nil {
-			return nil, nil, nil, err
+			return res, err
 		}
 	}
 	for _, inv := range normalized {
 		if slices.Contains(existing, inv.Email) {
-			unsent = append(unsent, inv)
-		} else {
-			sent = append(sent, inv)
-		}
-	}
-	for _, inv := range sent {
-		if inv.Role != policy.RoleGuest {
+			res.unsent = append(res.unsent, inv)
 			continue
 		}
-		onDomain, err := isTeamDomain(tx, teamID, inv.Email)
-		if err != nil {
-			return nil, nil, nil, err
+		if inv.Role == policy.RoleGuest && isTeamDomain(domains, inv.Email) {
+			return res, api.ValidationError("Users with an email on a workspace domain cannot be added as guests")
 		}
-		if onDomain {
-			return nil, nil, nil, api.ValidationError("Users with an email on a workspace domain cannot be added as guests")
-		}
+		res.sent = append(res.sent, inv)
 	}
 
 	c, err := tx.FindCachedCollectionByNameOrId(collectionName)
 	if err != nil {
-		return nil, nil, nil, err
+		return res, err
 	}
-	team := actor.Team
-	for _, inv := range sent {
+	for _, inv := range res.sent {
 		u := records.New(c)
 		u.Load(map[string]any{
 			"teamId":      teamID,
@@ -172,28 +157,30 @@ func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite
 		if !suppressEmail {
 			u.Set("flags", map[string]int{flagInviteSent: 1})
 		}
-		if err := validateName(inv.Name); err != nil {
-			return nil, nil, nil, err
+		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "invite"}), u); err != nil {
+			return res, err
 		}
-		if err := tx.SaveWithContext(r.Audited(userEvent(u, "invite")), u); err != nil {
-			return nil, nil, nil, err
-		}
-		users = append(users, u)
+		res.users = append(res.users, u)
 		if !suppressEmail {
-			if err := h.email(tx, "InviteEmail", map[string]any{
-				"to":         inv.Email,
-				"language":   u.GetString("language"),
-				"name":       inv.Name,
-				"actorName":  actor.User.GetString("name"),
-				"actorEmail": actor.User.GetString("email"),
-				"teamName":   team.GetString("name"),
-				"teamUrl":    h.teamURL(team),
-			}); err != nil {
-				return nil, nil, nil, err
+			if err := h.inviteEmail(tx, actor, u); err != nil {
+				return res, err
 			}
 		}
 	}
-	return sent, unsent, users, nil
+	return res, nil
+}
+
+// inviteEmail schedules the InviteEmail to u from the actor.
+func (h *handlers) inviteEmail(tx core.App, actor *policy.Actor, u *core.Record) error {
+	return h.email(tx, "InviteEmail", map[string]any{
+		"to":         u.GetString("email"),
+		"language":   u.GetString("language"),
+		"name":       u.GetString("name"),
+		"actorName":  actor.User.GetString("name"),
+		"actorEmail": actor.User.GetString("email"),
+		"teamName":   actor.Team.GetString("name"),
+		"teamUrl":    h.teamURL(actor.Team),
+	})
 }
 
 // inviteRole is the role an invitee gets: guests stay guests, only admins
@@ -230,20 +217,11 @@ func (h *handlers) resendInvite(r *service.Request, b api.Body) error {
 		if !policy.CanUser(actor, "resendInvite", u) {
 			return api.AuthorizationError()
 		}
-		f := flags(u)
+		f := jsonObject[int](u, "flags")
 		if f[flagInviteSent] > maxInviteResends {
 			return api.ValidationError("This invite has been sent too many times")
 		}
-		team := actor.Team
-		if err := h.email(tx, "InviteEmail", map[string]any{
-			"to":         u.GetString("email"),
-			"language":   u.GetString("language"),
-			"name":       u.GetString("name"),
-			"actorName":  actor.User.GetString("name"),
-			"actorEmail": actor.User.GetString("email"),
-			"teamName":   team.GetString("name"),
-			"teamUrl":    h.teamURL(team),
-		}); err != nil {
+		if err := h.inviteEmail(tx, actor, u); err != nil {
 			return err
 		}
 		f[flagInviteSent]++

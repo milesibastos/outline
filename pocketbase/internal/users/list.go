@@ -2,8 +2,8 @@ package users
 
 import (
 	"fmt"
+	"maps"
 	"net/mail"
-	"slices"
 	"strings"
 
 	"github.com/pocketbase/dbx"
@@ -256,19 +256,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 // activeUsers loads the users with the ids that are not deleted, by id.
 func activeUsers(app core.App, ids []string) (map[string]*core.Record, error) {
-	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" })
-	out := map[string]*core.Record{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	params := make([]any, len(ids))
-	for i, id := range ids {
-		params[i] = id
-	}
-	var recs []*core.Record
-	err := app.RecordQuery(collectionName).AndWhere(dbx.In("id", params...)).AndWhere(dbx.HashExp{"deletedAt": ""}).All(&recs)
-	for _, rec := range recs {
-		out[rec.Id] = rec
-	}
-	return out, err
+	byID, err := present.ByID(app, collectionName, ids)
+	maps.DeleteFunc(byID, func(_ string, u *core.Record) bool { return !u.GetDateTime("deletedAt").IsZero() })
+	return byID, err
 }
