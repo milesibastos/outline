@@ -34,6 +34,8 @@ func TestTemplatesCreateAndRead(t *testing.T) {
 	member.Post("/api/templates.create", map[string]any{"title": "Meeting", "data": templateData}).Expect(t, http.StatusForbidden)
 	member.Post("/api/templates.create", map[string]any{"title": "Meeting", "data": templateData, "collectionId": f.closed.Id}).Expect(t, http.StatusForbidden)
 	member.Post("/api/templates.create", map[string]any{"title": "Empty"}).Expect(t, http.StatusBadRequest)
+	admin.Post("/api/templates.create", map[string]any{"title": "No nodes", "data": map[string]any{"type": "doc", "content": []any{}}}).Expect(t, http.StatusBadRequest)
+	admin.Post("/api/templates.create", map[string]any{"title": "Long icon", "data": templateData, "icon": strings.Repeat("x", 51)}).Expect(t, http.StatusBadRequest)
 	res := admin.Post("/api/templates.create", map[string]any{"title": "Meeting", "data": templateData, "icon": "📅"}).Expect(t, http.StatusOK)
 	workspace := res.Data()
 	if workspace["url"] != "/settings/templates/meeting-"+workspace["urlId"].(string) || workspace["collectionId"] != nil ||

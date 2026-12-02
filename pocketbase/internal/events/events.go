@@ -157,6 +157,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 	if ns, ok := namespaces[namespace]; ok {
 		namespace = ns
 	}
+
 	// Templates share the documents table but are Outline's Template model.
 	template := namespace == "documents" && rec.GetBool("template")
 	if template {

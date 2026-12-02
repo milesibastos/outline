@@ -44,3 +44,21 @@ func TestSidecarClient(t *testing.T) {
 		t.Fatalf("want auth error, got %v", err)
 	}
 }
+
+func TestIsEmpty(t *testing.T) {
+	for doc, want := range map[string]bool{
+		``:                            true,
+		`null`:                        true,
+		`{"type":"doc"}`:              true,
+		`{"type":"doc","content":[]}`: true,
+		`{"type":"doc","content":[{"type":"paragraph"}]}`:                                        true,
+		`{"type":"doc","content":[{"type":"paragraph","content":[]}]}`:                           true,
+		`{"type":"doc","content":[{"type":"heading","content":[]}]}`:                             false,
+		`{"type":"doc","content":[{"type":"paragraph"},{"type":"paragraph"}]}`:                   false,
+		`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"x"}]}]}`: false,
+	} {
+		if got := IsEmpty(Data(doc)); got != want {
+			t.Errorf("IsEmpty(%s) = %v, want %v", doc, got, want)
+		}
+	}
+}

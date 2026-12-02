@@ -26,8 +26,8 @@ type Data = json.RawMessage
 // Empty is ProsemirrorDataHelper.getEmpty.
 var Empty = Data(`{"type":"doc","content":[{"content":[],"type":"paragraph"}]}`)
 
-// IsEmpty is ProsemirrorDataHelper.isEmpty: a document of one empty
-// paragraph. No content, or null, is empty too.
+// IsEmpty is ProsemirrorDataHelper.isEmpty: a document with no nodes or
+// with one empty paragraph. No content, or null, is empty too.
 func IsEmpty(data Data) bool {
 	if len(data) == 0 || string(data) == "null" {
 		return true
@@ -42,7 +42,10 @@ func IsEmpty(data Data) bool {
 	if json.Unmarshal(data, &doc) != nil || doc.Type != "doc" {
 		return false
 	}
-	return len(doc.Content) == 1 && doc.Content[0].Type == "paragraph" && len(doc.Content[0].Content) == 0
+	if len(doc.Content) == 1 {
+		return doc.Content[0].Type == "paragraph" && len(doc.Content[0].Content) == 0
+	}
+	return len(doc.Content) == 0
 }
 
 // IsDoc reports whether data is a ProseMirror document: JSON of type doc.

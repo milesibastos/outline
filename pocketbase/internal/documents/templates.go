@@ -25,6 +25,13 @@ import (
 // model's own limit is maxTitleLength.
 const maxTemplateRequestTitle = 255
 
+// maxTemplateEditorVersion and maxTemplateIcon are the Template model's
+// limits on editorVersion and icon.
+const (
+	maxTemplateEditorVersion = 255
+	maxTemplateIcon          = 50
+)
+
 // templateSortColumns are the columns templates.list sorts by.
 var templateSortColumns = map[string]bool{"createdAt": true, "updatedAt": true, "publishedAt": true, "title": true, "collectionId": true}
 
@@ -121,10 +128,17 @@ func createTemplate(r *service.Request, tx core.App, attrs map[string]any) (*cor
 	return t, tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), t)
 }
 
-// validateTemplate is the Template model's validation of the title.
+// validateTemplate is the Template model's validation of the title, the
+// editor version and the icon.
 func validateTemplate(t *core.Record) error {
 	if utf8.RuneCountInString(t.GetString("title")) > maxTitleLength {
 		return api.ValidationError("Template title must be %d characters or less", maxTitleLength)
+	}
+	if utf8.RuneCountInString(t.GetString("editorVersion")) > maxTemplateEditorVersion {
+		return api.ValidationError("editorVersion must be %d characters or less", maxTemplateEditorVersion)
+	}
+	if utf8.RuneCountInString(t.GetString("icon")) > maxTemplateIcon {
+		return api.ValidationError("icon must be %d characters or less", maxTemplateIcon)
 	}
 	return nil
 }
