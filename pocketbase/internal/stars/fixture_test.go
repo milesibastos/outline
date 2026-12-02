@@ -163,12 +163,12 @@ func expectMessage(t *testing.T, res testutil.Response, message string) {
 	}
 }
 
-// ids returns the "id" (or another key) of each item of a list.
-func ids(items any, key string) []string {
+// ids returns the id of each item of a list.
+func ids(items any) []string {
 	list, _ := items.([]any)
 	out := make([]string, len(list))
 	for i, it := range list {
-		out[i], _ = it.(map[string]any)[key].(string)
+		out[i], _ = it.(map[string]any)["id"].(string)
 	}
 	return out
 }

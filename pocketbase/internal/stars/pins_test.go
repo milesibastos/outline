@@ -85,12 +85,9 @@ func TestPinsCreateLimit(t *testing.T) {
 
 	// should remove pins when a document is deleted
 	trashed := f.doc(t, f.open, f.admin, nil)
-	for i := range 8 {
-		d := trashed
-		if i > 0 {
-			d = f.doc(t, f.open, f.admin, nil)
-		}
-		f.pin(t, d, "", "")
+	f.pin(t, trashed, "", "")
+	for range 7 {
+		f.pin(t, f.doc(t, f.open, f.admin, nil), "", "")
 	}
 	res := admin.Post("/api/pins.create", map[string]any{"documentId": f.doc(t, f.open, f.admin, nil).Id}).Expect(t, http.StatusBadRequest)
 	expectMessage(t, res, "You cannot pin more than 8 documents")
@@ -153,11 +150,9 @@ func TestPinsInfo(t *testing.T) {
 func TestPinsList(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)
-	docs := []string{f.doc(t, f.open, f.admin, nil).Id, f.doc(t, f.open, f.admin, nil).Id}
-	pins := []string{
-		f.pin(t, f.find(t, "documents", docs[0]), "", "a").Id,
-		f.pin(t, f.find(t, "documents", docs[1]), "", "b").Id,
-	}
+	first, second := f.doc(t, f.open, f.admin, nil), f.doc(t, f.open, f.admin, nil)
+	docs := []string{first.Id, second.Id}
+	pins := []string{f.pin(t, first, "", "a").Id, f.pin(t, second, "", "b").Id}
 
 	// should fail with status 401 unauthorized when user token is missing
 	expectMessage(t, f.anonymous(t, "/api/pins.list"), "Authentication required")
@@ -165,24 +160,24 @@ func TestPinsList(t *testing.T) {
 	// should succeed with status 200 ok returning pinned documents
 	res := member.Post("/api/pins.list", nil).Expect(t, http.StatusOK)
 	data := res.JSON["data"].(map[string]any)
-	if !slices.Equal(ids(data["pins"], "id"), pins) || !slices.Equal(ids(data["documents"], "id"), docs) {
+	if !slices.Equal(ids(data["pins"]), pins) || !slices.Equal(ids(data["documents"]), docs) {
 		t.Fatalf("unexpected home pins %v", data)
 	}
-	if got := ids(res.JSON["policies"], "id"); !slices.Equal(got, append(slices.Clone(docs), pins...)) {
+	if got := ids(res.JSON["policies"]); !slices.Equal(got, append(slices.Clone(docs), pins...)) {
 		t.Fatalf("unexpected policies %v", got)
 	}
 
 	// should succeed with status 200 ok returning pinned documents filtered
 	// by collectionId supplied
 	data = member.Post("/api/pins.list", map[string]any{"collectionId": f.open.Id}).Expect(t, http.StatusOK).JSON["data"].(map[string]any)
-	if len(ids(data["pins"], "id")) != 0 || len(ids(data["documents"], "id")) != 0 {
+	if len(ids(data["pins"])) != 0 || len(ids(data["documents"])) != 0 {
 		t.Fatalf("expected no collection pins, got %v", data)
 	}
 
 	// should succeed with status 200 ok when user can access the collection
-	collectionPin := f.pin(t, f.find(t, "documents", docs[0]), f.open.Id, "a")
+	collectionPin := f.pin(t, first, f.open.Id, "a")
 	data = member.Post("/api/pins.list", map[string]any{"collectionId": f.open.Id}).Expect(t, http.StatusOK).JSON["data"].(map[string]any)
-	if !slices.Equal(ids(data["pins"], "id"), []string{collectionPin.Id}) || !slices.Equal(ids(data["documents"], "id"), docs[:1]) {
+	if !slices.Equal(ids(data["pins"]), []string{collectionPin.Id}) || !slices.Equal(ids(data["documents"]), docs[:1]) {
 		t.Fatalf("unexpected collection pins %v", data)
 	}
 
@@ -197,10 +192,10 @@ func TestPinsList(t *testing.T) {
 	// cannot read
 	hidden := f.pin(t, secret, "", "c")
 	data = member.Post("/api/pins.list", nil).Expect(t, http.StatusOK).JSON["data"].(map[string]any)
-	if got := ids(data["pins"], "id"); !slices.Equal(got, pins) {
+	if got := ids(data["pins"]); !slices.Equal(got, pins) {
 		t.Fatalf("expected %s hidden, got %v", hidden.Id, got)
 	}
-	if got := ids(f.as(t, f.admin).Post("/api/pins.list", nil).Expect(t, http.StatusOK).JSON["data"].(map[string]any)["pins"], "id"); len(got) != 3 {
+	if got := ids(f.as(t, f.admin).Post("/api/pins.list", nil).Expect(t, http.StatusOK).JSON["data"].(map[string]any)["pins"]); len(got) != 3 {
 		t.Fatalf("expected admin to see every home pin, got %v", got)
 	}
 }

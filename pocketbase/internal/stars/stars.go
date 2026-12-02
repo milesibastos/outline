@@ -1,16 +1,13 @@
 package stars
 
 import (
-	"context"
 	"errors"
 	"slices"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
-	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
@@ -64,12 +61,11 @@ func createStar(r *service.Request, b api.Body) error {
 			if err != nil {
 				return err
 			}
-			colID = c.Id
-		}
-		// starCreator finds the star by its document when there is one, so
-		// the collection is not stored with a document.
-		if docID != "" {
-			colID = ""
+			// starCreator finds the star by its document when there is
+			// one, so the collection is not stored with a document.
+			if docID == "" {
+				colID = c.Id
+			}
 		}
 		star, err = repo.New(tx).CreateStar(r.Ctx, docID, colID, index)
 		return err
@@ -94,7 +90,7 @@ func listStars(r *service.Request, b api.Body) error {
 	}
 
 	if slices.ContainsFunc(stars, func(s *repo.Star) bool { return s.Index == "" }) {
-		indexes, err := indexStars(r.Ctx, r.E.App, userID)
+		indexes, err := repo.New(r.E.App).IndexStars(r.Ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -121,58 +117,6 @@ func listStars(r *service.Request, b api.Body) error {
 		policies[i] = policy.StarPolicy(r.Actor, s.ID, s.UserID)
 	}
 	return respondList(r, p, "stars", items, docs, policies)
-}
-
-// indexStars is starIndexing (server/utils/indexing.ts): it gives the
-// user's stars without an index one, after the star before them, with
-// stars sorted by how recently their document was updated, and returns
-// every star's index by id. Like Outline's silent save, the new indexes
-// neither touch updatedAt nor write audit events.
-func indexStars(ctx context.Context, app core.App, userID string) (map[string]string, error) {
-	indexes := map[string]string{}
-	err := app.RunInTransaction(func(tx core.App) error {
-		stars, err := repo.New(tx).Stars().ListByUser(ctx, userID, repo.Page{})
-		if err != nil {
-			return err
-		}
-		var documentIDs []string
-		for _, s := range stars {
-			if s.DocumentID != "" {
-				documentIDs = append(documentIDs, s.DocumentID)
-			}
-		}
-		var recent []string
-		if len(documentIDs) > 0 {
-			err = tx.DB().Select("id").From("documents").
-				Where(dbx.In("id", toAny(documentIDs)...)).
-				OrderBy("updatedAt DESC").Column(&recent)
-			if err != nil {
-				return err
-			}
-		}
-		// Stars of collections, and of documents that are gone, sort first
-		// (findIndex returns -1), as in Outline.
-		slices.SortStableFunc(stars, func(a, b *repo.Star) int {
-			return slices.Index(recent, a.DocumentID) - slices.Index(recent, b.DocumentID)
-		})
-
-		previous := ""
-		for _, s := range stars {
-			if s.Index == "" {
-				if s.Index, err = fractional.Between(previous, ""); err != nil {
-					return err
-				}
-				_, err = tx.DB().Update("stars", dbx.Params{"index": s.Index}, dbx.HashExp{"id": s.ID}).Execute()
-				if err != nil {
-					return err
-				}
-			}
-			previous = s.Index
-			indexes[s.ID] = s.Index
-		}
-		return nil
-	})
-	return indexes, err
 }
 
 // --- stars.update and stars.delete -----------------------------------------

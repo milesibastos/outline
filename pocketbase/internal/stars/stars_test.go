@@ -66,13 +66,13 @@ func TestStarsList(t *testing.T) {
 	star := f.star(t, f.member, d, "a")
 	res := f.as(t, f.member).Post("/api/stars.list", nil).Expect(t, http.StatusOK)
 	data := res.JSON["data"].(map[string]any)
-	if got := ids(data["stars"], "id"); !slices.Equal(got, []string{star.Id}) {
+	if got := ids(data["stars"]); !slices.Equal(got, []string{star.Id}) {
 		t.Fatalf("expected only the member's star, got %v (not %s)", got, other.Id)
 	}
-	if got := ids(data["documents"], "id"); !slices.Equal(got, []string{d.Id}) {
+	if got := ids(data["documents"]); !slices.Equal(got, []string{d.Id}) {
 		t.Fatalf("unexpected documents %v", got)
 	}
-	if got := ids(res.JSON["policies"], "id"); !slices.Equal(got, []string{d.Id, star.Id}) {
+	if got := ids(res.JSON["policies"]); !slices.Equal(got, []string{d.Id, star.Id}) {
 		t.Fatalf("unexpected policies %v", got)
 	}
 	if _, ok := res.JSON["pagination"].(map[string]any)["total"]; ok {
@@ -84,7 +84,7 @@ func TestStarsList(t *testing.T) {
 	f.app.Delete(star)
 	starred := f.star(t, f.member, draft, "a")
 	data = f.as(t, f.member).Post("/api/stars.list", nil).Expect(t, http.StatusOK).JSON["data"].(map[string]any)
-	if !slices.Equal(ids(data["stars"], "id"), []string{starred.Id}) || !slices.Equal(ids(data["documents"], "id"), []string{draft.Id}) {
+	if !slices.Equal(ids(data["stars"]), []string{starred.Id}) || !slices.Equal(ids(data["documents"]), []string{draft.Id}) {
 		t.Fatalf("unexpected draft stars %v", data)
 	}
 

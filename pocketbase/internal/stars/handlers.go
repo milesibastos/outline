@@ -13,6 +13,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -47,15 +48,10 @@ var printableASCII = regexp.MustCompile(`^[\x20-\x7E]+$`)
 
 // readIndex reads an index key. It is "" when not sent, unless required.
 func readIndex(b api.Body, required bool, message string) (string, error) {
-	if required {
-		if _, err := b.Required("index"); err != nil {
-			return "", err
-		}
-	}
-	if !b.Has("index") {
+	if !required && !b.Has("index") {
 		return "", nil
 	}
-	index, err := b.String("index")
+	index, err := b.Required("index")
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +119,7 @@ func readableDocuments(r *service.Request, ids []string, includeDrafts bool) ([]
 	}
 	var recs []*core.Record
 	err := r.E.App.RecordQuery("documents").AndWhere(dbx.And(
-		dbx.In("documents.id", toAny(ids)...),
+		dbx.In("documents.id", list.ToInterfaceSlice(ids)...),
 		policy.AccessibleDocuments(r.Actor, false),
 		scope,
 		dbx.HashExp{"documents.deletedAt": ""},
@@ -142,14 +138,6 @@ func readableDocuments(r *service.Request, ids []string, includeDrafts bool) ([]
 		}
 	}
 	return policy.LoadDocuments(r.E.App, r.Actor, ordered, false)
-}
-
-func toAny(ids []string) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id
-	}
-	return out
 }
 
 // respondList answers a list endpoint: the models under key, the documents
