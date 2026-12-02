@@ -37,6 +37,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
+partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{User,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/web/workspace.go # sign-in, provisioning and session rules; url and publicAvatarUrl for the app shell
 partial server/models/Integration.ts                pocketbase/internal/web/workspace.go # findAnalyticsIntegrationsForTeam; the rest is F3.11
@@ -141,7 +142,7 @@ todo    server/commands/documentImporter.ts         # F2.11
 todo    server/commands/documentStateFlattener.ts   # F4.2
 todo    server/commands/{userInviter,teamPermanentDeleter,groupsSyncer}.ts # F3.1, F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-todo    server/commands/shareLoader.ts              # F3.3, F8.2
+partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect; the rest is F3.3, F8.2
 todo    server/commands/subscriptionCreator.ts      # F3.6
 
 # --- Policies and presenters -------------------------------------------------
@@ -159,6 +160,7 @@ ported  server/policies/reaction.ts                 pocketbase/internal/repo poc
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
+ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -190,7 +192,8 @@ todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-todo    server/routes/api/{events,urls,emojis}/**   # F3.8
+todo    server/routes/api/{events,urls}/**          # F3.8
+ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
 ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
