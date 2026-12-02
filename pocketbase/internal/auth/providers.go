@@ -1,7 +1,12 @@
 package auth
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -11,6 +16,7 @@ import (
 	pbauth "github.com/pocketbase/pocketbase/tools/auth"
 	"github.com/pocketbase/pocketbase/tools/inflector"
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/microsoft"
 )
 
 // AccountsCollection is the PocketBase auth collection that holds sign-in
@@ -25,15 +31,24 @@ type providerSpec struct {
 	// allowEmailMatch lets a sign-in the workspace's providers do not cover
 	// still match an existing user by email (allowEmailMatch in the plugin).
 	allowEmailMatch bool
+	// configure adjusts the provider's client after it is set up from its
+	// stored settings, eg to request more scopes.
+	configure func(provider pbauth.Provider)
+	// fetchExtra adds what the provider's user endpoint leaves out to
+	// user.RawUser, from the token or further calls to the provider's API.
+	fetchExtra func(provider pbauth.Provider, token *oauth2.Token, user *pbauth.AuthUser) error
 	// shape fills in the provider-specific parts of a profile: the
 	// provider instance id and the workspace a sign-in would create.
 	shape func(p *Profile, provider pbauth.Provider, raw map[string]any, appName string) error
 }
 
-// providers are the providers whose profile is mapped to Outline's rules.
-// More of Outline's plugins (Slack, Azure, Discord, GitLab, ...) can be added
-// here; PocketBase already has clients for most of them.
+// providers are the providers whose profile is mapped to Outline's rules,
+// one for each of the Node server's OAuth2 sign-in plugins. Slack, Azure and
+// Discord are in their own files.
 var providers = map[string]providerSpec{
+	"slack":   slackSpec,
+	"azure":   azureSpec,
+	"discord": discordSpec,
 	"google": {
 		allowEmailMatch: true,
 		authOptions: []oauth2.AuthCodeOption{
@@ -52,9 +67,10 @@ var providers = map[string]providerSpec{
 		},
 	},
 	"oidc": {
+		fetchExtra: mergeIDTokenClaims,
 		shape: func(p *Profile, provider pbauth.Provider, _ map[string]any, appName string) error {
-			at := strings.LastIndex(p.Email, "@")
-			if at <= 0 || at == len(p.Email)-1 {
+			p.Domain = emailDomain(p.Email)
+			if p.Domain == "" {
 				return errInvalidAuthentication("A valid email was not returned in the profile, but is required.")
 			}
 			if p.Name == "" {
@@ -65,7 +81,6 @@ var providers = map[string]providerSpec{
 				return err
 			}
 			p.ProviderID = authURL.Hostname()
-			p.Domain = p.Email[at+1:]
 			p.Subdomain = slugifyDomain(p.Domain)
 			p.TeamName = appName
 			if strings.HasPrefix(p.AvatarURL, "data:") {
@@ -80,32 +95,53 @@ var providers = map[string]providerSpec{
 // Node server uses, so an existing deployment keeps its configuration.
 func ProvidersFromEnv(getenv func(string) string) []core.OAuth2ProviderConfig {
 	var configs []core.OAuth2ProviderConfig
-	if id, secret := getenv("GOOGLE_CLIENT_ID"), getenv("GOOGLE_CLIENT_SECRET"); id != "" && secret != "" {
-		configs = append(configs, core.OAuth2ProviderConfig{
-			Name:         "google",
-			ClientId:     id,
-			ClientSecret: secret,
-		})
+
+	// add adds a provider whose client id and secret are both set, with
+	// settings for its other variables.
+	add := func(name, id, secret string, settings func(*core.OAuth2ProviderConfig)) {
+		if id == "" || secret == "" {
+			return
+		}
+		config := core.OAuth2ProviderConfig{Name: name, ClientId: id, ClientSecret: secret}
+		if settings != nil {
+			settings(&config)
+		}
+		configs = append(configs, config)
 	}
-	if id, secret := getenv("OIDC_CLIENT_ID"), getenv("OIDC_CLIENT_SECRET"); id != "" && secret != "" && getenv("OIDC_AUTH_URI") != "" {
-		var extra map[string]any
-		for key, name := range map[string]string{extraScopes: "OIDC_SCOPES", extraUsernameClaim: "OIDC_USERNAME_CLAIM"} {
-			if value := getenv(name); value != "" {
-				if extra == nil {
-					extra = map[string]any{}
-				}
-				extra[key] = value
+
+	add("google", getenv("GOOGLE_CLIENT_ID"), getenv("GOOGLE_CLIENT_SECRET"), nil)
+
+	// SLACK_KEY and SLACK_SECRET are the older names of Slack's settings.
+	add("slack", cmp.Or(getenv("SLACK_CLIENT_ID"), getenv("SLACK_KEY")), cmp.Or(getenv("SLACK_CLIENT_SECRET"), getenv("SLACK_SECRET")), nil)
+	add("azure", getenv("AZURE_CLIENT_ID"), getenv("AZURE_CLIENT_SECRET"), func(c *core.OAuth2ProviderConfig) {
+		// Without a tenant any Microsoft Entra ID tenant can sign in.
+		if tenant := getenv("AZURE_TENANT_ID"); tenant != "" {
+			endpoint := microsoft.AzureADEndpoint(tenant)
+			c.AuthURL, c.TokenURL = endpoint.AuthURL, endpoint.TokenURL
+		}
+	})
+	add("discord", getenv("DISCORD_CLIENT_ID"), getenv("DISCORD_CLIENT_SECRET"), func(c *core.OAuth2ProviderConfig) {
+		if server := getenv("DISCORD_SERVER_ID"); server != "" {
+			c.Extra = map[string]any{extraDiscordServer: server}
+			if roles := getenv("DISCORD_SERVER_ROLES"); roles != "" {
+				c.Extra[extraDiscordRoles] = roles
 			}
 		}
-		configs = append(configs, core.OAuth2ProviderConfig{
-			Name:         "oidc",
-			ClientId:     id,
-			ClientSecret: secret,
-			AuthURL:      getenv("OIDC_AUTH_URI"),
-			TokenURL:     getenv("OIDC_TOKEN_URI"),
-			UserInfoURL:  getenv("OIDC_USERINFO_URI"),
-			DisplayName:  getenv("OIDC_DISPLAY_NAME"),
-			Extra:        extra,
+	})
+	if getenv("OIDC_AUTH_URI") != "" {
+		add("oidc", getenv("OIDC_CLIENT_ID"), getenv("OIDC_CLIENT_SECRET"), func(c *core.OAuth2ProviderConfig) {
+			c.AuthURL = getenv("OIDC_AUTH_URI")
+			c.TokenURL = getenv("OIDC_TOKEN_URI")
+			c.UserInfoURL = getenv("OIDC_USERINFO_URI")
+			c.DisplayName = getenv("OIDC_DISPLAY_NAME")
+			for key, name := range map[string]string{extraScopes: "OIDC_SCOPES", extraUsernameClaim: "OIDC_USERNAME_CLAIM"} {
+				if value := getenv(name); value != "" {
+					if c.Extra == nil {
+						c.Extra = map[string]any{}
+					}
+					c.Extra[key] = value
+				}
+			}
 		})
 	}
 	return configs
@@ -170,6 +206,9 @@ func providerFor(app core.App, name string) (pbauth.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	if configure := providers[name].configure; configure != nil {
+		configure(provider)
+	}
 	if scopes, _ := config.Extra[extraScopes].(string); strings.TrimSpace(scopes) != "" {
 		provider.SetScopes(strings.Fields(scopes))
 	}
@@ -181,14 +220,10 @@ func providerFor(app core.App, name string) (pbauth.Provider, error) {
 // userinfo holds little more than "sub". The token came straight from the
 // provider's token endpoint, so its claims are read without a signature
 // check, as in the Node server.
-func mergeIDTokenClaims(provider pbauth.Provider, user *pbauth.AuthUser, token *oauth2.Token) {
-	idToken, _ := token.Extra("id_token").(string)
-	if idToken == "" {
-		return
-	}
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(idToken, claims); err != nil {
-		return
+func mergeIDTokenClaims(provider pbauth.Provider, token *oauth2.Token, user *pbauth.AuthUser) error {
+	claims := idTokenClaims(token)
+	if claims == nil {
+		return nil
 	}
 	if user.RawUser == nil {
 		user.RawUser = map[string]any{}
@@ -209,9 +244,29 @@ func mergeIDTokenClaims(provider pbauth.Provider, user *pbauth.AuthUser, token *
 	if user.Username == "" {
 		user.Username, _ = user.RawUser["preferred_username"].(string)
 	}
-	if verified := user.RawUser["email_verified"]; user.Email == "" && (verified == true || verified == "true") {
+	if user.Email == "" && claimTrue(user.RawUser["email_verified"]) {
 		user.Email, _ = user.RawUser["email"].(string)
 	}
+	return nil
+}
+
+// claimTrue reads a boolean claim, which some providers send as a string.
+func claimTrue(v any) bool {
+	return v == true || v == "true"
+}
+
+// idTokenClaims returns the claims of the token's id_token, or nil when it
+// has none.
+func idTokenClaims(token *oauth2.Token) jwt.MapClaims {
+	idToken, _ := token.Extra("id_token").(string)
+	if idToken == "" {
+		return nil
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(idToken, claims); err != nil {
+		return nil
+	}
+	return claims
 }
 
 // profileFrom maps a PocketBase OAuth2 user to Outline's sign-in profile.
@@ -263,4 +318,25 @@ func profileFrom(name string, provider pbauth.Provider, user *pbauth.AuthUser, a
 		p.Name = p.Email
 	}
 	return p, nil
+}
+
+// getJSON GETs url from a provider's API with the person's token.
+func getJSON(provider pbauth.Provider, token *oauth2.Token, url string, v any) error {
+	req, err := http.NewRequestWithContext(provider.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	res, err := provider.Client(token).Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode >= 400 {
+		return fmt.Errorf("GET %s (%d): %s", url, res.StatusCode, body)
+	}
+	return json.Unmarshal(body, v)
 }

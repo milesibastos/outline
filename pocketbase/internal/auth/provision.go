@@ -40,9 +40,11 @@ type Profile struct {
 	// Domain is checked against the workspace's allowed domains when an
 	// unknown provider is connected to an existing workspace.
 	Domain string
-	// TeamName and Subdomain are used when the sign-in creates a workspace.
-	TeamName  string
-	Subdomain string
+	// TeamName, Subdomain and TeamAvatarURL are used when the sign-in
+	// creates a workspace.
+	TeamName      string
+	Subdomain     string
+	TeamAvatarURL string
 
 	AccessToken  string
 	RefreshToken string
@@ -210,6 +212,7 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	team.Load(map[string]any{
 		"name":                   name,
 		"subdomain":              subdomain,
+		"avatarUrl":              p.TeamAvatarURL,
 		"defaultUserRole":        "member",
 		"sharing":                true,
 		"documentEmbeds":         true,
@@ -494,13 +497,26 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 	}
 
 	if external == nil {
-		external = core.NewExternalAuth(tx)
-		external.SetCollectionRef(accounts.Id)
-		external.SetRecordRef(account.Id)
-		external.SetProvider(p.Provider)
-		external.SetProviderId(p.Subject)
-		if err := tx.Save(external); err != nil {
+		// An account links one identity per provider, but a person can have
+		// several, eg a Slack user in each Slack workspace. Only the first is
+		// linked; the workspace's user_authentications still records this one.
+		held, err := tx.FindFirstExternalAuthByExpr(dbx.HashExp{
+			"collectionRef": accounts.Id,
+			"recordRef":     account.Id,
+			"provider":      p.Provider,
+		})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
+		}
+		if held == nil {
+			external = core.NewExternalAuth(tx)
+			external.SetCollectionRef(accounts.Id)
+			external.SetRecordRef(account.Id)
+			external.SetProvider(p.Provider)
+			external.SetProviderId(p.Subject)
+			if err := tx.Save(external); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -602,6 +618,15 @@ func availableSubdomain(tx core.App, requested string, cloudHosted bool) (string
 		}
 		candidate = withSuffix(strconv.Itoa(i))
 	}
+}
+
+// emailDomain is the part of an email after the "@", or "" when there is none.
+func emailDomain(email string) string {
+	at := strings.LastIndex(email, "@")
+	if at <= 0 {
+		return ""
+	}
+	return strings.ToLower(email[at+1:])
 }
 
 // slugifyDomain is shared/utils/domains.ts slugifyDomain.

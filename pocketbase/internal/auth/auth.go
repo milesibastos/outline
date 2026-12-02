@@ -202,14 +202,24 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	}
 	token, err := provider.FetchToken(q.Get("code"), opts...)
 	if err != nil {
+		e.App.Logger().Warn("Failed to fetch the OAuth2 token", "provider", name, "error", err)
 		return h.fail(e, errAuth("Failed to fetch the OAuth2 token"))
 	}
 	authUser, err := provider.FetchAuthUser(token)
 	if err != nil {
+		e.App.Logger().Warn("Failed to fetch the OAuth2 user", "provider", name, "error", err)
 		return h.fail(e, errAuth("Failed to fetch the OAuth2 user"))
 	}
-	if name == "oidc" {
-		mergeIDTokenClaims(provider, authUser, token)
+	if fetchExtra := providers[name].fetchExtra; fetchExtra != nil {
+		if err := fetchExtra(provider, token, authUser); err != nil {
+			// fail logs unexpected errors; a refusal's reason, such as a
+			// Graph error, is logged here.
+			var authErr *Error
+			if errors.As(err, &authErr) {
+				e.App.Logger().Info("Sign-in refused by the provider's details", "provider", name, "error", err)
+			}
+			return h.fail(e, err)
+		}
 	}
 	profile, err := profileFrom(name, provider, authUser, h.cfg.AppName)
 	if err != nil {
