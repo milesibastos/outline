@@ -731,8 +731,8 @@ func TestDetectImageType(t *testing.T) {
 		{"<svg></svg>", ""},
 		{"", ""},
 	} {
-		if _, ext := detectImageType([]byte(tc.body)); ext != tc.want {
-			t.Errorf("detectImageType(%q) = %q, want %q", tc.body, ext, tc.want)
+		if _, ext := files.DetectImageType([]byte(tc.body)); ext != tc.want {
+			t.Errorf("DetectImageType(%q) = %q, want %q", tc.body, ext, tc.want)
 		}
 	}
 }

@@ -132,7 +132,9 @@ ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/c
 ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
-todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
+ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
+ported  server/queues/processors/ApiKeyCleanupProcessor.ts pocketbase/internal/teams/processors.go
+ported  server/queues/{processors/AvatarProcessor,tasks/UploadUserAvatarTask,tasks/UploadTeamAvatarTask}.ts pocketbase/internal/avatars
 todo    server/queues/tasks/ShareSubscriptionNotificationsTask.ts # F4.5: comes with the shares port
 partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask comes with the shares port
 ported  server/queues/tasks/RevisionCreatedNotificationsTask.ts pocketbase/internal/notifications/revision.go
@@ -148,7 +150,7 @@ ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 todo    server/queues/tasks/CacheIssueSourcesTask.ts # F4.6
-todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
+todo    server/queues/tasks/{SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
 ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go

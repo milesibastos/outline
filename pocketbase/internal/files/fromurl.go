@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"mime"
 	"net/http"
@@ -218,7 +219,7 @@ func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL s
 
 	// Download in full before storing, as storeFromUrl does: the download
 	// timeout then covers only the download, not a slow write to S3.
-	content, contentType, err := h.download(ctx, rawURL, maxSize)
+	content, contentType, err := h.download(ctx, rawURL, maxSize, nil)
 	if err != nil {
 		return err
 	}
@@ -235,9 +236,10 @@ func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL s
 }
 
 // download returns the content and content type at rawURL: a data: URL, or a
-// remote URL fetched with the browser user agent. It fails once the content
-// is over maxSize bytes, without reading the rest.
-func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64) ([]byte, string, error) {
+// remote URL fetched with header and, unless header sets one, the browser
+// user agent. It fails once the content is over maxSize bytes, without
+// reading the rest.
+func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
@@ -250,7 +252,10 @@ func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64) (
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("User-Agent", fetch.UserAgent)
+	maps.Copy(req.Header, header)
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", fetch.UserAgent)
+	}
 	res, err := h.cfg.FetchClient.Do(req)
 	if err != nil {
 		return nil, "", err
