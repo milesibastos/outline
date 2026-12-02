@@ -22,6 +22,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/figma"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/gitea"
 	"github.com/milesibastos/outline/pocketbase/internal/github"
@@ -110,10 +111,11 @@ func main() {
 	gitlabPlugin := gitlab.Register(app, deps, queue, gitlab.ConfigFromEnv())
 	giteaPlugin := gitea.Register(app, deps, gitea.Config{})
 	linearPlugin := linear.Register(app, deps, linear.ConfigFromEnv())
+	figmaPlugin := figma.Register(app, deps, figma.ConfigFromEnv(webConfig.CDNURL))
 	integrations.RegisterLogoTask(queue, files.NewCreator(app, filesConfig, storage), deps.SecretKey)
 
 	// Unfurl providers, in the plugins' order; Iframely goes last.
-	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), giteaPlugin.UnfurlProvider(), linearPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	links.Register(app, deps, filesConfig, figmaPlugin.UnfurlProvider(), githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), giteaPlugin.UnfurlProvider(), linearPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)

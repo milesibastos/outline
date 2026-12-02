@@ -317,7 +317,8 @@ ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase
 ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab pocketbase/internal/web/env.go # the mention provider is the editor's, in the sidecar
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/** pocketbase/internal/linear
-todo    plugins/{figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/figma/server/** pocketbase/internal/figma
+todo    plugins/{notion,diagrams,slab}/server/** # F7.3
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
 partial plugins/{github,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
