@@ -61,6 +61,9 @@ storage, search and collaboration follow.
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and
     audit log).
+  - internal/links/: the urls.* endpoints (embed checks, custom domain
+    validation), and internal/fetch/ an HTTP client that refuses private
+    addresses, for URLs that users supply.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
