@@ -71,7 +71,8 @@ storage, search and collaboration follow.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
   - internal/notifications/: the notifications.* and subscriptions.*
-    endpoints, and the unsubscribe and tracking links in emails.
+    endpoints, the unsubscribe and tracking links in emails, and the
+    processors that create notifications and subscriptions from events.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
