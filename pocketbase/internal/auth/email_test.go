@@ -22,20 +22,23 @@ import (
 type outbox struct {
 	mu   sync.Mutex
 	sent []*core.MailerEvent
+	read int
 }
 
-// last waits for an email, as they are sent in the background.
-func (o *outbox) last(t *testing.T) *core.MailerEvent {
+// next waits for the next email the test has not read yet, as they are sent
+// in the background. Reading them in order means a test cannot take an
+// earlier email for the one it just caused.
+func (o *outbox) next(t *testing.T) *core.MailerEvent {
 	t.Helper()
 	for range 100 {
 		o.mu.Lock()
-		n := len(o.sent)
-		o.mu.Unlock()
-		if n > 0 {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			return o.sent[n-1]
+		if o.read < len(o.sent) {
+			sent := o.sent[o.read]
+			o.read++
+			o.mu.Unlock()
+			return sent
 		}
+		o.mu.Unlock()
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("expected an email")
@@ -124,7 +127,7 @@ func TestEmailSignIn(t *testing.T) {
 	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com"}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
-	sent := box.last(t)
+	sent := box.next(t)
 	if sent.Message.To[0].Address != "bob@acme.com" || sent.Message.Subject != "Magic Sign-in Link" {
 		t.Fatalf("unexpected email to %v: %q", sent.Message.To, sent.Message.Subject)
 	}
@@ -200,7 +203,7 @@ func TestEmailSignInCode(t *testing.T) {
 	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 || data["success"] != true {
 		t.Fatalf("unexpected answer %d %v", status, data)
 	}
-	sent := box.last(t)
+	sent := box.next(t)
 	match := codePattern.FindStringSubmatch(sent.Message.Text)
 	if sent.Message.Subject != "Sign-in verification code" || match == nil || strings.Contains(sent.Message.Text, "callback") {
 		t.Fatalf("expected a code and no link, got %q: %q", sent.Message.Subject, sent.Message.Text)
@@ -243,7 +246,7 @@ func TestEmailSignInCodeChecks(t *testing.T) {
 		if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 {
 			t.Fatalf("unexpected status %d", status)
 		}
-		match := codePattern.FindStringSubmatch(box.last(t).Message.Text)
+		match := codePattern.FindStringSubmatch(box.next(t).Message.Text)
 		if match == nil {
 			t.Fatal("expected a code")
 		}
@@ -319,7 +322,7 @@ func TestEmailSignInDesktop(t *testing.T) {
 	if status, _ := b.postBody("/auth/email", `{"email":"bob@acme.com","client":"desktop"}`); status != 200 {
 		t.Fatalf("unexpected status %d", status)
 	}
-	link := linkPattern.FindString(box.last(t).Message.Text)
+	link := linkPattern.FindString(box.next(t).Message.Text)
 	loc := b.openLink(link)
 	token := strings.TrimPrefix(loc, "/desktop-redirect?token=")
 	if token == loc || token == "" {
