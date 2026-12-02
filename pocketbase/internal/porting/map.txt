@@ -133,9 +133,10 @@ todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
-todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,CacheIssueSourcesTask}.ts # F4.6
-todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
-ported  server/queues/tasks/{CleanupOldEventsTask,CleanupOldSearchQueriesTask,CleanupOAuthAuthorizationCodeTask}.ts pocketbase/internal/cleanup
+todo    server/queues/tasks/CacheIssueSourcesTask.ts # F4.6
+todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
+ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
+ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
 ported  server/queues/processors/TeamUpdatedProcessor.ts pocketbase/internal/oauth/tasks.go # only revokes MCP grants; add further teams.update work here
 ported  server/queues/tasks/{RevokeDynamicOAuthClientsTask,UploadOAuthClientLogoTask}.ts pocketbase/internal/oauth/tasks.go

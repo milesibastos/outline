@@ -40,7 +40,9 @@ storage, search and collaboration follow.
     Redis locks (MutexLock) have no port: one process owns the database, so
     a transaction or a job key does their work.
   - internal/cleanup/: housekeeping cron tasks: pruning old rows, failing
-    stuck imports and exports, emptying the trash after 30 days.
+    stuck imports and exports, emptying the trash after 30 days, destroying
+    deleted workspaces, document insights and popularity scores, and invite
+    reminders.
   - internal/policy/: Outline's collection and document policies, with the
     membership ids that grant each ability; see Policies below.
   - internal/present/: the Node presenters for users, collections,
