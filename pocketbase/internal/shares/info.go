@@ -105,7 +105,7 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 	if err != nil {
 		return err
 	}
-	ps, err := loadPublic(r.E.App, id, collectionID, documentID, team)
+	ps, err := loadPublic(r.E.App, id, collectionID, documentID, teamID(team))
 	if err != nil {
 		return err
 	}
@@ -191,14 +191,12 @@ type publicShare struct {
 // asked for. A share that does not exist, has expired, belongs to another
 // workspace or a suspended one, or shares something archived is not found;
 // a share whose workspace or collection no longer allows sharing is
-// refused. team is the request's workspace, nil for none.
-func loadPublic(app core.App, id, collectionID, documentID string, team *core.Record) (*publicShare, error) {
-	var teamID string
-	if team != nil {
-		teamID = team.Id
-	}
+// refused. teamID is the request's workspace, "" for none.
+func loadPublic(app core.App, id, collectionID, documentID, teamID string) (*publicShare, error) {
 	where := dbx.HashExp{"revokedAt": "", "published": true}
-	if _, isUUID := urls.CanonicalUUID(id); !isUUID && slugRe.MatchString(id) {
+	if canonical, isUUID := urls.CanonicalUUID(id); isUUID {
+		where["id"] = canonical
+	} else if slugRe.MatchString(id) {
 		if teamID == "" {
 			return nil, api.InvalidRequestError("teamId required for fetching share using urlId")
 		}
@@ -285,6 +283,14 @@ func loadPublic(app core.App, id, collectionID, documentID string, team *core.Re
 		return nil, api.PaymentRequiredError()
 	}
 	return ps, nil
+}
+
+// teamID is the team's id, "" for none.
+func teamID(team *core.Record) string {
+	if team == nil {
+		return ""
+	}
+	return team.Id
 }
 
 // liveRecord finds a record that is not deleted, or nil.

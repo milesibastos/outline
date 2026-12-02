@@ -63,7 +63,11 @@ func PaymentRequiredError() error {
 	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
 }
 
-func NotFoundError() error {
+// NotFoundError is a missing resource, with an optional message.
+func NotFoundError(msg ...string) error {
+	if len(msg) > 0 {
+		return &Error{http.StatusNotFound, "not_found", msg[0]}
+	}
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }
 
