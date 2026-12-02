@@ -181,22 +181,18 @@ func (c *client) mergeRequest(ctx context.Context, instance, token, path string,
 // issues.
 func (c *client) project(ctx context.Context, instance, token, path string) (*project, *issueStatistics, error) {
 	var (
-		p     project
-		stats issueStatistics
-		wg    sync.WaitGroup
-		err   error
+		p        project
+		stats    issueStatistics
+		statsErr error
+		wg       sync.WaitGroup
 	)
-	wg.Go(func() {
-		if _, e := c.get(ctx, instance, token, projectPath(path)+"/issues_statistics", &stats); e != nil {
-			err = e
-		}
-	})
-	_, perr := c.get(ctx, instance, token, projectPath(path), &p)
+	wg.Go(func() { _, statsErr = c.get(ctx, instance, token, projectPath(path)+"/issues_statistics", &stats) })
+	_, err := c.get(ctx, instance, token, projectPath(path), &p)
 	wg.Wait()
-	if perr != nil {
-		return nil, nil, perr
-	}
 	if err != nil {
+		return nil, nil, err
+	}
+	if statsErr != nil {
 		return &p, nil, nil
 	}
 	return &p, &stats, nil

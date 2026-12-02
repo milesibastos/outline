@@ -170,17 +170,40 @@ func (p *Plugin) fetchSources(ctx context.Context, app core.App, integration *co
 	return sources, nil
 }
 
-// teamIntegrations are the team's GitLab integrations that have an
-// authentication.
-func teamIntegrations(app core.App, teamID string) ([]*core.Record, error) {
-	var list []*core.Record
-	err := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "teamId": teamID, "deletedAt": ""}).
-		AndWhere(dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")).
-		OrderBy("createdAt ASC").
-		All(&list)
-	return list, err
+// query selects the GitLab integrations of the team, or of every team
+// when it is empty, that are not deleted.
+func query(app core.App, teamID string) *dbx.SelectQuery {
+	q := app.RecordQuery(integrations.Collection).AndWhere(dbx.HashExp{"service": Service, "deletedAt": ""})
+	if teamID != "" {
+		q.AndWhere(dbx.HashExp{"teamId": teamID})
+	}
+	return q
 }
+
+// find is the GitLab integrations of the team, or of every team when it is
+// empty, that match where.
+func find(app core.App, teamID string, where dbx.Expression) ([]*core.Record, error) {
+	var list []*core.Record
+	return list, query(app, teamID).AndWhere(where).All(&list)
+}
+
+// findOne is the first of them, or nil.
+func findOne(app core.App, teamID string, where dbx.Expression) (*core.Record, error) {
+	rec := &core.Record{}
+	err := query(app, teamID).AndWhere(where).Limit(1).One(rec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return rec, err
+}
+
+// onInstance matches integrations with the self-hosted instance.
+func onInstance(instance string) dbx.Expression {
+	return dbx.NewExp("json_extract([[settings]], '$.gitlab.url') = {:instance}", dbx.Params{"instance": instance})
+}
+
+// authenticated matches integrations whose authentication exists.
+var authenticated = dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")
 
 // unfurl is GitLab.unfurl: a resource of the instance of the first of the
 // team's integrations whose URL it is on, read with that integration's
@@ -189,16 +212,18 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if actor == nil {
 		return nil, nil
 	}
-	list, err := teamIntegrations(app, actor.TeamID())
-	if err != nil || len(list) == 0 {
+	list, err := find(app, actor.TeamID(), authenticated)
+	if err != nil {
 		return nil, err
 	}
 	var (
 		r           *resource
 		integration *core.Record
+		instance    string
 	)
 	for _, rec := range list {
-		if r = parseURL(raw, instanceURL(rec)); r != nil {
+		instance = instanceURL(rec)
+		if r = parseURL(raw, instance); r != nil {
 			integration = rec
 			break
 		}
@@ -210,9 +235,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if err != nil || authn == nil {
 		return nil, err
 	}
-
-	instance := instanceURL(integration)
-	token := integrations.RefreshTokenIfNeeded(app, p.deps.SecretKey, authn, func(refreshToken string) (*integrations.TokenResponse, error) {
+	token := integrations.RefreshTokenIfNeeded(ctx, app, p.deps.SecretKey, authn, func(ctx context.Context, refreshToken string) (*integrations.TokenResponse, error) {
 		return p.gl.requestToken(ctx, instance, map[string]string{
 			"refresh_token": refreshToken,
 			"client_id":     cmp.Or(authn.ClientID, p.cfg.ClientID),

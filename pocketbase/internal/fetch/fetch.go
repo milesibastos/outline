@@ -323,24 +323,21 @@ func CheckURL(ctx context.Context, raw string, cloudHosted bool) error {
 	}
 	host := u.Hostname()
 	f := &filter{allow: parsePrefixes(splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))), resolver: net.DefaultResolver}
-	hint := ""
-	if !cloudHosted {
-		hint = " To allow this request, add the IP address or CIDR range to the ALLOWED_PRIVATE_IP_ADDRESSES environment variable."
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if f.check(host, ip) != nil {
-			return fmt.Errorf("DNS lookup %s is not allowed.%s", host, hint)
-		}
+	err = f.checkHost(ctx, host)
+	var blocked *BlockedAddressError
+	switch {
+	case err == nil:
 		return nil
-	}
-	ips, err := f.resolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
+	case !errors.As(err, &blocked):
 		return fmt.Errorf("DNS lookup for %s failed.", host)
 	}
-	for _, ip := range ips {
-		if f.check(host, ip) != nil {
-			return fmt.Errorf("DNS lookup %s (%s) is not allowed.%s", ip.Unmap(), host, hint)
-		}
+	msg := "DNS lookup " + blocked.Address.String()
+	if _, literal := netip.ParseAddr(host); literal != nil {
+		msg += " (" + host + ")"
 	}
-	return nil
+	msg += " is not allowed."
+	if !cloudHosted {
+		msg += " To allow this request, add the IP address or CIDR range to the ALLOWED_PRIVATE_IP_ADDRESSES environment variable."
+	}
+	return errors.New(msg)
 }

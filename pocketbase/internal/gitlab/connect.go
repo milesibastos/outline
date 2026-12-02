@@ -6,11 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -35,28 +33,17 @@ func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	)
 }
 
-// pendingAuthentication is the user's IntegrationAuthentication that
-// gitlab.connect left for a self-hosted instance, with the instance's OAuth
-// app and no token yet, or nil.
-func pendingAuthentication(app core.App, userID, teamID string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(integrations.AuthenticationsCollection).
-		AndWhere(dbx.HashExp{"service": Service, "userId": userID, "teamId": teamID, "token": ""}).
-		Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
+// pending matches the user's IntegrationAuthentications that gitlab.connect
+// left for a self-hosted instance, with the instance's OAuth app and no
+// token yet.
+func pending(userID, teamID string) dbx.HashExp {
+	return dbx.HashExp{"service": Service, "userId": userID, "teamId": teamID, "token": ""}
 }
 
-// findIntegration is the team's GitLab integration that matches where, or
-// nil.
-func findIntegration(app core.App, teamID string, where dbx.Expression) (*core.Record, error) {
+// pendingAuthentication is the first of them, or nil.
+func pendingAuthentication(app core.App, userID, teamID string) (*core.Record, error) {
 	rec := &core.Record{}
-	err := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "teamId": teamID, "deletedAt": ""}).
-		AndWhere(where).
-		Limit(1).One(rec)
+	err := app.RecordQuery(integrations.AuthenticationsCollection).AndWhere(pending(userID, teamID)).Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -68,12 +55,15 @@ func findIntegration(app core.App, teamID string, where dbx.Expression) (*core.R
 // a pending authentication for the callback.
 func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	var in struct{ url, clientID, clientSecret string }
-	for key, dest := range map[string]*string{"url": &in.url, "clientId": &in.clientID, "clientSecret": &in.clientSecret} {
-		v, _, err := api.Get[string](b, key)
+	for _, f := range []struct {
+		key  string
+		dest *string
+	}{{"url", &in.url}, {"clientId", &in.clientID}, {"clientSecret", &in.clientSecret}} {
+		v, _, err := api.Get[string](b, f.key)
 		if err != nil {
-			return api.ValidationError("body.%s: Invalid input: expected string", key)
+			return api.ValidationError("body.%s: Invalid input: expected string", f.key)
 		}
-		*dest = v
+		*f.dest = v
 	}
 	if in.url != "" {
 		if !api.IsURL(in.url) {
@@ -101,10 +91,10 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	if all {
 		err := r.E.App.RunInTransaction(func(tx core.App) error {
 			// Stale pending authentications of the user go.
-			if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, dbx.HashExp{"service": Service, "userId": user.Id, "teamId": teamID, "token": ""}).Execute(); err != nil {
+			if _, err := tx.DB().Delete(integrations.AuthenticationsCollection, pending(user.Id, teamID)).Execute(); err != nil {
 				return err
 			}
-			existing, err := findIntegration(tx, teamID, dbx.NewExp("json_extract([[settings]], '$.gitlab.url') = {:url}", dbx.Params{"url": instance}))
+			existing, err := findOne(tx, teamID, onInstance(instance))
 			if err != nil {
 				return err
 			}
@@ -149,7 +139,8 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	return api.OK(r.E, map[string]any{"data": map[string]any{"redirectUrl": redirect}})
 }
 
-// validateCallback is GitLabCallbackSchema.
+// validateCallback is GitLabCallbackSchema, which unlike the other
+// callbacks' (auth.CheckCodeOrError) takes a code and an error together.
 func validateCallback(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
 	switch {
@@ -194,7 +185,7 @@ func (p *Plugin) callback(e *core.RequestEvent) error {
 // send the user.
 func (p *Plugin) install(r *service.Request, code string) (string, error) {
 	app, user, teamID := r.E.App, r.Actor.User, r.Actor.TeamID()
-	pending, err := pendingAuthentication(app, user.Id, teamID)
+	pendingAuthn, err := pendingAuthentication(app, user.Id, teamID)
 	if err != nil {
 		return "", err
 	}
@@ -206,14 +197,14 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		instance string
 		creds    = &integrations.Authentication{}
 	)
-	if pending != nil {
-		if existing, err = findIntegration(app, teamID, dbx.HashExp{"authenticationId": pending.Id}); err != nil {
+	if pendingAuthn != nil {
+		if existing, err = findOne(app, teamID, dbx.HashExp{"authenticationId": pendingAuthn.Id}); err != nil {
 			return "", err
 		}
 		if existing != nil {
 			instance = instanceURL(existing)
 		}
-		if creds, err = integrations.LoadAuthentication(pending, p.deps.SecretKey); err != nil {
+		if creds, err = integrations.LoadAuthentication(pendingAuthn, p.deps.SecretKey); err != nil {
 			return "", err
 		}
 	}
@@ -237,11 +228,11 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 	}
 
 	// The same GitLab account cannot be connected twice.
-	where := dbx.And(dbx.NewExp("json_extract([[settings]], '$.gitlab.installation.id') = {:id}", dbx.Params{"id": glu.ID}))
+	var where dbx.Expression = dbx.NewExp("json_extract([[settings]], '$.gitlab.installation.id') = {:id}", dbx.Params{"id": glu.ID})
 	if existing != nil {
 		where = dbx.And(where, dbx.Not(dbx.HashExp{"id": existing.Id}))
 	}
-	duplicate, err := findIntegration(app, teamID, where)
+	duplicate, err := findOne(app, teamID, where)
 	if err != nil {
 		return "", err
 	}
@@ -249,20 +240,14 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		return errorURL("duplicate_account"), nil
 	}
 
-	var expires any
-	if token.ExpiresIn > 0 {
-		expires, _ = types.ParseDateTime(time.Now().Add(time.Duration(token.ExpiresIn) * time.Second))
-	}
-	tokens := map[string]any{
-		"token": token.AccessToken, "refreshToken": token.RefreshToken, "expiresAt": expires,
-		"scopes": strings.Split(token.Scope, " "),
-	}
+	tokens := token.Columns()
+	tokens["scopes"] = strings.Split(token.Scope, " ")
 	installed := map[string]any{"gitlab": settings{URL: instance, Installation: &installation{
 		ID: glu.ID, Account: account{ID: glu.ID, Name: glu.Username, AvatarURL: glu.AvatarURL},
 	}}}
 
 	err = app.RunInTransaction(func(tx core.App) error {
-		authn := pending
+		authn := pendingAuthn
 		if authn != nil {
 			err = integrations.UpdateAuthentication(tx, p.deps.SecretKey, authn, tokens)
 		} else {

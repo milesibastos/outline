@@ -1,6 +1,7 @@
 package integrations_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -37,7 +38,7 @@ func TestRefreshTokenIfNeeded(t *testing.T) {
 		return a
 	}
 	var calls atomic.Int32
-	refresh := func(refreshToken string) (*integrations.TokenResponse, error) {
+	refresh := func(_ context.Context, refreshToken string) (*integrations.TokenResponse, error) {
 		calls.Add(1)
 		time.Sleep(20 * time.Millisecond)
 		return &integrations.TokenResponse{AccessToken: "new", ExpiresIn: 3600}, nil
@@ -45,7 +46,7 @@ func TestRefreshTokenIfNeeded(t *testing.T) {
 
 	// Tokens without an expiry, far from it, or without a refresh token stay.
 	for _, a := range []*integrations.Authentication{save(time.Time{}, "r"), save(time.Now().Add(time.Hour), "r"), save(time.Now(), "")} {
-		if got := integrations.RefreshTokenIfNeeded(app, secretKey, a, refresh); got != "old" {
+		if got := integrations.RefreshTokenIfNeeded(t.Context(), app, secretKey, a, refresh); got != "old" {
 			t.Errorf("token %q", got)
 		}
 	}
@@ -59,7 +60,7 @@ func TestRefreshTokenIfNeeded(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			if got := integrations.RefreshTokenIfNeeded(app, secretKey, a, refresh); got != "new" {
+			if got := integrations.RefreshTokenIfNeeded(t.Context(), app, secretKey, a, refresh); got != "new" {
 				t.Errorf("token %q", got)
 			}
 		})
@@ -75,13 +76,13 @@ func TestRefreshTokenIfNeeded(t *testing.T) {
 	}
 
 	// One already refreshed elsewhere is read again instead.
-	if got := integrations.RefreshTokenIfNeeded(app, secretKey, a, refresh); got != "new" || calls.Load() != 1 {
+	if got := integrations.RefreshTokenIfNeeded(t.Context(), app, secretKey, a, refresh); got != "new" || calls.Load() != 1 {
 		t.Errorf("stale copy: %q, %d calls", got, calls.Load())
 	}
 
 	// A failed refresh keeps the current token.
 	b := save(time.Now(), "r")
-	got := integrations.RefreshTokenIfNeeded(app, secretKey, b, func(string) (*integrations.TokenResponse, error) { return nil, errors.New("boom") })
+	got := integrations.RefreshTokenIfNeeded(t.Context(), app, secretKey, b, func(context.Context, string) (*integrations.TokenResponse, error) { return nil, errors.New("boom") })
 	if got != "old" {
 		t.Errorf("failed refresh %q", got)
 	}

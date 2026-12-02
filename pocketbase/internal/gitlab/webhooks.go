@@ -1,11 +1,12 @@
 package gitlab
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 )
 
 // webhookTeamsKey keeps the teams whose self-hosted instance signed a
@@ -32,10 +34,12 @@ func (p *Plugin) webhookSecret(e *core.RequestEvent) (string, error) {
 	if instance == "" || instance == defaultURL {
 		return p.cfg.ClientSecret, nil
 	}
+	// The authentications of the instance's integrations, whose team is
+	// the integration's.
 	var list []*core.Record
-	err := e.App.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "deletedAt": ""}).
-		AndWhere(dbx.NewExp("json_extract([[settings]], '$.gitlab.url') = {:url}", dbx.Params{"url": instance})).
+	err := e.App.RecordQuery(integrations.AuthenticationsCollection).
+		AndWhere(dbx.NewExp("[[id]] IN (SELECT [[authenticationId]] FROM {{"+integrations.Collection+"}} WHERE [[service]] = {:service} AND [[deletedAt]] = '' AND json_extract([[settings]], '$.gitlab.url') = {:instance})",
+			dbx.Params{"service": Service, "instance": instance})).
 		All(&list)
 	if err != nil {
 		return "", err
@@ -46,14 +50,16 @@ func (p *Plugin) webhookSecret(e *core.RequestEvent) (string, error) {
 		teamIDs []string
 	)
 	for _, rec := range list {
-		authn, err := p.authentication(e.App, rec)
-		if err != nil {
-			return "", err
+		var candidate string
+		if stored := rec.GetString("clientSecret"); stored != "" {
+			if err := vault.Decrypt(p.deps.SecretKey, stored, &candidate); err != nil {
+				return "", err
+			}
 		}
-		if authn == nil || authn.ClientSecret == "" || subtle.ConstantTimeCompare([]byte(authn.ClientSecret), []byte(token)) != 1 {
+		if candidate == "" || subtle.ConstantTimeCompare([]byte(candidate), []byte(token)) != 1 {
 			continue
 		}
-		secret = authn.ClientSecret
+		secret = candidate
 		if teamID := rec.GetString("teamId"); !slices.Contains(teamIDs, teamID) {
 			teamIDs = append(teamIDs, teamID)
 		}
@@ -77,19 +83,23 @@ func (p *Plugin) receiveWebhook(e *core.RequestEvent) error {
 	if err != nil {
 		return api.InvalidRequestError("could not read the request body")
 	}
-	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 		return api.InvalidRequestError("request body must be a JSON object")
 	}
 	teamIDs, _ := e.Get(webhookTeamsKey).([]string)
 	if len(teamIDs) == 0 {
 		teamIDs = []string{""}
 	}
-	for _, teamID := range teamIDs {
-		err := p.webhook.Schedule(e.App, webhookProps{HookID: e.Request.Header.Get("X-Gitlab-Webhook-UUID"), Payload: raw, TeamID: teamID})
-		if err != nil {
-			return err
+	err = e.App.RunInTransaction(func(tx core.App) error {
+		for _, teamID := range teamIDs {
+			if err := p.webhook.Schedule(tx, webhookProps{HookID: e.Request.Header.Get("X-Gitlab-Webhook-UUID"), Payload: raw, TeamID: teamID}); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	return e.NoContent(http.StatusAccepted)
 }
@@ -97,24 +107,27 @@ func (p *Plugin) receiveWebhook(e *core.RequestEvent) error {
 // webhookPayload is the part of system hooks the task reads. Ids may come
 // as numbers or strings.
 type webhookPayload struct {
-	EventName          string `json:"event_name"`
-	OldFullPath        string `json:"old_full_path"`
-	OldUsername        string `json:"old_username"`
-	FullPath           string `json:"full_path"`
-	Username           string `json:"username"`
-	GroupID            any    `json:"group_id"`
-	UserID             any    `json:"user_id"`
-	ProjectID          any    `json:"project_id"`
-	ProjectNamespaceID any    `json:"project_namespace_id"`
-	Name               string `json:"name"`
-	PathWithNamespace  string `json:"path_with_namespace"`
-	Changes            []struct {
-		Before string `json:"before"`
-	} `json:"changes"`
-	Project *struct {
+	EventName          string      `json:"event_name"`
+	OldFullPath        string      `json:"old_full_path"`
+	OldUsername        string      `json:"old_username"`
+	FullPath           string      `json:"full_path"`
+	Username           string      `json:"username"`
+	GroupID            any         `json:"group_id"`
+	UserID             any         `json:"user_id"`
+	ProjectID          any         `json:"project_id"`
+	ProjectNamespaceID any         `json:"project_namespace_id"`
+	Name               string      `json:"name"`
+	PathWithNamespace  string      `json:"path_with_namespace"`
+	Changes            []refChange `json:"changes"`
+	Project            *struct {
 		Name              string `json:"name"`
 		PathWithNamespace string `json:"path_with_namespace"`
 	} `json:"project"`
+}
+
+// refChange is a ref a push changed.
+type refChange struct {
+	Before string `json:"before"`
 }
 
 // id formats an id of a payload, or is empty when there is none.
@@ -154,17 +167,27 @@ func (p *Plugin) handleWebhook(ctx context.Context, app core.App, props webhookP
 	return nil
 }
 
-// find is the GitLab integrations of the team, or of every team when it is
-// empty, that match where.
-func find(app core.App, teamID string, where dbx.Expression) ([]*core.Record, error) {
-	q := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "deletedAt": ""}).
-		AndWhere(where)
-	if teamID != "" {
-		q.AndWhere(dbx.HashExp{"teamId": teamID})
+// forEach runs fn on the GitLab integrations of the team, or of every team
+// when it is empty, that match where, or warns that the event has none.
+func forEach(app core.App, teamID string, where dbx.Expression, event string, fn func(*core.Record) error) error {
+	list, err := find(app, teamID, where)
+	if err != nil {
+		return err
 	}
-	var list []*core.Record
-	return list, q.All(&list)
+	if len(list) == 0 {
+		app.Logger().Warn("GitLab " + event + " event without integration")
+	}
+	for _, rec := range list {
+		if err := fn(rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// change changes the integration's issue sources.
+func change(app core.App, fn func([]integrations.IssueSource) []integrations.IssueSource) func(*core.Record) error {
+	return func(rec *core.Record) error { return integrations.UpdateIssueSources(app, rec.Id, fn) }
 }
 
 // hasSource matches integrations with an issue source whose field at path
@@ -190,121 +213,81 @@ func parentPath(path string) string {
 // updateNamespace renames the owner of the sources of a renamed group or
 // user, in the first integration that has one.
 func updateNamespace(app core.App, teamID string, payload webhookPayload) error {
-	name := payload.OldFullPath
-	if name == "" {
-		name = payload.OldUsername
-	}
-	list, err := find(app, teamID, hasSource("$.owner.name", name))
+	name := cmp.Or(payload.OldFullPath, payload.OldUsername)
+	rec, err := findOne(app, teamID, hasSource("$.owner.name", name))
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
+	if rec == nil {
 		app.Logger().Warn("GitLab namespace_update event without integration")
 		return nil
 	}
-	newName := payload.FullPath
-	if newName == "" {
-		newName = payload.Username
-	}
+	newName := cmp.Or(payload.FullPath, payload.Username)
 	if newName == "" {
 		app.Logger().Warn("GitLab namespace_update event without new name")
 		return nil
 	}
-	return integrations.UpdateIssueSources(app, list[0].Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
-		out := slices.Clone(sources)
-		for i, s := range out {
+	return change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+		for i, s := range sources {
 			if s.Owner.Name == name {
-				if groupID := id(payload.GroupID); groupID != "" {
-					out[i].Owner.ID = groupID
-				}
-				out[i].Owner.Name = newName
+				sources[i].Owner = integrations.Owner{ID: cmp.Or(id(payload.GroupID), s.Owner.ID), Name: newName}
 			}
 		}
-		return out
-	})
+		return sources
+	})(rec)
 }
 
 // destroyNamespace drops the sources of a deleted group from the
 // integrations, or deletes the integrations of a deleted user.
 func destroyNamespace(app core.App, teamID string, payload webhookPayload) error {
-	userID := id(payload.UserID)
-	var where dbx.Expression
-	switch {
-	case userID != "":
-		where = ofAccount(userID)
-	case payload.FullPath != "":
-		where = hasSource("$.owner.name", payload.FullPath)
-	default:
-		app.Logger().Warn("GitLab namespace_destroy event without user_id or full_path")
-		return nil
-	}
-	list, err := find(app, teamID, where)
-	if err != nil {
-		return err
-	}
-	if len(list) == 0 {
-		app.Logger().Warn("GitLab namespace_destroy event without integration")
-		return nil
-	}
-	for _, rec := range list {
-		if payload.FullPath != "" {
-			err = integrations.UpdateIssueSources(app, rec.Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
-				return slices.DeleteFunc(slices.Clone(sources), func(s integrations.IssueSource) bool { return s.Owner.Name == payload.FullPath })
-			})
-		} else {
+	// Sources of the namespace go when its path is known, as Node does even
+	// for a user's hook that has one.
+	var fn func(*core.Record) error
+	if path := payload.FullPath; path != "" {
+		fn = change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+			return slices.DeleteFunc(sources, func(s integrations.IssueSource) bool { return s.Owner.Name == path })
+		})
+	} else {
+		fn = func(rec *core.Record) error {
 			rec.Set("deletedAt", types.NowDateTime())
-			err = app.Save(rec)
-		}
-		if err != nil {
-			return err
+			return app.Save(rec)
 		}
 	}
+	switch userID := id(payload.UserID); {
+	case userID != "":
+		return forEach(app, teamID, ofAccount(userID), "namespace_destroy", fn)
+	case payload.FullPath != "":
+		return forEach(app, teamID, hasSource("$.owner.name", payload.FullPath), "namespace_destroy", fn)
+	}
+	app.Logger().Warn("GitLab namespace_destroy event without user_id or full_path")
 	return nil
 }
 
 // destroyProject drops a deleted project from the integrations' sources.
 func destroyProject(app core.App, teamID string, payload webhookPayload) error {
 	projectID := id(payload.ProjectID)
-	list, err := find(app, teamID, hasSource("$.id", projectID))
-	if err != nil {
-		return err
-	}
-	if len(list) == 0 {
-		app.Logger().Warn("GitLab project_destroy event without integration")
-		return nil
-	}
-	for _, rec := range list {
-		err := integrations.UpdateIssueSources(app, rec.Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
-			return slices.DeleteFunc(slices.Clone(sources), func(s integrations.IssueSource) bool { return s.ID == projectID })
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return forEach(app, teamID, hasSource("$.id", projectID), "project_destroy", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+		return slices.DeleteFunc(sources, func(s integrations.IssueSource) bool { return s.ID == projectID })
+	}))
 }
 
-// newBranch is the commit a push that creates a repository starts from.
-var newBranch = regexp.MustCompile(`^0{40}$`)
+// newRepository is the commit a push that creates a repository starts from.
+var newRepository = strings.Repeat("0", 40)
 
 // createProject adds a project created by a user to the sources of the
 // first integration that connects them: a repository_update whose changes
 // start from no commit.
 func createProject(app core.App, teamID string, payload webhookPayload) error {
-	created := slices.ContainsFunc(payload.Changes, func(c struct {
-		Before string `json:"before"`
-	}) bool {
-		return newBranch.MatchString(c.Before)
-	})
+	created := slices.ContainsFunc(payload.Changes, func(c refChange) bool { return c.Before == newRepository })
 	projectID := id(payload.ProjectID)
 	if !created || payload.Project == nil || projectID == "" {
 		return nil
 	}
-	list, err := find(app, teamID, ofAccount(id(payload.UserID)))
+	rec, err := findOne(app, teamID, ofAccount(id(payload.UserID)))
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
+	if rec == nil {
 		app.Logger().Warn("GitLab project_create event without integration")
 		return nil
 	}
@@ -315,9 +298,9 @@ func createProject(app core.App, teamID string, payload webhookPayload) error {
 		Owner:   integrations.Owner{Name: parentPath(payload.Project.PathWithNamespace)},
 		Service: Service,
 	}
-	return integrations.UpdateIssueSources(app, list[0].Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
-		return append(slices.Clone(sources), source)
-	})
+	return change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+		return append(sources, source)
+	})(rec)
 }
 
 // updateProject renames or moves a project in the integrations' sources.
@@ -326,26 +309,11 @@ func updateProject(app core.App, teamID string, payload webhookPayload) error {
 		return nil
 	}
 	projectID := id(payload.ProjectID)
-	list, err := find(app, teamID, hasSource("$.id", projectID))
-	if err != nil {
-		return err
-	}
-	if len(list) == 0 {
-		app.Logger().Warn("GitLab project_update event without integration")
-		return nil
-	}
-	for _, rec := range list {
-		err := integrations.UpdateIssueSources(app, rec.Id, func(sources []integrations.IssueSource) []integrations.IssueSource {
-			out := slices.Clone(sources)
-			if i := slices.IndexFunc(out, func(s integrations.IssueSource) bool { return s.ID == projectID }); i >= 0 {
-				out[i].Name = payload.Name
-				out[i].Owner = integrations.Owner{ID: id(payload.ProjectNamespaceID), Name: parentPath(payload.PathWithNamespace)}
-			}
-			return out
-		})
-		if err != nil {
-			return err
+	return forEach(app, teamID, hasSource("$.id", projectID), "project_update", change(app, func(sources []integrations.IssueSource) []integrations.IssueSource {
+		if i := slices.IndexFunc(sources, func(s integrations.IssueSource) bool { return s.ID == projectID }); i >= 0 {
+			sources[i].Name = payload.Name
+			sources[i].Owner = integrations.Owner{ID: id(payload.ProjectNamespaceID), Name: parentPath(payload.PathWithNamespace)}
 		}
-	}
-	return nil
+		return sources
+	}))
 }

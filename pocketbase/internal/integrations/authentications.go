@@ -1,7 +1,7 @@
 package integrations
 
 import (
-	"cmp"
+	"context"
 	"slices"
 	"time"
 
@@ -86,6 +86,20 @@ type TokenResponse struct {
 	Scope        string `json:"scope"`
 }
 
+// Columns are the IntegrationAuthentication columns the response sets:
+// the token, the refresh token when there is one, and the expiry when the
+// token has one.
+func (t *TokenResponse) Columns() map[string]any {
+	out := map[string]any{"token": t.AccessToken}
+	if t.RefreshToken != "" {
+		out["refreshToken"] = t.RefreshToken
+	}
+	if t.ExpiresIn > 0 {
+		out["expiresAt"], _ = types.ParseDateTime(time.Now().Add(time.Duration(t.ExpiresIn) * time.Second))
+	}
+	return out
+}
+
 // refreshes lets one refresh of a token run at a time, as the row lock of
 // refreshTokenIfNeeded does in Node: SQLite would hold its only writer for
 // the whole call to the service otherwise.
@@ -95,7 +109,10 @@ var refreshes singleflight.Group
 // the access token, refreshed with refresh when it expires in the next five
 // minutes and there is a refresh token. A failed refresh is logged and the
 // current token returned, as it may still work.
-func RefreshTokenIfNeeded(app core.App, secretKey string, a *Authentication, refresh func(refreshToken string) (*TokenResponse, error)) string {
+//
+// Concurrent callers share one refresh, which outlives the request that
+// started it.
+func RefreshTokenIfNeeded(ctx context.Context, app core.App, secretKey string, a *Authentication, refresh func(ctx context.Context, refreshToken string) (*TokenResponse, error)) string {
 	if !expiringSoon(a.Record) || a.RefreshToken == "" {
 		return a.Token
 	}
@@ -114,17 +131,11 @@ func RefreshTokenIfNeeded(app core.App, secretKey string, a *Authentication, ref
 			return current.Token, nil
 		}
 		app.Logger().Info("Refreshing "+service+" access token", "plugin", service)
-		res, err := refresh(current.RefreshToken)
+		res, err := refresh(context.WithoutCancel(ctx), current.RefreshToken)
 		if err != nil {
 			return nil, err
 		}
-		expires, _ := types.ParseDateTime(time.Now().Add(time.Duration(res.ExpiresIn) * time.Second))
-		err = UpdateAuthentication(app, secretKey, rec, map[string]any{
-			"token":        res.AccessToken,
-			"refreshToken": cmp.Or(res.RefreshToken, current.RefreshToken),
-			"expiresAt":    expires,
-		})
-		if err != nil {
+		if err := UpdateAuthentication(app, secretKey, rec, res.Columns()); err != nil {
 			return nil, err
 		}
 		app.Logger().Info("Successfully refreshed "+service+" access token", "plugin", service)
@@ -151,7 +162,9 @@ func AuthenticationToken(app core.App, secretKey, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var token string
-	err = vault.Decrypt(secretKey, rec.GetString("token"), &token)
-	return token, err
+	a, err := LoadAuthentication(rec, secretKey)
+	if err != nil {
+		return "", err
+	}
+	return a.Token, nil
 }

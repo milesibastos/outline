@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
@@ -259,8 +258,8 @@ func sanitizeMarkdown(text string) *string {
 		return nil
 	}
 	result := text
-	if utf8.RuneCountInString(text) > maxDescriptionLength {
-		result = string([]rune(text)[:maxDescriptionLength])
+	if cut := runeOffset(text, maxDescriptionLength); cut < len(text) {
+		result = text[:cut]
 
 		// Drop a comment or front matter block the cut left open.
 		if open := strings.LastIndex(result, "<!--"); open > strings.LastIndex(result, "-->") {
@@ -289,4 +288,15 @@ func sanitizeMarkdown(text string) *string {
 		return nil
 	}
 	return &result
+}
+
+// runeOffset is the byte offset of the nth rune of s, or len(s).
+func runeOffset(s string, n int) int {
+	for i := range s {
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	return len(s)
 }
