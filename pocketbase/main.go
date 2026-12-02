@@ -17,6 +17,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/comments"
+	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -32,6 +33,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
@@ -91,6 +93,9 @@ func main() {
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
+	revisions.Register(app, deps)
+	revisions.RegisterTasks(app, queue, deps)
+	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
@@ -98,6 +103,7 @@ func main() {
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
+	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
