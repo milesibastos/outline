@@ -13,8 +13,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -76,14 +76,14 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 		if format == "" {
 			return api.InvalidRequestError("format needed for exporting nested documents")
 		}
-		source := collections.ExportSource{Name: displayTitle(d.Record), DocumentID: d.Id}
+		source := fileoperations.ExportSource{Name: displayTitle(d.Record), DocumentID: d.Id}
 
 		// The owner is stored on the export, as a document can move out of
 		// the personal collection after it was exported.
 		if d.Collection != nil && d.Collection.GetString("ownerId") != "" {
 			source.Options = map[string]any{"personalOwnerId": d.Collection.GetString("ownerId")}
 		}
-		return collections.CreateExport(r, format, source)
+		return fileoperations.CreateExport(r, format, source)
 	}
 
 	data, err := content.DocumentData(r.Ctx, h.deps.Content, storedContent(d.Record), d.GetString("state"), d.GetString("text"))

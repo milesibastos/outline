@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -50,7 +51,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	f := &fixture{app: app, collab: &content.Stub{}, jobs: &testutil.Jobs{}, published: &published{}}
 	deps := service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published}
-	events.Register(app, deps.Events, collections.Audited...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, fileoperations.Audited)...)
 	collections.Register(app, deps)
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")

@@ -267,7 +267,8 @@ the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
 main.go builds one service.Deps for every group and registers auditing once
-for the collections the groups write (collections.Audited). Pins, which the
+for the collections the groups write (collections.Audited, documents.Audited
+and fileoperations.Audited). Pins, which the
 groups also delete, are audited by repo.RegisterHooks, so it must be
 registered with them; events.Register panics if a collection is registered
 twice. Writes go through SaveWithContext with event options, so each one is

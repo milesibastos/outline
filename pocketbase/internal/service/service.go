@@ -165,6 +165,10 @@ type Route struct {
 	// Role is the lowest role allowed, as auth({ role }) (member lets
 	// admins and members in).
 	Role string
+
+	// GET serves the route on GET too, with the body read from the query
+	// string (router.register with ["get", "post"]).
+	GET bool
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -177,7 +181,7 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		api.RequireCSRFToken(d.SecretKey, auth.SessionCookie),
 	)
 	for _, rt := range routes {
-		route := g.POST("/"+rt.Name, func(e *core.RequestEvent) error {
+		handle := func(e *core.RequestEvent) error {
 			if rt.Role != "" {
 				if user, _ := auth.CurrentUser(e); !policy.RoleAtLeast(user.GetString("role"), rt.Role) {
 					return api.RoleRequiredError(rt.Role)
@@ -188,9 +192,15 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 				return err
 			}
 			return rt.Fn(NewRequest(e, d), b)
-		})
+		}
+		bound := []*router.Route[*core.RequestEvent]{g.POST("/"+rt.Name, handle)}
+		if rt.GET {
+			bound = append(bound, g.GET("/"+rt.Name, handle))
+		}
 		if rt.Limit != nil {
-			route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+			for _, route := range bound {
+				route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+			}
 		}
 	}
 }

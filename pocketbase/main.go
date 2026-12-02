@@ -16,6 +16,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
@@ -66,9 +67,10 @@ func main() {
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
+	fileoperations.Register(app, deps)
 	documents.RegisterTasks(queue)
 
 	// Copies an existing Outline Postgres database into this one.
