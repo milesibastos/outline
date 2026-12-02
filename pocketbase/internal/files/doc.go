@@ -12,9 +12,12 @@ The endpoints keep the Node server's request and response shapes, so the web
 client's upload flow works unchanged: attachments.create returns a signed
 form for files.create (mode "post"), and downloads go through
 attachments.redirect to a signed files.get URL. Also ported:
-attachments.list, attachments.delete (which removes the file too), Range
-requests, the per-preset size limits, content types and ACLs, CSRF checks and
-rate limits, and the hourly cleanup of expired import uploads. Errors use
+attachments.list, attachments.delete (which removes the file too),
+attachments.createFromUrl (which downloads remote and data: URLs through
+internal/fetch, so private addresses are refused unless listed in
+ALLOWED_PRIVATE_IP_ADDRESSES), Range requests, the per-preset size limits,
+content types and ACLs, CSRF checks and rate limits, and the hourly cleanup
+of expired import uploads. Errors use
 Outline's {ok, error, status, message} envelope from internal/api.
 
 # Configuration
@@ -47,9 +50,12 @@ Attaching files to a document and listing its attachments check Outline's
 document policies from internal/policy (Config.CanUpdateDocument and
 Config.CanReadDocument).
 
+attachments.createFromUrl downloads in the request instead of scheduling
+UploadAttachmentFromUrlTask and waiting for it, with the same result: the
+attachment, or a 400 and no attachment.
+
 # Not ported yet
 
-  - attachments.createFromUrl, presigned PUT uploads, and audit events for
-    attachment changes.
+  - Presigned PUT uploads, and audit events for attachment changes.
 */
 package files
