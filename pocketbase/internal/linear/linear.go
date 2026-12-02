@@ -128,10 +128,11 @@ type resource struct {
 }
 
 // parseURL is Linear.parseUrl, or nil when the URL is not an issue or a
-// project of linear.app.
+// project of linear.app. The host matches in any case, as WHATWG URL
+// parsing lowercases it in the Node server.
 func parseURL(raw string) *resource {
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() != "linear.app" {
+	if err != nil || !strings.EqualFold(u.Hostname(), "linear.app") {
 		return nil
 	}
 	parts := strings.Split(u.Path, "/")

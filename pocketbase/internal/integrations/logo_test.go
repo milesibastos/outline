@@ -2,8 +2,11 @@ package integrations
 
 import (
 	"context"
+	"net/http"
 	"reflect"
 	"testing"
+
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -86,4 +89,26 @@ func TestUploadLogo(t *testing.T) {
 		t.Errorf("stored file: %v", err)
 	}
 
+	// An integration removed during the download keeps no copy.
+	remote.Handle("GET cdn.test/gone.png", func(*http.Request, string) testutil.FakeRoute {
+		gone, err := app.FindRecordById(Collection, integration.Id)
+		if err != nil {
+			t.Error(err)
+		} else {
+			gone.Set("deletedAt", types.NowDateTime())
+			if err := app.Save(gone); err != nil {
+				t.Error(err)
+			}
+		}
+		return testutil.FakeRoute{Status: 200, Body: "\x89PNG\r\n\x1a\nfake image"}
+	})
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/gone.png", SettingsPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if n := remote.Sent("GET cdn.test/gone.png"); n != 1 {
+		t.Errorf("downloads of the logo = %d", n)
+	}
+	if n := testutil.Count(t, app, "attachments"); n != 1 {
+		t.Errorf("attachments after the integration went away = %d", n)
+	}
 }
