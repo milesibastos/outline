@@ -280,12 +280,16 @@ function htmlOptions(body: Body): HTMLOptions {
   };
 }
 
+function isBody(value: unknown): value is Body {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
 function revision(body: Body): DocumentSource {
   const value = body.revision;
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isBody(value)) {
     throw ValidationError("revision must be an object");
   }
-  return source(value as Body);
+  return source(value);
 }
 
 /** Reads a document's state, content and text. */

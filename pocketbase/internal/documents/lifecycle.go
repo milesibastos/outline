@@ -302,6 +302,10 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 			if restored, err = h.restoreRevision(r, id, revisionID); err != nil {
 				return err
 			}
+			if restored != nil {
+				// Later reads use the document's id rather than a slug.
+				id = restored.base.Id
+			}
 		}
 		err = writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
 			if d.IsActive() {
@@ -309,7 +313,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 					return api.AuthorizationError()
 				}
 				if revisionID == "" {
-					return api.ValidationError("revisionId is required")
+					return api.ParamRequiredError("revisionId is required")
 				}
 				if restored == nil || changedSince(restored.base, d.Record) {
 					return errDocumentChanged
@@ -363,6 +367,7 @@ func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*
 	if rev == nil {
 		return nil, api.NotFoundError()
 	}
+
 	// The document's "restore" policy on the revision.
 	if rev.GetString("documentId") != d.Id {
 		return nil, api.AuthorizationError()
@@ -383,6 +388,7 @@ func (h *handlers) restoreRevision(r *service.Request, id, revisionID string) (*
 func (rr *restoredRevision) apply(d *core.Record) {
 	d.Set("content", types.JSONRaw(rr.out.Content))
 	d.Set("text", rr.out.Text)
+
 	// Without state before, the sidecar returns none.
 	d.Set("state", rr.out.State)
 	for _, key := range []string{"title", "icon", "color"} {
