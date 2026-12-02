@@ -304,7 +304,10 @@ position. Descendants of an archived, deleted, restored or moved document
 are updated in bulk without the save hooks, where Outline saves each one.
 Templates share the documents table but are Outline's Template model:
 they only get a urlId from these hooks, and the documents.* endpoints do
-not find them. Hooks on user_permissions and group_permissions copy a
+not find them, nor list them with drafts. The templates.* endpoints and
+documents.templatize (internal/documents/templates.go) load them with
+policy.LoadDocuments and authorize them with policy.CanTemplate, and their
+events are named templates.* and carry no documentId (events.Record). Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
 UserMembership and GroupMembership do.
 

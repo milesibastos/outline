@@ -133,5 +133,8 @@ func CanonicalUUID(s string) (string, bool) {
 // DocumentPath is Document.getPath: /doc/<slug>-<urlId>.
 func DocumentPath(title, urlID string) string { return path("/doc/", title, urlID) }
 
+// TemplatePath is Template.path: /settings/templates/<slug>-<urlId>.
+func TemplatePath(title, urlID string) string { return path("/settings/templates/", title, urlID) }
+
 // CollectionPath is Collection.getPath: /collection/<slug>-<urlId>.
 func CollectionPath(name, urlID string) string { return path("/collection/", name, urlID) }

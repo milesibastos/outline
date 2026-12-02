@@ -195,8 +195,8 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return api.ValidationError("collectionId or parentDocumentId is required to publish")
 	}
 	if templateID != "" {
-		// Templates are applied with ProseMirror in the sidecar, which comes
-		// with the templates.* endpoints.
+		// Applying a template formats {date}, {time} and {datetime} in the
+		// user's locale with Intl, which the sidecar would have to do.
 		return api.InvalidRequestError("creating a document from a template is not supported yet")
 	}
 
