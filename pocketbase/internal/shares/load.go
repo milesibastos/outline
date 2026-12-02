@@ -25,7 +25,14 @@ type Public struct {
 
 	// Collection is the shared collection, or the shared document's.
 	Collection *core.Record
+
+	tree *node
 }
+
+// TreeIDs are the ids in the shared tree (getAllIdsInSharedTree): the
+// shared collection or document and the published documents under it. It
+// is nil when the share does not include child documents.
+func (p *Public) TreeIDs() []string { return p.tree.ids() }
 
 // LoadPublic is loadPublicShare without a collectionId: the published,
 // unrevoked share by id, or by urlId within teamID ("" for none, which a
@@ -37,7 +44,7 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Public{Share: ps.share, Team: ps.team, Document: ps.document, Collection: ps.collection}
+	p := &Public{Share: ps.share, Team: ps.team, Document: ps.document, Collection: ps.collection, tree: ps.tree}
 	if p.Collection == nil && ps.document != nil {
 		if p.Collection, err = liveRecord(app, "collections", ps.document.GetString("outlineCollectionId")); err != nil {
 			return nil, err

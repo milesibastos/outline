@@ -22,8 +22,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
-	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -53,6 +51,8 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 	h := &handlers{deps: deps, cfg: cfg}
 	perMinute25 := &service.Limit{Requests: 25, Window: time.Minute}
 	routes := []service.Route{
+		{Name: "shares.info", Fn: h.info, Optional: true},
+		{Name: "shares.subscribe", Fn: h.subscribe, Optional: true, Limit: &service.Limit{Requests: 10, Window: time.Hour}},
 		{Name: "shares.list", Fn: h.list},
 		{Name: "shares.create", Fn: h.create, Limit: perMinute25},
 		{Name: "shares.update", Fn: h.update},
@@ -67,41 +67,11 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 	})
 }
 
-// bindPublic binds the routes that also serve people who are not signed
-// in, as auth({ optional: true }) or no auth at all.
+// bindPublic binds the GET routes that serve people who are not signed in.
 func (h *handlers) bindPublic(r *router.Router[*core.RequestEvent]) {
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.deps.Auth))
-	g.POST("/shares.info", h.public(h.info))
 	g.GET("/shares.sitemap", h.sitemap).Bind(api.RateLimit(25, time.Minute, api.ByIP))
-	g.POST("/shares.subscribe", h.public(h.subscribe)).Bind(api.RateLimit(10, time.Hour, api.ByIP))
 	g.GET("/shares.confirmSubscription", h.confirmSubscription).Bind(api.RateLimit(10, time.Minute, api.ByIP))
 	g.GET("/shares.unsubscribe", h.unsubscribeLink)
 	g.POST("/shares.unsubscribe", h.unsubscribeOneClick)
-}
-
-// publicHandler serves a route whose request may have no actor.
-type publicHandler func(r *service.Request, b api.Body) error
-
-// public reads the body and builds the request of a route that may be
-// anonymous: Actor is nil without a session.
-func (h *handlers) public(fn publicHandler) func(e *core.RequestEvent) error {
-	return func(e *core.RequestEvent) error {
-		b, err := api.ReadBody(e)
-		if err != nil {
-			return err
-		}
-		if user, _ := auth.CurrentUser(e); user != nil {
-			return fn(service.NewRequest(e, h.deps), b)
-		}
-		ctx := reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()})
-		return fn(&service.Request{
-			E:   e,
-			Ctx: ctx,
-			Present: &present.Presenter{
-				App:        e.App,
-				Content:    h.deps.Content,
-				APIVersion: present.APIVersion(e.Request.Header.Get("x-api-version")),
-			},
-		}, b)
-	}
 }

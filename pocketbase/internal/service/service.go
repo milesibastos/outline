@@ -114,24 +114,28 @@ type Request struct {
 	Present *present.Presenter
 }
 
-// NewRequest builds the Request of a route behind auth.RequireUser.
+// NewRequest builds the Request of a route behind auth.RequireUser or
+// auth.OptionalUser. Without a signed-in user, Actor is nil.
 func NewRequest(e *core.RequestEvent, d Deps) *Request {
-	user, team := auth.CurrentUser(e)
-	actor := policy.NewActor(user, team)
-	ctx := reqctx.WithActor(e.Request.Context(), reqctx.Actor{
-		UserID: user.Id, TeamID: team.Id, AuthType: auth.CurrentAuthType(e), IP: e.RealIP(),
-	})
-	return &Request{
-		E:     e,
-		Actor: actor,
-		Ctx:   ctx,
+	r := &Request{
+		E: e,
 		Present: &present.Presenter{
 			App:        e.App,
 			Content:    d.Content,
 			APIVersion: present.APIVersion(e.Request.Header.Get("x-api-version")),
-			ViewerID:   user.Id,
 		},
 	}
+	user, team := auth.CurrentUser(e)
+	if user == nil {
+		r.Ctx = reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()})
+		return r
+	}
+	r.Actor = policy.NewActor(user, team)
+	r.Ctx = reqctx.WithActor(e.Request.Context(), reqctx.Actor{
+		UserID: user.Id, TeamID: team.Id, AuthType: auth.CurrentAuthType(e), IP: e.RealIP(),
+	})
+	r.Present.ViewerID = user.Id
+	return r
 }
 
 // Audited returns the request context with writes audited under the event
@@ -163,6 +167,11 @@ type Route struct {
 	// does on routes that only the web app may call, such as those that
 	// change how people sign in or record a view.
 	AppOnly bool
+
+	// Optional also serves callers who are not signed in, as
+	// auth({ optional: true }): the handler's Actor is nil for them, and
+	// the rate limit counts them by IP.
+	Optional bool
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
@@ -176,13 +185,14 @@ type Route struct {
 // builds its mux.
 func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	envelope := api.Envelope()
-	session := []*hook.Handler[*core.RequestEvent]{
-		auth.RequireUser(d.Auth),
-		api.RequireCSRFToken(d.SecretKey, auth.SessionCookie),
-	}
-	g := r.Group("/api").Bind(envelope).Bind(session...)
+	csrf := api.RequireCSRFToken(d.SecretKey, auth.SessionCookie)
+	g := r.Group("/api").Bind(envelope)
 	for _, rt := range routes {
-		var middleware []*hook.Handler[*core.RequestEvent]
+		session := auth.RequireUser(d.Auth)
+		if rt.Optional {
+			session = auth.OptionalUser(d.Auth)
+		}
+		middleware := []*hook.Handler[*core.RequestEvent]{session, csrf}
 		if rt.Limit != nil {
 			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
 		}
@@ -209,7 +219,7 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 
 		// PocketBase's route drops the body limit, so add it back.
 		chain := &hook.Hook[*core.RequestEvent]{}
-		for _, h := range slices.Concat(session, []*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
+		for _, h := range slices.Concat([]*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
 			chain.Bind(h)
 		}
 		matches := func(e *core.RequestEvent) bool {
@@ -248,7 +258,10 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 // ported route takes over (see Bind).
 var pocketBaseRoutes = []string{"/api/batch"}
 
+// perUser keys a rate limit by the signed-in user, or else by IP.
 func perUser(e *core.RequestEvent) string {
-	user, _ := auth.CurrentUser(e)
-	return "user:" + user.Id
+	if user, _ := auth.CurrentUser(e); user != nil {
+		return "user:" + user.Id
+	}
+	return api.ByIP(e)
 }
