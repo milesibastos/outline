@@ -233,6 +233,27 @@ func TestKeyDeduplicatesQueuedJobs(t *testing.T) {
 	eventually(t, "the second job to run", func() bool { return ran.Load() == 2 })
 }
 
+// keyedProps name their own job key, as a Node task's jobId does.
+type keyedProps struct{ ID string }
+
+func (p keyedProps) JobKey() string { return "keyed:" + p.ID }
+
+func TestPropsKeyDeduplicatesQueuedJobs(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	jobs.Define(q, "SelfKeyed", jobs.TaskOptions{}, func(context.Context, core.App, keyedProps) error { return nil })
+
+	for _, p := range []keyedProps{{"a"}, {"a"}, {"b"}} {
+		// The props' key wins over the options' key.
+		if err := q.EnqueueWith(app, "SelfKeyed", p, jobs.Options{Key: "ignored"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(rows(t, app)); n != 2 {
+		t.Fatalf("queued %d jobs for two keys, want 2", n)
+	}
+}
+
 func TestDelayAndPriority(t *testing.T) {
 	app := newApp(t)
 	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond}) // one worker
