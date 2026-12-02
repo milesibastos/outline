@@ -120,6 +120,22 @@ func TestUnfurlErrors(t *testing.T) {
 	if _, err := Provider(config(&fakeIframely{body: "not json"})).Unfurl(context.Background(), app, "https://example.com", nil); err == nil {
 		t.Error("a failed request unfurled")
 	}
+
+	// The error of a request that could not be sent, which is logged, does
+	// not hold the API key.
+	cfg := config(failingTransport{})
+	cfg.APIKey = "secret-key"
+	_, err := Provider(cfg).Unfurl(context.Background(), app, "https://example.com", nil)
+	if err == nil || strings.Contains(err.Error(), "secret-key") {
+		t.Errorf("failed request error: %v", err)
+	}
+}
+
+// failingTransport fails every request, as a timeout does.
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
 }
 
 func TestConfig(t *testing.T) {

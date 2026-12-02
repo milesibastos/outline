@@ -18,10 +18,12 @@ import (
 )
 
 // fakeProvider unfurls the URLs it has an answer for, and counts calls.
+// during, when set, runs while a URL is unfurled.
 type fakeProvider struct {
 	answers map[string]Unfurl
 	errs    map[string]error
 	calls   int
+	during  func(url string)
 }
 
 func (f *fakeProvider) provider(name string) *UnfurlProvider {
@@ -29,6 +31,9 @@ func (f *fakeProvider) provider(name string) *UnfurlProvider {
 		Name: name,
 		Unfurl: func(_ context.Context, _ core.App, url string, actor *policy.Actor) (Unfurl, error) {
 			f.calls++
+			if f.during != nil {
+				f.during(url)
+			}
 			return f.answers[url], f.errs[url]
 		},
 		CacheExpiry: time.Minute,
@@ -50,6 +55,7 @@ func TestUnfurlProviders(t *testing.T) {
 		"https://git.test/acme/issues/1": {"type": present.UnfurlTypeURL, "title": "Never used"},
 		"https://example.com":            {"type": present.UnfurlTypeURL, "url": "https://example.com", "title": "Example", "secret": "kept out"},
 	}}
+
 	// The fallback goes last, whatever its place; nil providers are off.
 	fallback := last.provider("last")
 	fallback.Fallback = true
@@ -84,6 +90,11 @@ func TestUnfurlProviders(t *testing.T) {
 		t.Errorf("cached unfurls called the provider again")
 	}
 
+	// Responses do not change the cached unfurl, which requests share.
+	if cached := first.answers["https://git.test/acme/issues/1"]; cached["ok"] != nil || cached["status"] != nil {
+		t.Errorf("the response changed the cached unfurl: %v", cached)
+	}
+
 	// A URL no provider knows is not cached.
 	post("https://nobody.test", http.StatusNoContent)
 	post("https://nobody.test", http.StatusNoContent)
@@ -105,5 +116,22 @@ func TestUnfurlProviders(t *testing.T) {
 	post("https://git.test/acme/issues/1", http.StatusOK)
 	if first.calls != calls+2 {
 		t.Errorf("calls = %d, want %d: integration changes did not clear the unfurls", first.calls, calls+2)
+	}
+
+	// An unfurl made while the team's unfurls are cleared is not cached.
+	first.answers["https://git.test/racing"] = Unfurl{"type": present.UnfurlTypeIssue, "title": "Racing"}
+	first.during = func(url string) {
+		if url == "https://git.test/racing" {
+			testutil.Save(t, app, "integrations", map[string]any{
+				"teamId": team.Id, "userId": member.Id, "service": "github", "type": "embed",
+			})
+		}
+	}
+	calls = first.calls
+	post("https://git.test/racing", http.StatusOK)
+	first.during = nil
+	post("https://git.test/racing", http.StatusOK)
+	if first.calls != calls+2 {
+		t.Errorf("calls = %d, want %d: an unfurl made during a clear was cached", first.calls, calls+2)
 	}
 }
