@@ -33,11 +33,11 @@ type LogoProps struct {
 // settings.
 func RegisterLogoTask(q *jobs.Queue, creator *files.Creator, secretKey string) {
 	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityNormal}, func(ctx context.Context, app core.App, props LogoProps) error {
-		return uploadLogo(app, creator, secretKey, props)
+		return uploadLogo(ctx, app, creator, secretKey, props)
 	})
 }
 
-func uploadLogo(app core.App, creator *files.Creator, secretKey string, props LogoProps) error {
+func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secretKey string, props LogoProps) error {
 	if len(props.SettingsPath) == 0 {
 		return nil
 	}
@@ -53,7 +53,7 @@ func uploadLogo(app core.App, creator *files.Creator, secretKey string, props Lo
 	if err != nil || user == nil {
 		return err
 	}
-	attachment, err := creator.CreateFromURL(&files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
+	attachment, err := creator.CreateFromURL(ctx, &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
 		http.Header{"Authorization": {"Bearer " + authn.Token}})
 	if err != nil || attachment == nil {
 		return err

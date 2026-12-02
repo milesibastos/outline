@@ -76,7 +76,6 @@ func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
 			// Not limited: self plus websockets does not work in Safari
 			// (https://bugs.webkit.org/show_bug.cgi?id=201591).
 			directive("connect-src", "*"),
-			directive("frame-ancestors", "'self'"),
 		}, ";"),
 		scriptSrc:    scriptSrc,
 		unsafeInline: envBool(getenv, "DEVELOPMENT_UNSAFE_INLINE_CSP", false),
@@ -111,8 +110,9 @@ func bucketOrigins(getenv func(string) string) []string {
 }
 
 // header is the policy for a request on host, allowing the extra script
-// sources (allowScriptSrc) and scripts carrying nonce.
-func (p cspPolicy) header(host, nonce string, extra []string) string {
+// sources (allowScriptSrc) and scripts carrying nonce. Unless framable
+// (allowFraming), only the same origin may embed the page.
+func (p cspPolicy) header(host, nonce string, extra []string, framable bool) string {
 	// The service worker imports the workbox runtime from /static on the
 	// document's host, which may be a custom domain.
 	scripts := slices.Concat(p.scriptSrc, []string{host + "/static/"}, extra)
@@ -121,7 +121,11 @@ func (p cspPolicy) header(host, nonce string, extra []string) string {
 	} else {
 		scripts = append(scripts, "'nonce-"+nonce+"'")
 	}
-	return p.head + " " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
+	policy := p.head + " " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
+	if !framable {
+		policy += ";frame-ancestors 'self'"
+	}
+	return policy
 }
 
 const nonceKey = "webCSPNonce"
@@ -138,7 +142,7 @@ func (s *server) headers() *hook.Handler[*core.RequestEvent] {
 			e.Set(nonceKey, nonce)
 
 			h := e.Response.Header()
-			s.writeCSP(e, nil)
+			s.writeCSP(e, nil, false)
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("X-DNS-Prefetch-Control", "on")
 			h.Set("Timing-Allow-Origin", s.timingAllowOrigin)
@@ -156,7 +160,8 @@ func cspNonce(e *core.RequestEvent) string {
 }
 
 // writeCSP sets the Content-Security-Policy header, allowing scriptSrc in
-// addition to the configured script sources.
-func (s *server) writeCSP(e *core.RequestEvent, scriptSrc []string) {
-	e.Response.Header().Set("Content-Security-Policy", s.csp.header(e.Request.Host, cspNonce(e), scriptSrc))
+// addition to the configured script sources, and any site to embed the
+// page when framable.
+func (s *server) writeCSP(e *core.RequestEvent, scriptSrc []string, framable bool) {
+	e.Response.Header().Set("Content-Security-Policy", s.csp.header(e.Request.Host, cspNonce(e), scriptSrc, framable))
 }

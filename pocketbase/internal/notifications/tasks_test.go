@@ -15,9 +15,11 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -150,10 +152,10 @@ func (f *fixture) group(t *testing.T, extra map[string]any, members ...*core.Rec
 	return g
 }
 
-// mentionDoc is a ProseMirror document with one mention. A nil actorID
-// leaves actorId out, "null" stores a null.
-func mentionDoc(mentionType, modelID string, actorID any) string {
-	attrs := map[string]any{"id": "mention-" + modelID, "type": mentionType, "modelId": modelID, "label": "Mention"}
+// mentionNode is buildMention: a mention node. A nil actorID leaves
+// actorId out, "null" stores a null.
+func mentionNode(id, mentionType, modelID string, actorID any) map[string]any {
+	attrs := map[string]any{"id": id, "type": mentionType, "modelId": modelID, "label": "Mention"}
 	switch actorID {
 	case nil:
 	case "null":
@@ -161,10 +163,21 @@ func mentionDoc(mentionType, modelID string, actorID any) string {
 	default:
 		attrs["actorId"] = actorID
 	}
-	doc := map[string]any{"type": "doc", "content": []any{map[string]any{
-		"type": "paragraph", "content": []any{map[string]any{"type": "mention", "attrs": attrs}},
-	}}}
-	out, _ := json.Marshal(doc)
+	return map[string]any{"type": "mention", "attrs": attrs}
+}
+
+// mentionDoc is a ProseMirror document with one mention.
+func mentionDoc(mentionType, modelID string, actorID any) string {
+	return docOf(mentionNode("mention-"+modelID, mentionType, modelID, actorID))
+}
+
+// docOf is a ProseMirror document with a paragraph holding each node.
+func docOf(nodes ...map[string]any) string {
+	var paragraphs []any
+	for _, n := range nodes {
+		paragraphs = append(paragraphs, map[string]any{"type": "paragraph", "content": []any{n}})
+	}
+	out, _ := json.Marshal(map[string]any{"type": "doc", "content": paragraphs})
 	return string(out)
 }
 
@@ -175,9 +188,10 @@ func mentionDoc(mentionType, modelID string, actorID any) string {
 func TestRegisterTasks(t *testing.T) {
 	f := setup(t)
 	q := jobs.New(f.app, jobs.Config{})
-	notifications.RegisterTasks(q)
+	notifications.RegisterTasks(q, service.Deps{Content: &content.Stub{}})
 	for _, ev := range []events.Event{
 		{Name: "documents.publish"},
+		{Name: "revisions.create"},
 		{Name: "documents.add_owner"},
 		{Name: "collections.remove_group"},
 		{Name: "documents.update"},
@@ -192,7 +206,7 @@ func TestRegisterTasks(t *testing.T) {
 	}
 	want := []string{
 		"DocumentSubscriptionProcessor", "DocumentSubscriptionProcessor", // add_owner, remove_group
-		"NotificationsProcessor", "NotificationsProcessor", // publish, add_owner
+		"NotificationsProcessor", "NotificationsProcessor", "NotificationsProcessor", // publish, revisions.create, add_owner
 		"NotificationsRevokeProcessor", // remove_group
 	}
 	if fmt.Sprint(jobNames) != fmt.Sprint(want) {
@@ -218,6 +232,7 @@ func TestNotificationsProcessor(t *testing.T) {
 		{"new group document membership", events.Event{Name: "documents.add_group", ActorID: f.actor.Id, Data: map[string]any{"isNew": true}}, "DocumentAddGroupNotificationsTask", 1},
 		{"document owner", events.Event{Name: "documents.add_owner", UserID: f.user.Id, ActorID: f.actor.Id}, "DocumentAddOwnerNotificationsTask", 1},
 		{"published", events.Event{Name: "documents.publish", ActorID: f.actor.Id}, "DocumentPublishedNotificationsTask", 1},
+		{"revision created", events.Event{Name: "revisions.create", ActorID: f.actor.Id}, "RevisionCreatedNotificationsTask", 1},
 		{"published by an import", events.Event{Name: "documents.publish", ActorID: f.actor.Id, Data: map[string]any{"source": "import"}}, "DocumentPublishedNotificationsTask", 0},
 		{"collection created", events.Event{Name: "collections.create", ActorID: f.actor.Id, Changes: &events.Changes{Attributes: map[string]any{"name": "A"}}}, "CollectionCreatedNotificationsTask", 1},
 		{"collection imported", events.Event{Name: "collections.create", ActorID: f.actor.Id, Changes: &events.Changes{Attributes: map[string]any{"apiImportId": "x"}}}, "CollectionCreatedNotificationsTask", 0},

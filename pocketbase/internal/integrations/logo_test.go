@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestUploadLogo(t *testing.T) {
 	path := []string{"linear", "workspace", "logoUrl"}
 
 	// Not an image: nothing is stored.
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/page.html", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/page.html", SettingsPath: path}); err != nil {
 		t.Fatal(err)
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 0 {
@@ -51,14 +52,14 @@ func TestUploadLogo(t *testing.T) {
 	}
 
 	// Older jobs without a settings path do nothing.
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png"}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 0 {
 		t.Errorf("attachments without a path = %d", n)
 	}
 
-	if err := uploadLogo(app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
 		t.Fatal(err)
 	}
 	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "Bearer token" {
