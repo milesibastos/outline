@@ -28,7 +28,7 @@ func (h *handlers) sitemap(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	ps, err := loadPublic(e.App, id, "", "", team)
+	ps, err := loadPublic(e.App, id, "", "", teamID(team))
 	if err != nil {
 		return err
 	}

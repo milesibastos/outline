@@ -135,7 +135,7 @@ func (h *handlers) subscribe(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	ps, err := loadPublic(r.E.App, shareID, "", documentID, team)
+	ps, err := loadPublic(r.E.App, shareID, "", documentID, teamID(team))
 	if err != nil {
 		return err
 	}
