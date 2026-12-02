@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
+	"github.com/milesibastos/outline/pocketbase/internal/activity"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
@@ -93,6 +94,7 @@ func main() {
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
+	activity.Register(app, deps)
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)

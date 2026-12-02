@@ -212,6 +212,7 @@ partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
 ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
+ported  server/presenters/event.ts                  pocketbase/internal/present/event.go
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -231,7 +232,8 @@ ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/n
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-todo    server/routes/api/{events,urls}/**          # F3.8
+ported  server/routes/api/events/**                 pocketbase/internal/activity # F3.8
+todo    server/routes/api/urls/**                   # F3.8
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis # F3.8
 ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
