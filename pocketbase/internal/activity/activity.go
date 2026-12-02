@@ -5,6 +5,8 @@
 package activity
 
 import (
+	"database/sql"
+	"errors"
 	"slices"
 
 	"github.com/pocketbase/dbx"
@@ -90,6 +92,21 @@ func intersect(a, b []string) []string {
 	return out
 }
 
+// findUser is User.findByPk: a user that is not deleted, or nil.
+func findUser(app core.App, id string) (*core.Record, error) {
+	u := &core.Record{}
+	err := app.RecordQuery("users").
+		AndWhere(dbx.HashExp{"id": id, "deletedAt": ""}).
+		Limit(1).One(u)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
 func listEvents(r *service.Request, b api.Body) error {
 	p, err := api.Paginate(r.E, b)
 	if err != nil {
@@ -117,6 +134,7 @@ func listEvents(r *service.Request, b api.Body) error {
 	if q.name != "" && slices.Contains(names, q.name) {
 		names = []string{q.name}
 	}
+
 	// Non-admins must name a document or collection, whose read policy
 	// then applies (listAllEvents allows no one).
 	if !r.Actor.IsAdmin() && q.documentID == "" && q.collectionID == "" {
@@ -131,7 +149,9 @@ func listEvents(r *service.Request, b api.Body) error {
 	if q.actorID != "" {
 		actor := r.Actor.User
 		if q.actorID != actor.Id {
-			actor, _ = r.E.App.FindRecordById("users", q.actorID)
+			if actor, err = findUser(r.E.App, q.actorID); err != nil {
+				return err
+			}
 		}
 		if !policy.CanUser(r.Actor, "readDetails", actor) {
 			return api.AuthorizationError()
@@ -151,9 +171,19 @@ func listEvents(r *service.Request, b api.Body) error {
 		where = append(where, dbx.HashExp{"outlineCollectionId": q.collectionID})
 	}
 
+	// The (teamId, createdAt) index serves a team's newest events, but
+	// without table statistics SQLite also walks it for a document,
+	// collection or actor filter, reading every event of the team to fill a
+	// page. The unary plus keeps those queries on their filter's index. The
+	// id breaks ties between events created in the same millisecond, so
+	// offset pages neither repeat nor skip events.
+	order := q.sort
+	if order == "createdAt" && (q.actorID != "" || q.documentID != "" || q.collectionID != "") {
+		order = "+[[createdAt]]"
+	}
 	var found []*core.Record
 	err = r.E.App.RecordQuery(events.Collection).AndWhere(dbx.And(where...)).
-		OrderBy(q.sort + " " + q.direction).
+		OrderBy(order+" "+q.direction, "id "+q.direction).
 		Offset(int64(p.Offset)).Limit(int64(p.Limit)).
 		All(&found)
 	if err != nil {
@@ -163,6 +193,7 @@ func listEvents(r *service.Request, b api.Body) error {
 	for i, ev := range found {
 		actorIDs[i] = ev.GetString("actorId")
 	}
+
 	// Deleted actors are included (paranoid: false).
 	actors, err := present.ByID(r.E.App, "users", actorIDs)
 	if err != nil {
