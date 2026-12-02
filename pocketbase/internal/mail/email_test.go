@@ -172,6 +172,31 @@ func TestViewedNotificationIsNotEmailedAndSentOneIsMarked(t *testing.T) {
 	}
 }
 
+// viewedWhileSendingEmail is opened in the app while it is being sent.
+type viewedWhileSendingEmail struct{ testEmail }
+
+func (e *viewedWhileSendingEmail) Build(c *mail.Context) (*mail.Content, error) {
+	_, err := c.App.DB().Update("notifications", dbx.Params{"viewedAt": types.NowDateTime().String()}, dbx.HashExp{"id": c.Notification.Id}).Execute()
+	if err != nil {
+		return nil, err
+	}
+	return e.testEmail.Build(c)
+}
+
+func TestMarkingEmailedKeepsAViewDuringTheSend(t *testing.T) {
+	app, m, box := setup(t)
+	user := testutil.User(t, app, testutil.Team(t, app, "Acme"), "user@example.com", "member")
+	n := notification(t, app, user, nil)
+
+	send(t, app, m, &viewedWhileSendingEmail{testEmail{Recipient: mail.Recipient{To: "user@example.com"}, subject: "Racing"}}, n.Id)
+
+	box.only(t)
+	n, _ = app.FindRecordById("notifications", n.Id)
+	if n.GetDateTime("emailedAt").IsZero() || n.GetDateTime("viewedAt").IsZero() {
+		t.Fatalf("expected emailedAt set and viewedAt kept, got %v and %v", n.GetDateTime("emailedAt"), n.GetDateTime("viewedAt"))
+	}
+}
+
 func TestNoAddressOrNoSMTPSendsNothing(t *testing.T) {
 	app, m, box := setup(t)
 	send(t, app, m, &testEmail{subject: "No address"}, "")
@@ -243,6 +268,27 @@ func TestSenderReplyToAndLogo(t *testing.T) {
 	}
 }
 
+// An actor's name cannot break the From header or show another address.
+func TestSenderNameIsQuoted(t *testing.T) {
+	app, m, box := setup(t)
+	user := testutil.User(t, app, testutil.Team(t, app, "Acme"), "owner@example.com", "member")
+	collection := testutil.Save(t, app, "collections", map[string]any{"name": "Handbook", "teamId": user.GetString("teamId"), "ownerIds": []string{user.Id}})
+
+	for _, name := range []string{"Doe, Jane <ceo@example.com>", "José, Doe"} {
+		send(t, app, m, &mail.CollectionOwnerAddedEmail{mail.CollectionAdded{
+			Recipient: mail.Recipient{To: user.GetString("email")}, UserID: user.Id, CollectionID: collection.Id, ActorName: name, TeamURL: teamURL,
+		}}, "")
+	}
+
+	sent := box.all()
+	if got := sent[0].From.Name; got != `"Doe, Jane <ceo@example.com> via Outline"` {
+		t.Errorf("unexpected quoted name %q", got)
+	}
+	if got := sent[1].From.Name; !strings.HasPrefix(got, "=?utf-8?b?") {
+		t.Errorf("expected a base64 encoded name, got %q", got)
+	}
+}
+
 // NotificationEmails.test.ts
 
 func expectUnsubscribe(t *testing.T, msg *mailer.Message, eventType, userID string) {
@@ -288,6 +334,29 @@ func TestDocumentSharedEmailUnsubscribe(t *testing.T) {
 	expectUnsubscribe(t, msg, "documents.add_user", f.user.Id)
 	if !strings.Contains(msg.HTML, "Actor invited you to view the") {
 		t.Fatalf("expected the permission in %s", msg.HTML)
+	}
+}
+
+// Document.findByPk finds neither deleted documents nor templates.
+func TestDocumentEmailsSkipDeletedDocumentsAndTemplates(t *testing.T) {
+	for field, value := range map[string]any{"deletedAt": types.NowDateTime(), "template": true} {
+		t.Run(field, func(t *testing.T) {
+			f := newFixture(t, "")
+			f.doc.Set(field, value)
+			if err := f.app.Save(f.doc); err != nil {
+				t.Fatal(err)
+			}
+			membership := testutil.Save(t, f.app, "user_permissions", map[string]any{"userId": f.user.Id, "documentId": f.doc.Id, "permission": "read", "createdById": f.user.Id})
+			actor := testutil.User(t, f.app, mustTeam(t, f), "actor@example.com", "member")
+
+			added := mail.DocumentAdded{Recipient: mail.Recipient{To: f.user.GetString("email")}, UserID: f.user.Id, DocumentID: f.doc.Id, ActorName: "Actor", TeamURL: teamURL}
+			send(t, f.app, f.m, &mail.DocumentSharedEmail{MembershipID: membership.Id, DocumentAdded: added}, "")
+			send(t, f.app, f.m, &mail.DocumentOwnerAddedEmail{added}, "")
+			send(t, f.app, f.m, accessRequest(f, actor), "")
+			if n := len(f.box.all()); n != 0 {
+				t.Fatalf("expected no email, got %d", n)
+			}
+		})
 	}
 }
 
@@ -391,6 +460,11 @@ func TestScheduledEmailIsSentByTheQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(q.Stop)
+
+	// A template EmailTask could not find is refused rather than queued.
+	if err := mail.Schedule(app, &testEmail{Recipient: mail.Recipient{To: "user@example.com"}}); err == nil {
+		t.Fatal("expected an error for an unregistered template")
+	}
 
 	if err := mail.Schedule(app, &mail.SigninEmail{
 		Recipient: mail.Recipient{To: "user@example.com"}, Token: "tok", TeamURL: teamURL, Client: "web",

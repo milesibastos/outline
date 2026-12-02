@@ -29,14 +29,21 @@ type outbox struct {
 // last waits for an email, as they are sent in the background.
 func (o *outbox) last(t *testing.T) *core.MailerEvent {
 	t.Helper()
+	return o.after(t, 0)
+}
+
+// after waits for an email after the first n and returns the latest, so
+// an email already received is not taken for one still in the queue.
+func (o *outbox) after(t *testing.T, n int) *core.MailerEvent {
+	t.Helper()
 	for range 100 {
 		o.mu.Lock()
-		n := len(o.sent)
+		sent := len(o.sent)
 		o.mu.Unlock()
-		if n > 0 {
+		if sent > n {
 			o.mu.Lock()
 			defer o.mu.Unlock()
-			return o.sent[n-1]
+			return o.sent[sent-1]
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -60,6 +67,7 @@ func (e *env) enableEmail() *outbox {
 	if err := e.app.Save(settings); err != nil {
 		e.t.Fatal(err)
 	}
+
 	// Emails are queued, as the server does.
 	q := jobs.New(e.app, jobs.Config{PollInterval: 10 * time.Millisecond})
 	mail.Register(e.app, q)
@@ -249,10 +257,11 @@ func TestEmailSignInCodeChecks(t *testing.T) {
 
 	requestCode := func() string {
 		t.Helper()
+		before := box.count()
 		if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 {
 			t.Fatalf("unexpected status %d", status)
 		}
-		match := codePattern.FindStringSubmatch(box.last(t).Message.Text)
+		match := codePattern.FindStringSubmatch(box.after(t, before).Message.Text)
 		if match == nil {
 			t.Fatal("expected a code")
 		}
