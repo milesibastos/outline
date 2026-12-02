@@ -153,6 +153,7 @@ type Route struct {
 	Name  string
 	Fn    Handler
 	Limit *Limit
+
 	// Role is the lowest role allowed, as auth({ role }) (member lets
 	// admins and members in).
 	Role string

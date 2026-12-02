@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -22,6 +23,7 @@ type fixture struct {
 	team                         *core.Record
 	admin, member, other, viewer *core.Record
 	handler                      http.Handler
+
 	// open is a collection every member can edit, closed a private one
 	// only admin belongs to.
 	open, closed *core.Record
@@ -180,6 +182,7 @@ func TestList(t *testing.T) {
 	if !slices.Equal(got, []string{"Beta"}) {
 		t.Fatalf("createdById filter returned %v", got)
 	}
+
 	// userId matches collaborators, and ownerIds document owners.
 	if err := f.app.Save(withField(a, "collaboratorIds", []string{f.member.Id, f.other.Id})); err != nil {
 		t.Fatal(err)
@@ -329,4 +332,73 @@ func TestMembershipsAndUsers(t *testing.T) {
 	if !slices.Equal(sorted(ids), sorted([]string{f.admin.Id, f.member.Id})) {
 		t.Fatalf("users returned %v", ids)
 	}
+}
+
+func TestListIndexAndFilterCase(t *testing.T) {
+	f := setup(t)
+	a := f.doc(t, f.open, f.admin, "Alpha", nil)
+	b := f.doc(t, f.open, f.member, "Beta", nil)
+	c := f.doc(t, f.open, f.member, "Gamma", nil)
+	f.setStructure(t, f.open, c, b, a)
+	member := f.as(t, f.member)
+
+	// A counted page sorted by index keeps the first documents of the
+	// structure, not whichever the database returns first.
+	got := titles(member.Post("/api/documents.list", map[string]any{"collectionId": f.open.Id, "sort": "index", "direction": "ASC", "limit": 2}).Expect(t, http.StatusOK).List())
+	if !slices.Equal(got, []string{"Gamma", "Beta"}) {
+		t.Fatalf("index page returned %v", got)
+	}
+
+	// Without a collection there is no structure to sort by.
+	got = titles(member.Post("/api/documents.list", map[string]any{"sort": "index"}).Expect(t, http.StatusOK).List())
+	if !slices.Equal(sorted(got), []string{"Alpha", "Beta", "Gamma"}) {
+		t.Fatalf("index sort without a collection returned %v", got)
+	}
+
+	// Filter uuids match in any letter case, as in Postgres.
+	// Saving a document makes its creator a collaborator, so the filter
+	// looks for another user.
+	if err := f.app.Save(withField(a, "collaboratorIds", []string{f.other.Id})); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string][]string{"collectionId": {"Alpha", "Beta", "Gamma"}, "userId": {"Alpha"}} {
+		value := f.open.Id
+		if field == "userId" {
+			value = f.other.Id
+		}
+		filters := []map[string]any{{"field": field, "operator": "eq", "value": strings.ToUpper(value)}}
+		got = titles(member.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK).List())
+		if !slices.Equal(sorted(got), want) {
+			t.Fatalf("uppercase %s filter returned %v", field, got)
+		}
+	}
+}
+
+func TestUsersAndTrialImports(t *testing.T) {
+	f := setup(t)
+	a := f.doc(t, f.open, f.admin, "Alpha", nil)
+	f.member.Set("name", "mem_ber")
+	if err := f.app.Save(f.member); err != nil {
+		t.Fatal(err)
+	}
+	f.other.Set("deletedAt", types.NowDateTime())
+	if err := f.app.Save(f.other); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleted users are left out, and the query matches % and _ literally.
+	admin := f.as(t, f.admin)
+	for _, u := range admin.Post("/api/documents.users", map[string]any{"id": a.Id}).Expect(t, http.StatusOK).List() {
+		if u["id"] == f.other.Id {
+			t.Fatalf("documents.users listed a deleted user")
+		}
+	}
+	res := admin.Post("/api/documents.users", map[string]any{"id": a.Id, "query": "m_b"}).Expect(t, http.StatusOK)
+	if users := res.List(); len(users) != 1 || users[0]["id"] != f.member.Id {
+		t.Fatalf("query m_b returned %v", users)
+	}
+
+	// A document imported during a trial needs a paid plan.
+	trial := f.doc(t, f.open, f.admin, "Trial", map[string]any{"importId": "00000000-0000-4000-8000-000000000001", "sourceMetadata": map[string]any{"trial": true}})
+	admin.Post("/api/documents.info", map[string]any{"id": trial.Id}).Expect(t, http.StatusPaymentRequired)
 }

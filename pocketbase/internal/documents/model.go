@@ -46,21 +46,47 @@ func load(r *service.Request, app core.App, id, action string, withDeleted bool)
 
 var (
 	isPublished = dbx.NewExp("[[documents.publishedAt]] != ''")
+
 	// listable leaves out templates and trial imports.
 	listable = dbx.NewExp("[[documents.template]] = 0 AND json_extract([[documents.sourceMetadata]], '$.trial') IS NULL")
+
 	// published is the Document default scope (publishedWhere).
 	published = dbx.And(isPublished, listable)
 )
+
+// isTrialImport is Document.isTrialImport: a document imported during a
+// trial, which documents.info refuses with a payment required error.
+func isTrialImport(d *core.Record) bool {
+	if d.GetString("importId") == "" {
+		return false
+	}
+	var meta map[string]any
+	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+	switch v := meta["trial"].(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	}
+	return true
+}
 
 // query is a findAllWithCtx / countWithCtx: documents the actor can read
 // that match where.
 type query struct {
 	where []dbx.Expression
+
 	// includeDrafts drops the default scope's published condition.
 	includeDrafts bool
+
 	// withDeleted is paranoid: false, for deleted documents and documents
 	// of deleted collections.
 	withDeleted bool
+
 	// order is the ORDER BY, see orderBy.
 	order []string
 }
