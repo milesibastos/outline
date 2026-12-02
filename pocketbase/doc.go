@@ -55,6 +55,10 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.

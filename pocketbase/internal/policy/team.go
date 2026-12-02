@@ -19,7 +19,6 @@ const (
 	FeatureAuditLog         = "auditLog"
 	FeatureAdvancedSecurity = "advancedSecurity"
 	FeatureGroupSync        = "groupSync"
-	FeatureGuests           = "guests"
 )
 
 // TeamPreferences are the workspace preferences (TeamPreference).
