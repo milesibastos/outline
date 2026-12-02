@@ -3,6 +3,7 @@ package imports_test
 // Mirrors server/routes/api/imports/imports.test.ts.
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
@@ -10,11 +11,13 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/imports"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 type fixture struct {
@@ -126,6 +129,44 @@ func TestCreateFromIntegration(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsInvalidInputItems(t *testing.T) {
+	f := setup(t)
+	i := testutil.Save(t, f.app, "integrations", map[string]any{
+		"teamId": f.team.Id, "userId": f.admin.Id, "service": "notion", "type": "import",
+		"settings": map[string]any{"externalWorkspace": map[string]any{"id": "w", "name": "Acme Notion"}},
+	})
+	for _, item := range []any{nil, "page", []any{}} {
+		f.as(t, f.admin).Post("/api/imports.create", map[string]any{
+			"integrationId": i.Id, "service": "notion", "input": []any{item},
+		}).Expect(t, http.StatusBadRequest)
+	}
+}
+
+func TestCreateRejectsNameWithURL(t *testing.T) {
+	f := setup(t)
+	i := testutil.Save(t, f.app, "integrations", map[string]any{
+		"teamId": f.team.Id, "userId": f.admin.Id, "service": "notion", "type": "import",
+		"settings": map[string]any{"externalWorkspace": map[string]any{"id": "w", "name": "See https://example.com"}},
+	})
+	f.as(t, f.admin).Post("/api/imports.create", map[string]any{
+		"integrationId": i.Id, "service": "notion", "input": []any{map[string]any{}},
+	}).Expect(t, http.StatusBadRequest)
+
+	// The rule is the model's, so every writer of an import gets it.
+	rec, err := records.NewIn(f.app, imports.Collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Load(map[string]any{
+		"name": "www.example.com/export", "service": "json", "state": "completed", "input": []any{},
+		"createdById": f.admin.Id, "teamId": f.team.Id,
+	})
+	var apiErr *api.Error
+	if err := f.app.Save(rec); !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest {
+		t.Fatalf("err = %v, want a validation error", err)
+	}
+}
+
 func TestCreateRequiresAuthentication(t *testing.T) {
 	f := setup(t)
 	testutil.Anonymous(t, f.handler).Post("/api/imports.create", nil).Expect(t, http.StatusUnauthorized)
@@ -154,12 +195,36 @@ func TestCreateRefusesSecondImportInProgress(t *testing.T) {
 	f.as(t, otherAdmin).Post("/api/imports.create", map[string]any{"attachmentId": oa.Id, "service": "json"}).Expect(t, http.StatusOK)
 }
 
+// Without auditing, nothing else wraps the create in a transaction, so the
+// check takes one itself.
+func TestCheckInProgressWithoutAuditing(t *testing.T) {
+	app := testutil.App(t)
+	imports.Register(app, service.Deps{}.WithDefaults(app))
+	team := testutil.Team(t, app, "Acme")
+	admin := testutil.User(t, app, team, "admin@acme.test", "admin")
+	running := map[string]any{"name": "One", "service": "json", "state": "in_progress", "input": []any{}, "createdById": admin.Id, "teamId": team.Id}
+	testutil.Save(t, app, imports.Collection, running)
+	rec, err := records.NewIn(app, imports.Collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Load(running)
+	var apiErr *api.Error
+	if err := app.Save(rec); !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("err = %v, want unprocessable_entity", err)
+	}
+	if n, err := app.CountRecords(imports.Collection); err != nil || n != 1 {
+		t.Fatalf("imports = %d (%v), want the first one only", n, err)
+	}
+}
+
 func TestCreateDestination(t *testing.T) {
 	f := setup(t)
 	c := testutil.Collection(t, f.app, f.admin, "Shared", "read_write")
 	doc := testutil.Document(t, f.app, c, f.admin, "Parent", nil)
 
 	t.Run("collection", func(t *testing.T) {
+		t.Cleanup(func() { f.cancelAll(t) })
 		res := f.as(t, f.admin).Post("/api/imports.create", map[string]any{
 			"service": "json", "attachmentId": f.attachment(t).Id, "collectionId": c.Id,
 		}).Expect(t, http.StatusOK)
@@ -167,10 +232,10 @@ func TestCreateDestination(t *testing.T) {
 		if data["collectionId"] != c.Id || data["documentId"] != nil {
 			t.Fatalf("data = %v", data)
 		}
-		f.cancelAll(t)
 	})
 
 	t.Run("document", func(t *testing.T) {
+		t.Cleanup(func() { f.cancelAll(t) })
 		res := f.as(t, f.admin).Post("/api/imports.create", map[string]any{
 			"service": "json", "attachmentId": f.attachment(t).Id, "documentId": doc.Id,
 		}).Expect(t, http.StatusOK)
@@ -178,7 +243,12 @@ func TestCreateDestination(t *testing.T) {
 		if data["documentId"] != doc.Id || data["collectionId"] != nil {
 			t.Fatalf("data = %v", data)
 		}
-		f.cancelAll(t)
+	})
+
+	t.Run("null destination", func(t *testing.T) {
+		f.as(t, f.admin).Post("/api/imports.create", map[string]any{
+			"service": "json", "attachmentId": f.attachment(t).Id, "collectionId": nil,
+		}).Expect(t, http.StatusBadRequest)
 	})
 
 	t.Run("both", func(t *testing.T) {

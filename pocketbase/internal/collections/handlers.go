@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -291,10 +292,11 @@ func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	return ids, true, nil
 }
 
-// truncate cuts s to at most n characters.
+// truncate is lodash's truncate: s cut to n characters, the last three of
+// them "...", when it is longer.
 func truncate(s string, n int) string {
 	if r := []rune(s); len(r) > n {
-		return string(r[:n])
+		return string(r[:n-3]) + "..."
 	}
 	return s
 }
@@ -614,7 +616,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 		return err
 	}
 	imp.Load(map[string]any{
-		"name":        truncate(attachment.GetString("name"), maxImportNameLength),
+		"name":        truncate(files.AttachmentName(attachment), maxImportNameLength),
 		"service":     integration,
 		"state":       "created",
 		"input":       []any{input},
