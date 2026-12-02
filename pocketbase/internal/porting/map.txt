@@ -169,7 +169,6 @@ todo    server/routes/api/{users,userMemberships}/** # F3.1
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
 todo    server/routes/api/shares/**                 # F3.3
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
-todo    server/routes/api/suggestions/**            # F3.4
 todo    server/routes/api/{stars,pins}/**           # F3.5; the store is in internal/repo
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 todo    server/routes/api/{teams,installation,accessRequests}/** # F3.7
