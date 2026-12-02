@@ -32,9 +32,6 @@ import (
 // Service is the integrations' service (IntegrationService.Figma).
 const Service = "figma"
 
-// apiURL is Figma's API (FigmaUtils.tokenUrl, refreshUrl and accountUrl).
-const apiURL = "https://api.figma.com"
-
 // Config configures the plugin (plugins/figma/server/env.ts).
 type Config struct {
 	// ClientID and ClientSecret are the Figma OAuth app (FIGMA_CLIENT_ID
@@ -99,6 +96,9 @@ func (p *Plugin) UnfurlProvider() *links.UnfurlProvider {
 	return &links.UnfurlProvider{Name: "Figma", Unfurl: p.unfurl, CacheExpiry: 10 * time.Minute}
 }
 
+// apiURL is Figma's API (FigmaUtils.tokenUrl, refreshUrl and accountUrl).
+const apiURL = "https://api.figma.com"
+
 // settings is settings.figma of an integration.
 type settings struct {
 	Account account `json:"account"`
@@ -116,14 +116,16 @@ type account struct {
 var fileTypes = []string{"design", "board", "slides", "buzz", "site", "make"}
 
 // parseKey is Figma.parseUrl: the key of the Figma file at the URL, or
-// empty.
+// empty. The host matches in any case, as WHATWG URL parsing lowercases it
+// in the Node server, and a dot segment, which that parsing resolves, is
+// no key.
 func parseKey(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Hostname() != "www.figma.com" && u.Hostname() != "figma.com") {
+	if err != nil || (!strings.EqualFold(u.Hostname(), "www.figma.com") && !strings.EqualFold(u.Hostname(), "figma.com")) {
 		return ""
 	}
 	parts := strings.Split(u.Path, "/")
-	if len(parts) < 3 || !slices.Contains(fileTypes, parts[1]) {
+	if len(parts) < 3 || !slices.Contains(fileTypes, parts[1]) || parts[2] == "." || parts[2] == ".." {
 		return ""
 	}
 	return parts[2]
@@ -169,7 +171,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 type file struct {
 	Name         string `json:"name"`
 	ThumbnailURL string `json:"thumbnail_url"`
-	Creator      struct {
+	Creator      *struct {
 		Handle string `json:"handle"`
 	} `json:"creator"`
 }
@@ -183,7 +185,7 @@ func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *co
 		return nil, err
 	}
 	var meta struct {
-		File file `json:"file"`
+		File *file `json:"file"`
 	}
 	_, err = p.api.Get(ctx, p.cfg.APIURL, "/v1/files/"+url.PathEscape(key)+"/meta", token, &meta)
 	// Another answer than a success means the account cannot open the
@@ -194,7 +196,12 @@ func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *co
 	if err != nil {
 		return nil, err
 	}
-	return &meta.File, nil
+
+	// Node fails to read a success without them, and tries the next account.
+	if meta.File == nil || meta.File.Creator == nil {
+		return nil, errors.New("Figma answered without the file's metadata")
+	}
+	return meta.File, nil
 }
 
 // oauthAccess is Figma.oauthAccess.

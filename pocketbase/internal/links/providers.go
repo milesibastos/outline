@@ -113,7 +113,8 @@ func clearUnfurls(teamID string) {
 
 // clearUnfurlsOnChange drops a team's cached unfurls, which may be stale,
 // when an embed integration is created or deleted, as
-// IntegrationCreatedProcessor and IntegrationDeletedProcessor do.
+// IntegrationCreatedProcessor and IntegrationDeletedProcessor do, or when
+// its authentication or settings change.
 func clearUnfurlsOnChange(app core.App) {
 	clearEmbed := func(e *core.RecordEvent) error {
 		if e.Record.GetString("type") == policy.IntegrationTypeEmbed {

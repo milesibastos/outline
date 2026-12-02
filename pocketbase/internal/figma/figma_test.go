@@ -3,6 +3,7 @@ package figma
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -36,8 +37,12 @@ func TestParseKey(t *testing.T) {
 		"https://www.figma.com/design/AbC123/My-File?node-id=1-2": "AbC123",
 		"https://figma.com/board/Key/Board":                       "Key",
 		"https://www.figma.com/make/Key":                          "Key",
+		"https://WWW.Figma.com/design/Key/Upper":                  "Key",
 		"https://www.figma.com/file/Key/Old":                      "",
 		"https://www.figma.com/design/":                           "",
+		"https://www.figma.com/design/../x":                       "",
+		"https://www.figma.com/design/%2e%2e/x":                   "",
+		"https://www.figma.com/design/./x":                        "",
 		"https://example.com/design/Key":                          "",
 	} {
 		if got := parseKey(raw); got != want {
@@ -190,7 +195,22 @@ func TestCallbackLinksAccount(t *testing.T) {
 	if jobs := f.jobs.Named(integrations.UploadLogoTask); len(jobs) != 1 || !reflect.DeepEqual(jobs[0], want) {
 		t.Errorf("logo jobs %#v", jobs)
 	}
+
+	// The avatar copy is optional: failing to queue it keeps the link.
+	f.p.deps.Jobs = failingJobs{}
+	res = f.callback(t, f.user, url.Values{"state": {f.state("nonce")}, "code": {"123"}}).Expect(t, http.StatusFound)
+	if loc := res.Header().Get("Location"); loc != settingsPath {
+		t.Errorf("with a failing queue, redirected to %s", loc)
+	}
+	if list, err := integrations.Find(f.app, Service, f.team.Id, nil); err != nil || len(list) != 2 {
+		t.Errorf("with a failing queue, integrations %d %v", len(list), err)
+	}
 }
+
+// failingJobs fails to queue any task.
+type failingJobs struct{}
+
+func (failingJobs) Enqueue(core.App, string, any) error { return errors.New("queue is down") }
 
 // Mirrors figma.test.ts (#integrations.info).
 func TestIntegrationsInfo(t *testing.T) {
@@ -265,5 +285,11 @@ func TestUnfurl(t *testing.T) {
 	f.figma.Set("GET "+apiHost+"/v1/files/Other/meta", 404, `{"status":404}`)
 	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Other/x", actor); u != nil || err != nil {
 		t.Errorf("no access %v %v", u, err)
+	}
+
+	// So does a success without the file's metadata.
+	f.figma.Set("GET "+apiHost+"/v1/files/Empty/meta", 200, `{}`)
+	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Empty/x", actor); u != nil || err != nil {
+		t.Errorf("no metadata %v %v", u, err)
 	}
 }
