@@ -438,7 +438,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentStar(pin))
+		return h.Emit([]string{pinRoom(pin.GetString("outlineCollectionId"), pin.GetString("teamId"))}, nil, ev.Name, presentPin(pin))
 
 	case "pins.delete":
 		return h.Emit([]string{pinRoom(ev.CollectionID, ev.TeamID)}, nil, ev.Name, map[string]any{"modelId": ev.ModelID})
@@ -531,7 +531,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, presentGroupUser(app, gu)); err != nil {
+		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, present.GroupUser(gu, findUser(app, gu.GetString("userId")), findUser(app, gu.GetString("createdById")))); err != nil {
 			return err
 		}
 		// The user gains the group's collection and document memberships.
@@ -615,7 +615,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		if err := h.Emit([]string{userRoom(user.Id)}, nil, ev.Name, presentUserDetails(user, p.Auth.DefaultLanguage)); err != nil {
+		if err := h.Emit([]string{userRoom(user.Id)}, nil, ev.Name, present.UserWith(user, present.UserOptions{IncludeDetails: true, DefaultLanguage: p.Auth.DefaultLanguage})); err != nil {
 			return err
 		}
 		return h.Emit([]string{teamRoom(user.GetString("teamId"))}, nil, ev.Name, present.User(user))

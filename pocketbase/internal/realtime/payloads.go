@@ -9,25 +9,31 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // The presenters below are the Node presenters the live updates need that
-// the present package has no Go port of yet. Each matches the file named in
+// the present package has no Go port of yet (stars and pins adapt the ported ones). Each matches the file named in
 // its comment; move it to the present package when that model's API is
 // ported, and call it from there.
 
-// presentStar is server/presenters/star.ts, and pin.ts, which has the same
-// shape.
+// presentStar is present.Star for a stars record.
 func presentStar(s *core.Record) map[string]any {
-	return map[string]any{
-		"id":           s.Id,
-		"documentId":   present.Nullable(s.GetString("documentId")),
-		"collectionId": present.Nullable(s.GetString("outlineCollectionId")),
-		"index":        present.Nullable(s.GetString("index")),
-		"createdAt":    present.Time(s.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(s.GetDateTime("updatedAt")),
-	}
+	return present.Star(&repo.Star{
+		ID: s.Id, UserID: s.GetString("userId"), DocumentID: s.GetString("documentId"),
+		CollectionID: s.GetString("outlineCollectionId"), Index: s.GetString("index"),
+		CreatedAt: s.GetDateTime("createdAt").Time(), UpdatedAt: s.GetDateTime("updatedAt").Time(),
+	})
+}
+
+// presentPin is present.Pin for a pins record.
+func presentPin(p *core.Record) map[string]any {
+	return present.Pin(&repo.Pin{
+		ID: p.Id, DocumentID: p.GetString("documentId"), CollectionID: p.GetString("outlineCollectionId"),
+		TeamID: p.GetString("teamId"), CreatedByID: p.GetString("createdById"), Index: p.GetString("index"),
+		CreatedAt: p.GetDateTime("createdAt").Time(), UpdatedAt: p.GetDateTime("updatedAt").Time(),
+	})
 }
 
 // presentSubscription is server/presenters/subscription.ts.
@@ -43,22 +49,6 @@ func presentSubscription(s *core.Record) map[string]any {
 	}
 }
 
-// presentUserDetails is presentUser with includeDetails, for the user
-// themselves. A user without a language has defaultLanguage, as
-// DEFAULT_LANGUAGE in Node.
-func presentUserDetails(u *core.Record, defaultLanguage string) map[string]any {
-	out := present.User(u)
-	out["email"] = present.Nullable(u.GetString("email"))
-	language := u.GetString("language")
-	if language == "" {
-		language = defaultLanguage
-	}
-	out["language"] = present.Nullable(language)
-	out["preferences"] = present.JSON(u, "preferences")
-	out["notificationSettings"] = present.JSON(u, "notificationSettings")
-	return out
-}
-
 // findUser returns a user by id, or nil.
 func findUser(app core.App, id string) *core.Record {
 	if id == "" {
@@ -66,22 +56,6 @@ func findUser(app core.App, id string) *core.Record {
 	}
 	u, _ := app.FindRecordById("users", id)
 	return u
-}
-
-// presentGroupUser is server/presenters/groupUser.ts, with createdBy.
-func presentGroupUser(app core.App, gu *core.Record) map[string]any {
-	out := map[string]any{
-		"id":          gu.GetString("userId") + "-" + gu.GetString("groupId"),
-		"userId":      gu.GetString("userId"),
-		"groupId":     gu.GetString("groupId"),
-		"permission":  gu.GetString("permission"),
-		"createdById": gu.GetString("createdById"),
-		"createdAt":   present.Time(gu.GetDateTime("createdAt")),
-	}
-	if by := findUser(app, gu.GetString("createdById")); by != nil {
-		out["createdBy"] = present.User(by)
-	}
-	return out
 }
 
 // presentComment is server/presenters/comment.ts, without anchor text.
