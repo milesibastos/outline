@@ -26,16 +26,3 @@ func WriteError(e *core.RequestEvent, err *Error) error { return apiError(e, err
 // DomainURL is the URL of a custom domain, with the URL setting's scheme
 // and port, as Team.url and Share.canonicalUrl build it.
 func DomainURL(cfg Config, domain string) string { return hostURL(cfg, domain) }
-
-// ShareURL is Share.canonicalUrl: the share's custom domain, or its path
-// under the team's URL.
-func ShareURL(cfg Config, team, share *core.Record) string {
-	if domain := share.GetString("domain"); domain != "" {
-		return DomainURL(cfg, domain)
-	}
-	id := share.GetString("urlId")
-	if id == "" {
-		id = share.Id
-	}
-	return TeamURL(cfg, team) + "/s/" + id
-}
