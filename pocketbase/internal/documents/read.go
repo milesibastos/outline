@@ -452,7 +452,9 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 		// ported.
 		return api.InvalidRequestError("shareId is not supported yet")
 	}
-	if !b.Set("id") {
+
+	// A null id fails zodIdType().optional() before the refine runs.
+	if !b.Has("id") {
 		return api.ValidationError("one of id or shareId is required")
 	}
 	id, err := b.ID("id")
