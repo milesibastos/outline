@@ -511,11 +511,13 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 
 // changedSince reports whether d changed after base was read, as Outline
 // rules out by reading the document under a row lock. Every save stamps
-// updatedAt; the collaboration server's first state changes only the state.
+// updatedAt, except silent ones: the collaboration server's first state
+// changes only the state, and anchoring an inline comment only the content.
 func changedSince(base, d *core.Record) bool {
 	return d.GetString("updatedAt") != base.GetString("updatedAt") ||
 		d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
-		d.GetString("state") != base.GetString("state")
+		d.GetString("state") != base.GetString("state") ||
+		d.GetString("content") != base.GetString("content")
 }
 
 // authorizeUpdate loads the document and authorizes each change of the
