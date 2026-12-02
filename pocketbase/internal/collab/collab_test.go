@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -278,6 +279,11 @@ func TestStore(t *testing.T) {
 	}
 	if len(e.pub.events) != 1 || e.pub.events[0].Name != "documents.update" || e.pub.events[0].ActorID != e.editor.Id || e.pub.events[0].Data["done"] != true {
 		t.Fatalf("events %+v", e.pub.events)
+	}
+	// The save's editors are pending for the next revision, up to its sequence.
+	sequence, _ := e.pub.events[0].Data["collaborators"].(int64)
+	if ids, err := collab.Collaborators(e.app, e.doc.Id, sequence); err != nil || !slices.Equal(ids, []string{e.viewer.Id, e.editor.Id}) {
+		t.Fatalf("pending collaborators %v %v", ids, err)
 	}
 
 	// Unchanged content saves nothing.

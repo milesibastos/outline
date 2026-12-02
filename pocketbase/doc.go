@@ -55,8 +55,9 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
-  - internal/revisions/: document revisions: the Revision model queries and
-    the revisions.* endpoints.
+  - internal/revisions/: document revisions: the Revision model queries,
+    the revisions.* endpoints, and the processors that make revisions
+    (DebounceProcessor, RevisionsProcessor).
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
