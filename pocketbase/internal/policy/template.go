@@ -1,8 +1,8 @@
 package policy
 
 // This file ports server/policies/template.ts and the team's template
-// abilities. Templates share the documents table, so a template is loaded
-// as a Document (LoadDocuments); its memberships play no part.
+// abilities. Templates share the documents table, so a template is a
+// Document without memberships (LoadTemplates).
 
 // TemplateActions are the abilities on a template, in the order Outline
 // registers them.
@@ -46,10 +46,9 @@ func (ev *evaluator) templateCondition(action string, t *Document) any {
 	a := ev.a
 	can := func(action string) Ability { return ev.template(action, t) }
 	workspace := t.GetString("outlineCollectionId") == ""
-	manage := or(
-		and(workspace, CanCreateTemplate(a)),
-		ev.collection("manageTemplate", t.Collection),
-	)
+	manage := func() any {
+		return or(and(workspace, CanCreateTemplate(a)), ev.collection("manageTemplate", t.Collection))
+	}
 
 	switch action {
 	case "read":
@@ -65,13 +64,13 @@ func (ev *evaluator) templateCondition(action string, t *Document) any {
 		return or(and(can("read"), !a.IsGuest()), and(can("update"), a.IsGuest()))
 
 	case "update", "move", "duplicate":
-		return and(can("read"), manage)
+		return and(can("read"), manage())
 
 	case "delete":
 		return and(can("update"), !t.IsDeleted())
 
 	case "restore":
-		return and(t.IsDeleted(), a.inTeam(t.Record), manage)
+		return and(t.IsDeleted(), a.inTeam(t.Record), manage())
 	}
 	return false
 }

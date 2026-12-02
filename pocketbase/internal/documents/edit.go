@@ -546,17 +546,16 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 		}
 	}
 	if u.templateID != "" && u.templateID != d.GetString("templateId") {
-		// Template.findByPk with read on it: templates are documents, and
-		// their policies come with the templates.* endpoints, so the
-		// template must be one of the workspace's.
-		n, err := app.CountRecords(documentsName, dbx.HashExp{
-			"id": u.templateID, "teamId": r.Actor.TeamID(), "template": true, "deletedAt": "",
-		})
+		// Template.findByPk with read on it.
+		t, err := findTemplate(app, u.templateID, false)
 		if err != nil {
 			return nil, nil, err
 		}
-		if n == 0 {
+		if t == nil {
 			return nil, nil, api.AuthorizationError()
+		}
+		if _, err := authorizeTemplate(r, app, t, "read", false); err != nil {
+			return nil, nil, err
 		}
 	}
 	return d, target, nil

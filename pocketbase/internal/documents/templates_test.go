@@ -3,15 +3,14 @@ package documents_test
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
 )
 
 // templateData is a template's ProseMirror content.
-var templateData = map[string]any{"type": "doc", "content": []any{
-	map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Agenda"}}},
-}}
+var templateData = paragraphs("Agenda")
 
 func (f *fixture) templateEvents(t *testing.T, name, id string) int {
 	t.Helper()
@@ -105,11 +104,7 @@ func TestTemplatesUpdateDeleteRestore(t *testing.T) {
 	if f.templateEvents(t, "templates.update", id) != 1 {
 		t.Fatal("expected a templates.update event")
 	}
-	long := make([]byte, 101)
-	for i := range long {
-		long[i] = 'a'
-	}
-	admin.Post("/api/templates.update", map[string]any{"id": id, "title": string(long)}).Expect(t, http.StatusBadRequest)
+	admin.Post("/api/templates.update", map[string]any{"id": id, "title": strings.Repeat("a", 101)}).Expect(t, http.StatusBadRequest)
 
 	// Members manage the templates of a collection they can edit when its
 	// templateManagement allows.

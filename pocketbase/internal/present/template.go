@@ -7,9 +7,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
-// emptyData is ProsemirrorDataHelper.getEmpty.
-var emptyData = content.Data(`{"type":"doc","content":[{"content":[],"type":"paragraph"}]}`)
-
 // Templates renders templates as presentTemplate.
 func (p *Presenter) Templates(templates []*core.Record) ([]map[string]any, error) {
 	var userIDs []string
@@ -25,7 +22,7 @@ func (p *Presenter) Templates(templates []*core.Record) ([]map[string]any, error
 		path := urls.TemplatePath(t.GetString("title"), t.GetString("urlId"))
 		data := rawJSON(t, "content")
 		if data == nil {
-			data = emptyData
+			data = content.Empty
 		}
 		out[i] = map[string]any{
 			"id":           t.Id,

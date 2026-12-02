@@ -1,7 +1,6 @@
 package documents
 
 import (
-	"encoding/json"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
@@ -50,7 +49,13 @@ func loadTemplate(r *service.Request, app core.App, id, action string, withDelet
 	if rec == nil {
 		return nil, api.NotFoundError()
 	}
-	ts, err := policy.LoadDocuments(app, r.Actor, []*core.Record{rec}, withDeleted)
+	return authorizeTemplate(r, app, rec, action, withDeleted)
+}
+
+// authorizeTemplate loads the template's policy and authorizes the action
+// on it.
+func authorizeTemplate(r *service.Request, app core.App, rec *core.Record, action string, withDeleted bool) (*policy.Document, error) {
+	ts, err := policy.LoadTemplates(app, r.Actor, []*core.Record{rec}, withDeleted)
 	if err != nil {
 		return nil, err
 	}
@@ -61,51 +66,39 @@ func loadTemplate(r *service.Request, app core.App, id, action string, withDelet
 }
 
 // authorizeTemplateCollection authorizes createTemplate on the collection,
-// or on the workspace for a workspace template ("").
-func authorizeTemplateCollection(r *service.Request, app core.App, collectionID string) error {
+// or on the workspace for a workspace template (""). It returns the
+// collection's id.
+func authorizeTemplateCollection(r *service.Request, app core.App, collectionID string) (string, error) {
 	if collectionID == "" {
 		if !policy.CanCreateTemplate(r.Actor) {
-			return api.AuthorizationError()
+			return "", api.AuthorizationError()
 		}
-		return nil
+		return "", nil
 	}
-	_, err := collections.Load(r, app, collectionID, "createTemplate", false)
-	return err
+	c, err := collections.Load(r, app, collectionID, "createTemplate", false)
+	if err != nil {
+		return "", err
+	}
+	return c.Id, nil
 }
 
-// respondTemplates responds with the templates and their policies.
-func respondTemplates(r *service.Request, ts []*policy.Document, pagination map[string]any) error {
-	recs := make([]*core.Record, len(ts))
-	for i, t := range ts {
-		recs[i] = t.Record
-	}
-	data, err := r.Present.Templates(recs)
+// respondTemplate responds with the template and its policy.
+func respondTemplate(r *service.Request, t *policy.Document) error {
+	data, err := r.Present.Templates([]*core.Record{t.Record})
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"data": data, "policies": policy.TemplatePolicies(r.Actor, ts)}
-	if pagination != nil {
-		body["pagination"] = pagination
-	} else {
-		body["data"] = data[0]
-	}
-	return api.OK(r.E, body)
+	return api.OK(r.E, map[string]any{"data": data[0], "policies": policy.TemplatePolicies(r.Actor, []*policy.Document{t})})
 }
 
-// respondTemplate responds with the template as committed.
-func respondTemplate(r *service.Request, id string, withDeleted bool) error {
-	rec, err := findTemplate(r.E.App, id, withDeleted)
+// respondTemplateRecord responds with a template whose policy is not
+// loaded yet: one just created, or moved to another collection.
+func respondTemplateRecord(r *service.Request, rec *core.Record) error {
+	ts, err := policy.LoadTemplates(r.E.App, r.Actor, []*core.Record{rec}, false)
 	if err != nil {
 		return err
 	}
-	if rec == nil {
-		return api.NotFoundError()
-	}
-	ts, err := policy.LoadDocuments(r.E.App, r.Actor, []*core.Record{rec}, withDeleted)
-	if err != nil {
-		return err
-	}
-	return respondTemplates(r, ts, nil)
+	return respondTemplate(r, ts[0])
 }
 
 // createTemplate saves a new template of the actor's with the attributes
@@ -141,10 +134,7 @@ func readTemplateData(b api.Body) (content.Data, error) {
 	if !b.Set("data") {
 		return nil, nil
 	}
-	var doc struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(b["data"], &doc) != nil || doc.Type != "doc" {
+	if !content.IsDoc(b["data"]) {
 		return nil, api.ValidationError("data: Invalid data")
 	}
 	return content.Data(b["data"]), nil
@@ -198,10 +188,10 @@ func (h *handlers) createTemplateHandler(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if publish && (data == nil || content.IsEmpty(data)) {
+	if publish && content.IsEmpty(data) {
 		return api.ValidationError("A published template must have content")
 	}
-	if err := authorizeTemplateCollection(r, r.E.App, collectionID); err != nil {
+	if collectionID, err = authorizeTemplateCollection(r, r.E.App, collectionID); err != nil {
 		return err
 	}
 
@@ -225,7 +215,7 @@ func (h *handlers) createTemplateHandler(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplate(r, t.Id, false)
+	return respondTemplateRecord(r, t)
 }
 
 // --- templates.list --------------------------------------------------------
@@ -235,7 +225,7 @@ func (h *handlers) listTemplates(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	collectionID, err := b.OptionalUUID("collectionId")
+	scope, err := readCollectionScope(r, b)
 	if err != nil {
 		return err
 	}
@@ -257,11 +247,8 @@ func (h *handlers) listTemplates(r *service.Request, b api.Body) error {
 		dbx.Or(dbx.HashExp{"documents.outlineCollectionId": ""}, policy.AccessibleDocuments(r.Actor, false)),
 		dbx.Or(isPublished, dbx.HashExp{"documents.createdById": r.Actor.ID()}),
 	}
-	if collectionID != "" {
-		if _, err := collections.Load(r, app, collectionID, "readDocument", false); err != nil {
-			return err
-		}
-		where = append(where, dbx.HashExp{"documents.outlineCollectionId": collectionID})
+	if scope != nil {
+		where = append(where, scope)
 	}
 	if text != "" {
 		where = append(where, titleContains(text))
@@ -269,24 +256,29 @@ func (h *handlers) listTemplates(r *service.Request, b api.Body) error {
 	if sort == "collectionId" {
 		sort = "outlineCollectionId"
 	}
+	cond := dbx.And(where...)
 	var recs []*core.Record
-	err = app.RecordQuery(documentsName).AndWhere(dbx.And(where...)).
+	err = app.RecordQuery(documentsName).AndWhere(cond).
 		OrderBy(orderBy(documentsName, sort, direction)...).
 		Offset(int64(page.Offset)).Limit(int64(page.Limit)).All(&recs)
 	if err != nil {
 		return err
 	}
 	var total int
-	if err := app.DB().Select("count(*)").From(documentsName).Where(dbx.And(where...)).Row(&total); err != nil {
+	if err := app.DB().Select("count(*)").From(documentsName).Where(cond).Row(&total); err != nil {
 		return err
 	}
-	ts, err := policy.LoadDocuments(app, r.Actor, recs, false)
+	ts, err := policy.LoadTemplates(app, r.Actor, recs, false)
+	if err != nil {
+		return err
+	}
+	data, err := r.Present.Templates(recs)
 	if err != nil {
 		return err
 	}
 	info := page.Info()
 	info["total"] = total
-	return respondTemplates(r, ts, info)
+	return api.OK(r.E, map[string]any{"pagination": info, "data": data, "policies": policy.TemplatePolicies(r.Actor, ts)})
 }
 
 // --- templates.info, delete and restore -------------------------------------
@@ -300,7 +292,7 @@ func (h *handlers) templateInfo(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplates(r, []*policy.Document{t}, nil)
+	return respondTemplate(r, t)
 }
 
 func (h *handlers) deleteTemplate(r *service.Request, b api.Body) error {
@@ -338,7 +330,7 @@ func (h *handlers) restoreTemplate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplates(r, []*policy.Document{t}, nil)
+	return respondTemplate(r, t)
 }
 
 // --- templates.duplicate ---------------------------------------------------
@@ -367,7 +359,7 @@ func (h *handlers) duplicateTemplate(r *service.Request, b api.Body) error {
 	if !titleSet {
 		title = original.GetString("title")
 	}
-	if err := authorizeTemplateCollection(r, app, collectionID); err != nil {
+	if collectionID, err = authorizeTemplateCollection(r, app, collectionID); err != nil {
 		return err
 	}
 	var t *core.Record
@@ -386,7 +378,7 @@ func (h *handlers) duplicateTemplate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplate(r, t.Id, false)
+	return respondTemplateRecord(r, t)
 }
 
 // --- templates.update ------------------------------------------------------
@@ -431,10 +423,11 @@ func (h *handlers) updateTemplate(r *service.Request, b api.Body) error {
 			return err
 		}
 		if b.Has("collectionId") {
-			if err := authorizeTemplateCollection(r, tx, collectionID); err != nil {
+			id, err := authorizeTemplateCollection(r, tx, collectionID)
+			if err != nil {
 				return err
 			}
-			t.Set("outlineCollectionId", collectionID)
+			t.Set("outlineCollectionId", id)
 		}
 		if data != nil {
 			t.Set("content", data)
@@ -465,7 +458,7 @@ func (h *handlers) updateTemplate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplate(r, t.Id, false)
+	return respondTemplateRecord(r, t.Record)
 }
 
 // --- documents.templatize --------------------------------------------------
@@ -491,19 +484,11 @@ func (h *handlers) templatize(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if err := authorizeTemplateCollection(r, app, collectionID); err != nil {
+	if collectionID, err = authorizeTemplateCollection(r, app, collectionID); err != nil {
 		return err
 	}
 	var t *core.Record
 	err = app.RunInTransaction(func(tx core.App) error {
-		c, err := collections.Find(tx, collectionID, false)
-		if err != nil {
-			return err
-		}
-		collectionID = ""
-		if c != nil {
-			collectionID = c.Id
-		}
 		t, err = createTemplate(r, tx, map[string]any{
 			"editorVersion":       original.GetString("editorVersion"),
 			"outlineCollectionId": collectionID,
@@ -518,5 +503,5 @@ func (h *handlers) templatize(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respondTemplate(r, t.Id, false)
+	return respondTemplateRecord(r, t)
 }

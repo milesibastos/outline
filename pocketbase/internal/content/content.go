@@ -23,9 +23,15 @@ import (
 // reads it for links (AttachmentIDs) or rewrites them (Apply).
 type Data = json.RawMessage
 
+// Empty is ProsemirrorDataHelper.getEmpty.
+var Empty = Data(`{"type":"doc","content":[{"content":[],"type":"paragraph"}]}`)
+
 // IsEmpty is ProsemirrorDataHelper.isEmpty: a document of one empty
-// paragraph.
+// paragraph. No content, or null, is empty too.
 func IsEmpty(data Data) bool {
+	if len(data) == 0 || string(data) == "null" {
+		return true
+	}
 	var doc struct {
 		Type    string `json:"type"`
 		Content []struct {
@@ -37,6 +43,14 @@ func IsEmpty(data Data) bool {
 		return false
 	}
 	return len(doc.Content) == 1 && doc.Content[0].Type == "paragraph" && len(doc.Content[0].Content) == 0
+}
+
+// IsDoc reports whether data is a ProseMirror document: JSON of type doc.
+func IsDoc(data Data) bool {
+	var doc struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(data, &doc) == nil && doc.Type == "doc"
 }
 
 // SidecarConcurrency bounds the sidecar calls one request makes at once.

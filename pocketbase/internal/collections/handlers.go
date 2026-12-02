@@ -17,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
@@ -201,10 +202,7 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 	}
 	if b.Set("data") {
 		data = b["data"]
-		var doc struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(data, &doc) != nil || doc.Type != "doc" {
+		if !content.IsDoc(data) {
 			err = api.ValidationError("data: Invalid ProseMirror document")
 		}
 	}
