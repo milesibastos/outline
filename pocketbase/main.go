@@ -25,6 +25,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/users"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -70,6 +71,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
+	users.Register(app, deps)
 	groups.Register(app, deps)
 	stars.Register(app, deps)
 
