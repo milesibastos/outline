@@ -146,7 +146,7 @@ func Groups(app core.App, groups []*core.Record) ([]any, error) {
 		counts[r.GroupID] = r.Count
 	}
 	for i, g := range groups {
-		out[i] = map[string]any{
+		m := map[string]any{
 			"id":              g.Id,
 			"name":            g.GetString("name"),
 			"description":     Nullable(g.GetString("description")),
@@ -159,8 +159,9 @@ func Groups(app core.App, groups []*core.Record) ([]any, error) {
 			"updatedAt":       Time(g.GetDateTime("updatedAt")),
 		}
 		if eg, ok := external[g.Id]; ok {
-			out[i].(map[string]any)["externalGroup"] = eg
+			m["externalGroup"] = eg
 		}
+		out[i] = m
 	}
 	return out, nil
 }

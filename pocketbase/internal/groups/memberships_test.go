@@ -71,8 +71,8 @@ func TestGroupMembershipsList(t *testing.T) {
 
 		res := f.as(t, f.member).Post("/api/groupMemberships.list", nil).Expect(t, http.StatusOK)
 		memberships := list(res.Data()["groupMemberships"])
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(1) || len(memberships) != 1 || memberships[0]["documentId"] != parent {
-			t.Fatalf("unexpected memberships: %v (total %v)", memberships, total)
+		if n := total(res); n != float64(1) || len(memberships) != 1 || memberships[0]["documentId"] != parent {
+			t.Fatalf("unexpected memberships: %v (total %v)", memberships, n)
 		}
 	})
 
@@ -83,7 +83,7 @@ func TestGroupMembershipsList(t *testing.T) {
 			share("")
 		}
 		res := f.as(t, f.member).Post("/api/groupMemberships.list", map[string]any{"limit": 2}).Expect(t, http.StatusOK)
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(3) || len(list(res.Data()["groupMemberships"])) != 2 {
+		if n := total(res); n != float64(3) || len(list(res.Data()["groupMemberships"])) != 2 {
 			t.Fatalf("unexpected page: %v", res.JSON["pagination"])
 		}
 	})
@@ -99,7 +99,7 @@ func TestGroupMembershipsList(t *testing.T) {
 		res := f.as(t, f.member).Post("/api/groupMemberships.list", nil).Expect(t, http.StatusOK)
 		data := res.Data()
 		memberships := list(data["groupMemberships"])
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(1) || len(memberships) != 1 ||
+		if n := total(res); n != float64(1) || len(memberships) != 1 ||
 			memberships[0]["documentId"] != ids[2] || len(list(data["documents"])) != 1 {
 			t.Fatalf("unexpected data: %v", data)
 		}

@@ -91,11 +91,11 @@ func LoadGroups(app core.App, actor *Actor, recs []*core.Record) ([]*Group, erro
 	if len(recs) == 0 {
 		return out, nil
 	}
-	ids := make([]string, len(recs))
+	ids := make([]any, len(recs))
 	for i, r := range recs {
 		ids[i] = r.Id
 	}
-	in := dbx.In("groupId", list.ToInterfaceSlice(ids)...)
+	in := dbx.In("groupId", ids...)
 	var admin, synced []string
 	err := app.DB().Select("groupId").From("group_users").
 		Where(dbx.HashExp{"userId": actor.ID(), "permission": GroupPermissionAdmin}).AndWhere(in).

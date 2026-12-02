@@ -63,19 +63,18 @@ func (f *fixture) as(t *testing.T, user *core.Record) *testutil.Client {
 	return testutil.NewClient(t, f.app, f.handler, user)
 }
 
-// anonymous posts without a session.
-func (f *fixture) anonymous(t *testing.T, path string) map[string]any {
+// anonymous posts without a session and expects Outline's 401.
+func (f *fixture) anonymous(t *testing.T, path string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("%s: expected 401, got %d: %s", path, rec.Code, rec.Body)
-	}
 	var body map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	return body
+	if rec.Code != http.StatusUnauthorized || body["error"] != "authentication_required" {
+		t.Fatalf("%s: expected authentication_required, got %d: %s", path, rec.Code, rec.Body)
+	}
 }
 
 var groupNames = 0
@@ -166,6 +165,12 @@ func ids(items []map[string]any, key string) []string {
 	return out
 }
 
+// groupIDs are the ids of the groups a groups.list response returns.
+func groupIDs(res testutil.Response) []string { return ids(list(res.Data()["groups"]), "id") }
+
+// total is the pagination total of a response.
+func total(res testutil.Response) any { return res.JSON["pagination"].(map[string]any)["total"] }
+
 func policies(res testutil.Response) []map[string]any { return list(res.JSON["policies"]) }
 
 func abilities(p map[string]any) map[string]any { a, _ := p["abilities"].(map[string]any); return a }
@@ -224,9 +229,7 @@ func TestUpdate(t *testing.T) {
 	admin := f.as(t, f.admin)
 
 	t.Run("requires authentication", func(t *testing.T) {
-		if body := f.anonymous(t, "/api/groups.update"); body["error"] != "authentication_required" {
-			t.Fatalf("unexpected body: %v", body)
-		}
+		f.anonymous(t, "/api/groups.update")
 	})
 
 	t.Run("requires admin", func(t *testing.T) {
@@ -355,9 +358,7 @@ func TestUpdateSyncedGroup(t *testing.T) {
 func TestList(t *testing.T) {
 	t.Run("requires authentication", func(t *testing.T) {
 		f := setup(t)
-		if body := f.anonymous(t, "/api/groups.list"); body["error"] != "authentication_required" {
-			t.Fatalf("unexpected body: %v", body)
-		}
+		f.anonymous(t, "/api/groups.list")
 	})
 
 	t.Run("returns groups with memberships preloaded", func(t *testing.T) {
@@ -366,8 +367,8 @@ func TestList(t *testing.T) {
 		f.addMember(t, g, f.member, "")
 		res := f.as(t, f.member).Post("/api/groups.list", nil).Expect(t, http.StatusOK)
 		data := res.Data()
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(1) {
-			t.Fatalf("unexpected total: %v", total)
+		if n := total(res); n != float64(1) {
+			t.Fatalf("unexpected total: %v", n)
 		}
 		if got := ids(list(data["groups"]), "id"); !slices.Equal(got, []string{g.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
@@ -428,11 +429,24 @@ func TestList(t *testing.T) {
 
 		res = member.Post("/api/groups.list", map[string]any{"userId": f.member.Id}).Expect(t, http.StatusOK)
 		data = res.Data()
-		if got := ids(list(data["groups"]), "id"); !slices.Equal(got, []string{g.Id}) || res.JSON["pagination"].(map[string]any)["total"] != float64(1) {
+		if got := ids(list(data["groups"]), "id"); !slices.Equal(got, []string{g.Id}) || total(res) != float64(1) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 		if got := ids(list(data["groupMemberships"]), "groupId"); !slices.Equal(got, []string{g.Id, g.Id}) {
 			t.Fatalf("unexpected memberships: %v", got)
+		}
+	})
+
+	t.Run("returns at most six members of each group, admins first", func(t *testing.T) {
+		f := setup(t)
+		g := f.group(t, f.team, nil)
+		for i := range 7 {
+			f.addMember(t, g, testutil.User(t, f.app, f.team, fmt.Sprintf("m%d@acme.test", i), "member"), "")
+		}
+		f.addMember(t, g, f.member, "admin")
+		members := list(f.as(t, f.member).Post("/api/groups.list", nil).Expect(t, http.StatusOK).Data()["groupMemberships"])
+		if len(members) != 6 || members[0]["userId"] != f.member.Id || members[0]["permission"] != "admin" {
+			t.Fatalf("unexpected memberships: %v", members)
 		}
 	})
 
@@ -441,7 +455,7 @@ func TestList(t *testing.T) {
 		g := f.group(t, f.team, nil)
 		f.group(t, f.team, nil)
 		res := f.as(t, f.member).Post("/api/groups.list", map[string]any{"name": g.GetString("name")}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{g.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{g.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 	})
@@ -451,7 +465,7 @@ func TestList(t *testing.T) {
 		g := f.group(t, f.team, map[string]any{"name": "Engineering"})
 		f.group(t, f.team, map[string]any{"name": "Design"})
 		res := f.as(t, f.member).Post("/api/groups.list", map[string]any{"query": "GINE"}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{g.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{g.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 	})
@@ -461,7 +475,7 @@ func TestList(t *testing.T) {
 		g := f.group(t, f.team, map[string]any{"externalId": "123"})
 		f.group(t, f.team, nil)
 		res := f.as(t, f.member).Post("/api/groups.list", map[string]any{"externalId": "123"}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{g.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{g.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 	})
@@ -471,7 +485,7 @@ func TestList(t *testing.T) {
 		f.group(t, f.team, nil)
 		f.group(t, f.team, nil)
 		res := f.as(t, f.member).Post("/api/groups.list", map[string]any{"limit": 1}).Expect(t, http.StatusOK)
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(2) || len(list(res.Data()["groups"])) != 1 {
+		if n := total(res); n != float64(2) || len(list(res.Data()["groups"])) != 1 {
 			t.Fatalf("unexpected page: %v", res.JSON)
 		}
 	})
@@ -486,15 +500,15 @@ func TestList(t *testing.T) {
 		member := f.as(t, f.member)
 
 		res := member.Post("/api/groups.list", map[string]any{"source": "google"}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{g.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{g.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 		res = member.Post("/api/groups.list", map[string]any{"source": "manual"}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{manual.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{manual.Id}) {
 			t.Fatalf("unexpected manual groups: %v", got)
 		}
 		res = member.Post("/api/groups.list", map[string]any{"sort": "source", "direction": "ASC"}).Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{g.Id, manual.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{g.Id, manual.Id}) {
 			t.Fatalf("unexpected order by source: %v", got)
 		}
 	})
@@ -509,7 +523,7 @@ func TestList(t *testing.T) {
 		f.sync(t, otherGroup, provider, otherGroup.Id)
 		res := f.as(t, f.member).Post("/api/groups.list", map[string]any{"userId": f.member.Id, "source": "google"}).
 			Expect(t, http.StatusOK)
-		if got := ids(list(res.Data()["groups"]), "id"); !slices.Equal(got, []string{memberGroup.Id}) {
+		if got := groupIDs(res); !slices.Equal(got, []string{memberGroup.Id}) {
 			t.Fatalf("unexpected groups: %v", got)
 		}
 	})
@@ -708,8 +722,8 @@ func TestMemberships(t *testing.T) {
 		if got := ids(list(res.Data()["users"]), "id"); !slices.Equal(got, []string{match.Id}) {
 			t.Fatalf("unexpected users: %v", got)
 		}
-		if total := res.JSON["pagination"].(map[string]any)["total"]; total != float64(1) {
-			t.Fatalf("unexpected total: %v", total)
+		if n := total(res); n != float64(1) {
+			t.Fatalf("unexpected total: %v", n)
 		}
 	})
 

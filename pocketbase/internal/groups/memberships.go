@@ -3,7 +3,6 @@ package groups
 import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -65,7 +64,7 @@ func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	groupRecs, err := r.E.App.FindRecordsByIds(groupsName, uniqueValues(memberships, "groupId"))
+	groupRecs, err := r.E.App.FindRecordsByIds(groupsName, fieldValues(memberships, "groupId"))
 	if err != nil {
 		return err
 	}
@@ -100,8 +99,4 @@ func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
 		},
 		"policies": policies,
 	})
-}
-
-func uniqueValues(recs []*core.Record, field string) []string {
-	return list.ToUniqueStringSlice(fieldValues(recs, field))
 }

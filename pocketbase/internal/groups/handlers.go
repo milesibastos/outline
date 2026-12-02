@@ -20,6 +20,7 @@ package groups
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -56,8 +57,6 @@ var (
 
 	// urlRe is containsUrl, which NotContainsUrl rejects in names.
 	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
-
-	likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 	errSynced = api.ValidationError("This group is managed by an external provider and its membership cannot be modified")
 )
@@ -112,6 +111,10 @@ func validateGroup(e *core.RecordEvent) error {
 	case g.GetString("color") != "" && !colorRe.MatchString(g.GetString("color")):
 		return api.ValidationError("color: Must be a hex value (please use format #FFFFFF)")
 	}
+	// A deleted group no longer holds its name.
+	if !g.GetDateTime("deletedAt").IsZero() {
+		return e.Next()
+	}
 	var taken int
 	err := e.App.DB().Select("count(*)").From(groupsName).
 		Where(dbx.HashExp{"teamId": g.GetString("teamId"), "externalId": g.GetString("externalId"), "deletedAt": ""}).
@@ -143,11 +146,7 @@ func touchGroup(e *core.RecordEvent) error {
 
 // find returns a group that is not deleted, or nil.
 func find(app core.App, id string) (*core.Record, error) {
-	g, err := app.FindRecordById(groupsName, id)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !g.GetDateTime("deletedAt").IsZero() {
-		return nil, nil
-	}
-	return g, err
+	return records.FindByPk(app, groupsName, id, false)
 }
 
 // load finds a group and authorizes the action on it. A missing group is an
@@ -171,8 +170,13 @@ func authorize(r *service.Request, app core.App, rec *core.Record, action string
 	return g, nil
 }
 
-// presentOne is presentGroup for one group.
-func presentOne(app core.App, g *core.Record) (any, error) {
+// presentByID is presentGroup for a group read again after a change, such
+// as a member joining, which touches its updatedAt.
+func presentByID(app core.App, id string) (any, error) {
+	g, err := app.FindRecordById(groupsName, id)
+	if err != nil {
+		return nil, err
+	}
 	out, err := present.Groups(app, []*core.Record{g})
 	if err != nil {
 		return nil, err
@@ -180,22 +184,14 @@ func presentOne(app core.App, g *core.Record) (any, error) {
 	return out[0], nil
 }
 
-// respond answers with a group and its policy, reloaded after the change.
-func respond(r *service.Request, id string) error {
-	rec, err := r.E.App.FindRecordById(groupsName, id)
-	if err != nil {
-		return err
-	}
-	g, err := policy.LoadGroup(r.E.App, r.Actor, rec)
-	if err != nil {
-		return err
-	}
-	data, err := presentOne(r.E.App, rec)
+// respond answers with a group and its policy.
+func respond(r *service.Request, g *policy.Group) error {
+	data, err := present.Groups(r.E.App, []*core.Record{g.Record})
 	if err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{
-		"data":     data,
+		"data":     data[0],
 		"policies": policy.GroupPolicies(r.Actor, []*policy.Group{g}),
 	})
 }
@@ -209,19 +205,10 @@ func readString(b api.Body, key string) (string, bool, error) {
 	return api.Get[string](b, key)
 }
 
-// readColor reads an optional, nullable hex color (ValidateColor).
-func readColor(b api.Body) (string, error) {
-	color, err := b.String("color")
-	if err == nil && color != "" && !colorRe.MatchString(color) {
-		err = api.ValidationError("color: Must be a hex value (please use format #FFFFFF)")
-	}
-	return color, err
-}
-
-// likeContains is QueryHelper.likeContains for SQLite's LIKE, which ignores
-// ASCII case as iLike does.
-func likeContains(column, query string) dbx.Expression {
-	return dbx.NewExp(column+` LIKE {:like} ESCAPE '\'`, dbx.Params{"like": "%" + likeEscaper.Replace(query) + "%"})
+// containsText is QueryHelper.likeContains with iLike: lower() folds
+// ASCII, as SQLite's LIKE would, without escaping its wildcards.
+func containsText(column, query string) dbx.Expression {
+	return dbx.NewExp("instr(lower("+column+"), lower({:query})) > 0", dbx.Params{"query": query})
 }
 
 // deleteGroup soft deletes a group with a groups.delete event, and returns
@@ -232,9 +219,7 @@ func deleteGroup(r *service.Request, tx core.App, g *core.Record) ([]string, err
 		return nil, err
 	}
 	g.Set("deletedAt", types.NowDateTime())
-	// The group was valid when it was saved; deleting skips validation so a
-	// name taken meanwhile by an imported group cannot block it.
-	return members, tx.SaveNoValidateWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), g)
+	return members, tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), g)
 }
 
 // --- groups.list -----------------------------------------------------------
@@ -276,11 +261,21 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var query, externalID, name, source string
-	for key, dst := range map[string]*string{"query": &query, "externalId": &externalID, "name": &name, "source": &source} {
-		if *dst, err = b.String(key); err != nil {
-			return err
-		}
+	query, err := b.String("query")
+	if err != nil {
+		return err
+	}
+	externalID, err := b.String("externalId")
+	if err != nil {
+		return err
+	}
+	name, err := b.String("name")
+	if err != nil {
+		return err
+	}
+	source, err := b.String("source")
+	if err != nil {
+		return err
 	}
 
 	where := []dbx.Expression{dbx.HashExp{"g.teamId": r.Actor.TeamID(), "g.deletedAt": ""}}
@@ -288,7 +283,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	case name != "":
 		where = append(where, dbx.HashExp{"g.name": name})
 	case query != "":
-		where = append(where, likeContains("g.name", query))
+		where = append(where, containsText("g.name", query))
 	}
 	if externalID != "" {
 		where = append(where, dbx.HashExp{"g.externalId": externalID})
@@ -354,15 +349,15 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 // the name of the provider a group is synced from.
 func listOrder(sort, direction string) []string {
 	col := "[[g." + sort + "]]"
-	switch {
-	case sort == "source":
+	if sort == "source" {
 		col = `IFNULL((SELECT ap.name FROM external_groups eg
 			JOIN authentication_providers ap ON ap.id = eg.authenticationProviderId
 			WHERE eg.groupId = g.id ORDER BY eg.createdAt LIMIT 1), '')`
-		return []string{col + " = '' " + direction, col + " " + direction}
+	}
+	switch {
 	case sort == "name":
 		return []string{col + " COLLATE NOCASE " + direction}
-	case sortable[sort]:
+	case sort == "source" || sortable[sort]:
 		return []string{col + " = '' " + direction, col + " " + direction}
 	}
 	return []string{col + " " + direction}
@@ -375,20 +370,22 @@ func avatarMembers(app core.App, groups []*core.Record) ([]any, error) {
 	if len(groups) == 0 {
 		return out, nil
 	}
-	ids := make([]any, len(groups))
+	// Members ranked within their group, admins first; the first
+	// maxAvatarDisplay of each are shown.
+	params := dbx.Params{"max": maxAvatarDisplay}
+	in := make([]string, len(groups))
 	for i, g := range groups {
-		ids[i] = g.Id
+		key := fmt.Sprintf("g%d", i)
+		params[key] = g.Id
+		in[i] = "{:" + key + "}"
 	}
-	// A member is shown when fewer than maxAvatarDisplay members of its
-	// group come before it.
+	ranked := `(SELECT gu2.id, ROW_NUMBER() OVER (
+			PARTITION BY gu2.groupId ORDER BY gu2.permission, gu2.createdAt, gu2.id) AS n
+		FROM group_users gu2 JOIN users u2 ON u2.id = gu2.userId AND u2.deletedAt = ''
+		WHERE gu2.groupId IN (` + strings.Join(in, ", ") + `)) ranked`
 	var members []*core.Record
 	err := app.RecordQuery(membersName).Select("gu.*").From(membersName+" gu").
-		InnerJoin("users u", dbx.NewExp("u.id = gu.userId AND u.deletedAt = ''")).
-		Where(dbx.In("gu.groupId", ids...)).
-		AndWhere(dbx.NewExp(`(SELECT count(*) FROM group_users o
-			JOIN users ou ON ou.id = o.userId AND ou.deletedAt = ''
-			WHERE o.groupId = gu.groupId AND (o.permission, o.createdAt, o.id) < (gu.permission, gu.createdAt, gu.id)
-		) < {:max}`, dbx.Params{"max": maxAvatarDisplay})).
+		InnerJoin(ranked, dbx.NewExp("ranked.id = gu.id AND ranked.n <= {:max}", params)).
 		OrderBy("gu.permission", "gu.createdAt", "gu.id").
 		All(&members)
 	if err != nil {
@@ -445,10 +442,11 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if _, err := authorize(r, r.E.App, rec, "read"); err != nil {
+	g, err := authorize(r, r.E.App, rec, "read")
+	if err != nil {
 		return err
 	}
-	return respond(r, rec.Id)
+	return respond(r, g)
 }
 
 // --- groups.create ---------------------------------------------------------
@@ -466,7 +464,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	color, err := readColor(b)
+	color, err := collections.ReadColor(b)
 	if err != nil {
 		return err
 	}
@@ -498,7 +496,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), g); err != nil {
 		return err
 	}
-	return respond(r, g.Id)
+	return respond(r, &policy.Group{Record: g})
 }
 
 // --- groups.update ---------------------------------------------------------
@@ -524,7 +522,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 	}
 	if b.Has("color") {
-		if fields["color"], err = readColor(b); err != nil {
+		if fields["color"], err = collections.ReadColor(b); err != nil {
 			return err
 		}
 	}
@@ -534,8 +532,10 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 	}
 
+	var g *policy.Group
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		g, err := load(r, tx, id, "update")
+		var err error
+		g, err = load(r, tx, id, "update")
 		if err != nil {
 			return err
 		}
@@ -558,7 +558,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	return respond(r, id)
+	return respond(r, g)
 }
 
 // --- groups.delete and deleteAll -------------------------------------------
@@ -596,7 +596,10 @@ func (h *handlers) deleteAll(r *service.Request, b api.Body) error {
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		// "update" on AuthenticationProvider: a workspace admin.
 		provider, err := tx.FindRecordById("authentication_providers", providerID)
-		if err != nil || provider.GetString("teamId") != r.Actor.TeamID() || !r.Actor.IsAdmin() {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if provider == nil || provider.GetString("teamId") != r.Actor.TeamID() || !r.Actor.IsAdmin() {
 			return api.AuthorizationError()
 		}
 		var groups []*core.Record

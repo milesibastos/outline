@@ -38,19 +38,18 @@ func (h *handlers) memberships(r *service.Request, b api.Body) error {
 
 	// Members whose user was deleted are left out, as the required include
 	// of the paranoid User does.
-	userJoin := "u.id = gu.userId AND u.deletedAt = ''"
-	params := dbx.Params{}
-	if query != "" {
-		userJoin += ` AND u.name LIKE {:like} ESCAPE '\'`
-		params["like"] = "%" + likeEscaper.Replace(query) + "%"
-	}
-	where := dbx.HashExp{"gu.groupId": id}
+	userJoin := dbx.NewExp("u.id = gu.userId AND u.deletedAt = ''")
+	filter := dbx.HashExp{"gu.groupId": id}
 	if permission != "" {
-		where["gu.permission"] = permission
+		filter["gu.permission"] = permission
+	}
+	where := dbx.Expression(filter)
+	if query != "" {
+		where = dbx.And(filter, containsText("u.name", query))
 	}
 	var members []*core.Record
 	err = r.E.App.RecordQuery(membersName).Select("gu.*").From(membersName+" gu").
-		InnerJoin("users u", dbx.NewExp(userJoin, params)).Where(where).
+		InnerJoin("users u", userJoin).Where(where).
 		OrderBy("gu.createdAt DESC").Offset(int64(page.Offset)).Limit(int64(page.Limit)).
 		All(&members)
 	if err != nil {
@@ -58,7 +57,7 @@ func (h *handlers) memberships(r *service.Request, b api.Body) error {
 	}
 	var total int
 	err = r.E.App.DB().Select("count(*)").From(membersName+" gu").
-		InnerJoin("users u", dbx.NewExp(userJoin, params)).Where(where).Row(&total)
+		InnerJoin("users u", userJoin).Where(where).Row(&total)
 	if err != nil {
 		return err
 	}
@@ -115,11 +114,7 @@ func findMember(app core.App, groupID, userID string) (*core.Record, error) {
 // respondMember answers add_user and update_user: the user, their
 // membership and the group.
 func respondMember(r *service.Request, user, member *core.Record) error {
-	group, err := r.E.App.FindRecordById(groupsName, member.GetString("groupId"))
-	if err != nil {
-		return err
-	}
-	g, err := presentOne(r.E.App, group)
+	g, err := presentByID(r.E.App, member.GetString("groupId"))
 	if err != nil {
 		return err
 	}
@@ -222,11 +217,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 	if removed {
 		h.deps.Disconnect(r, []string{userID})
 	}
-	group, err := r.E.App.FindRecordById(groupsName, id)
-	if err != nil {
-		return err
-	}
-	g, err := presentOne(r.E.App, group)
+	g, err := presentByID(r.E.App, id)
 	if err != nil {
 		return err
 	}
