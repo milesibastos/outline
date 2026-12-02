@@ -21,6 +21,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 const (
@@ -95,17 +96,8 @@ func (h *handlers) authorizeDocument(can DocumentAuthorizer, actor *Actor, docum
 	return nil
 }
 
-// canonicalUUID returns s in the lowercase, hyphenated form ids are stored in,
-// and whether s is a UUID in that layout (in any letter case), like z.uuid().
-func canonicalUUID(s string) (string, bool) {
-	if len(s) != 36 || uuid.Validate(s) != nil {
-		return "", false
-	}
-	return strings.ToLower(s), true
-}
-
 func (h *handlers) findAttachment(id string) (*core.Record, error) {
-	id, ok := canonicalUUID(id)
+	id, ok := urls.CanonicalUUID(id)
 	if !ok {
 		return nil, api.ValidationError("id: must be a valid uuid")
 	}
@@ -149,12 +141,12 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	}
 	var ok bool
 	if body.UserID != "" {
-		if body.UserID, ok = canonicalUUID(body.UserID); !ok {
+		if body.UserID, ok = urls.CanonicalUUID(body.UserID); !ok {
 			return api.ValidationError("userId: must be a valid uuid")
 		}
 	}
 	if body.DocumentID != "" {
-		if body.DocumentID, ok = canonicalUUID(body.DocumentID); !ok {
+		if body.DocumentID, ok = urls.CanonicalUUID(body.DocumentID); !ok {
 			return api.ValidationError("documentId: must be a valid uuid")
 		}
 	}
@@ -225,12 +217,12 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	}
 	var ok bool
 	if body.ID != "" {
-		if body.ID, ok = canonicalUUID(body.ID); !ok {
+		if body.ID, ok = urls.CanonicalUUID(body.ID); !ok {
 			return api.ValidationError("id: must be a valid uuid")
 		}
 	}
 	if body.DocumentID != "" {
-		if body.DocumentID, ok = canonicalUUID(body.DocumentID); !ok {
+		if body.DocumentID, ok = urls.CanonicalUUID(body.DocumentID); !ok {
 			return api.ValidationError("documentId: must be a valid uuid")
 		}
 	}

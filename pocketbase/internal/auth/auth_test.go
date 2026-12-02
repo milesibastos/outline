@@ -20,6 +20,7 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -128,6 +129,9 @@ type env struct {
 
 func setup(t *testing.T, cfg auth.Config) *env {
 	t.Helper()
+	if cfg.SecretKey == "" {
+		cfg.SecretKey = "test-secret"
+	}
 	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
 	if err := app.Bootstrap(); err != nil {
 		t.Fatal(err)
@@ -266,7 +270,15 @@ func (b *browser) post(path string) (int, map[string]any) {
 
 func (b *browser) postTo(u string) (int, map[string]any) {
 	b.env.t.Helper()
-	res, err := b.Post(u, "application/json", strings.NewReader("{}"))
+	req, _ := http.NewRequest(http.MethodPost, u, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	// Like the web client, echo the CSRF cookie in the header.
+	for _, c := range b.Jar.Cookies(req.URL) {
+		if c.Name == api.CSRFCookieName {
+			req.Header.Set(api.CSRFHeaderName, c.Value)
+		}
+	}
+	res, err := b.Do(req)
 	if err != nil {
 		b.env.t.Fatal(err)
 	}
@@ -523,6 +535,16 @@ func TestSignOutRevokesSession(t *testing.T) {
 		t.Fatal("expected a session cookie")
 	}
 
+	// Without the CSRF token a cookie request is refused.
+	res, err := b.Post(e.srv.URL+"/api/auth.delete", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("auth.delete without a CSRF token: expected 403, got %d", res.StatusCode)
+	}
+
 	if status, _ := b.post("/api/auth.delete"); status != http.StatusOK {
 		t.Fatalf("auth.delete: %d", status)
 	}
@@ -533,7 +555,7 @@ func TestSignOutRevokesSession(t *testing.T) {
 	// The old token no longer works, even when sent as a bearer token.
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := http.DefaultClient.Do(req)
+	res, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

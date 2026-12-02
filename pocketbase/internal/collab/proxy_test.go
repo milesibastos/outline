@@ -1,0 +1,106 @@
+package collab
+
+import (
+	"bufio"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/pocketbase/pocketbase/apis"
+
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+)
+
+// upgradeEcho is a backend that switches protocols and reports the
+// forwarding headers it received.
+func upgradeEcho(t *testing.T, headers chan<- http.Header) *httptest.Server {
+	t.Helper()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Clone()
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+		_ = brw.Flush()
+		_, _ = io.Copy(conn, brw)
+	}))
+	t.Cleanup(backend.Close)
+	return backend
+}
+
+// proxyServer serves the /collaboration proxy to the backend, trusting the
+// given client address headers like PocketBase's trusted proxy settings.
+func proxyServer(t *testing.T, backendURL string, trustedHeaders ...string) *httptest.Server {
+	t.Helper()
+	app := testutil.App(t)
+	app.Settings().TrustedProxy.Headers = trustedHeaders
+	r, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := newProxy(backendURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Any("/collaboration/{path...}", proxy)
+	mux, err := r.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func dialUpgrade(t *testing.T, srv *httptest.Server, extra string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_, _ = io.WriteString(conn, "GET /collaboration/document.abc HTTP/1.1\r\nHost: outline.test\r\nUpgrade: test\r\nConnection: Upgrade\r\n"+extra+"\r\n")
+	br := bufio.NewReader(conn)
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", res.StatusCode)
+	}
+}
+
+func TestProxyForwardsTheClientAddressOnly(t *testing.T) {
+	headers := make(chan http.Header, 1)
+	backend := upgradeEcho(t, headers)
+	srv := proxyServer(t, backend.URL)
+	dialUpgrade(t, srv, "X-Real-IP: 203.0.113.9\r\nX-Forwarded-For: 203.0.113.9\r\n")
+
+	h := <-headers
+	if got := h.Get("X-Real-Ip"); got != "" {
+		t.Errorf("X-Real-IP = %q, want it removed", got)
+	}
+	if got := h.Get("X-Forwarded-For"); got != "127.0.0.1" {
+		t.Errorf("X-Forwarded-For = %q, want the client address 127.0.0.1", got)
+	}
+	if got := h.Get("X-Forwarded-Host"); !strings.HasPrefix(got, "outline.test") {
+		t.Errorf("X-Forwarded-Host = %q", got)
+	}
+}
+
+func TestProxyForwardsTheTrustedClientAddress(t *testing.T) {
+	headers := make(chan http.Header, 1)
+	backend := upgradeEcho(t, headers)
+	srv := proxyServer(t, backend.URL, "X-Forwarded-For")
+	dialUpgrade(t, srv, "X-Forwarded-For: 203.0.113.9\r\n")
+
+	if got := (<-headers).Get("X-Forwarded-For"); got != "203.0.113.9" {
+		t.Errorf("X-Forwarded-For = %q, want the client address behind the trusted proxy", got)
+	}
+}
