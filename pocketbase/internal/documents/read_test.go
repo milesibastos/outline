@@ -280,6 +280,9 @@ func TestInfo(t *testing.T) {
 	member.Post("/api/documents.info", map[string]any{"id": secret.Id}).Expect(t, http.StatusForbidden)
 	member.Post("/api/documents.info", map[string]any{"id": "00000000-0000-4000-8000-000000000000"}).Expect(t, http.StatusNotFound)
 	member.Post("/api/documents.info", map[string]any{}).Expect(t, http.StatusBadRequest)
+	if res := member.Post("/api/documents.info", map[string]any{"id": nil}).Expect(t, http.StatusBadRequest); res.JSON["message"] != "id: Must be a valid UUID or slug" {
+		t.Fatalf("unexpected message %v", res.JSON["message"])
+	}
 
 	// A deleted document is sent to who can restore it.
 	member.Post("/api/documents.info", map[string]any{"id": deleted.Id}).Expect(t, http.StatusOK)
