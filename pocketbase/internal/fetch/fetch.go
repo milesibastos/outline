@@ -36,8 +36,8 @@ const UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 
 // Options configure a Client.
 type Options struct {
-	// AllowPrivateIPAddress allows every address, as allowPrivateIPAddress
-	// does in the Node server.
+	// AllowPrivateIPAddress allows every address but the unspecified ones
+	// (0.0.0.0/8 and ::), as allowPrivateIPAddress does in the Node server.
 	AllowPrivateIPAddress bool
 
 	// AllowIPAddressList lists private addresses and CIDR ranges that may be
@@ -120,9 +120,16 @@ func NewClient(opts Options) *http.Client {
 		},
 	}).DialContext
 	// Proxied connections go to the proxy, which is trusted; the target is
-	// checked in RoundTrip instead.
+	// checked in RoundTrip instead. The proxy is the one RoundTrip checked the
+	// target for, so a second lookup cannot send the request directly, past
+	// the address filter.
 	proxied := http.DefaultTransport.(*http.Transport).Clone()
-	proxied.Proxy = opts.Proxy
+	proxied.Proxy = func(req *http.Request) (*url.URL, error) {
+		if proxy, ok := req.Context().Value(proxyKey{}).(*url.URL); ok && proxy != nil {
+			return proxy, nil
+		}
+		return nil, errors.New("fetch: proxied request without a checked proxy")
+	}
 
 	return &http.Client{
 		Transport: &transport{proxy: opts.Proxy, direct: direct, proxied: proxied, filter: f},
@@ -162,12 +169,22 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := t.filter.checkHost(req.Context(), req.URL.Hostname()); err != nil {
 		return nil, err
 	}
+	req = req.WithContext(context.WithValue(req.Context(), proxyKey{}, proxy))
 	if req.Host != "" && req.Host != req.URL.Host {
-		req = req.Clone(req.Context())
 		req.Host = ""
 	}
 	return t.proxied.RoundTrip(req)
 }
+
+// CloseIdleConnections closes the idle connections of both transports, so
+// http.Client.CloseIdleConnections reaches them.
+func (t *transport) CloseIdleConnections() {
+	t.direct.CloseIdleConnections()
+	t.proxied.CloseIdleConnections()
+}
+
+// proxyKey keys the proxy RoundTrip picked in a proxied request's context.
+type proxyKey struct{}
 
 type filter struct {
 	allowAll bool
@@ -192,19 +209,26 @@ func (f *filter) checkHost(ctx context.Context, host string) error {
 	return nil
 }
 
-// check mirrors validateIPAddress: listed addresses are allowed, and
-// otherwise only unicast addresses are.
+// check mirrors validateIPAddress: listed addresses are allowed, the
+// unspecified ones never are otherwise, and the rest are allowed when they
+// are unicast or every private address is allowed.
 func (f *filter) check(host string, ip netip.Addr) error {
 	ip = ip.Unmap()
-	if f.allowAll || IsPublic(ip) {
-		return nil
-	}
 	for _, p := range f.allow {
 		if p.Contains(ip) {
 			return nil
 		}
 	}
+	if !isUnspecified(ip) && (f.allowAll || IsPublic(ip)) {
+		return nil
+	}
 	return &BlockedAddressError{Host: host, Address: ip}
+}
+
+// isUnspecified reports whether ip is in the range ipaddr.js calls
+// "unspecified": 0.0.0.0/8 or ::.
+func isUnspecified(ip netip.Addr) bool {
+	return ip.IsUnspecified() || ip.Is4() && ip.As4()[0] == 0
 }
 
 // IsPublic reports whether ip is in the range ipaddr.js calls "unicast":
@@ -236,11 +260,20 @@ var specialRanges = mustPrefixes(
 	"203.0.113.0/24",     // reserved (TEST-NET-3)
 	"240.0.0.0/4",        // reserved
 	"255.255.255.255/32", // broadcast
-	"64:ff9b::/96",       // rfc6052
+	"192.175.48.0/24",    // as112
+	"192.31.196.0/24",    // as112
+	"192.52.193.0/24",    // amt
+	"fec0::/10",          // deprecatedSiteLocal
+	"100::/64",           // discard
 	"::ffff:0:0:0/96",    // rfc6145
-	"2001::/23",          // teredo, benchmarking, amt, orchid and other IETF assignments
-	"2001:db8::/32",      // reserved (documentation)
+	"64:ff9b::/96",       // rfc6052
+	"64:ff9b:1::/48",     // rfc6052 (RFC 8215 local-use NAT64)
 	"2002::/16",          // 6to4
+	"2001::/23",          // teredo, benchmarking, amt, as112v6, orchid and other IETF assignments
+	"2620:4f:8000::/48",  // as112v6
+	"5f00::/16",          // segmentRouting
+	"2001:db8::/32",      // reserved (documentation)
+	"3fff::/20",          // reserved (documentation)
 )
 
 func mustPrefixes(list ...string) []netip.Prefix {
