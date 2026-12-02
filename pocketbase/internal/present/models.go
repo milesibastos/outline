@@ -32,6 +32,7 @@ func (p *Presenter) asData() bool { return p.APIVersion >= 3 }
 type CollectionOptions struct {
 	// IncludeText always includes the markdown description.
 	IncludeText bool
+
 	// OmitData leaves the data out (includeData: false).
 	OmitData bool
 }

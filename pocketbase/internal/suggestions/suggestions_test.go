@@ -147,6 +147,7 @@ func TestFamiliarityScore(t *testing.T) {
 	for i := range 4 {
 		f.group(t, fmt.Sprintf("More %d", i), user, user, many)
 	}
+
 	// A deleted group is not shared.
 	deleted := f.group(t, "Deleted", user, user, two)
 	deleted.Set("deletedAt", types.NowDateTime())
@@ -234,7 +235,7 @@ func TestSlowSection(t *testing.T) {
 	other := f.user(t, "member", map[string]any{"name": "Elizabeth"})
 	stuck := make(chan struct{})
 	t.Cleanup(func() { close(stuck) })
-	f.h.titles = func(*service.Request, string, int, int) ([]*policy.Document, error) {
+	f.h.titles = func(context.Context, *service.Request, string, int, int) ([]*policy.Document, error) {
 		<-stuck
 		return nil, nil
 	}
@@ -324,4 +325,18 @@ func TestWithin(t *testing.T) {
 	if _, err = within(ctx, time.Second, func(context.Context) (map[string]any, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
 	}
+
+	// A panic is an error, not a crash of the server.
+	_, err = within(ctx, time.Second, func(context.Context) (map[string]any, error) { panic("kaboom") })
+	if err == nil || !strings.Contains(err.Error(), "kaboom") {
+		t.Fatalf("err = %v, want the panic", err)
+	}
+}
+
+// The query may be left out but not null (z.string().optional()).
+func TestNullQuery(t *testing.T) {
+	f := setup(t)
+	user := f.user(t, "member", nil)
+	testutil.NewClient(t, f.app, f.handler, user).Post("/api/suggestions.mention", map[string]any{"query": nil}).
+		Expect(t, http.StatusBadRequest)
 }

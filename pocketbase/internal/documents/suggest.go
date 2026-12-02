@@ -1,6 +1,8 @@
 package documents
 
 import (
+	"context"
+
 	"github.com/pocketbase/dbx"
 
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -10,8 +12,8 @@ import (
 // SearchTitles is searchTitlesForUser as suggestions.mention calls it: the
 // published (default scope), unarchived documents the actor can read whose
 // title contains text (all of them when text is empty), most recently
-// updated first.
-func SearchTitles(r *service.Request, text string, offset, limit int) ([]*policy.Document, error) {
+// updated first. The query stops when ctx is done.
+func SearchTitles(ctx context.Context, r *service.Request, text string, offset, limit int) ([]*policy.Document, error) {
 	q := query{
 		where: []dbx.Expression{dbx.HashExp{"documents.archivedAt": ""}},
 		order: orderBy(documentsName, "updatedAt", "DESC"),
@@ -19,5 +21,5 @@ func SearchTitles(r *service.Request, text string, offset, limit int) ([]*policy
 	if text != "" {
 		q.where = append(q.where, titleContains(text))
 	}
-	return q.find(r, offset, limit)
+	return q.findContext(ctx, r, offset, limit)
 }

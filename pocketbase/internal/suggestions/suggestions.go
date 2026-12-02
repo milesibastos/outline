@@ -7,7 +7,9 @@ package suggestions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -23,15 +25,15 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// sectionTimeLimit is the time each section of the suggestions may take
-// before it is left out.
-const sectionTimeLimit = time.Second
-
 // Register binds suggestions.mention. deps must already have its defaults
 // applied.
 func Register(app core.App, deps service.Deps) {
 	register(app, deps, &handlers{deps: deps, titles: documents.SearchTitles})
 }
+
+// sectionTimeLimit is the time each section of the suggestions may take
+// before it is left out.
+const sectionTimeLimit = time.Second
 
 func register(app core.App, deps service.Deps, h *handlers) {
 	routes := []service.Route{{Name: "suggestions.mention", Fn: h.mention}}
@@ -42,7 +44,7 @@ func register(app core.App, deps service.Deps, h *handlers) {
 }
 
 // titleSearch searches the titles of documents (documents.SearchTitles).
-type titleSearch func(r *service.Request, text string, offset, limit int) ([]*policy.Document, error)
+type titleSearch func(ctx context.Context, r *service.Request, text string, offset, limit int) ([]*policy.Document, error)
 
 type handlers struct {
 	deps   service.Deps
@@ -56,6 +58,11 @@ func (h *handlers) mention(r *service.Request, b api.Body) error {
 	page, err := api.Paginate(r.E, b)
 	if err != nil {
 		return err
+	}
+
+	// The query is z.string().optional(): it may be left out, but not null.
+	if b.IsNull("query") {
+		return api.ValidationError("query: Invalid input: expected string, received null")
 	}
 	text, err := b.String("query")
 	if err != nil {
@@ -102,7 +109,9 @@ var errTimedOut = errors.New("suggestions: section timed out")
 
 // within is withinTimeLimit: run's result, or errTimedOut when it takes
 // longer than limit. run's context is canceled then, but run is not waited
-// for: not every query and presenter stops on it, as in Node.
+// for: not every query and presenter stops on it, as in Node. A panic in run
+// is returned as an error, as the router's panic recovery does not reach
+// run's goroutine.
 func within(ctx context.Context, limit time.Duration, run section) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -112,6 +121,11 @@ func within(ctx context.Context, limit time.Duration, run section) (map[string]a
 	}
 	done := make(chan result, 1)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- result{err: fmt.Errorf("suggestions: section panicked: %v\n%s", p, debug.Stack())}
+			}
+		}()
 		out, err := run(ctx)
 		done <- result{out, err}
 	}()
@@ -156,7 +170,7 @@ func (s search) contains(column string) dbx.Expression {
 
 // documents are the published titles that match (searchTitlesForUser).
 func (s search) documents(ctx context.Context) (map[string]any, error) {
-	docs, err := s.titles(s.r, s.text, s.page.Offset, s.page.Limit)
+	docs, err := s.titles(ctx, s.r, s.text, s.page.Offset, s.page.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +187,7 @@ func (s search) users(ctx context.Context) (map[string]any, error) {
 	if !policy.CanListUsers(actor) {
 		return nil, nil
 	}
-	groupIDs, err := actorGroupIDs(ctx, app, actor.ID())
+	groupIDs, err := actorGroupIDs(ctx, app, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +224,13 @@ func (s search) users(ctx context.Context) (map[string]any, error) {
 	return map[string]any{"users": out, "familiarity": familiarity}, nil
 }
 
-// actorGroupIDs is User.groupIds: the groups the user is a member of.
-func actorGroupIDs(ctx context.Context, app core.App, userID string) ([]string, error) {
+// actorGroupIDs is User.groupIds: the groups of the actor's team they are a
+// member of.
+func actorGroupIDs(ctx context.Context, app core.App, actor *policy.Actor) ([]string, error) {
 	var ids []string
 	err := app.DB().Select("gu.groupId").From("group_users gu").
 		InnerJoin("groups g", dbx.NewExp("g.id = gu.groupId AND g.deletedAt = ''")).
-		Where(dbx.HashExp{"gu.userId": userID}).WithContext(ctx).Column(&ids)
+		Where(dbx.HashExp{"gu.userId": actor.ID(), "g.teamId": actor.TeamID()}).WithContext(ctx).Column(&ids)
 	return ids, err
 }
 
