@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -141,9 +142,10 @@ func TestImportCopiesDataURLsToAttachments(t *testing.T) {
 // Remote images are downloaded once per URL; one that fails to download is
 // left as it is, with no attachment.
 func TestImportCopiesRemoteImages(t *testing.T) {
-	requests := 0
+	// The images are downloaded concurrently, so the count is atomic.
+	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		if r.URL.Path != "/cat.png" {
 			http.NotFound(w, r)
 			return
@@ -152,9 +154,11 @@ func TestImportCopiesRemoteImages(t *testing.T) {
 		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
 	}))
 	defer srv.Close()
+
 	// The default client refuses private addresses such as the test server's.
+	previous := testFiles.FetchClient
 	testFiles.FetchClient = srv.Client()
-	t.Cleanup(func() { testFiles.FetchClient = nil })
+	t.Cleanup(func() { testFiles.FetchClient = previous })
 	f := setup(t)
 
 	got := f.importDoc(t, pmDoc(
@@ -169,10 +173,36 @@ func TestImportCopiesRemoteImages(t *testing.T) {
 	if missing := attrOf(at(got, 2, 0), "src"); missing != srv.URL+"/missing.png" {
 		t.Fatalf("expected the missing image left, got %q", missing)
 	}
-	if requests != 2 {
-		t.Fatalf("expected each URL fetched once, got %d requests", requests)
+	if n := requests.Load(); n != 2 {
+		t.Fatalf("expected each URL fetched once, got %d requests", n)
 	}
 	if n := f.count(t, "attachments", dbx.HashExp{"teamId": f.team.Id}); n != 1 {
 		t.Fatalf("expected one attachment, got %d", n)
+	}
+}
+
+// URLs that WHATWG URL parsing accepts but url.Parse does not, a stray "%"
+// and a data: URL wrapped over lines, are copied as in Outline.
+func TestImportCopiesURLsURLParseRejects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer srv.Close()
+
+	// The default client refuses private addresses such as the test server's.
+	previous := testFiles.FetchClient
+	testFiles.FetchClient = srv.Client()
+	t.Cleanup(func() { testFiles.FetchClient = previous })
+	f := setup(t)
+
+	got := f.importDoc(t, pmDoc(
+		paragraph(image(srv.URL+"/50%off.png", "sale")),
+		paragraph(image("data:image/png;base64,iVBORw0K\nGgo=", "wrapped")),
+	))
+	for i := range 2 {
+		if src := attrOf(at(got, i, 0), "src"); !strings.HasPrefix(src, redirectPrefix) {
+			t.Fatalf("expected image %d copied, got %q", i, src)
+		}
 	}
 }

@@ -50,10 +50,22 @@ func AttachmentIDs(data Data) []string {
 // pmNode is the part of a ProseMirror node that holds links and text.
 type pmNode struct {
 	Type    string   `json:"type"`
-	Text    string   `json:"text"`
+	Text    pmText   `json:"text"`
 	Attrs   pmAttrs  `json:"attrs"`
 	Marks   []pmMark `json:"marks"`
 	Content []pmNode `json:"content"`
+}
+
+// pmText is a node's text, read loosely like pmAttrs: a text that is not a
+// string is empty, rather than hiding the document's links.
+type pmText string
+
+func (t *pmText) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		*t = pmText(s)
+	}
+	return nil
 }
 
 type pmMark struct {
@@ -121,12 +133,16 @@ func ImageSources(data Data) []ImageSource {
 			}
 			media = append(media, ImageSource{src, name})
 		}
+
+		// Only the first link mark counts, as in Outline.
 		for _, m := range n.Marks {
-			href, _ := m.Attrs["href"].(string)
-			if m.Type == "link" && strings.HasPrefix(href, "data:") {
-				links = append(links, ImageSource{href, cmp.Or(n.textContent(), "file")})
-				break
+			if m.Type != "link" {
+				continue
 			}
+			if href, _ := m.Attrs["href"].(string); strings.HasPrefix(href, "data:") {
+				links = append(links, ImageSource{href, cmp.Or(n.textContent(), "file")})
+			}
+			break
 		}
 		for _, c := range n.Content {
 			walk(c)
@@ -172,7 +188,7 @@ func (n pmNode) textContent() string {
 	var b strings.Builder
 	var walk func(n pmNode)
 	walk = func(n pmNode) {
-		b.WriteString(n.Text)
+		b.WriteString(string(n.Text))
 		for _, c := range n.Content {
 			walk(c)
 		}

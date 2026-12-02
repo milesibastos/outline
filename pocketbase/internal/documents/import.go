@@ -181,6 +181,7 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	if err != nil {
 		return "", err
 	}
+
 	// documentImporter copies external images to attachments in between.
 	doc := converted.Content
 	actor := files.ActorFor(r.Actor)

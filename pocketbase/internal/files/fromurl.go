@@ -88,7 +88,7 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	}
 	// Saved before the download, as in the Node server, so a taken id fails
 	// without fetching anything.
-	rec, err := h.saveFromURL(e.Request.Context(), actor, id, name, body.DocumentID, *body.URL, body.Preset)
+	rec, err := h.saveFromURL(e.Request.Context(), 0, actor, id, name, body.DocumentID, *body.URL, body.Preset)
 	if rec == nil {
 		return err
 	}
@@ -109,21 +109,26 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 	if len(sources) == 0 {
 		return nil
 	}
+
+	// A copy with the defaults, so a configuration that missed them neither
+	// downloads without a client nor times out at once.
+	h := &handlers{app: app, cfg: *cfg, storage: storage}
+	h.cfg.WithDefaults()
+
 	// Outline divides the time by every source, copied or not.
-	timeout := min(cfg.RequestTimeout/time.Duration(len(sources)), 10*time.Second)
+	timeout := min(h.cfg.RequestTimeout/time.Duration(len(sources)), 10*time.Second)
 
 	// Each URL is copied once.
 	var pending []content.ImageSource
 	seen := map[string]bool{}
 	for _, s := range sources {
-		if seen[s.URL] || !isAbsoluteURL(s.URL) || urls.IsInternal(cfg.URL, s.URL) {
+		if seen[s.URL] || !isAbsoluteURL(s.URL) || urls.IsInternal(h.cfg.URL, escapeStrayPercents(s.URL)) {
 			continue
 		}
 		seen[s.URL] = true
 		pending = append(pending, s)
 	}
 
-	h := &handlers{app: app, cfg: *cfg, storage: storage}
 	ids := make([]string, len(pending))
 	slots := make(chan struct{}, maxConcurrentCopies)
 	var wg sync.WaitGroup
@@ -131,9 +136,7 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			ctx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-			rec, err := h.saveFromURL(ctx, actor, uuid.NewString(), s.Name, "", s.URL, PresetDocumentAttachment)
+			rec, err := h.saveFromURL(ctx, timeout, actor, uuid.NewString(), s.Name, "", s.URL, PresetDocumentAttachment)
 			if err != nil {
 				app.Logger().Warn("Failed to download image for attachment", "src", loggedURL(s.URL), "error", err)
 				return
@@ -156,22 +159,37 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 const maxConcurrentCopies = 10
 
 // isAbsoluteURL approximates URL.canParse without a base: a scheme and,
-// for hierarchical URLs, a host.
+// for hierarchical URLs, a host. Like WHATWG URL parsing, it ignores tabs
+// and newlines, such as those of a data: URL wrapped over lines, and
+// accepts stray "%" signs, which url.Parse rejects.
 func isAbsoluteURL(s string) bool {
-	u, err := url.Parse(s)
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, s)
+	u, err := url.Parse(escapeStrayPercents(s))
 	return err == nil && u.Scheme != "" && (u.Opaque != "" || u.Host != "")
 }
 
 // saveFromURL saves a new attachment named name and fills it with the file
-// at rawURL. The record is nil when the save fails, such as for a taken id;
-// a failed download returns the deleted record with fill's error.
-func (h *handlers) saveFromURL(ctx context.Context, actor *Actor, id, name, documentID, rawURL string, preset Preset) (*core.Record, error) {
+// at rawURL. A timeout over zero limits the download, once the attachment
+// is saved, as Node's fetch timeout does. The record is nil when the save
+// fails, such as for a taken id; a failed download returns the deleted
+// record with fill's error.
+func (h *handlers) saveFromURL(ctx context.Context, timeout time.Duration, actor *Actor, id, name, documentID, rawURL string, preset Preset) (*core.Record, error) {
 	rec, err := h.saveAttachment(actor, newAttachment{
 		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: preset,
 		ContentType: defaultContentType, DocumentID: documentID,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
 	return rec, h.fill(ctx, rec, rawURL, preset)
 }
