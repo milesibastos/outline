@@ -3,7 +3,6 @@ package notifications
 import (
 	"context"
 	"fmt"
-	"maps"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -13,21 +12,23 @@ import (
 
 // Tasks runs the processors and tasks in tests, scheduling on jobs and
 // publishing to pub.
-type Tasks struct{ t *tasks }
+type Tasks = tasks
 
-func NewTasks(jobs service.Enqueuer, pub events.Publisher) Tasks {
-	return Tasks{&tasks{jobs: jobs, pub: pub}}
+func NewTasks(jobs service.Enqueuer, pub events.Publisher) *Tasks {
+	return &tasks{jobs: jobs, pub: pub}
 }
 
 // Run performs the processor or task called name with the event.
-func (x Tasks) Run(ctx context.Context, app core.App, name string, ev events.Event) error {
-	all := maps.Clone(x.t.notificationTasks())
-	maps.Copy(all, x.t.subscriptionTasks())
-	all[notificationsProcessor] = x.t.notifications
-	all[documentSubscriptionProcessor] = x.t.subscriptions
-	fn, ok := all[name]
+func (t *tasks) Run(ctx context.Context, app core.App, name string, ev events.Event) error {
+	switch name {
+	case notificationsProcessor:
+		return t.notifications(ctx, app, ev)
+	case documentSubscriptionProcessor:
+		return t.subscriptions(ctx, app, ev)
+	}
+	def, ok := t.all()[name]
 	if !ok {
 		return fmt.Errorf("no task %s", name)
 	}
-	return fn(ctx, app, ev)
+	return def.run(ctx, app, ev)
 }

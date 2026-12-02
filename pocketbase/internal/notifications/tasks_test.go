@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
-	"sync"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -16,6 +16,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -23,14 +24,9 @@ import (
 const ip = "127.0.0.1"
 
 // published records the events the tasks publish.
-type published struct {
-	mu     sync.Mutex
-	events []events.Event
-}
+type published struct{ events []events.Event }
 
 func (p *published) Publish(_ core.App, e events.Event) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.events = append(p.events, e)
 	return nil
 }
@@ -39,7 +35,7 @@ type runner struct {
 	f    *fixture
 	jobs *testutil.Jobs
 	pub  *published
-	x    notifications.Tasks
+	x    *notifications.Tasks
 }
 
 func newRunner(f *fixture) *runner {
@@ -84,7 +80,7 @@ func (f *fixture) count(t *testing.T, collection string, where dbx.HashExp) int 
 	return int(n)
 }
 
-func (f *fixture) notificationsOf(t *testing.T, user *core.Record) []*core.Record {
+func (f *fixture) notificationsFor(t *testing.T, user *core.Record) []*core.Record {
 	t.Helper()
 	recs, err := f.app.FindRecordsByFilter("notifications", "userId = {:u}", "createdAt", 0, 0, dbx.Params{"u": user.Id})
 	if err != nil {
@@ -94,16 +90,31 @@ func (f *fixture) notificationsOf(t *testing.T, user *core.Record) []*core.Recor
 }
 
 // member adds a member to the workspace.
-func (f *fixture) member(t *testing.T, email string, extra map[string]any) *core.Record {
+func (f *fixture) member(t *testing.T, email string) *core.Record {
 	t.Helper()
-	u := testutil.User(t, f.app, f.team, email, "member")
-	if len(extra) > 0 {
-		u.Load(extra)
-		if err := f.app.Save(u); err != nil {
-			t.Fatal(err)
-		}
+	return testutil.User(t, f.app, f.team, email, "member")
+}
+
+// update saves the fields on the record.
+func (f *fixture) update(t *testing.T, rec *core.Record, fields map[string]any) {
+	t.Helper()
+	rec.Load(fields)
+	if err := f.app.Save(rec); err != nil {
+		t.Fatal(err)
 	}
-	return u
+}
+
+// subscribed reports whether the user has a subscription matching where.
+func (f *fixture) subscribed(t *testing.T, user *core.Record, where dbx.HashExp) bool {
+	t.Helper()
+	where["userId"] = user.Id
+	return len(f.subscriptionsOf(t, where)) > 0
+}
+
+// deleted reports whether a subscription is deleted (an opt-out).
+func (f *fixture) deleted(t *testing.T, sub *core.Record) bool {
+	t.Helper()
+	return !f.find(t, "subscriptions", sub.Id).GetDateTime("deletedAt").IsZero()
 }
 
 // setting turns a notification setting on or off.
@@ -115,10 +126,7 @@ func (f *fixture) setting(t *testing.T, user *core.Record, event string, on bool
 		settings = map[string]any{}
 	}
 	settings[event] = on
-	user.Set("notificationSettings", settings)
-	if err := f.app.Save(user); err != nil {
-		t.Fatal(err)
-	}
+	f.update(t, user, map[string]any{"notificationSettings": settings})
 }
 
 // private creates a collection only the actor can read.
@@ -132,9 +140,7 @@ func (f *fixture) private(t *testing.T) *core.Record {
 func (f *fixture) group(t *testing.T, extra map[string]any, members ...*core.Record) *core.Record {
 	t.Helper()
 	data := map[string]any{"name": "Group", "teamId": f.team.Id, "createdById": f.actor.Id}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	g := testutil.Save(t, f.app, "groups", data)
 	for _, m := range members {
 		testutil.Save(t, f.app, "group_users", map[string]any{
@@ -162,19 +168,36 @@ func mentionDoc(mentionType, modelID string, actorID any) string {
 	return string(out)
 }
 
-func subscriptionOf(t *testing.T, f *fixture, user *core.Record, where dbx.HashExp) *core.Record {
-	t.Helper()
-	recs, err := f.app.FindAllRecords("subscriptions", dbx.HashExp{"userId": user.Id}, where)
-	if err != nil {
+// --- NotificationsProcessor ------------------------------------------------
+
+// TestRegisterTasks publishes events through a real queue: each processor
+// gets the events it handles, with the payload it reads.
+func TestRegisterTasks(t *testing.T) {
+	f := setup(t)
+	q := jobs.New(f.app, jobs.Config{})
+	notifications.RegisterTasks(q)
+	for _, ev := range []events.Event{
+		{Name: "documents.publish"},
+		{Name: "documents.add_owner"},
+		{Name: "collections.remove_group"},
+		{Name: "documents.update"},
+	} {
+		if err := q.Publish(f.app, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var jobNames []string
+	if err := f.app.DB().Select("name").From(jobs.Collection).OrderBy("name").Column(&jobNames); err != nil {
 		t.Fatal(err)
 	}
-	if len(recs) == 0 {
-		return nil
+	want := []string{
+		"DocumentSubscriptionProcessor", "DocumentSubscriptionProcessor", // add_owner, remove_group
+		"NotificationsProcessor", "NotificationsProcessor", // publish, add_owner
 	}
-	return recs[0]
+	if fmt.Sprint(jobNames) != fmt.Sprint(want) {
+		t.Fatalf("queued %v, want %v", jobNames, want)
+	}
 }
-
-// --- NotificationsProcessor ------------------------------------------------
 
 func TestNotificationsProcessor(t *testing.T) {
 	f := setup(t)
@@ -213,7 +236,7 @@ func TestNotificationsProcessor(t *testing.T) {
 
 func TestDocumentSubscriptionProcessor(t *testing.T) {
 	f := setup(t)
-	other := f.member(t, "other@acme.test", nil)
+	other := f.member(t, "other@acme.test")
 	g := f.group(t, nil, f.user, other)
 
 	t.Run("removing a group unsubscribes each member", func(t *testing.T) {
@@ -246,7 +269,7 @@ func TestDocumentPublishedMentionAttribution(t *testing.T) {
 		for _, scenario := range []string{"missing", "null", "preserved", "self"} {
 			t.Run(mentionType+" "+scenario, func(t *testing.T) {
 				f := setup(t)
-				original := f.member(t, "original@acme.test", nil)
+				original := f.member(t, "original@acme.test")
 				recipient := f.user
 				if scenario == "self" {
 					recipient = f.actor
@@ -313,7 +336,7 @@ func TestDocumentPublished(t *testing.T) {
 		f := setup(t)
 		f.setting(t, f.user, "documents.publish", true)
 		r := publish(t, f, f.document)
-		ns := f.notificationsOf(t, f.user)
+		ns := f.notificationsFor(t, f.user)
 		if len(ns) != 1 || ns[0].GetString("event") != "documents.publish" || ns[0].GetString("actorId") != f.actor.Id {
 			t.Fatalf("unexpected notifications %v", ns)
 		}
@@ -338,7 +361,7 @@ func TestDocumentPublished(t *testing.T) {
 		f.setting(t, f.user, "documents.publish", true)
 		d := f.doc(t, f.collection, f.actor, "Mention", map[string]any{"content": mentionDoc("user", f.user.Id, f.actor.Id)})
 		publish(t, f, d)
-		ns := f.notificationsOf(t, f.user)
+		ns := f.notificationsFor(t, f.user)
 		if len(ns) != 1 || ns[0].GetString("event") != "documents.mentioned" {
 			t.Fatalf("unexpected notifications %v", ns)
 		}
@@ -356,15 +379,14 @@ func TestDocumentPublished(t *testing.T) {
 
 	t.Run("subscribes a mentioned user and the collaborators", func(t *testing.T) {
 		f := setup(t)
-		editor := f.member(t, "editor@acme.test", nil)
+		editor := f.member(t, "editor@acme.test")
 		d := f.doc(t, f.collection, f.actor, "Mention", map[string]any{
 			"content":         mentionDoc("user", f.user.Id, f.actor.Id),
 			"collaboratorIds": []string{f.actor.Id, editor.Id},
 		})
 		publish(t, f, d)
 		for _, u := range []*core.Record{f.user, f.actor, editor} {
-			sub := subscriptionOf(t, f, u, dbx.HashExp{"documentId": d.Id, "event": "documents.update", "deletedAt": ""})
-			if sub == nil {
+			if !f.subscribed(t, u, dbx.HashExp{"documentId": d.Id, "event": "documents.update", "deletedAt": ""}) {
 				t.Fatalf("%s is not subscribed", u.GetString("email"))
 			}
 		}
@@ -381,10 +403,10 @@ func TestDocumentPublished(t *testing.T) {
 		d := f.doc(t, f.collection, f.actor, "Mention", map[string]any{"content": mentionDoc("user", f.user.Id, f.actor.Id)})
 		prior := f.subscription(t, map[string]any{"documentId": d.Id, "deletedAt": types.NowDateTime()})
 		publish(t, f, d)
-		if sub := subscriptionOf(t, f, f.user, dbx.HashExp{"documentId": d.Id, "deletedAt": ""}); sub != nil {
+		if f.subscribed(t, f.user, dbx.HashExp{"documentId": d.Id, "deletedAt": ""}) {
 			t.Fatal("expected no active subscription")
 		}
-		if f.find(t, "subscriptions", prior.Id).GetDateTime("deletedAt").IsZero() {
+		if !f.deleted(t, prior) {
 			t.Fatal("expected the subscription to stay deleted")
 		}
 	})
@@ -394,10 +416,10 @@ func TestDocumentPublished(t *testing.T) {
 		g := f.group(t, nil, f.user)
 		d := f.doc(t, f.collection, f.actor, "Mention", map[string]any{"content": mentionDoc("group", g.Id, f.actor.Id)})
 		publish(t, f, d)
-		if sub := subscriptionOf(t, f, f.user, dbx.HashExp{"documentId": d.Id}); sub != nil {
+		if f.subscribed(t, f.user, dbx.HashExp{"documentId": d.Id}) {
 			t.Fatal("expected no subscription")
 		}
-		ns := f.notificationsOf(t, f.user)
+		ns := f.notificationsFor(t, f.user)
 		if len(ns) != 1 || ns[0].GetString("event") != "documents.group_mentioned" || ns[0].GetString("groupId") != g.Id {
 			t.Fatalf("unexpected notifications %v", ns)
 		}
@@ -421,7 +443,7 @@ func TestDocumentAddUser(t *testing.T) {
 			Name: "documents.add_user", UserID: f.user.Id, ModelID: m.Id, DocumentID: d.Id, ActorID: f.actor.Id,
 			Changes: &events.Changes{Attributes: map[string]any{"permission": permission}},
 		})
-		ns := f.notificationsOf(t, f.user)
+		ns := f.notificationsFor(t, f.user)
 		if len(ns) == 1 && ns[0].GetString("membershipId") != m.Id {
 			t.Fatalf("unexpected notification %v", ns[0])
 		}
@@ -449,7 +471,7 @@ func TestDocumentAddUser(t *testing.T) {
 			Name: "documents.add_user", UserID: f.user.Id, ModelID: m.Id, DocumentID: f.document.Id, ActorID: f.actor.Id,
 			Changes: &events.Changes{Attributes: map[string]any{"permission": "read"}},
 		})
-		if n := len(f.notificationsOf(t, f.user)); n != 0 {
+		if n := len(f.notificationsFor(t, f.user)); n != 0 {
 			t.Fatalf("got %d notifications", n)
 		}
 	})
@@ -457,7 +479,7 @@ func TestDocumentAddUser(t *testing.T) {
 
 func TestDocumentAddGroup(t *testing.T) {
 	f := setup(t)
-	other := f.member(t, "other@acme.test", nil)
+	other := f.member(t, "other@acme.test")
 	g := f.group(t, nil, f.user, other, f.actor)
 	r := newRunner(f)
 	r.run(t, "DocumentAddGroupNotificationsTask", events.Event{
@@ -506,7 +528,7 @@ func TestDocumentAddOwner(t *testing.T) {
 			newRunner(f).run(t, "DocumentAddOwnerNotificationsTask", events.Event{
 				Name: "documents.add_owner", UserID: f.user.Id, ModelID: d.Id, DocumentID: d.Id, ActorID: f.actor.Id,
 			})
-			ns := f.notificationsOf(t, f.user)
+			ns := f.notificationsFor(t, f.user)
 			if len(ns) != c.want {
 				t.Fatalf("got %d notifications, want %d", len(ns), c.want)
 			}
@@ -517,21 +539,12 @@ func TestDocumentAddOwner(t *testing.T) {
 	}
 }
 
-// setOwners makes the users the owners of the collection.
-func (f *fixture) setOwners(t *testing.T, c *core.Record, owners ...string) {
-	t.Helper()
-	c.Set("ownerIds", owners)
-	if err := f.app.Save(c); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCollectionAddUser(t *testing.T) {
 	for _, owner := range []bool{false, true} {
 		t.Run(fmt.Sprintf("owner %v", owner), func(t *testing.T) {
 			f := setup(t)
 			if owner {
-				f.setOwners(t, f.collection, f.user.Id)
+				f.update(t, f.collection, map[string]any{"ownerIds": []string{f.user.Id}})
 			}
 			newRunner(f).run(t, "CollectionAddUserNotificationsTask", events.Event{
 				Name: "collections.add_user", UserID: f.user.Id, CollectionID: f.collection.Id, ActorID: f.actor.Id,
@@ -553,12 +566,12 @@ func TestCollectionAddOwner(t *testing.T) {
 		t.Run(fmt.Sprintf("owner %v", owner), func(t *testing.T) {
 			f := setup(t)
 			if owner {
-				f.setOwners(t, f.collection, f.user.Id)
+				f.update(t, f.collection, map[string]any{"ownerIds": []string{f.user.Id}})
 			}
 			newRunner(f).run(t, "CollectionAddOwnerNotificationsTask", events.Event{
 				Name: "collections.add_owner", UserID: f.user.Id, ModelID: f.collection.Id, CollectionID: f.collection.Id, ActorID: f.user.Id,
 			})
-			ns := f.notificationsOf(t, f.user)
+			ns := f.notificationsFor(t, f.user)
 			if owner != (len(ns) == 1) || (owner && ns[0].GetString("outlineCollectionId") != f.collection.Id) {
 				t.Fatalf("unexpected notifications %v", ns)
 			}
@@ -569,8 +582,9 @@ func TestCollectionAddOwner(t *testing.T) {
 func TestCollectionCreated(t *testing.T) {
 	f := setup(t)
 	f.setting(t, f.user, "collections.create", true)
-	optedOut := f.member(t, "quiet@acme.test", nil)
-	suspended := f.member(t, "suspended@acme.test", map[string]any{"suspendedAt": types.NowDateTime()})
+	optedOut := f.member(t, "quiet@acme.test")
+	suspended := f.member(t, "suspended@acme.test")
+	f.update(t, suspended, map[string]any{"suspendedAt": types.NowDateTime()})
 	f.setting(t, suspended, "collections.create", true)
 	r := newRunner(f)
 
@@ -580,11 +594,11 @@ func TestCollectionCreated(t *testing.T) {
 	}
 
 	r.run(t, "CollectionCreatedNotificationsTask", events.Event{Name: "collections.create", CollectionID: f.collection.Id, ActorID: f.actor.Id})
-	ns := f.notificationsOf(t, f.user)
+	ns := f.notificationsFor(t, f.user)
 	if len(ns) != 1 || ns[0].GetString("outlineCollectionId") != f.collection.Id || ns[0].GetString("actorId") != f.actor.Id {
 		t.Fatalf("unexpected notifications %v", ns)
 	}
-	if len(f.notificationsOf(t, optedOut)) != 0 || len(f.notificationsOf(t, suspended)) != 0 {
+	if len(f.notificationsFor(t, optedOut)) != 0 || len(f.notificationsFor(t, suspended)) != 0 {
 		t.Fatal("expected no notification for users who did not opt in or are suspended")
 	}
 }
@@ -608,7 +622,7 @@ func TestGroupUser(t *testing.T) {
 			f := setup(t)
 			g := f.group(t, nil)
 			newRunner(f).run(t, "GroupUserNotificationsTask", membership(f, g, name))
-			ns := f.notificationsOf(t, f.user)
+			ns := f.notificationsFor(t, f.user)
 			if len(ns) != 1 || ns[0].GetString("event") != name || ns[0].GetString("groupId") != g.Id || ns[0].GetString("actorId") != f.actor.Id {
 				t.Fatalf("unexpected notifications %v", ns)
 			}
@@ -620,9 +634,9 @@ func TestGroupUser(t *testing.T) {
 		g := f.group(t, nil)
 		r := newRunner(f)
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.remove_user"))
-		removal := f.notificationsOf(t, f.user)[0]
+		removal := f.notificationsFor(t, f.user)[0]
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.add_user"))
-		if got := eventsOf(f.notificationsOf(t, f.user)); len(got) != 1 || got[0] != "groups.add_user" {
+		if got := eventsOf(f.notificationsFor(t, f.user)); len(got) != 1 || got[0] != "groups.add_user" {
 			t.Fatalf("unexpected notifications %v", got)
 		}
 		deleted := eventsNamed(t, f.app, "notifications.delete")
@@ -637,7 +651,7 @@ func TestGroupUser(t *testing.T) {
 		r := newRunner(f)
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.add_user"))
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.remove_user"))
-		if got := eventsOf(f.notificationsOf(t, f.user)); len(got) != 1 || got[0] != "groups.remove_user" {
+		if got := eventsOf(f.notificationsFor(t, f.user)); len(got) != 1 || got[0] != "groups.remove_user" {
 			t.Fatalf("unexpected notifications %v", got)
 		}
 	})
@@ -647,13 +661,10 @@ func TestGroupUser(t *testing.T) {
 		g := f.group(t, nil)
 		r := newRunner(f)
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.add_user"))
-		n := f.notificationsOf(t, f.user)[0]
-		n.Set("viewedAt", types.NowDateTime())
-		if err := f.app.Save(n); err != nil {
-			t.Fatal(err)
-		}
+		n := f.notificationsFor(t, f.user)[0]
+		f.update(t, n, map[string]any{"viewedAt": types.NowDateTime()})
 		r.run(t, "GroupUserNotificationsTask", membership(f, g, "groups.remove_user"))
-		if got := len(f.notificationsOf(t, f.user)); got != 2 {
+		if got := len(f.notificationsFor(t, f.user)); got != 2 {
 			t.Fatalf("got %d notifications, want 2", got)
 		}
 	})
@@ -668,10 +679,7 @@ func TestGroupUser(t *testing.T) {
 		{"removed user who unsubscribed", "groups.remove_user", nil, func(t *testing.T, f *fixture) { f.setting(t, f.user, "groups.add_user", false) }},
 		{"user who unsubscribed", "groups.add_user", nil, func(t *testing.T, f *fixture) { f.setting(t, f.user, "groups.add_user", false) }},
 		{"suspended user", "groups.remove_user", nil, func(t *testing.T, f *fixture) {
-			f.user.Set("suspendedAt", types.NowDateTime())
-			if err := f.app.Save(f.user); err != nil {
-				t.Fatal(err)
-			}
+			f.update(t, f.user, map[string]any{"suspendedAt": types.NowDateTime()})
 		}},
 	}
 	for _, c := range skipped {
@@ -682,7 +690,7 @@ func TestGroupUser(t *testing.T) {
 			}
 			g := f.group(t, c.group)
 			newRunner(f).run(t, "GroupUserNotificationsTask", membership(f, g, c.event))
-			if n := len(f.notificationsOf(t, f.user)); n != 0 {
+			if n := len(f.notificationsFor(t, f.user)); n != 0 {
 				t.Fatalf("got %d notifications", n)
 			}
 		})
@@ -702,7 +710,7 @@ func TestDocumentSubscriptionAddOwner(t *testing.T) {
 		f := setup(t)
 		d := f.doc(t, f.collection, f.actor, "Owned", map[string]any{"ownerIds": []string{f.user.Id}})
 		addOwner(t, f, d)
-		if subscriptionOf(t, f, f.user, dbx.HashExp{"documentId": d.Id, "deletedAt": ""}) == nil {
+		if !f.subscribed(t, f.user, dbx.HashExp{"documentId": d.Id, "deletedAt": ""}) {
 			t.Fatal("expected a subscription")
 		}
 	})
@@ -712,7 +720,7 @@ func TestDocumentSubscriptionAddOwner(t *testing.T) {
 		d := f.doc(t, f.collection, f.actor, "Owned", map[string]any{"ownerIds": []string{f.user.Id}})
 		prior := f.subscription(t, map[string]any{"documentId": d.Id, "deletedAt": types.NowDateTime()})
 		addOwner(t, f, d)
-		if f.find(t, "subscriptions", prior.Id).GetDateTime("deletedAt").IsZero() {
+		if !f.deleted(t, prior) {
 			t.Fatal("expected the subscription to stay deleted")
 		}
 	})
@@ -736,19 +744,19 @@ func TestCollectionSubscriptionAddOwner(t *testing.T) {
 
 	t.Run("subscribes an owner", func(t *testing.T) {
 		f := setup(t)
-		f.setOwners(t, f.collection, f.user.Id)
+		f.update(t, f.collection, map[string]any{"ownerIds": []string{f.user.Id}})
 		addOwner(t, f)
-		if subscriptionOf(t, f, f.user, dbx.HashExp{"outlineCollectionId": f.collection.Id, "deletedAt": ""}) == nil {
+		if !f.subscribed(t, f.user, dbx.HashExp{"outlineCollectionId": f.collection.Id, "deletedAt": ""}) {
 			t.Fatal("expected a subscription")
 		}
 	})
 
 	t.Run("respects a previous unsubscribe", func(t *testing.T) {
 		f := setup(t)
-		f.setOwners(t, f.collection, f.user.Id)
+		f.update(t, f.collection, map[string]any{"ownerIds": []string{f.user.Id}})
 		prior := f.subscription(t, map[string]any{"outlineCollectionId": f.collection.Id, "deletedAt": types.NowDateTime()})
 		addOwner(t, f)
-		if f.find(t, "subscriptions", prior.Id).GetDateTime("deletedAt").IsZero() {
+		if !f.deleted(t, prior) {
 			t.Fatal("expected the subscription to stay deleted")
 		}
 	})
@@ -765,7 +773,7 @@ func TestSubscriptionRemoveUser(t *testing.T) {
 		r.run(t, "DocumentSubscriptionRemoveUserTask", events.Event{Name: "documents.remove_user", UserID: f.user.Id, DocumentID: d.Id, ActorID: f.actor.Id})
 		r.run(t, "CollectionSubscriptionRemoveUserTask", events.Event{Name: "collections.remove_user", UserID: f.user.Id, CollectionID: c.Id, ActorID: f.actor.Id})
 		for _, s := range []*core.Record{docSub, collectionSub} {
-			if f.find(t, "subscriptions", s.Id).GetDateTime("deletedAt").IsZero() {
+			if !f.deleted(t, s) {
 				t.Fatalf("subscription %s is still live", s.Id)
 			}
 		}
@@ -784,7 +792,7 @@ func TestSubscriptionRemoveUser(t *testing.T) {
 		r.run(t, "DocumentSubscriptionRemoveUserTask", events.Event{Name: "documents.remove_user", UserID: f.user.Id, DocumentID: f.document.Id})
 		r.run(t, "CollectionSubscriptionRemoveUserTask", events.Event{Name: "collections.remove_user", UserID: f.user.Id, CollectionID: f.collection.Id})
 		for _, s := range []*core.Record{docSub, collectionSub} {
-			if !f.find(t, "subscriptions", s.Id).GetDateTime("deletedAt").IsZero() {
+			if f.deleted(t, s) {
 				t.Fatalf("subscription %s was deleted", s.Id)
 			}
 		}

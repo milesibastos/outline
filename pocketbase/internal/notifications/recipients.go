@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
-	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -20,18 +18,9 @@ import (
 // This file ports the parts of NotificationHelper, server/utils/permissions
 // and the User model that the notification tasks use.
 
-// eventDefaults is shared/types NotificationEventDefaults: whether each
-// event is on for a user without a setting.
-var eventDefaults = map[string]bool{
-	"documents.publish": false, "documents.update": true, "collections.create": false,
-	"comments.create": true, "comments.resolve": true, "reactions.create": true,
-	"revisions.create": false, "documents.mentioned": true, "comments.mentioned": true,
-	"documents.group_mentioned": true, "comments.group_mentioned": true,
-	"emails.invite_accepted": true, "emails.onboarding": true, "emails.features": true,
-	"emails.export_completed": true, "documents.add_user": true, "documents.add_owner": true,
-	"collections.add_user": true, "collections.add_owner": true, "groups.add_user": true,
-	"groups.remove_user": true, "access_requests.create": true,
-}
+// offByDefault are the notification types that are off for a user without
+// a setting (NotificationEventDefaults); every other type is on.
+var offByDefault = []string{"documents.publish", "collections.create", "revisions.create"}
 
 // subscribedTo is User.subscribedToEventType: the user's setting for the
 // event, which is a boolean or an object of channels (on when set), or the
@@ -41,12 +30,28 @@ func subscribedTo(user *core.Record, eventType string) bool {
 	_ = user.UnmarshalJSONField("notificationSettings", &settings)
 	switch v := settings[eventType].(type) {
 	case nil:
-		return eventDefaults[eventType]
+		return slices.Contains(EventTypes, eventType) && !slices.Contains(offByDefault, eventType)
 	case bool:
 		return v
 	default:
 		return true
 	}
+}
+
+// findLive returns the record of a paranoid model that is not deleted, or
+// nil. Ids from document content are not validated, so a bad one is just
+// not found.
+func findLive(app core.App, collection, id string) *core.Record {
+	rec, err := app.FindFirstRecordByFilter(collection, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
+	if err != nil {
+		return nil
+	}
+	return rec
+}
+
+// findUser is User.findByPk: a user that is not deleted, or nil.
+func findUser(app core.App, id string) *core.Record {
+	return findLive(app, "users", id)
 }
 
 // isSuspended is User.isSuspended: the user or their workspace is
@@ -59,26 +64,57 @@ func isSuspended(app core.App, user *core.Record) bool {
 	return err == nil && !team.GetDateTime("suspendedAt").IsZero()
 }
 
-// findUser is User.findByPk: a user that is not deleted, or nil.
-func findUser(app core.App, id string) *core.Record {
-	if id == "" {
-		return nil
-	}
-	u, err := app.FindRecordById("users", id)
-	if err != nil || !u.GetDateTime("deletedAt").IsZero() {
+// activeUser returns the user when they exist and are not suspended, or
+// nil.
+func activeUser(app core.App, id string) *core.Record {
+	u := findUser(app, id)
+	if u == nil || isSuspended(app, u) {
 		return nil
 	}
 	return u
 }
 
-// canAccessDocument is canUserAccessDocument: whether the user may read the
-// document.
-func canAccessDocument(app core.App, user *core.Record, documentID string) (bool, error) {
-	d, err := documents.Find(app, documentID, false)
-	if err != nil || d == nil || d.GetBool("template") {
+// readers is canUserAccessDocument for one document: whether each user may
+// read it, remembered per user. The users are members of the document's
+// workspace, so its team is loaded once.
+type readers struct {
+	app  core.App
+	doc  *core.Record
+	team *core.Record
+	seen map[string]bool
+}
+
+func newReaders(app core.App, d *core.Record) (*readers, error) {
+	team, err := app.FindRecordById("teams", d.GetString("teamId"))
+	if err != nil {
+		return nil, err
+	}
+	return &readers{app: app, doc: d, team: team, seen: map[string]bool{}}, nil
+}
+
+func (r *readers) can(user *core.Record) (bool, error) {
+	// Templates are not Documents in Outline.
+	if r.doc.GetBool("template") {
+		return false, nil
+	}
+	if ok, done := r.seen[user.Id]; done {
+		return ok, nil
+	}
+	ok, err := policy.CanDocumentRecord(r.app, policy.NewActor(user, r.team), r.doc, "read")
+	if err != nil {
 		return false, err
 	}
-	return policy.CanReadDocument(app, user, d)
+	r.seen[user.Id] = ok
+	return ok, nil
+}
+
+// canRead is canUserAccessDocument for one user.
+func canRead(app core.App, user, d *core.Record) (bool, error) {
+	r, err := newReaders(app, d)
+	if err != nil {
+		return false, err
+	}
+	return r.can(user)
 }
 
 // loadCollection is Collection.findByPk(id, { userId }): the collection
@@ -97,83 +133,49 @@ func loadCollection(app core.App, user *core.Record, id string) (*policy.Actor, 
 	return actor, c, err
 }
 
-// permissionPriority is DocumentPermissionPriority and
-// CollectionPermissionPriority (they share the values).
-var permissionPriority = map[string]int{policy.PermissionAdmin: 2, policy.PermissionReadWrite: 1, policy.PermissionRead: 0}
-
-// documentPermission is getDocumentPermission: the user's highest
-// permission on the document through its collection and through user or
-// group memberships of the document, leaving out skipMembershipID, or ""
-// when they have none.
-func documentPermission(app core.App, userID, documentID, skipMembershipID string) (string, error) {
-	var perms []string
-	user := findUser(app, userID)
-	if user == nil {
-		return "", nil
-	}
-	if d, err := documents.Find(app, documentID, false); err != nil {
-		return "", err
-	} else if d != nil && d.GetString("outlineCollectionId") != "" {
-		if _, c, err := loadCollection(app, user, d.GetString("outlineCollectionId")); err != nil {
-			return "", err
-		} else if c != nil {
-			best := c.GetString("permission")
-			for _, m := range c.Memberships {
-				best = higher(best, m.Permission)
-			}
-			switch best {
-			case "":
-			case policy.PermissionRead:
-				perms = append(perms, policy.PermissionRead)
-			default:
-				perms = append(perms, policy.PermissionReadWrite)
-			}
-		}
-	}
-
-	var rows []struct {
-		Permission string `db:"permission"`
-	}
-	skip := dbx.Not(dbx.HashExp{"m.id": skipMembershipID})
-	err := app.DB().Select("m.permission").From("user_permissions m").
-		Where(dbx.HashExp{"m.userId": userID, "m.documentId": documentID}).AndWhere(skip).
-		Union(app.DB().Select("m.permission").From("group_permissions m").
-			InnerJoin("group_users gu", dbx.NewExp("gu.groupId = m.groupId")).
-			InnerJoin("groups g", dbx.NewExp("g.id = m.groupId AND g.deletedAt = ''")).
-			Where(dbx.HashExp{"gu.userId": userID, "m.documentId": documentID, "m.deletedAt": ""}).AndWhere(skip).Build()).
-		All(&rows)
-	if err != nil {
-		return "", err
-	}
-	for _, r := range rows {
-		perms = append(perms, r.Permission)
-	}
-	best := ""
-	for _, p := range perms {
-		best = higher(best, p)
-	}
-	return best, nil
+// rank orders permissions as DocumentPermissionPriority and
+// CollectionPermissionPriority do. No permission ranks lowest.
+func rank(permission string) int {
+	return slices.Index(policy.Permissions, permission)
 }
 
-// higher returns the higher of two permissions, "" being none.
 func higher(a, b string) string {
-	if a == "" {
-		return b
-	}
-	if b != "" && permissionPriority[b] > permissionPriority[a] {
+	if rank(b) > rank(a) {
 		return b
 	}
 	return a
 }
 
-// isElevatedPermission reports whether permission gives the user more access
-// to the document than they have without the membership skipMembershipID.
-func isElevatedPermission(app core.App, userID, documentID, permission, skipMembershipID string) (bool, error) {
-	existing, err := documentPermission(app, userID, documentID, skipMembershipID)
-	if err != nil || existing == "" {
-		return existing == "", err
+// documentPermission is getDocumentPermission: the user's highest
+// permission on the document through its collection and through their user
+// or group memberships of the document, leaving out skipMembershipID, or
+// "" when they have none.
+func documentPermission(app core.App, user, d *core.Record, skipMembershipID string) (string, error) {
+	pd, err := policy.LoadDocument(app, policy.NewActor(user, nil), d)
+	if err != nil {
+		return "", err
 	}
-	return permissionPriority[existing] < permissionPriority[permission], nil
+	best := ""
+	if c := pd.Collection; c != nil {
+		viaCollection := c.GetString("permission")
+		for _, m := range c.Memberships {
+			viaCollection = higher(viaCollection, m.Permission)
+		}
+
+		// The collection gives read, or read_write for anything higher.
+		switch viaCollection {
+		case "", policy.PermissionRead:
+			best = viaCollection
+		default:
+			best = policy.PermissionReadWrite
+		}
+	}
+	for _, m := range pd.Memberships {
+		if m.ID != skipMembershipID {
+			best = higher(best, m.Permission)
+		}
+	}
+	return best, nil
 }
 
 // collectionRecipients is getCollectionNotificationRecipients: the other
@@ -187,41 +189,26 @@ func collectionRecipients(app core.App, c *core.Record, eventType string) ([]*co
 	return slices.DeleteFunc(users, func(u *core.Record) bool { return !subscribedTo(u, eventType) }), nil
 }
 
-// documentRecipients is getDocumentNotificationRecipients: the users other
-// than the actor to notify of a document event who may still read it. For
-// documents.publish they are the users who turned that notification on; for
-// other events the subscribers of the document and of its collection,
-// unless they opted out of the document after subscribing to the
-// collection.
-func documentRecipients(app core.App, d *core.Record, eventType, actorID string) ([]*core.Record, error) {
-	var users []*core.Record
-	if eventType == "documents.publish" {
-		err := app.RecordQuery("users").
-			AndWhere(dbx.HashExp{"teamId": d.GetString("teamId"), "deletedAt": ""}).
-			AndWhere(dbx.Not(dbx.HashExp{"id": actorID})).
-			AndWhere(dbx.NewExp("json_extract([[notificationSettings]], {:path}) = 1", dbx.Params{"path": `$."` + eventType + `"`})).
-			All(&users)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		ids, err := subscriberIDs(app, d, actorID)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if u := findUser(app, id); u != nil {
-				users = append(users, u)
-			}
-		}
+// publishRecipients is getDocumentNotificationRecipients for
+// documents.publish: the users other than the actor who turned that
+// notification on and may read the document. The subscriber recipients of
+// the other document events come with those events' tasks.
+func publishRecipients(app core.App, r *readers, actorID string) ([]*core.Record, error) {
+	if !r.team.GetDateTime("suspendedAt").IsZero() {
+		return nil, nil
 	}
-
+	var users []*core.Record
+	err := app.RecordQuery("users").
+		AndWhere(dbx.HashExp{"teamId": r.doc.GetString("teamId"), "deletedAt": "", "suspendedAt": ""}).
+		AndWhere(dbx.Not(dbx.HashExp{"id": actorID})).
+		AndWhere(dbx.NewExp(`json_extract([[notificationSettings]], '$."documents.publish"') = 1`)).
+		All(&users)
+	if err != nil {
+		return nil, err
+	}
 	var out []*core.Record
 	for _, u := range users {
-		if isSuspended(app, u) || !subscribedTo(u, eventType) {
-			continue
-		}
-		ok, err := canAccessDocument(app, u, d.Id)
+		ok, err := r.can(u)
 		if err != nil {
 			return nil, err
 		}
@@ -232,78 +219,16 @@ func documentRecipients(app core.App, d *core.Record, eventType, actorID string)
 	return out, nil
 }
 
-// subscriberIDs returns the users, other than the actor, subscribed to the
-// document or its collection, each once, collection subscribers first. A
-// document opt-out newer than the collection subscription wins.
-func subscriberIDs(app core.App, d *core.Record, actorID string) ([]string, error) {
-	type sub struct {
-		UserID    string `db:"userId"`
-		UpdatedAt string `db:"updatedAt"`
-		DeletedAt string `db:"deletedAt"`
-	}
-	query := func(where dbx.HashExp) ([]sub, error) {
-		var subs []sub
-		err := app.DB().Select("userId", "updatedAt", "deletedAt").From(subscriptionsName).
-			Where(where).AndWhere(dbx.HashExp{"event": SubscriptionType}).
-			AndWhere(dbx.Not(dbx.HashExp{"userId": actorID})).
-			OrderBy("createdAt ASC").All(&subs)
-		return subs, err
-	}
-	var ids []string
-	if c := d.GetString("outlineCollectionId"); c != "" {
-		collectionSubs, err := query(dbx.HashExp{"outlineCollectionId": c, "deletedAt": ""})
-		if err != nil {
-			return nil, err
-		}
-		optOuts := map[string]string{}
-		if len(collectionSubs) > 0 {
-			deleted, err := query(dbx.HashExp{"documentId": d.Id})
-			if err != nil {
-				return nil, err
-			}
-			for _, s := range deleted {
-				if s.DeletedAt != "" {
-					optOuts[s.UserID] = s.DeletedAt
-				}
-			}
-		}
-		for _, s := range collectionSubs {
-			if at, ok := optOuts[s.UserID]; ok && laterThan(at, s.UpdatedAt) {
-				continue
-			}
-			ids = append(ids, s.UserID)
-		}
-	}
-	documentSubs, err := query(dbx.HashExp{"documentId": d.Id, "deletedAt": ""})
-	if err != nil {
-		return nil, err
-	}
-	for _, s := range documentSubs {
-		if !slices.Contains(ids, s.UserID) {
-			ids = append(ids, s.UserID)
-		}
-	}
-	return ids, nil
-}
-
-// laterThan compares two stored dates.
-func laterThan(a, b string) bool {
-	ta, errA := time.Parse("2006-01-02 15:04:05.000Z", a)
-	tb, errB := time.Parse("2006-01-02 15:04:05.000Z", b)
-	return errA == nil && errB == nil && ta.After(tb)
-}
-
 // mention is a mention node's attributes (MentionAttrs).
 type mention struct {
-	ID      string `json:"id"`
 	Type    string `json:"type"`
 	ModelID string `json:"modelId"`
 	ActorID string `json:"actorId"`
 }
 
-// parseMentions is ProsemirrorHelper.parseMentions for one mention type:
-// the mentions in the content, each mention node once, in document order.
-func parseMentions(content json.RawMessage, mentionType string) []mention {
+// parseMentions is ProsemirrorHelper.parseMentions: the mentions in the
+// content in document order, the first of each mentioned model only.
+func parseMentions(content json.RawMessage) []mention {
 	type node struct {
 		Type    string          `json:"type"`
 		Attrs   json.RawMessage `json:"attrs"`
@@ -314,13 +239,13 @@ func parseMentions(content json.RawMessage, mentionType string) []mention {
 		return nil
 	}
 	var out []mention
-	seen := map[string]bool{}
+	seen := map[[2]string]bool{}
 	var walk func(n node)
 	walk = func(n node) {
 		if n.Type == "mention" {
 			var m mention
-			if json.Unmarshal(n.Attrs, &m) == nil && m.Type == mentionType && !seen[m.ID] {
-				seen[m.ID] = true
+			if json.Unmarshal(n.Attrs, &m) == nil && !seen[[2]string{m.Type, m.ModelID}] {
+				seen[[2]string{m.Type, m.ModelID}] = true
 				out = append(out, m)
 			}
 			return
@@ -333,36 +258,46 @@ func parseMentions(content json.RawMessage, mentionType string) []mention {
 	return out
 }
 
-// createNotification is Notification.create: it saves the notification and
-// publishes notifications.create (not stored, as Event.schedule), which
-// the email processor (F6.2) reads.
-func createNotification(ctx context.Context, app core.App, pub events.Publisher, fields map[string]any) (*core.Record, error) {
-	n, err := records.NewIn(app, notificationsName)
-	if err != nil {
-		return nil, err
+// notification is a new notification's fields.
+type notification struct {
+	Event, UserID, ActorID, TeamID                  string
+	DocumentID, CollectionID, GroupID, MembershipID string
+}
+
+// createNotifications is Notification.create for each notification, in one
+// transaction: it saves them and publishes notifications.create for each,
+// unstored as Event.schedule does, which the email processor (F6.2) reads.
+func createNotifications(ctx context.Context, app core.App, pub events.Publisher, ns ...notification) error {
+	if len(ns) == 0 {
+		return nil
 	}
-	n.Load(fields)
-	err = app.RunInTransaction(func(tx core.App) error {
-		if err := tx.SaveWithContext(reqctx.WithoutEvent(ctx), n); err != nil {
-			return err
-		}
-		data := map[string]any{}
-		for _, k := range []string{"commentId", "membershipId", "groupId"} {
-			if v := n.GetString(k); v != "" {
-				data[k] = v
+	return app.RunInTransaction(func(tx core.App) error {
+		for _, n := range ns {
+			rec, err := records.NewIn(tx, notificationsName)
+			if err != nil {
+				return err
+			}
+			rec.Load(map[string]any{
+				"event": n.Event, "userId": n.UserID, "actorId": n.ActorID, "teamId": n.TeamID,
+				"documentId": n.DocumentID, "outlineCollectionId": n.CollectionID,
+				"groupId": n.GroupID, "membershipId": n.MembershipID,
+			})
+			if err := tx.SaveWithContext(reqctx.WithoutEvent(ctx), rec); err != nil {
+				return err
+			}
+			data := map[string]any{}
+			if n.MembershipID != "" {
+				data["membershipId"] = n.MembershipID
+			}
+			if n.GroupID != "" {
+				data["groupId"] = n.GroupID
+			}
+			published := reqctx.WithEvent(reqctx.WithActor(ctx, reqctx.Actor{UserID: n.ActorID, TeamID: n.TeamID}),
+				reqctx.EventOptions{SkipPersist: true, Data: data})
+			if err := events.Record(published, tx, pub, rec, "create", nil); err != nil {
+				return err
 			}
 		}
-		return pub.Publish(tx, events.Event{
-			Name:         "notifications.create",
-			ModelID:      n.Id,
-			UserID:       n.GetString("userId"),
-			TeamID:       n.GetString("teamId"),
-			ActorID:      n.GetString("actorId"),
-			DocumentID:   n.GetString("documentId"),
-			CollectionID: n.GetString("outlineCollectionId"),
-			Data:         data,
-			CreatedAt:    time.Now().UTC(),
-		})
+		return nil
 	})
-	return n, err
 }
