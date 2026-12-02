@@ -40,9 +40,7 @@ describe("prepareComment", () => {
         data: { type: "doc", content: [{ type: "paragraph" }] },
       })
     ).toThrow("data: Invalid data");
-    expect(() => prepareComment({})).toThrow(
-      "One of data or text is required"
-    );
+    expect(() => prepareComment({})).toThrow("One of data or text is required");
   });
 
   it("refuses data with only whitespace", () => {
@@ -170,7 +168,12 @@ describe("anchorComment", () => {
     expect(image.attrs.marks).toEqual([
       {
         type: "comment",
-        attrs: { id: "comment-1", userId: "user-1", draft: false, resolved: false },
+        attrs: {
+          id: "comment-1",
+          userId: "user-1",
+          draft: false,
+          resolved: false,
+        },
       },
     ]);
     expect(stateToProsemirror(updated.state!)).toEqual(updated.content);
@@ -208,9 +211,9 @@ describe("anchorComment", () => {
   });
 
   it("errors when the anchor text is not in the document", () => {
-    expect(() => anchorComment({ ...ids, state, anchorText: "lazy dog" })).toThrow(
-      /anchorText was not found in the document/
-    );
+    expect(() =>
+      anchorComment({ ...ids, state, anchorText: "lazy dog" })
+    ).toThrow(/anchorText was not found in the document/);
   });
 });
 
@@ -227,9 +230,9 @@ describe("commentMarks", () => {
         { type: "text", text: " other", marks: [mark("b")] }
       ) as ProsemirrorData,
     });
-    expect(
-      SharedProsemirrorHelper.getAnchorTextForComment(marks, "a")
-    ).toEqual("anchor text");
+    expect(SharedProsemirrorHelper.getAnchorTextForComment(marks, "a")).toEqual(
+      "anchor text"
+    );
     expect(
       SharedProsemirrorHelper.getAnchorTextForComment(marks, "c")
     ).toBeUndefined();
