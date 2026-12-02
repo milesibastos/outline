@@ -266,7 +266,7 @@ func TestDocumentSubscriptionProcessor(t *testing.T) {
 
 func TestDocumentPublishedMentionAttribution(t *testing.T) {
 	for _, mentionType := range []string{"user", "group"} {
-		for _, scenario := range []string{"missing", "null", "preserved", "self"} {
+		for _, scenario := range []string{"missing", "null", "preserved", "self", "unknown"} {
 			t.Run(mentionType+" "+scenario, func(t *testing.T) {
 				f := setup(t)
 				original := f.member(t, "original@acme.test")
@@ -284,6 +284,10 @@ func TestDocumentPublishedMentionAttribution(t *testing.T) {
 					actorID = "null"
 				case "preserved":
 					actorID = original.Id
+				case "unknown":
+					// No such user: the event's actor is used, so the
+					// notification can be saved.
+					actorID = "00000000-0000-4000-8000-000000000000"
 				}
 				d := f.doc(t, f.collection, f.actor, "Mentions", map[string]any{"content": mentionDoc(mentionType, modelID, actorID)})
 
@@ -340,6 +344,7 @@ func TestDocumentPublished(t *testing.T) {
 		if len(ns) != 1 || ns[0].GetString("event") != "documents.publish" || ns[0].GetString("actorId") != f.actor.Id {
 			t.Fatalf("unexpected notifications %v", ns)
 		}
+
 		// Notification.create publishes notifications.create for the
 		// email processor.
 		if len(r.pub.events) != 1 || r.pub.events[0].Name != "notifications.create" || r.pub.events[0].ModelID != ns[0].Id || r.pub.events[0].UserID != f.user.Id {
@@ -390,6 +395,7 @@ func TestDocumentPublished(t *testing.T) {
 				t.Fatalf("%s is not subscribed", u.GetString("email"))
 			}
 		}
+
 		// Each subscription is audited as created by the subscriber.
 		for _, e := range eventsNamed(t, f.app, "subscriptions.create") {
 			if e.GetString("actorId") != e.GetString("userId") || e.GetString("ip") != ip {
@@ -466,6 +472,7 @@ func TestDocumentAddUser(t *testing.T) {
 		m := testutil.Save(t, f.app, "user_permissions", map[string]any{
 			"documentId": f.document.Id, "userId": f.user.Id, "createdById": f.actor.Id, "permission": "read",
 		})
+
 		// The collection already gives the user read_write.
 		newRunner(f).run(t, "DocumentAddUserNotificationsTask", events.Event{
 			Name: "documents.add_user", UserID: f.user.Id, ModelID: m.Id, DocumentID: f.document.Id, ActorID: f.actor.Id,
@@ -777,6 +784,7 @@ func TestSubscriptionRemoveUser(t *testing.T) {
 				t.Fatalf("subscription %s is still live", s.Id)
 			}
 		}
+
 		// Audited as the user, whose subscription it is.
 		deleted := eventsNamed(t, f.app, "subscriptions.delete")
 		if len(deleted) != 2 || deleted[0].GetString("actorId") != f.user.Id {
