@@ -100,12 +100,7 @@ func TestEmailSignIn(t *testing.T) {
 	team := onlyRecord(t, e.app, "teams", nil)
 
 	// Bob is invited, so he has no provider to sign in with.
-	users, _ := e.app.FindCollectionByNameOrId("users")
-	bob := core.NewRecord(users)
-	bob.Load(map[string]any{"teamId": team.Id, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
-	if err := e.app.Save(bob); err != nil {
-		t.Fatal(err)
-	}
+	e.addInvitedBob(team.Id)
 
 	b := e.browser()
 	if _, data := b.post("/api/auth.config"); !strings.Contains(jsonString(data), `"id":"email"`) {
@@ -156,12 +151,7 @@ func TestEmailSignIn(t *testing.T) {
 	// A forged token is refused. The callback allows five requests a
 	// minute from an address, and opening a link takes two.
 	forged := func() *http.Response {
-		res, err := e.browser().PostForm(e.srv.URL+"/auth/email.callback", url.Values{"token": {"abc"}, "follow": {"true"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		return res
+		return e.browser().postCallback(url.Values{"token": {"abc"}})
 	}
 	if loc := forged().Header.Get("Location"); !strings.HasPrefix(loc, "/?notice=auth-error") {
 		t.Fatalf("expected a forged token to be refused, got %q", loc)
@@ -171,6 +161,31 @@ func TestEmailSignIn(t *testing.T) {
 	}
 }
 
+// addInvitedBob adds Bob to the workspace as an invited user, without a
+// provider to sign in with.
+func (e *env) addInvitedBob(teamID string) {
+	e.t.Helper()
+	users, _ := e.app.FindCollectionByNameOrId("users")
+	bob := core.NewRecord(users)
+	bob.Load(map[string]any{"teamId": teamID, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
+	if err := e.app.Save(bob); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// postCallback posts form to the email callback, as the page the link
+// opens does, and returns where the app redirects.
+func (b *browser) postCallback(form url.Values) *http.Response {
+	b.env.t.Helper()
+	form.Set("follow", "true")
+	res, err := b.PostForm(b.url("/auth/email.callback"), form)
+	if err != nil {
+		b.env.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res
+}
+
 var codePattern = regexp.MustCompile(`code: (\d{6})`)
 
 func TestEmailSignInCode(t *testing.T) {
@@ -178,12 +193,7 @@ func TestEmailSignInCode(t *testing.T) {
 	box := e.enableEmail()
 	e.browser().signIn(ada)
 	team := onlyRecord(t, e.app, "teams", nil)
-	users, _ := e.app.FindCollectionByNameOrId("users")
-	bob := core.NewRecord(users)
-	bob.Load(map[string]any{"teamId": team.Id, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
-	if err := e.app.Save(bob); err != nil {
-		t.Fatal(err)
-	}
+	e.addInvitedBob(team.Id)
 
 	b := e.browser()
 	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 || data["success"] != true {
@@ -198,12 +208,7 @@ func TestEmailSignInCode(t *testing.T) {
 
 	enter := func(b *browser, code string) string {
 		t.Helper()
-		res, err := b.PostForm(e.srv.URL+"/auth/email.callback", url.Values{"email": {"Bob@acme.com"}, "code": {code}, "follow": {"true"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		return res.Header.Get("Location")
+		return b.postCallback(url.Values{"email": {" Bob@acme.com"}, "code": {code}}).Header.Get("Location")
 	}
 	wrong := "000000"
 	if code == wrong {

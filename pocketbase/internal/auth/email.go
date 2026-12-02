@@ -89,11 +89,11 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 	}
 
 	// The email carries either a link or a code to type on the login page.
-	var link, code string
+	var content signinContent
 	if body.PreferOTP {
 		codes := kv.VerificationCodes(e.App)
-		code = codes.Generate()
-		if err := codes.Store(team.Id, user.GetString("email"), code); err != nil {
+		content.Code = codes.Generate()
+		if err := codes.Store(team.Id, user.GetString("email"), content.Code); err != nil {
 			return err
 		}
 	} else {
@@ -101,12 +101,12 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		link = base + "/auth/email.callback?" + url.Values{
+		content.Link = base + "/auth/email.callback?" + url.Values{
 			"token":  {token},
 			"client": {cmp.Or(body.Client, "web")},
 		}.Encode()
 	}
-	message, err := signinEmail(user.GetString("email"), base, h.cfg.AppName, link, code)
+	message, err := signinEmail(user.GetString("email"), base, h.cfg.AppName, content)
 	if err != nil {
 		return err
 	}
@@ -139,14 +139,15 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		return postOnClient(e, e.Request.URL.Path, params)
 	}
 
-	token, code, email := params.Get("token"), params.Get("code"), params.Get("email")
-	if token == "" && (code == "" || email == "") {
-		return h.fail(e, errAuth("Missing token"))
-	}
 	// A code is checked outside the sign-in's transaction, so a wrong guess
 	// still counts towards the code's limit when the sign-in fails.
+	token := params.Get("token")
 	var codeUser *core.Record
 	if token == "" {
+		code, email := params.Get("code"), strings.TrimSpace(params.Get("email"))
+		if code == "" || email == "" {
+			return h.fail(e, errAuth("Missing token"))
+		}
 		var err error
 		if codeUser, err = h.verifyEmailCode(e, email, code); err != nil {
 			return h.fail(e, err)
@@ -156,7 +157,7 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	err := e.App.RunInTransaction(func(tx core.App) error {
 		user := codeUser
 		var err error
-		if token != "" {
+		if user == nil {
 			if user, err = verifyEmailSigninToken(tx, token, e.RealIP()); err != nil {
 				return err
 			}
@@ -190,7 +191,7 @@ func (h *handlers) verifyEmailCode(e *core.RequestEvent, email, code string) (*c
 	if team == nil {
 		return nil, errAuth("Unknown team")
 	}
-	user, err := findUserByEmail(e.App, team.Id, strings.TrimSpace(email))
+	user, err := findUserByEmail(e.App, team.Id, email)
 	if err != nil {
 		return nil, err
 	}
@@ -257,36 +258,35 @@ func verifyEmailSigninToken(tx core.App, token, ip string) (*core.Record, error)
 }
 
 var signinEmailHTML = template.Must(template.New("signin").Parse(
-	`{{if .Link}}<p>Click the link below to sign in to {{.AppName}}.</p>` +
-		`<p><a href="{{.Link}}">Sign In</a></p>` +
-		`<p>If the link expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>` +
-		`{{else}}<p>Enter this verification code to sign in to {{.AppName}}:</p>` +
+	`{{if .Code}}<p>Enter this verification code to sign in to {{.AppName}}:</p>` +
 		`<p style="font-size:24px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>` +
-		`<p>If the code expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>{{end}}`))
+		`{{else}}<p>Click the link below to sign in to {{.AppName}}.</p>` +
+		`<p><a href="{{.Link}}">Sign In</a></p>{{end}}` +
+		`<p>If the {{.Kind}} expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>`))
 
-// signinEmail is a minimal SigninEmail template, with either a link or a
-// code.
-func signinEmail(to, teamURL, appName, link, code string) (mail.Message, error) {
+// signinContent is what a sign-in email carries: a link, or a code to
+// type on the login page.
+type signinContent struct {
+	Link, Code string
+}
+
+// signinEmail is a minimal SigninEmail template.
+func signinEmail(to, teamURL, appName string, c signinContent) (mail.Message, error) {
+	subject, kind, text := "Magic Sign-in Link", "link", "Use the link below to sign in to "+appName+":\n\n"+c.Link
+	if c.Code != "" {
+		subject, kind, text = "Sign-in verification code", "code", "Enter this verification code: "+c.Code
+	}
 	var html strings.Builder
-	data := map[string]string{"AppName": appName, "Link": link, "Code": code, "TeamURL": teamURL}
+	data := map[string]string{"AppName": appName, "Link": c.Link, "Code": c.Code, "Kind": kind, "TeamURL": teamURL}
 	if err := signinEmailHTML.Execute(&html, data); err != nil {
 		return mail.Message{}, err
 	}
-	if link != "" {
-		return mail.Message{
-			To:      to,
-			Subject: "Magic Sign-in Link",
-			HTML:    html.String(),
-			Text: "Use the link below to sign in to " + appName + ":\n\n" + link + "\n\n" +
-				"If the link expired, you can request a new one from your workspace’s sign-in page at: " + teamURL + "\n",
-		}, nil
-	}
 	return mail.Message{
 		To:      to,
-		Subject: "Sign-in verification code",
+		Subject: subject,
 		HTML:    html.String(),
-		Text: "Enter this verification code: " + code + "\n\n" +
-			"If the code expired, you can request a new one from your workspace’s sign-in page at: " + teamURL + "\n",
+		Text: text + "\n\nIf the " + kind + " expired, you can request a new one from your workspace’s sign-in page at: " +
+			teamURL + "\n",
 	}, nil
 }
 
