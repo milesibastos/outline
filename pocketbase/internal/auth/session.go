@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -76,7 +77,16 @@ const (
 	AuthTypeApp = "app"
 	// AuthTypeAPI is an API key.
 	AuthTypeAPI = "api"
+	// AuthTypeMCP is a request an MCP tool makes for its client.
+	AuthTypeMCP = "mcp"
 )
+
+type mcpKey struct{}
+
+// AsMCP marks the requests made with ctx as an MCP tool's: they are
+// authenticated by their credential as usual, but recorded with
+// AuthTypeMCP, as Outline records the changes its MCP tools make.
+func AsMCP(ctx context.Context) context.Context { return context.WithValue(ctx, mcpKey{}, true) }
 
 const authTypeKey = "outline.authType"
 
@@ -152,7 +162,8 @@ func CurrentUser(e *core.RequestEvent) (user, team *core.Record) {
 }
 
 // CurrentAuthType returns how the request RequireUser loaded was
-// authenticated: AuthTypeApp, AuthTypeAPI or AuthTypeOAuth.
+// authenticated: AuthTypeApp, AuthTypeAPI or AuthTypeOAuth, or AuthTypeMCP
+// for an MCP tool's request (AsMCP).
 func CurrentAuthType(e *core.RequestEvent) string {
 	t, _ := e.Get(authTypeKey).(string)
 	return t
@@ -204,7 +215,11 @@ func (s *session) set(e *core.RequestEvent) {
 	}
 	e.Set(userKey, s.user)
 	e.Set(teamKey, s.team)
-	e.Set(authTypeKey, s.authType)
+	authType := s.authType
+	if e.Request.Context().Value(mcpKey{}) != nil {
+		authType = AuthTypeMCP
+	}
+	e.Set(authTypeKey, authType)
 	e.Set(scopeKey, s.scope)
 	if s.apiKey != nil {
 		touchAPIKey(e, s.apiKey)

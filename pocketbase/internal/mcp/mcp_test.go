@@ -48,6 +48,7 @@ type fixture struct {
 	user    *core.Record
 	client  oauth.Client
 	content *content.Stub
+	events  *testutil.Events
 }
 
 func setup(t *testing.T) *fixture { return setupWith(t, auth.Config{URL: appURL}) }
@@ -56,8 +57,8 @@ func setupWith(t *testing.T, cfg auth.Config) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	checks.Register(app)
-	stub := &content.Stub{}
-	deps := service.Deps{Auth: cfg, SecretKey: secretKey, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: &testutil.Events{}}.WithDefaults(app)
+	stub, evs := &content.Stub{}, &testutil.Events{}
+	deps := service.Deps{Auth: cfg, SecretKey: secretKey, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: evs}.WithDefaults(app)
 
 	// The API routes the tools call, registered as in main.go.
 	repo.RegisterHooks(app, deps.Events)
@@ -69,7 +70,7 @@ func setupWith(t *testing.T, cfg auth.Config) *fixture {
 	comments.Register(app, deps)
 	users.Register(app, deps)
 	mcp.Register(app, deps, filesConfig)
-	f := &fixture{app: app, content: stub}
+	f := &fixture{app: app, content: stub, events: evs}
 	f.team = testutil.Team(t, app, "Acme")
 	f.user = testutil.User(t, app, f.team, "user@acme.test", "member")
 	admin := testutil.User(t, app, f.team, "admin@acme.test", "admin")

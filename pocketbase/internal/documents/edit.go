@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"maps"
@@ -31,9 +32,9 @@ const (
 	// maxTitleLength and maxTextLength are DocumentValidation's.
 	maxTitleLength = 100
 	maxTextLength  = 1500 * 1024
-	// personalCollectionID is PersonalCollectionId, the collectionId that
+	// PersonalCollectionID is PersonalCollectionId, the collectionId that
 	// names the actor's personal collection.
-	personalCollectionID = "personal"
+	PersonalCollectionID = "personal"
 )
 
 // headingPrefixes are the HeadingPrefixStyle values.
@@ -138,7 +139,7 @@ func (h *handlers) applyText(r *service.Request, u content.Update) (*content.Upd
 
 // respondDocument responds with the document as committed.
 func respondDocument(r *service.Request, id string, withDeleted bool) error {
-	d, err := load(r, r.E.App, id, "read", withDeleted)
+	d, err := Load(r, r.E.App, id, "read", withDeleted)
 	if err != nil {
 		return err
 	}
@@ -168,7 +169,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if collectionID != personalCollectionID {
+	if collectionID != PersonalCollectionID {
 		if collectionID, err = b.OptionalUUID("collectionId"); err != nil {
 			return err
 		}
@@ -224,6 +225,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		d, err := newDocument(tx, r, f, applied)
 		if err != nil {
 			return err
+		}
+		if meta, ok := r.E.Request.Context().Value(sourceMetadataKey{}).(map[string]any); ok {
+			d.Set("sourceMetadata", meta)
 		}
 		if id != "" {
 			d.Id = id
@@ -316,6 +320,16 @@ func readCreatedAt(b api.Body) (time.Time, error) {
 	return t, err
 }
 
+type sourceMetadataKey struct{}
+
+// WithSourceMetadata returns ctx with the sourceMetadata of the document
+// that documents.create makes, such as the file its content came from.
+// The API's body does not take it, so only callers inside the server (the
+// MCP create_document tool) set it.
+func WithSourceMetadata(ctx context.Context, meta map[string]any) context.Context {
+	return context.WithValue(ctx, sourceMetadataKey{}, meta)
+}
+
 // newDocument builds a draft of the actor with the request's fields and
 // the text the sidecar converted (documentCreator).
 func newDocument(tx core.App, r *service.Request, f fields, applied *content.Updated) (*core.Record, error) {
@@ -345,21 +359,13 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 	app := r.E.App
 	switch {
 	case parentID != "":
-		parent, err := load(r, app, parentID, "createChildDocument", false)
+		parent, err := Load(r, app, parentID, "createChildDocument", false)
 		if err != nil {
 			return "", err
 		}
 		return parent.GetString("outlineCollectionId"), nil
-	case collectionID == personalCollectionID:
-		c := &core.Record{}
-		err := app.RecordQuery("collections").
-			AndWhere(dbx.HashExp{"ownerId": r.Actor.ID(), "teamId": r.Actor.TeamID(), "deletedAt": ""}).
-			Limit(1).One(c)
-		if errors.Is(err, sql.ErrNoRows) {
-			// personalCollectionLoader creates the collection, which comes
-			// with personal collections.
-			return "", api.InvalidRequestError("creating a personal collection is not supported yet")
-		}
+	case collectionID == PersonalCollectionID:
+		c, err := PersonalCollection(app, r.Actor)
 		if err != nil {
 			return "", err
 		}
@@ -375,6 +381,21 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		return "", api.AuthorizationError()
 	}
 	return "", nil
+}
+
+// PersonalCollection is personalCollectionLoader: the actor's personal
+// collection, the one PersonalCollectionId ("personal") names.
+func PersonalCollection(app core.App, actor *policy.Actor) (*core.Record, error) {
+	c := &core.Record{}
+	err := app.RecordQuery("collections").
+		AndWhere(dbx.HashExp{"ownerId": actor.ID(), "teamId": actor.TeamID(), "deletedAt": ""}).
+		Limit(1).One(c)
+	if errors.Is(err, sql.ErrNoRows) {
+		// personalCollectionLoader creates the collection, which comes with
+		// personal collections.
+		return nil, api.InvalidRequestError("creating a personal collection is not supported yet")
+	}
+	return c, err
 }
 
 // --- documents.update ------------------------------------------------------
@@ -471,7 +492,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if u.text != nil {
 		// The transaction authorizes the whole request; reading the base
 		// needs update.
-		d, err := load(r, r.E.App, u.id, "update", false)
+		d, err := Load(r, r.E.App, u.id, "update", false)
 		if err != nil {
 			return err
 		}
@@ -525,7 +546,7 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 	if u.reasonOnly {
 		action = "updateDeprecatedReason"
 	}
-	d, err := load(r, app, u.id, action, u.reasonOnly)
+	d, err := Load(r, app, u.id, action, u.reasonOnly)
 	if err != nil {
 		return nil, nil, err
 	}

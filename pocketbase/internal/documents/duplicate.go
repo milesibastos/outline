@@ -87,7 +87,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	d, err := load(r, r.E.App, id, "duplicate", false)
+	d, err := Load(r, r.E.App, id, "duplicate", false)
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func authorizeDuplicate(r *service.Request, d *core.Record, collectionID, parent
 	action := "createDocument"
 	source := d.GetString("outlineCollectionId")
 	if parentID != "" {
-		parent, err := load(r, app, parentID, "update", false)
+		parent, err := Load(r, app, parentID, "update", false)
 		if err != nil {
 			return "", err
 		}

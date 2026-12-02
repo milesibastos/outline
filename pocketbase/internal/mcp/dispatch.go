@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -21,10 +22,18 @@ type apiResponse struct {
 	Message string          `json:"message"`
 }
 
+// apiOption changes the request of an API call.
+type apiOption func(r *http.Request)
+
+// withoutText asks for API version 3 responses, whose documents carry
+// ProseMirror data rather than markdown text, for calls that do not use the
+// text: stored content is then presented without a sidecar conversion.
+func withoutText(r *http.Request) { r.Header.Set("x-api-version", "3") }
+
 // api calls an API method with body and decodes its data into out (when
 // not nil). A failed call is returned as the route's *api.Error, which
 // tools report with its message.
-func (c *call) api(method string, body map[string]any, out any) error {
+func (c *call) api(method string, body map[string]any, out any, opts ...apiOption) error {
 	mux, err := c.mux()
 	if err != nil {
 		return err
@@ -35,7 +44,15 @@ func (c *call) api(method string, body map[string]any, out any) error {
 	}
 	// The data comes back as ProseMirror JSON from API version 3, and as
 	// markdown before it, which is what tools return.
-	rec := service.Dispatch(c.E.Request, mux, method, b, func(r *http.Request) { r.Header.Del("x-api-version") })
+	rec := service.Dispatch(c.E.Request, mux, method, b, func(r *http.Request) {
+		r.Header.Del("x-api-version")
+
+		// Changes are recorded as the MCP tools' (AuthenticationType.MCP).
+		*r = *r.WithContext(auth.AsMCP(r.Context()))
+		for _, opt := range opts {
+			opt(r)
+		}
+	})
 	var res apiResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 		return err

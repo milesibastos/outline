@@ -32,13 +32,23 @@ func (f *fixture) collection(t *testing.T, user *core.Record, body map[string]an
 	return f.record(t, "collections", data["id"].(string))
 }
 
+// create creates a document through the API as user.
+func (f *fixture) create(t *testing.T, user *core.Record, body map[string]any) *core.Record {
+	t.Helper()
+	data := f.as(t, user).Post("/api/documents.create", body).Expect(t, http.StatusOK).Data()
+	return f.record(t, "documents", data["id"].(string))
+}
+
 // document creates a published document through the API as user.
 func (f *fixture) document(t *testing.T, user, collection *core.Record, text string) *core.Record {
 	t.Helper()
-	data := f.as(t, user).Post("/api/documents.create", map[string]any{
-		"collectionId": collection.Id, "title": "Doc " + nextName(), "text": text, "publish": true,
-	}).Expect(t, http.StatusOK).Data()
-	return f.record(t, "documents", data["id"].(string))
+	return f.create(t, user, map[string]any{"collectionId": collection.Id, "title": "Doc " + nextName(), "text": text, "publish": true})
+}
+
+// stranger is an admin of another workspace.
+func (f *fixture) stranger(t *testing.T) *core.Record {
+	t.Helper()
+	return testutil.User(t, f.app, testutil.Team(t, f.app, "Other"), "stranger@other.test", "admin")
 }
 
 // comment creates a comment through the API as user.
@@ -124,8 +134,7 @@ func TestListCollections(t *testing.T) {
 
 	personal := f.personal(t, f.user)
 
-	otherTeam := testutil.Team(t, f.app, "Other")
-	stranger := testutil.User(t, f.app, otherTeam, "stranger@other.test", "admin")
+	stranger := f.stranger(t)
 	foreign := f.collection(t, stranger, map[string]any{})
 
 	list := f.callTool(t, token, "list_collections", nil).list(t)

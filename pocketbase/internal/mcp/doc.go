@@ -17,8 +17,9 @@
 // validates arguments with zod's rules and messages. Tools that change the
 // workspace, and most that read it, call the route of the API method they
 // stand for through the server's router, as the MCP request (dispatch.go),
-// so they share its policies, validation and side effects; they reshape
-// its answer as the Node tool does. Besides the tools, the
+// so they share its policies, validation and side effects, and their
+// changes are recorded with the "mcp" authentication type (auth.AsMCP);
+// they reshape its answer as the Node tool does. Besides the tools, the
 // server serves the outline://icons resource and the skills of the skills
 // extension (SEP-2640), embedded from skills/, a copy of server/mcp/skills.
 package mcp

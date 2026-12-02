@@ -28,7 +28,7 @@ const publishedFilter = "documents.publishedAt != '' AND documents.template = 0"
 func writeDocument(r *service.Request, id, action string, withDeleted bool, write func(tx core.App, d *policy.Document) error) error {
 	var docID string
 	err := r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, action, withDeleted)
+		d, err := Load(r, tx, id, action, withDeleted)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		return api.OK(r.E, map[string]any{"success": true})
 	}
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "delete", false)
+		d, err := Load(r, tx, id, "delete", false)
 		if err != nil {
 			return err
 		}
@@ -437,14 +437,14 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 		changed bool
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "move", false)
+		d, err := Load(r, tx, id, "move", false)
 		if err != nil {
 			return err
 		}
 		var target *core.Record
 		switch {
 		case parentID != "":
-			parent, err := load(r, tx, parentID, "update", false)
+			parent, err := Load(r, tx, parentID, "update", false)
 			if err != nil {
 				return err
 			}
