@@ -27,8 +27,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -40,9 +42,6 @@ var colorPalette = []string{
 	"#4E5C6E", "#0366D6", "#2BC2FF", "#9E5CF7", "#FF825C", "#FF5C80",
 	"#FFBE0B", "#42DED1", "#00D084", "#FF4DFA", "#2F362F",
 }
-
-// maxCollectionDescription is CollectionValidation.maxDescriptionLength.
-const maxCollectionDescription = 100 * 1000
 
 // taskBatch is how many tasks are read at once: their output can be large.
 const taskBatch = 5
@@ -152,7 +151,7 @@ func (r *runner) onCreation(app core.App, id string) error {
 			return tx.SaveWithContext(audited(imp, reqctx.EventOptions{}), imp)
 		}
 		phase := phasePage
-		if r.im.Bootstrap {
+		if r.im.ProcessBootstrap != nil {
 			phase = phaseBootstrap
 		}
 		tasks, err := createTasks(tx, imp.Id, phase, items)
@@ -191,31 +190,28 @@ func resolveDestination(app core.App, imp *core.Record) (*destination, error) {
 		if err != nil {
 			return nil, err
 		}
-		if d == nil || d.GetString("archivedAt") != "" || d.GetString("outlineCollectionId") == "" {
-			return nil, fmt.Errorf("Import destination document %s is no longer available", id)
+		var c *core.Record
+		if d != nil && d.GetString("archivedAt") == "" && d.GetString("outlineCollectionId") != "" {
+			if c, err = collections.Find(app, d.GetString("outlineCollectionId"), false); err != nil {
+				return nil, err
+			}
 		}
-		c, err := collections.Find(app, d.GetString("outlineCollectionId"), false)
-		if err != nil || c == nil {
-			return nil, cmpErr(err, fmt.Errorf("Import destination document %s is no longer available", id))
+		if c == nil {
+			return nil, fmt.Errorf("Import destination document %s is no longer available", id)
 		}
 		return &destination{collection: c, document: d}, nil
 	}
 	if id := imp.GetString("outlineCollectionId"); id != "" {
 		c, err := collections.Find(app, id, false)
-		if err != nil || c == nil {
-			return nil, cmpErr(err, fmt.Errorf("Import destination collection %s is no longer available", id))
+		if err != nil {
+			return nil, err
+		}
+		if c == nil {
+			return nil, fmt.Errorf("Import destination collection %s is no longer available", id)
 		}
 		return &destination{collection: c}, nil
 	}
 	return nil, nil
-}
-
-// cmpErr returns err, or fallback when err is nil.
-func cmpErr(err, fallback error) error {
-	if err != nil {
-		return err
-	}
-	return fallback
 }
 
 // onProcessed handles imports.processed: the collections and documents the
@@ -273,9 +269,9 @@ func scratchOf(imp *core.Record) map[string]any {
 // plan is the records an import saves (createCollectionsAndDocuments),
 // worked out before they are saved.
 type plan struct {
-	importID, teamID, createdByID string
-	dest                          *destination
-	rows                          []*row
+	imp  *core.Record
+	dest *destination
+	rows []*row
 }
 
 // row is a collection or document an import saves.
@@ -286,9 +282,6 @@ type row struct {
 	fields     map[string]any
 	createdAt  types.DateTime
 	updatedAt  types.DateTime
-
-	// publishedAt is a document's, which is set once every document exists.
-	publishedAt types.DateTime
 }
 
 // urlIDTarget is what an exported urlId is saved as: a collection or a
@@ -300,17 +293,20 @@ type urlIDTarget struct {
 
 // planner works out an import's plan.
 type planner struct {
-	ctx      context.Context
-	app      core.App
-	conv     content.Converter
-	imp      *core.Record
-	dest     *destination
-	roots    map[string]RootItem
-	idMap    map[string]string
-	urlIDs   map[string]urlIDTarget
-	users    map[string]string
-	now      types.DateTime
-	colIndex string
+	app    core.App
+	conv   content.Converter
+	imp    *core.Record
+	dest   *destination
+	roots  map[string]RootItem
+	idMap  map[string]string
+	urlIDs map[string]urlIDTarget
+	users  map[string]string
+
+	// mentioned caches the documents that earlier imports saved, by
+	// external id.
+	mentioned map[string]string
+	now       types.DateTime
+	colIndex  string
 }
 
 func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*plan, error) {
@@ -323,9 +319,9 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 		return nil, err
 	}
 	pl := &planner{
-		ctx: ctx, app: app, conv: r.deps.Content, imp: imp, dest: dest,
+		app: app, conv: r.deps.Content, imp: imp, dest: dest,
 		roots: map[string]RootItem{}, idMap: map[string]string{}, urlIDs: map[string]urlIDTarget{},
-		users: map[string]string{}, now: types.NowDateTime(),
+		users: map[string]string{}, mentioned: map[string]string{}, now: types.NowDateTime(),
 	}
 	for _, root := range roots {
 		if _, ok := pl.roots[root.ExternalID]; !ok {
@@ -333,7 +329,7 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 		}
 	}
 	if dest == nil {
-		if pl.colIndex, err = firstCollectionIndex(app, imp.GetString("createdById")); err != nil {
+		if pl.colIndex, err = collections.FirstIndex(app, imp.GetString("createdById")); err != nil {
 			return nil, err
 		}
 	}
@@ -365,7 +361,8 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 		return nil, err
 	}
 
-	p := &plan{importID: imp.Id, teamID: imp.GetString("teamId"), createdByID: imp.GetString("createdById"), dest: dest}
+	p := &plan{imp: imp, dest: dest}
+	teamID := imp.GetString("teamId")
 
 	// The synthetic root nodes left out in a destination, whose pages go
 	// right into the destination document (or the collection's root, "").
@@ -404,11 +401,8 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 				return err
 			}
 			rw := &row{externalID: item.ExternalID, id: internalID, createdAt: pl.dateOr(out.CreatedAt), updatedAt: pl.dateOr(out.UpdatedAt)}
-			urlID := ""
-			if out.URLID != "" {
-				urlID = pl.urlIDs[out.URLID].urlID
-			}
-			sourceMetadata := map[string]any{"externalId": item.ExternalID, "externalName": out.Title, "createdByName": nullable(out.Author)}
+			urlID := pl.urlIDs[out.URLID].urlID
+			sourceMetadata := map[string]any{"externalId": item.ExternalID, "externalName": out.Title, "createdByName": present.Nullable(out.Author)}
 
 			if isRoot && dest == nil {
 				// Imported collections go first in the sidebar.
@@ -429,9 +423,9 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 					"icon":           icon,
 					"color":          color,
 					"content":        data,
-					"description":    truncateWithEllipsis(markdown, maxCollectionDescription),
+					"description":    truncateWithEllipsis(markdown, collections.MaxDescriptionLength),
 					"createdById":    createdBy,
-					"teamId":         p.teamID,
+					"teamId":         teamID,
 					"apiImportId":    imp.Id,
 					"index":          pl.colIndex,
 					"sort":           map[string]any{"field": "index", "direction": "asc"},
@@ -443,15 +437,8 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 			}
 
 			collectionID, parentID := pl.placement(item, isRoot, rootParent)
-			published := out.PublishedAt
-			if published == nil {
-				published = out.UpdatedAt
-			}
-			if published == nil {
-				published = out.CreatedAt
-			}
-			rw.publishedAt = pl.dateOr(published)
 			rw.fields = map[string]any{
+				"publishedAt":         pl.dateOr(cmp.Or(out.PublishedAt, out.UpdatedAt, out.CreatedAt)),
 				"title":               out.Title,
 				"urlId":               urlID,
 				"icon":                out.Icon,
@@ -462,7 +449,7 @@ func (r *runner) plan(ctx context.Context, app core.App, imp *core.Record) (*pla
 				"parentDocumentId":    parentID,
 				"createdById":         createdBy,
 				"lastModifiedById":    createdBy,
-				"teamId":              p.teamID,
+				"teamId":              teamID,
 				"apiImportId":         imp.Id,
 				"sourceMetadata":      sourceMetadata,
 			}
@@ -532,12 +519,16 @@ func (pl *planner) mentionedID(externalID string) (string, error) {
 	if id, ok := pl.idMap[externalID]; ok {
 		return id, nil
 	}
+	if id, ok := pl.mentioned[externalID]; ok {
+		return id, nil
+	}
 	var existing string
 	err := pl.app.DB().Select("id").From("documents").
 		Where(dbx.HashExp{"teamId": pl.imp.GetString("teamId"), "deletedAt": ""}).
 		AndWhere(dbx.NewExp("json_extract([[sourceMetadata]], '$.externalId') = {:externalId}", dbx.Params{"externalId": externalID})).
 		Limit(1).Row(&existing)
 	if err == nil {
+		pl.mentioned[externalID] = existing
 		return existing, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -614,9 +605,13 @@ func (pl *planner) rewriteReferences(data content.Data) (content.Data, error) {
 			}
 		}
 	})
-	sizes, err := attachmentSizes(pl.app, pl.imp.GetString("teamId"), attachmentIDs)
+	attachments, err := files.FindAttachments(pl.app, pl.imp.GetString("teamId"), attachmentIDs)
 	if err != nil {
 		return nil, err
+	}
+	sizes := map[string]any{}
+	for _, a := range attachments {
+		sizes[a.Id] = a.GetInt("size")
 	}
 	var failed error
 	out, err := content.Apply(data, func(n map[string]any) {
@@ -645,11 +640,7 @@ func (pl *planner) rewriteReferences(data content.Data) (content.Data, error) {
 		case "attachment":
 			if attrs != nil {
 				id, _ := attrs["id"].(string)
-				if size, ok := sizes[id]; ok {
-					attrs["size"] = size
-				} else {
-					attrs["size"] = nil
-				}
+				attrs["size"] = sizes[id]
 			}
 		default:
 			pl.rewriteLinks(n)
@@ -690,42 +681,35 @@ func (pl *planner) rewriteLinks(n map[string]any) {
 	}
 }
 
-// attachmentSizes returns the size of each of the team's attachments
-// with the ids.
-func attachmentSizes(app core.App, teamID string, ids []string) (map[string]any, error) {
-	sizes := map[string]any{}
-	if len(ids) == 0 {
-		return sizes, nil
-	}
-	var rows []struct {
-		ID   string `db:"id"`
-		Size int64  `db:"size"`
-	}
-	err := app.DB().Select("id", "size").From("attachments").
-		Where(dbx.HashExp{"teamId": teamID}).AndWhere(dbx.In("id", list.ToInterfaceSlice(ids)...)).All(&rows)
-	for _, row := range rows {
-		sizes[row.ID] = row.Size
-	}
-	return sizes, err
-}
-
 // eachTask calls fn with the input and output of the import's tasks, in
 // the order they were created, a few tasks at a time.
 func eachTask(app core.App, importID string, fn func(items []TaskItem, outputs []Output) error) error {
-	for offset := 0; ; offset += taskBatch {
-		var tasks []*core.Record
-		err := app.RecordQuery(TasksCollection).Where(dbx.HashExp{"importId": importID}).
-			OrderBy("createdAt ASC", "id ASC").Offset(int64(offset)).Limit(taskBatch).All(&tasks)
+	var ids []string
+	err := app.DB().Select("id").From(TasksCollection).Where(dbx.HashExp{"importId": importID}).
+		OrderBy("createdAt ASC", "id ASC").Column(&ids)
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(ids, taskBatch) {
+		tasks, err := app.FindRecordsByIds(TasksCollection, batch)
 		if err != nil {
 			return err
 		}
+		byID := map[string]*core.Record{}
 		for _, task := range tasks {
+			byID[task.Id] = task
+		}
+		for _, id := range batch {
+			task := byID[id]
+			if task == nil {
+				continue
+			}
 			var items []TaskItem
 			var outputs []Output
 			if err := json.Unmarshal(records.JSON(task, "input"), &items); err != nil {
 				return err
 			}
-			if raw := records.JSON(task, "output"); len(raw) > 0 && string(raw) != "null" {
+			if raw := records.JSON(task, "output"); raw != nil {
 				if err := json.Unmarshal(raw, &outputs); err != nil {
 					return err
 				}
@@ -734,10 +718,8 @@ func eachTask(app core.App, importID string, fn func(items []TaskItem, outputs [
 				return err
 			}
 		}
-		if len(tasks) < taskBatch {
-			return nil
-		}
 	}
+	return nil
 }
 
 // preserveURLID keeps an exported urlId that no collection or document
@@ -753,32 +735,10 @@ func preserveURLID(app core.App, table, urlID string) (string, error) {
 	return urlID, nil
 }
 
-// firstCollectionIndex is the index of the first collection in the
-// creator's sidebar (findFirstCollectionForUser), or "".
-func firstCollectionIndex(app core.App, userID string) (string, error) {
-	user, err := app.FindRecordById("users", userID)
-	if err != nil {
-		return "", err
-	}
-	team, err := app.FindRecordById("teams", user.GetString("teamId"))
-	if err != nil {
-		return "", err
-	}
-	var index string
-	err = app.DB().Select("index").From("collections").
-		Where(policy.AccessibleCollections(policy.NewActor(user, team), false)).
-		AndWhere(dbx.HashExp{"collections.ownerId": ""}).
-		AndWhere(dbx.NewExp("[[collections.index]] != ''")).
-		OrderBy("[[collections.index]] ASC", "[[collections.updatedAt]] DESC").Limit(1).Row(&index)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return index, err
-}
-
 // save writes the plan, in the import's transaction: the collections and
-// documents, then the documents' publication and the collections'
-// structures.
+// documents, then the collections' structures. Documents are created
+// published, but join a structure only once every document exists, so
+// that each brings its subtree.
 func (p *plan) save(tx core.App, imp *core.Record) error {
 	dest, err := resolveDestination(tx, imp)
 	if err != nil {
@@ -788,7 +748,6 @@ func (p *plan) save(tx core.App, imp *core.Record) error {
 		return errors.New("the import's destination changed while the import was saved")
 	}
 	var created []*core.Record
-	var published []*row
 	for _, rw := range p.rows {
 		if rw.collection {
 			c, err := p.saveCollection(tx, rw)
@@ -796,22 +755,7 @@ func (p *plan) save(tx core.App, imp *core.Record) error {
 				return err
 			}
 			created = append(created, c)
-			continue
-		}
-		ok, err := p.saveDocument(tx, rw)
-		if err != nil {
-			return err
-		}
-		if ok {
-			published = append(published, rw)
-		}
-	}
-
-	// Documents are saved as drafts, so that no document joins a structure
-	// before its subtree exists, and are published together.
-	for _, rw := range published {
-		_, err := tx.DB().Update("documents", dbx.Params{"publishedAt": rw.publishedAt.String()}, dbx.HashExp{"id": rw.id}).Execute()
-		if err != nil {
+		} else if err := p.saveDocument(tx, rw); err != nil {
 			return err
 		}
 	}
@@ -830,7 +774,8 @@ func (p *plan) save(tx core.App, imp *core.Record) error {
 			return err
 		}
 
-		// Saved silently, as the collection's creation was announced.
+		// Written without an event: the collection's creation was announced,
+		// and Node saves the structure silently too.
 		structure, err := json.Marshal(c.Get("documentStructure"))
 		if err != nil {
 			return err
@@ -850,58 +795,62 @@ func sameDestination(a, b *destination) bool {
 	return a.collection.Id == b.collection.Id && a.documentID() == b.documentID()
 }
 
-// saveCollection saves a root node as a collection, which its creator
-// manages, and moves the attachments of its overview out of any document.
-func (p *plan) saveCollection(tx core.App, rw *row) (*core.Record, error) {
-	c, err := records.NewIn(tx, "collections")
+// newRow is the row's record in the table, with its id and dates.
+func newRow(tx core.App, table string, rw *row) (*core.Record, error) {
+	rec, err := records.NewIn(tx, table)
 	if err != nil {
 		return nil, err
 	}
-	c.Id = rw.id
-	c.Load(rw.fields)
-	c.SetRaw("createdAt", rw.createdAt)
-	c.SetRaw("updatedAt", rw.updatedAt)
-	ctx := p.audited(reqctx.EventOptions{Name: "create"})
+	rec.Id = rw.id
+	rec.Load(rw.fields)
+	rec.SetRaw("createdAt", rw.createdAt)
+	rec.SetRaw("updatedAt", rw.updatedAt)
+	return rec, nil
+}
+
+// moveAttachments moves the attachments of the page with the external id
+// to the document with the id, or out of any document for "".
+func (p *plan) moveAttachments(tx core.App, externalID, documentID string) error {
+	_, err := tx.DB().Update("attachments", dbx.Params{"documentId": documentID},
+		dbx.HashExp{"documentId": externalID, "teamId": p.imp.GetString("teamId")}).Execute()
+	return err
+}
+
+// saveCollection saves a root node as a collection, which its creator
+// manages, and moves the attachments of its overview out of any document.
+func (p *plan) saveCollection(tx core.App, rw *row) (*core.Record, error) {
+	c, err := newRow(tx, "collections", rw)
+	if err != nil {
+		return nil, err
+	}
+	ctx := audited(p.imp, reqctx.EventOptions{Name: "create"})
 	if err := tx.SaveWithContext(ctx, c); err != nil {
 		return nil, err
 	}
 	if err := collections.EnsureManager(ctx, tx, c.Id, c.GetString("createdById")); err != nil {
 		return nil, err
 	}
-	_, err = tx.DB().Update("attachments", dbx.Params{"documentId": ""}, dbx.HashExp{"documentId": rw.externalID, "teamId": p.teamID}).Execute()
-	return c, err
+	return c, p.moveAttachments(tx, rw.externalID, "")
 }
 
-// saveDocument saves a page as a draft document, unless a document has its
-// id already, and moves the page's attachments to it. In a destination,
-// the document gets the memberships of its parent. It reports whether the
-// document was created.
-func (p *plan) saveDocument(tx core.App, rw *row) (bool, error) {
-	existing, err := records.FindByPk(tx, "documents", rw.id, true)
+// saveDocument saves a page as a document, and moves the page's
+// attachments to it. In a destination, the document gets the memberships
+// of its parent.
+func (p *plan) saveDocument(tx core.App, rw *row) error {
+	d, err := newRow(tx, "documents", rw)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if existing == nil {
-		d, err := records.NewIn(tx, "documents")
-		if err != nil {
-			return false, err
-		}
-		d.Id = rw.id
-		d.Load(rw.fields)
-		d.SetRaw("createdAt", rw.createdAt)
-		d.SetRaw("updatedAt", rw.updatedAt)
-		ctx := p.audited(reqctx.EventOptions{Name: "create", Data: map[string]any{"title": rw.fields["title"], "source": "import"}})
-		if err := tx.SaveWithContext(ctx, d); err != nil {
-			return false, err
-		}
-		if parentID, _ := rw.fields["parentDocumentId"].(string); p.dest != nil && parentID != "" {
-			if err := documents.CopyMemberships(ctx, tx, parentID, d.Id); err != nil {
-				return false, err
-			}
+	ctx := audited(p.imp, reqctx.EventOptions{Name: "create", Data: map[string]any{"title": rw.fields["title"], "source": "import"}})
+	if err := tx.SaveWithContext(documents.KeepStructure(ctx), d); err != nil {
+		return err
+	}
+	if parentID := d.GetString("parentDocumentId"); p.dest != nil && parentID != "" {
+		if err := documents.CopyMemberships(ctx, tx, parentID, d.Id); err != nil {
+			return err
 		}
 	}
-	_, err = tx.DB().Update("attachments", dbx.Params{"documentId": rw.id}, dbx.HashExp{"documentId": rw.externalID, "teamId": p.teamID}).Execute()
-	return existing == nil, err
+	return p.moveAttachments(tx, rw.externalID, d.Id)
 }
 
 // addToDestination appends the import's top documents, with their
@@ -910,7 +859,7 @@ func (p *plan) saveDocument(tx core.App, rw *row) (bool, error) {
 func (p *plan) addToDestination(tx core.App, dest *destination) error {
 	var docs []*core.Record
 	err := tx.RecordQuery("documents").
-		Where(dbx.HashExp{"apiImportId": p.importID, "outlineCollectionId": dest.collection.Id, "parentDocumentId": dest.documentID(), "deletedAt": ""}).
+		Where(dbx.HashExp{"apiImportId": p.imp.Id, "outlineCollectionId": dest.collection.Id, "parentDocumentId": dest.documentID(), "deletedAt": ""}).
 		OrderBy("createdAt ASC", "id ASC").All(&docs)
 	if err != nil {
 		return err
@@ -918,13 +867,7 @@ func (p *plan) addToDestination(tx core.App, dest *destination) error {
 	if err := documents.AppendToStructure(tx, dest.collection, docs); err != nil {
 		return err
 	}
-	return tx.SaveWithContext(p.audited(reqctx.EventOptions{Name: "update"}), dest.collection)
-}
-
-// audited is the context of a write of the import's creator.
-func (p *plan) audited(opts reqctx.EventOptions) context.Context {
-	ctx := reqctx.WithActor(context.Background(), reqctx.Actor{UserID: p.createdByID, TeamID: p.teamID})
-	return reqctx.WithEvent(ctx, opts)
+	return tx.SaveWithContext(audited(p.imp, reqctx.EventOptions{Name: "update"}), dest.collection)
 }
 
 // onDeletion handles imports.delete: the collections and documents of a
@@ -1000,19 +943,17 @@ func (r *runner) onDeletion(ctx context.Context, app core.App, ev events.Event) 
 		}
 
 		// Top documents go first, as deleting them deletes their subtrees,
-		// and archived documents, which deleting does not cascade to.
-		var order []string
+		// then the rest, such as archived documents, which deleting does not
+		// cascade to.
+		var top, rest []string
 		for _, d := range imported {
 			if byID[d.GetString("parentDocumentId")] == nil {
-				order = append(order, d.Id)
+				top = append(top, d.Id)
+			} else {
+				rest = append(rest, d.Id)
 			}
 		}
-		for _, id := range ids {
-			if !slices.Contains(order, id) {
-				order = append(order, id)
-			}
-		}
-		for _, id := range order {
+		for _, id := range slices.Concat(top, rest) {
 			d, err := documents.Find(tx, id, false)
 			if err != nil {
 				return err
@@ -1026,12 +967,4 @@ func (r *runner) onDeletion(ctx context.Context, app core.App, ev events.Event) 
 		}
 		return nil
 	})
-}
-
-// nullable is s, or nil when it is empty.
-func nullable(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

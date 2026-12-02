@@ -57,21 +57,16 @@ type processor struct {
 // "*") is queued as its own job on QueueEvents, retried 5 times from 10
 // seconds as processorEventQueue does.
 func (q *Queue) Processor(name string, eventNames []string, perform func(ctx context.Context, app core.App, ev events.Event) error) {
-	q.ProcessorIf(name, eventNames, nil, perform)
-}
-
-// ProcessorIf is Processor for a processor with a static shouldQueue: an
-// event it matches is only queued when shouldQueue returns true, so
-// processors that ignore most events do not create a job for each.
-// shouldQueue runs in the publishing transaction, with its app.
-func (q *Queue) ProcessorIf(name string, eventNames []string, shouldQueue func(app core.App, ev events.Event) bool, perform func(ctx context.Context, app core.App, ev events.Event) error) {
-	q.ProcessorWith(name, eventNames, ProcessorOptions{ShouldQueue: shouldQueue}, perform)
+	q.ProcessorWith(name, eventNames, ProcessorOptions{}, perform)
 }
 
 // ProcessorOptions are the options of a processor registered with
 // ProcessorWith.
 type ProcessorOptions struct {
-	// ShouldQueue is ProcessorIf's shouldQueue.
+	// ShouldQueue, when set, decides whether an event the processor
+	// matches is queued at all, so processors that ignore most events do
+	// not create a job for each. It runs in the publishing transaction,
+	// with its app.
 	ShouldQueue func(app core.App, ev events.Event) bool
 
 	// OnFailed runs with the event once the last attempt has failed, like

@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"context"
 	"slices"
 	"unicode/utf8"
 
@@ -222,11 +223,20 @@ func updateStructure(e *core.RecordEvent) error {
 	return nil
 }
 
+type keepStructureKey struct{}
+
+// KeepStructure returns a context whose document creations leave the
+// collection's documentStructure as it is, for writers that build it once
+// every document exists, as imports do (AppendToStructure).
+func KeepStructure(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepStructureKey{}, true)
+}
+
 // addToStructure is addDocumentToCollectionStructure: a document created
 // published goes first in its collection, or under its parent.
 func addToStructure(e *core.RecordEvent) error {
 	d := e.Record
-	if !inStructure(d) {
+	if !inStructure(d) || e.Context.Value(keepStructureKey{}) != nil {
 		return nil
 	}
 	return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {

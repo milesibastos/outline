@@ -173,6 +173,20 @@ func isAbsoluteURL(s string) bool {
 	return err == nil && u.Scheme != "" && (u.Opaque != "" || u.Host != "")
 }
 
+// Downloadable is isDownloadableUrl: link is base64 data, or an absolute
+// URL with a host that is not the server at baseURL, so an import can
+// download it, unlike a path within its archive.
+func Downloadable(baseURL, link string) bool {
+	if link == "" || urls.IsInternal(baseURL, link) {
+		return false
+	}
+	if _, _, ok := parseBase64URL(link); ok {
+		return true
+	}
+	u, err := url.Parse(escapeStrayPercents(link))
+	return err == nil && u.Scheme != "" && u.Host != ""
+}
+
 // saveFromURL saves a new attachment named name and fills it with the file
 // at rawURL. A timeout over zero limits the download, once the attachment
 // is saved, as Node's fetch timeout does. The record is nil when the save

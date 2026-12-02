@@ -26,10 +26,12 @@ var jsonImporter = &Importer{
 	Service:   "json",
 	Processor: "JSONImportsProcessor",
 	Task:      "JSONAPIImportTask",
-	Bootstrap: true,
 	TasksInput: func(imp *core.Record) ([]json.RawMessage, error) {
-		storageKey, _ := scratchOf(imp)["storageKey"].(string)
-		if storageKey == "" {
+		scratch, err := jsonScratchOf(imp)
+		if err != nil {
+			return nil, err
+		}
+		if scratch.StorageKey == "" {
 			return nil, fmt.Errorf("JSON import is missing scratch.storageKey for the bootstrap phase")
 		}
 		roots, err := rootItems(imp)
@@ -64,28 +66,29 @@ type jsonManifestItem struct {
 func jsonScratchOf(imp *core.Record) (jsonScratch, error) {
 	var s jsonScratch
 	raw := records.JSON(imp, "scratch")
-	if len(raw) == 0 || string(raw) == "null" {
+	if raw == nil {
 		return s, nil
 	}
 	return s, json.Unmarshal(raw, &s)
 }
 
 // jsonPageItem is JSONPageImportTaskInputItem: a document of the export,
-// with its children, which the tasks of the next depth read.
+// with its children, which the tasks of the next depth read. The children
+// stay encoded, as each depth only passes them on.
 type jsonPageItem struct {
 	TaskItem
-	Title          string         `json:"title"`
-	URLID          string         `json:"urlId,omitempty"`
-	Icon           string         `json:"icon,omitempty"`
-	Color          string         `json:"color,omitempty"`
-	Data           content.Data   `json:"data,omitempty"`
-	CreatedByID    string         `json:"createdById,omitempty"`
-	CreatedByName  string         `json:"createdByName,omitempty"`
-	CreatedByEmail string         `json:"createdByEmail,omitempty"`
-	CreatedAt      string         `json:"createdAt,omitempty"`
-	UpdatedAt      string         `json:"updatedAt,omitempty"`
-	PublishedAt    string         `json:"publishedAt,omitempty"`
-	Children       []jsonPageItem `json:"children,omitempty"`
+	Title          string            `json:"title"`
+	URLID          string            `json:"urlId,omitempty"`
+	Icon           string            `json:"icon,omitempty"`
+	Color          string            `json:"color,omitempty"`
+	Data           content.Data      `json:"data,omitempty"`
+	CreatedByID    string            `json:"createdById,omitempty"`
+	CreatedByName  string            `json:"createdByName,omitempty"`
+	CreatedByEmail string            `json:"createdByEmail,omitempty"`
+	CreatedAt      string            `json:"createdAt,omitempty"`
+	UpdatedAt      string            `json:"updatedAt,omitempty"`
+	PublishedAt    string            `json:"publishedAt,omitempty"`
+	Children       []json.RawMessage `json:"children,omitempty"`
 }
 
 // jsonCollection is CollectionJSONExport, with the documents and
@@ -183,10 +186,18 @@ func orderedValues[T any](data json.RawMessage) ([]T, error) {
 // emptyDoc is ProsemirrorDataHelper.getEmpty.
 var emptyDoc = content.Data(`{"type":"doc","content":[]}`)
 
+// orEmptyDoc is data, or an empty document when there is none.
+func orEmptyDoc(data content.Data) content.Data {
+	if len(data) == 0 || string(data) == "null" {
+		return emptyDoc
+	}
+	return data
+}
+
 // jsonBootstrap is JSONAPIImportTask.processBootstrap: the collection files
 // of the zip become the import's root nodes and the bootstrap's output,
 // their attachments its manifest, and their top documents the next tasks.
-func jsonBootstrap(_ context.Context, run *Run) (*Processed, error) {
+func jsonBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	scratch, err := jsonScratchOf(run.Import)
 	if err != nil {
 		return nil, err
@@ -197,7 +208,7 @@ func jsonBootstrap(_ context.Context, run *Run) (*Processed, error) {
 	maxSize := run.Deps.Files.MaxUploadSize(files.PresetWorkspaceImport)
 	parsed := map[string]jsonCollection{}
 	var tree *zipNode
-	err = withStoredFile(run.Deps.Storage, scratch.StorageKey, func(zipPath string) error {
+	err = withStoredFile(ctx, run.Deps.Storage, scratch.StorageKey, func(zipPath string) error {
 		var err error
 		tree, err = zipTree(zipPath, zipLimits{MaxEntries: maxZipEntries, MaxTotalSize: maxSize}, func(n *zipNode, e *zipEntry) error {
 			if strings.ToLower(path.Ext(n.Name)) != ".json" {
@@ -284,10 +295,7 @@ func jsonBootstrap(_ context.Context, run *Run) (*Processed, error) {
 	input := []json.RawMessage{mustJSON(items[0])}
 	out := &Processed{}
 	for _, c := range exports {
-		data := c.Collection.Data
-		if len(data) == 0 || string(data) == "null" {
-			data = emptyDoc
-		}
+		data := orEmptyDoc(c.Collection.Data)
 		input = append(input, mustJSON(jsonPageItem{
 			TaskItem: TaskItem{ExternalID: c.Collection.ID}, Title: c.Collection.Name, URLID: c.Collection.URLID,
 			Icon: c.Collection.Icon, Color: c.Collection.Color, Data: data,
@@ -303,9 +311,7 @@ func jsonBootstrap(_ context.Context, run *Run) (*Processed, error) {
 
 		// Each top document carries its descendants, which the tasks of
 		// the next depth read, so that parents are saved first.
-		for _, d := range jsonTree(c) {
-			out.Children = append(out.Children, mustJSON(d))
-		}
+		out.Children = append(out.Children, encodeAll(jsonTree(c))...)
 	}
 	out.Input = input
 	return out, nil
@@ -345,7 +351,7 @@ func jsonTree(c jsonCollection) []jsonPageItem {
 					continue
 				}
 				p := page(d, parentID)
-				p.Children = walk(n.Children, d.ID)
+				p.Children = encodeAll(walk(n.Children, d.ID))
 				out = append(out, p)
 			}
 			return out
@@ -361,7 +367,7 @@ func jsonTree(c jsonCollection) []jsonPageItem {
 		var out []jsonPageItem
 		for _, d := range byParent[parentID] {
 			p := page(d, parentID)
-			p.Children = walk(d.ID)
+			p.Children = encodeAll(walk(d.ID))
 			out = append(out, p)
 		}
 		return out
@@ -387,11 +393,7 @@ func jsonPage(_ context.Context, run *Run) (*Processed, error) {
 	}
 	out := &Processed{}
 	for _, item := range items {
-		data := item.Data
-		if len(data) == 0 || string(data) == "null" {
-			data = emptyDoc
-		}
-		rewritten, err := rewriteAttachmentReferences(data, attachmentIDs)
+		rewritten, err := rewriteAttachmentReferences(orEmptyDoc(item.Data), attachmentIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -401,26 +403,22 @@ func jsonPage(_ context.Context, run *Run) (*Processed, error) {
 			CreatedAt: parseTime(item.CreatedAt), UpdatedAt: parseTime(item.UpdatedAt), PublishedAt: parseTime(item.PublishedAt),
 			Content: rewritten,
 		})
-		for _, child := range item.Children {
-			out.Children = append(out.Children, mustJSON(child))
-		}
+		out.Children = append(out.Children, item.Children...)
 	}
 	return out, nil
 }
 
 // jsonFinish is JSONAPIImportTask.onAllTasksCompleted: the attachments of
 // the manifest are created from the files of the zip.
-func jsonFinish(_ context.Context, run *Run) error {
+func jsonFinish(ctx context.Context, run *Run) error {
 	scratch, err := jsonScratchOf(run.Import)
 	if err != nil || scratch.StorageKey == "" || len(scratch.Manifest) == 0 {
 		return err
 	}
-	user, err := run.App.FindRecordById("users", run.Import.GetString("createdById"))
+	actor, err := run.Creator()
 	if err != nil {
 		return err
 	}
-	actor := &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}
-	attachments := files.NewImports(run.App, run.Deps.Files, run.Deps.Storage)
 	byPath := map[string]jsonManifestItem{}
 	for _, m := range scratch.Manifest {
 		byPath[m.PathInZip] = m
@@ -428,7 +426,7 @@ func jsonFinish(_ context.Context, run *Run) error {
 	seen := map[string]bool{}
 	limits := zipLimits{MaxEntries: maxZipEntries, MaxTotalSize: run.Deps.Files.MaxUploadSize(files.PresetWorkspaceImport)}
 	maxSize := run.Deps.Files.MaxUploadSize(files.PresetDocumentAttachment)
-	err = withStoredFile(run.Deps.Storage, scratch.StorageKey, func(zipPath string) error {
+	err = withStoredFile(ctx, run.Deps.Storage, scratch.StorageKey, func(zipPath string) error {
 		return walkZip(zipPath, limits, func(e *zipEntry) error {
 			if e.IsDir {
 				return nil
@@ -442,7 +440,7 @@ func jsonFinish(_ context.Context, run *Run) error {
 			if err != nil {
 				return err
 			}
-			_, err = attachments.Create(actor, files.ImportAttachment{ID: item.ID, Name: item.Name, ContentType: item.MimeType, Content: data})
+			_, err = run.Files.Create(actor, files.ImportAttachment{ID: item.ID, Name: item.Name, ContentType: item.MimeType, Content: data})
 			return err
 		})
 	})
@@ -464,6 +462,9 @@ var redirectURL = regexp.MustCompile(`/api/attachments\.redirect\?id=([^&"'\s)]+
 // and videos at the new attachments of the export's, by their external
 // ids. Unknown ids are left as they are.
 func rewriteAttachmentReferences(data content.Data, ids map[string]string) (content.Data, error) {
+	if len(ids) == 0 {
+		return data, nil
+	}
 	rewrite := func(link string) string {
 		return redirectURL.ReplaceAllStringFunc(link, func(m string) string {
 			if id, ok := ids[redirectURL.FindStringSubmatch(m)[1]]; ok {
@@ -509,6 +510,15 @@ func parseTime(s string) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// encodeAll encodes each of the items.
+func encodeAll[T any](items []T) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		out = append(out, mustJSON(item))
+	}
+	return out
 }
 
 // mustJSON encodes a value that always encodes.

@@ -4,6 +4,7 @@ package imports
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -193,13 +194,13 @@ func groupThousands(n int) string {
 
 // withStoredFile copies the stored file at key to a temporary file and
 // calls fn with its path (FileStorage.getFileHandle).
-func withStoredFile(storage *files.Storage, key string, fn func(path string) error) error {
+func withStoredFile(ctx context.Context, storage *files.Storage, key string, fn func(path string) error) error {
 	f, err := os.CreateTemp("", "import-*.zip")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = storage.Copy(key, f)
+	err = storage.CopyContext(ctx, key, f)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}

@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +25,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -105,8 +102,19 @@ type Processed struct {
 type Run struct {
 	App    core.App
 	Deps   service.Deps
+	Files  *files.Imports
 	Task   *core.Record
 	Import *core.Record
+}
+
+// Creator is the import's creator, as the actor of the attachments the
+// import creates.
+func (run *Run) Creator() (*files.Actor, error) {
+	user, err := run.App.FindRecordById("users", run.Import.GetString("createdById"))
+	if err != nil {
+		return nil, err
+	}
+	return &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, nil
 }
 
 // Items decodes the task's input.
@@ -123,10 +131,6 @@ type Importer struct {
 	// task in Outline, which name their jobs.
 	Processor, Task string
 
-	// Bootstrap starts the import with a bootstrap task, which reads the
-	// source as a whole, rather than with page tasks (getInitialPhase).
-	Bootstrap bool
-
 	// UploadPerPage creates an attachment for each remote file the output
 	// of a task links, filled in the background, rather than leaving the
 	// files to Finish (shouldUploadAttachmentsPerPage).
@@ -136,7 +140,9 @@ type Importer struct {
 	TasksInput func(imp *core.Record) ([]json.RawMessage, error)
 
 	// ProcessBootstrap and ProcessPage are processBootstrap and
-	// processPage.
+	// processPage. An importer with ProcessBootstrap starts the import with
+	// a bootstrap task, which reads the source as a whole, rather than with
+	// page tasks (getInitialPhase).
 	ProcessBootstrap, ProcessPage func(ctx context.Context, run *Run) (*Processed, error)
 
 	// Finish, when set, runs once every task is done, before the import's
@@ -245,7 +251,7 @@ func (r *runner) perform(ctx context.Context, app core.App, taskID string) error
 		return app.Save(task)
 	}
 
-	run := &Run{App: app, Deps: r.deps, Task: task, Import: imp}
+	run := &Run{App: app, Deps: r.deps, Files: r.files, Task: task, Import: imp}
 	switch task.GetString("state") {
 	case taskCreated:
 		task.Set("state", taskInProgress)
@@ -431,20 +437,17 @@ func (r *runner) uploadAttachments(run *Run, data content.Data, externalID strin
 	if len(sources) == 0 {
 		return data, nil
 	}
-	user, err := run.App.FindRecordById("users", run.Import.GetString("createdById"))
+	actor, err := run.Creator()
 	if err != nil {
 		return nil, err
 	}
-	actor := &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}
-	redirects := map[string]string{}
 	ids := map[string]string{}
 	var items []uploadItem
 	for _, s := range sources {
-		a, err := r.files.Create(actor, files.ImportAttachment{ID: uuid.NewString(), Name: s.Name, DocumentID: externalID})
+		a, err := run.Files.Create(actor, files.ImportAttachment{ID: uuid.NewString(), Name: s.Name, DocumentID: externalID})
 		if err != nil {
 			return nil, err
 		}
-		redirects[s.URL] = files.RedirectURL(a.Id)
 		ids[s.URL] = a.Id
 		items = append(items, uploadItem{AttachmentID: a.Id, URL: s.URL})
 	}
@@ -455,23 +458,17 @@ func (r *runner) uploadAttachments(run *Run, data content.Data, externalID strin
 	}
 	return content.Apply(data, func(n map[string]any) {
 		attrs, _ := n["attrs"].(map[string]any)
-		if attrs == nil {
-			return
-		}
-		key := "src"
-		if n["type"] == "attachment" {
-			key = "href"
-		}
-		src, _ := attrs[key].(string)
 		switch n["type"] {
 		case "attachment":
-			if id, ok := ids[src]; ok {
-				attrs["href"] = redirects[src]
+			href, _ := attrs["href"].(string)
+			if id, ok := ids[href]; ok {
+				attrs["href"] = files.RedirectURL(id)
 				attrs["id"] = id
 			}
 		case "image", "video":
-			if redirect, ok := redirects[src]; ok {
-				attrs["src"] = redirect
+			src, _ := attrs["src"].(string)
+			if id, ok := ids[src]; ok {
+				attrs["src"] = files.RedirectURL(id)
 			}
 		}
 	})
@@ -504,7 +501,7 @@ func remoteFiles(data content.Data, baseURL string) []remoteFile {
 		default:
 			return
 		}
-		if seen[link] || !downloadable(link, baseURL) {
+		if seen[link] || !files.Downloadable(baseURL, link) {
 			return
 		}
 		seen[link] = true
@@ -515,22 +512,6 @@ func remoteFiles(data content.Data, baseURL string) []remoteFile {
 	})
 	return out
 }
-
-// downloadable is isDownloadableUrl: an absolute URL with a host that is
-// not this server's, or base64 data, unlike a path within an archive.
-func downloadable(link, baseURL string) bool {
-	if link == "" || urls.IsInternal(baseURL, link) {
-		return false
-	}
-	if base64URL.MatchString(link) {
-		return true
-	}
-	u, err := url.Parse(link)
-	return err == nil && u.Scheme != "" && u.Host != ""
-}
-
-// base64URL is isBase64Url's pattern.
-var base64URL = regexp.MustCompile(`(?i)^data:([a-z]+/[^\\;]+);base64,`)
 
 // upload is UploadAttachmentsForImportTask: the placeholders are filled
 // from their URLs, a few at a time.

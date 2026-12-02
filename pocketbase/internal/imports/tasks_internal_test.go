@@ -6,6 +6,7 @@ package imports
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 type taskFixture struct {
@@ -239,5 +241,66 @@ func TestProcessorErrorsAnImportWithNoInput(t *testing.T) {
 	}
 	if n := testutil.Count(t, f.app, TasksCollection); n != 0 {
 		t.Fatalf("tasks = %d", n)
+	}
+}
+
+// An importer that uploads per page gets a placeholder attachment for each
+// remote file its pages link, which the page links instead, and a job that
+// fills them. Paths within the source and the server's own files stay.
+func TestTaskProcessingUploadsRemoteFilesPerPage(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.imp(t, nil)
+	task := f.task(t, imp, taskCreated)
+	page := content.Data(`{"type":"doc","content":[
+		{"type":"image","attrs":{"src":"https://example.com/a.png","alt":"Diagram"}},
+		{"type":"image","attrs":{"src":"https://example.com/a.png"}},
+		{"type":"image","attrs":{"src":"images/local.png"}},
+		{"type":"image","attrs":{"src":"https://outline.test/api/attachments.redirect?id=x"}},
+		{"type":"attachment","attrs":{"href":"https://example.com/f.pdf","title":"Spec"}}
+	]}`)
+	pageID := uuid.NewString()
+	r := f.stubRunner(nil)
+	r.im.UploadPerPage = true
+	r.im.ProcessPage = func(context.Context, *Run) (*Processed, error) {
+		return &Processed{Output: []Output{{ExternalID: pageID, Title: "Page", Content: page}}}, nil
+	}
+	if err := r.perform(context.Background(), f.app, task.Id); err != nil {
+		t.Fatal(err)
+	}
+
+	uploads := f.jobs.Named(uploadTask)
+	if len(uploads) != 1 {
+		t.Fatalf("upload jobs = %d", len(uploads))
+	}
+	items := uploads[0].([]uploadItem)
+	if len(items) != 2 || items[0].URL != "https://example.com/a.png" || items[1].URL != "https://example.com/f.pdf" {
+		t.Fatalf("items = %+v", items)
+	}
+	image, err := f.app.FindRecordById("attachments", items[0].AttachmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(image.GetString("key"), "/Diagram") || image.GetString("documentId") != pageID || image.GetInt("size") != 0 {
+		t.Fatalf("image attachment = %v", image.FieldsData())
+	}
+
+	var outputs []Output
+	if err := json.Unmarshal(records.JSON(f.reload(t, task), "output"), &outputs); err != nil {
+		t.Fatal(err)
+	}
+	var nodes []map[string]any
+	_, _ = content.Apply(outputs[0].Content, func(n map[string]any) {
+		if n["type"] != "doc" {
+			nodes = append(nodes, n)
+		}
+	})
+	attr := func(i int, key string) any { return nodes[i]["attrs"].(map[string]any)[key] }
+	imageURL := files.RedirectURL(items[0].AttachmentID)
+	if attr(0, "src") != imageURL || attr(1, "src") != imageURL || attr(2, "src") != "images/local.png" ||
+		attr(3, "src") != "https://outline.test/api/attachments.redirect?id=x" {
+		t.Fatalf("images = %v %v %v %v", attr(0, "src"), attr(1, "src"), attr(2, "src"), attr(3, "src"))
+	}
+	if attr(4, "href") != files.RedirectURL(items[1].AttachmentID) || attr(4, "id") != items[1].AttachmentID {
+		t.Fatalf("attachment = %v", nodes[4]["attrs"])
 	}
 }

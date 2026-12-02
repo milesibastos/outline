@@ -47,10 +47,10 @@ const (
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
 
-	// maxNameLength and maxDescriptionLength are CollectionValidation's,
+	// maxNameLength and MaxDescriptionLength are CollectionValidation's,
 	// which the Collection model validates on every save.
 	maxNameLength        = 100
-	maxDescriptionLength = 100 * 1000
+	MaxDescriptionLength = 100 * 1000
 )
 
 // Audited are the collections the endpoints write with audit events. Pass
@@ -198,8 +198,8 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 	if description, err = b.String("description"); err != nil {
 		return
 	}
-	if len([]rune(description)) > maxDescriptionLength {
-		err = api.ValidationError("description must be %d characters or less", maxDescriptionLength)
+	if len([]rune(description)) > MaxDescriptionLength {
+		err = api.ValidationError("description must be %d characters or less", MaxDescriptionLength)
 		return
 	}
 	if b.Set("data") {
