@@ -478,6 +478,10 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
+  - The proxy counts open collaboration connections per document
+    (collaborationSessionExists). DocumentStateProcessor and
+    FlattenDocumentStateTask replace large state that is mostly edit
+    history once the document is idle and nobody has it open.
   - internal/content calls the sidecar's conversion routes.
 */
 package main

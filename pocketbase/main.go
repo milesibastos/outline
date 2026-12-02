@@ -85,6 +85,7 @@ func main() {
 	documents.RegisterTasks(queue)
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
+	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)

@@ -116,8 +116,10 @@ ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/document
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
 todo    server/queues/tasks/{Export*,DocumentImportTask,*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
 todo    server/queues/processors/*ImportsProcessor.ts # F2.11
-todo    server/queues/processors/{RevisionsProcessor,DocumentStateProcessor}.ts # F4.2
-todo    server/queues/tasks/{FlattenDocumentStateTask,DocumentUpdateTextTask}.ts # F4.2
+todo    server/queues/processors/RevisionsProcessor.ts # F4.2
+todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
+ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
+ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
@@ -162,7 +164,7 @@ ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
 todo    server/commands/documentImporter.ts         # F2.11
-todo    server/commands/documentStateFlattener.ts   # F4.2
+ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
@@ -263,6 +265,7 @@ todo    server/onboarding/**                        # F3.7 onboarding documents 
 fork    server/sidecar/**                           # the collaboration sidecar; not in upstream
 kept    server/collaboration/**                     server/sidecar # the sidecar imports these extensions
 ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server
+ported  server/collaboration/{sessions,SessionExtension}.ts pocketbase/internal/collab/sessions.go # the /collaboration proxy counts open connections in memory, in place of Redis records
 kept    server/editor/**                            server/sidecar # ProseMirror schema used by the conversions
 kept    shared/editor/**                            server/sidecar app # editor schema and helpers; the sidecar converts with it
 
