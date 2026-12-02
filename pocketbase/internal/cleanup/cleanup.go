@@ -8,7 +8,11 @@
 //   - expiring or failing stuck work: CleanupExpiredFileOperationsTask,
 //     ErrorTimedOutFileOperationsTask and ErrorTimedOutImportsTask;
 //   - CleanupDeletedDocumentsTask, CleanupDynamicOAuthClientsTask and
-//     CleanupDemotedUserTask.
+//     CleanupDemotedUserTask;
+//   - CleanupDeletedTeamsTask with CleanupDeletedTeamTask, which permanently
+//     delete teams 30 days after they were deleted (teamPermanentDeleter);
+//   - document insights: RollupDocumentInsightsTask,
+//     RollupWeeklyDocumentInsightsTask and UpdateDocumentsPopularityScoreTask.
 //
 // Outline splits some of these runs into partitions spread over a window so
 // that several workers share them. One process owns the SQLite database here,
@@ -70,7 +74,7 @@ var pruneTasks = []pruneTask{
 	// Daily and weekly document insights after 365 days, counted from the
 	// start of today in UTC as `date` is a UTC day.
 	{"CleanupDocumentInsightsTask", jobs.Daily, 0, []prune{{table: "document_insights", column: "date", cutoff: func(now time.Time) time.Time {
-		return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -365)
+		return utcDay(now).AddDate(0, 0, -365)
 	}}}},
 }
 
@@ -83,6 +87,11 @@ func ago(years, months, days int) func(time.Time) time.Time {
 func dateTime(t time.Time) string {
 	d, _ := types.ParseDateTime(t)
 	return d.String()
+}
+
+// utcDay is the start of t's day in UTC.
+func utcDay(t time.Time) time.Time {
+	return t.UTC().Truncate(24 * time.Hour)
 }
 
 // sqlLimit converts a task's limit for a LIMIT clause: no limit when 0 or
@@ -105,7 +114,7 @@ type cronTask struct {
 
 // Register registers the cleanup tasks on q. storage holds the files that
 // expired file operations and deleted OAuth clients leave behind.
-func Register(q *jobs.Queue, storage *files.Storage) {
+func Register(q *jobs.Queue, storage *files.Storage, popularity PopularityConfig) {
 	for _, t := range pruneTasks {
 		q.Cron(t.name, t.every, t.limit, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 			limit := 0
@@ -141,6 +150,8 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
 				return DeleteDynamicOAuthClients(ctx, app, storage, now, limit)
 			}},
+		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
+		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
 	}
 	for _, t := range tasks {
 		q.Cron(t.name, t.every, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
@@ -152,6 +163,18 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 		})
 	}
 
+	registerTeams(q)
+	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
+		now := time.Now()
+		if !popularity.due(props.ScheduledAt, now) {
+			return nil
+		}
+		n, err := UpdatePopularityScores(ctx, app, popularity, now)
+		if n > 0 {
+			app.Logger().Info("Updated document popularity scores", "count", n)
+		}
+		return err
+	})
 	jobs.Define(q, CleanupDemotedUserTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
 		func(ctx context.Context, app core.App, props CleanupDemotedUserProps) error {
 			return CleanupDemotedUser(ctx, app, props.UserID)
