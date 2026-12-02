@@ -128,7 +128,6 @@ type Config struct {
 
 // Register registers the cleanup tasks on q.
 func Register(q *jobs.Queue, cfg Config) {
-	storage, popularity := cfg.Storage, cfg.Popularity
 	for _, t := range pruneTasks {
 		q.Cron(t.name, t.every, t.limit, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 			limit := 0
@@ -154,7 +153,7 @@ func Register(q *jobs.Queue, cfg Config) {
 			}},
 		{"CleanupExpiredFileOperationsTask", jobs.Hourly, "Expired file operations",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
-				return ExpireFileOperations(ctx, app, storage, now, limit)
+				return ExpireFileOperations(ctx, app, cfg.Storage, now, limit)
 			}},
 		{"CleanupDeletedDocumentsTask", jobs.Hourly, "Destroyed deleted documents",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
@@ -162,7 +161,7 @@ func Register(q *jobs.Queue, cfg Config) {
 			}},
 		{"CleanupDynamicOAuthClientsTask", jobs.Daily, "Deleted dynamic OAuth clients",
 			func(ctx context.Context, app core.App, now time.Time, limit int) (int, error) {
-				return DeleteDynamicOAuthClients(ctx, app, storage, now, limit)
+				return DeleteDynamicOAuthClients(ctx, app, cfg.Storage, now, limit)
 			}},
 		{"RollupDocumentInsightsTask", jobs.Daily, "Rolled up document insights", RollupDocumentInsights},
 		{"RollupWeeklyDocumentInsightsTask", jobs.Daily, "Rolled up weeks of document insights", RollupWeeklyDocumentInsights},
@@ -184,10 +183,10 @@ func Register(q *jobs.Queue, cfg Config) {
 	registerTeams(q)
 	q.Cron("UpdateDocumentsPopularityScoreTask", jobs.Hourly, 0, func(ctx context.Context, app core.App, props jobs.CronProps) error {
 		now := time.Now()
-		if !popularity.due(props.ScheduledAt, now) {
+		if !cfg.Popularity.due(props.ScheduledAt, now) {
 			return nil
 		}
-		n, err := UpdatePopularityScores(ctx, app, popularity, now)
+		n, err := UpdatePopularityScores(ctx, app, cfg.Popularity, now)
 		if n > 0 {
 			app.Logger().Info("Updated document popularity scores", "count", n)
 		}

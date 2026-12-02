@@ -2,8 +2,6 @@ package cleanup
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -11,6 +9,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // inviteReminderSentFlag is UserFlag.InviteReminderSent, a counter in
@@ -25,7 +24,7 @@ const inviteReminderSentFlag = "inviteReminderSent"
 func SendInviteReminders(ctx context.Context, app core.App, cfg auth.Config, now time.Time) (int, error) {
 	var ids []string
 	err := app.DB().Select("id").From("users").
-		Where(dbx.NewExp("[[lastActiveAt]] = '' AND [[deletedAt]] = '' AND [[createdAt]] > {:from} AND [[createdAt]] < {:to}",
+		Where(dbx.NewExp("[[lastActiveAt]] = '' AND [[deletedAt]] = '' AND [[invitedById]] != '' AND [[createdAt]] > {:from} AND [[createdAt]] < {:to}",
 			dbx.Params{"from": dateTime(now.AddDate(0, 0, -3)), "to": dateTime(now.AddDate(0, 0, -2))})).
 		Column(&ids)
 	if err != nil {
@@ -37,15 +36,16 @@ func SendInviteReminders(ctx context.Context, app core.App, cfg auth.Config, now
 		if err := ctx.Err(); err != nil {
 			return sent, err
 		}
-		err := app.RunInTransaction(func(tx core.App) error {
-			ok, err := sendInviteReminder(tx, cfg, id)
-			if ok {
-				sent++
-			}
+		var ok bool
+		err := app.RunInTransaction(func(tx core.App) (err error) {
+			ok, err = sendInviteReminder(tx, cfg, id)
 			return err
 		})
 		if err != nil {
 			return sent, err
+		}
+		if ok {
+			sent++
 		}
 	}
 	return sent, nil
@@ -54,18 +54,17 @@ func SendInviteReminders(ctx context.Context, app core.App, cfg auth.Config, now
 // sendInviteReminder reminds the user id unless they were reminded already
 // or their inviter is gone, and reports whether it did.
 func sendInviteReminder(tx core.App, cfg auth.Config, id string) (bool, error) {
-	user, err := findLive(tx, "users", id)
-	if user == nil || err != nil || user.GetString("invitedById") == "" {
+	user, err := records.FindByPk(tx, "users", id, false)
+	if user == nil || err != nil {
 		return false, err
 	}
+	// Unreadable flags count as none, as User.getFlag.
 	flags := map[string]int{}
-	if err := user.UnmarshalJSONField("flags", &flags); err != nil {
-		return false, err
-	}
+	_ = user.UnmarshalJSONField("flags", &flags)
 	if flags[inviteReminderSentFlag] != 0 {
 		return false, nil
 	}
-	inviter, err := findLive(tx, "users", user.GetString("invitedById"))
+	inviter, err := records.FindByPk(tx, "users", user.GetString("invitedById"), false)
 	if inviter == nil || err != nil {
 		return false, err
 	}
@@ -87,15 +86,8 @@ func sendInviteReminder(tx core.App, cfg auth.Config, id string) (bool, error) {
 	}
 	flags[inviteReminderSentFlag]++
 	user.Set("flags", flags)
-	return true, tx.Save(user)
-}
-
-// findLive returns the record of collection with id, or nil when there is
-// none or it is deleted, as Sequelize's paranoid findByPk.
-func findLive(app core.App, collection, id string) (*core.Record, error) {
-	rec, err := app.FindRecordById(collection, id)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && rec.GetString("deletedAt") != "") {
-		return nil, nil
+	if err := tx.Save(user); err != nil {
+		return false, err
 	}
-	return rec, err
+	return true, nil
 }

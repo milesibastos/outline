@@ -2,14 +2,13 @@ package cleanup
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // CleanupDemotedUserTask is the Node task that stops a suspended or demoted
@@ -28,15 +27,9 @@ type CleanupDemotedUserProps struct {
 // ApiKey is paranoid). A missing or deleted user is ignored, as Outline's
 // paranoid findByPk does not find them.
 func CleanupDemotedUser(ctx context.Context, app core.App, userID string) error {
-	user, err := app.FindRecordById("users", userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	user, err := records.FindByPk(app, "users", userID, false)
+	if user == nil || err != nil {
 		return err
-	}
-	if !user.GetDateTime("deletedAt").IsZero() {
-		return nil
 	}
 	actor, err := policy.ActorFor(app, user)
 	if err != nil {
