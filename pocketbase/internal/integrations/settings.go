@@ -1,24 +1,35 @@
 package integrations
 
 import (
-	"encoding/json"
 	"net/url"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // readSettings validates the settings of integrations.create and update
-// against the union in server/routes/api/integrations/schema.ts. Like a zod
-// union of plain objects, the first shape that parses wins and keys it does
-// not name are dropped: {url, channel, channelId} matches {url} first and
-// keeps only the url.
-func readSettings(raw json.RawMessage) (map[string]any, error) {
-	var in map[string]any
-	if err := json.Unmarshal(raw, &in); err != nil || in == nil {
+// against the union in server/routes/api/integrations/schema.ts. It
+// returns nil when the body has none. Like a zod union of plain objects,
+// the first shape that parses wins and keys it does not name are dropped:
+// {url, channel, channelId} matches {url} first and keeps only the url.
+func readSettings(b api.Body) (map[string]any, error) {
+	in, ok, err := api.Get[map[string]any](b, "settings")
+	if !ok {
+		return nil, err
+	}
+	if in == nil {
 		return nil, api.ValidationError("settings: Invalid input")
 	}
-	for _, shape := range settingShapes {
+	for _, shape := range coreShapes {
 		if out, ok := shape(in); ok {
+			return out, nil
+		}
+	}
+	for _, p := range present.IntegrationPlugins {
+		if p.Shape == nil {
+			continue
+		}
+		if out, ok := p.Shape(in); ok {
 			return out, nil
 		}
 	}
@@ -28,10 +39,9 @@ func readSettings(raw json.RawMessage) (map[string]any, error) {
 	return nil, api.ValidationError("settings: Invalid input")
 }
 
-// settingShapes are the shapes in the order the union tries them: an embed
-// url, analytics, a service team id, then the plugins' schemas (diagrams,
-// gitlab).
-var settingShapes = []func(map[string]any) (map[string]any, bool){
+// coreShapes are the union's own shapes, in order: an embed url, analytics,
+// a service team id. The plugins' schemas come after them.
+var coreShapes = []func(map[string]any) (map[string]any, bool){
 	func(in map[string]any) (map[string]any, bool) {
 		return map[string]any{"url": in["url"]}, isURL(in["url"])
 	},
@@ -46,26 +56,40 @@ var settingShapes = []func(map[string]any) (map[string]any, bool){
 	func(in map[string]any) (map[string]any, bool) {
 		return map[string]any{"serviceTeamId": in["serviceTeamId"]}, isString(in["serviceTeamId"])
 	},
-	// plugins/diagrams: { diagrams: { url } }.
-	func(in map[string]any) (map[string]any, bool) {
-		d, ok := in["diagrams"].(map[string]any)
-		if !ok || !isURL(d["url"]) {
-			return nil, false
+}
+
+// The plugins' schemas.
+func init() {
+	for _, p := range present.IntegrationPlugins {
+		switch p.Service {
+		case "diagrams":
+			p.Shape = diagramsShape
+		case "gitlab":
+			p.Shape = gitlabShape
 		}
-		return map[string]any{"diagrams": map[string]any{"url": d["url"]}}, true
-	},
-	// plugins/gitlab: { gitlab: { url?, installation? } }.
-	func(in map[string]any) (map[string]any, bool) {
-		g, ok := in["gitlab"].(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		out := map[string]any{}
-		if !optional(g, out, "url", isURL) || !optional(g, out, "installation", isGitLabInstallation) {
-			return nil, false
-		}
-		return map[string]any{"gitlab": out}, true
-	},
+	}
+}
+
+// diagramsShape is plugins/diagrams: { diagrams: { url } }.
+func diagramsShape(in map[string]any) (map[string]any, bool) {
+	d, ok := in["diagrams"].(map[string]any)
+	if !ok || !isURL(d["url"]) {
+		return nil, false
+	}
+	return map[string]any{"diagrams": map[string]any{"url": d["url"]}}, true
+}
+
+// gitlabShape is GitLabSettingsSchema: { gitlab: { url?, installation? } }.
+func gitlabShape(in map[string]any) (map[string]any, bool) {
+	g, ok := in["gitlab"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := map[string]any{}
+	if !optional(g, out, "url", isURL) || !optional(g, out, "installation", isGitLabInstallation) {
+		return nil, false
+	}
+	return map[string]any{"gitlab": out}, true
 }
 
 // optional copies key from in to out when it is set and valid, as zod's

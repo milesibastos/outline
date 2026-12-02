@@ -2,12 +2,14 @@ package policy
 
 import "github.com/pocketbase/pocketbase/core"
 
-// IntegrationTypeLinkedAccount and IntegrationTypeEmbed are the integration
-// types the policies treat specially (IntegrationType in
-// shared/types/integrations.ts).
+// Integration types (IntegrationType in shared/types/integrations.ts).
 const (
-	IntegrationTypeLinkedAccount = "linkedAccount"
+	IntegrationTypePost          = "post"
+	IntegrationTypeCommand       = "command"
 	IntegrationTypeEmbed         = "embed"
+	IntegrationTypeAnalytics     = "analytics"
+	IntegrationTypeLinkedAccount = "linkedAccount"
+	IntegrationTypeImport        = "import"
 )
 
 // IntegrationActions are the abilities on an integration
@@ -24,14 +26,15 @@ func CanIntegration(a *Actor, action string, i *core.Record) bool {
 	if !a.inTeam(i) {
 		return false
 	}
+	typ := i.GetString("type")
 	owner := i.GetString("userId") == a.ID()
-	linked := i.GetString("type") == IntegrationTypeLinkedAccount
+	linked := typ == IntegrationTypeLinkedAccount
 	switch action {
 	case "read":
 		if linked {
 			return owner
 		}
-		return !a.IsGuest() || i.GetString("type") == IntegrationTypeEmbed
+		return !a.IsGuest() || typ == IntegrationTypeEmbed
 	case "update", "delete":
 		return !a.IsGuest() && !a.IsViewer() && (a.IsAdmin() || owner && linked)
 	}

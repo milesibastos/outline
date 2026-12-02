@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 func TestReadSettingsFollowsTheZodUnion(t *testing.T) {
@@ -24,7 +26,7 @@ func TestReadSettingsFollowsTheZodUnion(t *testing.T) {
 		{`"text"`, ``, "settings"},
 	}
 	for _, c := range cases {
-		got, err := readSettings(json.RawMessage(c.in))
+		got, err := readSettings(api.Body{"settings": json.RawMessage(c.in)})
 		if c.err != "" {
 			if err == nil {
 				t.Errorf("%s: no error, got %v", c.in, got)

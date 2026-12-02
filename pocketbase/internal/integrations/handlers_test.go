@@ -4,8 +4,6 @@ package integrations_test
 
 import (
 	"net/http"
-	"slices"
-	"sync"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -16,22 +14,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-type published struct {
-	mu    sync.Mutex
-	names []string
-}
-
-func (p *published) Publish(_ core.App, e events.Event) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.names = append(p.names, e.Name)
-	return nil
-}
-
 type fixture struct {
 	app                  core.App
 	handler              http.Handler
-	events               *published
+	events               *testutil.Events
 	team                 *core.Record
 	admin, member, guest *core.Record
 }
@@ -39,7 +25,7 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
-	f := &fixture{app: app, events: &published{}}
+	f := &fixture{app: app, events: &testutil.Events{}}
 	deps := service.Deps{Events: f.events}.WithDefaults(app)
 	events.Register(app, deps.Events, integrations.Audited...)
 	integrations.Register(app, deps)
@@ -108,8 +94,8 @@ func TestUpdateEvents(t *testing.T) {
 	if d := res.Data(); d["id"] != i.Id || len(d["events"].([]any)) != 1 {
 		t.Fatalf("data = %v", d)
 	}
-	if !slices.Contains(f.events.names, "integrations.update") {
-		t.Fatalf("events = %v", f.events.names)
+	if !f.events.Has("integrations.update") {
+		t.Fatalf("events = %v", f.events.All())
 	}
 }
 
@@ -163,8 +149,8 @@ func TestCreateAnalytics(t *testing.T) {
 	if d["type"] != "analytics" || d["service"] != "google-analytics" || d["settings"].(map[string]any)["measurementId"] != "123" {
 		t.Fatalf("data = %v", d)
 	}
-	if !slices.Contains(f.events.names, "integrations.create") {
-		t.Fatalf("events = %v", f.events.names)
+	if !f.events.Has("integrations.create") {
+		t.Fatalf("events = %v", f.events.All())
 	}
 }
 
@@ -210,8 +196,8 @@ func TestDeleteSoftDeletes(t *testing.T) {
 	if f.reload(t, i).GetDateTime("deletedAt").IsZero() {
 		t.Fatal("deletedAt not set")
 	}
-	if !slices.Contains(f.events.names, "integrations.delete") {
-		t.Fatalf("events = %v", f.events.names)
+	if !f.events.Has("integrations.delete") {
+		t.Fatalf("events = %v", f.events.All())
 	}
 	// A deleted integration is gone from the API.
 	f.as(t, f.admin).Post("/api/integrations.info", map[string]any{"id": i.Id}).Expect(t, http.StatusNotFound)
