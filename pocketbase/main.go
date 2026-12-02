@@ -27,6 +27,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
+	"github.com/milesibastos/outline/pocketbase/internal/web"
 	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -79,6 +80,7 @@ func main() {
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	stars.Register(app, deps)
+	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
