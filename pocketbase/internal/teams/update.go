@@ -206,6 +206,7 @@ func (h *handlers) updatePreferences(r *service.Request, team *core.Record, b ap
 		if !ok || samePreference(v, policy.TeamPreference(team, key)) {
 			continue
 		}
+
 		// Removing the default stays possible after losing the entitlement.
 		if key == "defaultShareExpiryDays" && v != float64(0) &&
 			!r.Actor.CanTeam("setDefaultShareExpiry", h.cfg.CloudHosted) {

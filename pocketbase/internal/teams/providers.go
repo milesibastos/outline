@@ -64,9 +64,12 @@ func (h *handlers) providerInfo(r *service.Request, b api.Body) error {
 
 // providerSettings is AuthenticationProviderSettingsSchema.
 type providerSettings struct {
-	GroupSyncEnabled *bool    `json:"groupSyncEnabled,omitempty"`
-	GroupClaim       *string  `json:"groupClaim,omitempty"`
-	GroupSyncScopes  []string `json:"groupSyncScopes,omitempty"`
+	GroupSyncEnabled *bool   `json:"groupSyncEnabled,omitempty"`
+	GroupClaim       *string `json:"groupClaim,omitempty"`
+
+	// GroupSyncScopes is a pointer so that the merge keeps an empty list,
+	// which clears the scopes, apart from a missing one.
+	GroupSyncScopes *[]string `json:"groupSyncScopes,omitempty"`
 }
 
 func readSettings(b api.Body) (*providerSettings, error) {
@@ -77,10 +80,13 @@ func readSettings(b api.Body) (*providerSettings, error) {
 	if s.GroupClaim != nil && len(*s.GroupClaim) > maxSettingLength {
 		return nil, api.ValidationError("settings.groupClaim: Too big: expected string to have <=%d characters", maxSettingLength)
 	}
-	if len(s.GroupSyncScopes) > maxGroupSyncScopes {
+	if s.GroupSyncScopes == nil {
+		return &s, nil
+	}
+	if len(*s.GroupSyncScopes) > maxGroupSyncScopes {
 		return nil, api.ValidationError("settings.groupSyncScopes: Too big: expected array to have <=%d items", maxGroupSyncScopes)
 	}
-	for _, scope := range s.GroupSyncScopes {
+	for _, scope := range *s.GroupSyncScopes {
 		if len(scope) > maxSettingLength {
 			return nil, api.ValidationError("settings.groupSyncScopes: Too big: expected string to have <=%d characters", maxSettingLength)
 		}
@@ -91,6 +97,12 @@ func readSettings(b api.Body) (*providerSettings, error) {
 // providerUpdate is authenticationProviders.update: it turns a provider on
 // or off, and merges its settings.
 func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
+	// Both are optional() in the schema, which refuses null.
+	for _, key := range []string{"isEnabled", "settings"} {
+		if b.IsNull(key) {
+			return api.ValidationError("%s: Invalid input", key)
+		}
+	}
 	enabled, enabledSet, err := api.Get[bool](b, "isEnabled")
 	if err != nil {
 		return err
@@ -108,6 +120,7 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 			if !r.Actor.CanTeam("externalGroupSync", h.cfg.CloudHosted) {
 				return api.AuthorizationError()
 			}
+
 			// No group sync provider is registered (PluginManager.getGroupSyncProvider).
 			return api.InvalidRequestError("Group sync is not available for this provider")
 		}

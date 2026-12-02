@@ -87,10 +87,8 @@ func validateUpdate(b api.Body) error {
 			return api.ValidationError("defaultUserRole: must be one of %s", strings.Join(userRoles, ", "))
 		}
 	}
-	if b.Has("allowedDomains") {
-		if _, ok, err := api.Get[[]string](b, "allowedDomains"); err != nil || !ok {
-			return api.ValidationError("allowedDomains: Invalid input: expected array")
-		}
+	if b.Has("allowedDomains") && !isStringArray(b["allowedDomains"]) {
+		return api.ValidationError("allowedDomains: Invalid input: expected array of strings")
 	}
 	if b.Has("preferences") {
 		return validatePreferences(b["preferences"])
@@ -134,8 +132,7 @@ func validatePreference(kind any, raw json.RawMessage) error {
 				return fmt.Errorf("Invalid input: expected boolean")
 			}
 		case "strings":
-			var list []string
-			if err := json.Unmarshal(raw, &list); err != nil || list == nil {
+			if !isStringArray(raw) {
 				return fmt.Errorf("Invalid input: expected array of strings")
 			}
 		case "shareExpiry":
@@ -161,6 +158,21 @@ func validatePreference(kind any, raw json.RawMessage) error {
 	return nil
 }
 
+// isStringArray reports whether raw is a JSON array of strings, as
+// z.array(z.string()) takes it: null items are refused.
+func isStringArray(raw json.RawMessage) bool {
+	var list []any
+	if err := json.Unmarshal(raw, &list); err != nil || list == nil {
+		return false
+	}
+	for _, item := range list {
+		if _, ok := item.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // urlLike is containsUrl in shared/utils/urls.ts.
 var urlLike = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+\w`)
 
@@ -168,19 +180,25 @@ var urlLike = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+\w`)
 var subdomainChars = regexp.MustCompile(`(?i)^[a-z\d-]+$`)
 
 // validateTeam runs the Team model's validators on the fields teams.update
-// and teamCreator set.
+// and teamCreator set. As Sequelize validates only the changed attributes
+// of a saved model, a stored value that newer rules refuse does not block
+// changes to the other settings.
 func (h *handlers) validateTeam(team *core.Record) error {
-	name := team.GetString("name")
-	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLength {
-		return api.ValidationError("Team name must be between 1 and %d characters", maxNameLength)
+	changed := func(key string) bool {
+		return team.IsNew() || team.GetString(key) != team.Original().GetString(key)
 	}
-	if urlLike.MatchString(name) {
-		return api.ValidationError("Must not contain a URL")
+	if name := team.GetString("name"); changed("name") {
+		if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLength {
+			return api.ValidationError("Team name must be between 1 and %d characters", maxNameLength)
+		}
+		if urlLike.MatchString(name) {
+			return api.ValidationError("Must not contain a URL")
+		}
 	}
-	if utf8.RuneCountInString(team.GetString("description")) > maxDescriptionLength {
+	if changed("description") && utf8.RuneCountInString(team.GetString("description")) > maxDescriptionLength {
 		return api.ValidationError("Team description must be %d characters or less", maxDescriptionLength)
 	}
-	if avatar := team.GetString("avatarUrl"); avatar != "" {
+	if avatar := team.GetString("avatarUrl"); avatar != "" && changed("avatarUrl") {
 		if len(avatar) > maxAvatarURLLength {
 			return api.ValidationError("avatarUrl must be %d characters or less", maxAvatarURLLength)
 		}
@@ -188,7 +206,7 @@ func (h *handlers) validateTeam(team *core.Record) error {
 			return api.ValidationError("Must be a URL or relative path")
 		}
 	}
-	if subdomain := team.GetString("subdomain"); subdomain != "" {
+	if subdomain := team.GetString("subdomain"); subdomain != "" && changed("subdomain") {
 		maxLength := maxSelfHostedLength
 		if h.cfg.CloudHosted {
 			maxLength = maxSubdomainLength
@@ -204,7 +222,7 @@ func (h *handlers) validateTeam(team *core.Record) error {
 			return api.ValidationError("You chose a restricted word, please try another.")
 		}
 	}
-	if role := team.GetString("defaultUserRole"); role != "viewer" && role != "member" {
+	if role := team.GetString("defaultUserRole"); changed("defaultUserRole") && role != "viewer" && role != "member" {
 		return api.ValidationError("Validation isIn on defaultUserRole failed")
 	}
 	return nil
@@ -240,11 +258,13 @@ func validateDomain(name string) error {
 	return nil
 }
 
+// fullWidth are the full-width characters isFQDN refuses in a label.
+var fullWidth = regexp.MustCompile(`[\x{ff01}-\x{ff5e}]`)
+
 // isFQDN is validator's isFQDN with its default options: at least two
-// labels, a top-level domain of letters (or punycode), and labels of
-// letters, digits and inner dashes, at most 63 characters each.
+// labels, no trailing dot, a top-level domain of letters (or punycode), and
+// labels of letters, digits and inner dashes, at most 63 characters each.
 func isFQDN(name string) bool {
-	name = strings.TrimSuffix(name, ".")
 	if len(name) > 253 {
 		return false
 	}
@@ -253,7 +273,7 @@ func isFQDN(name string) bool {
 		return false
 	}
 	for _, label := range labels {
-		if len(label) == 0 || len(label) > 63 || !fqdnLabel.MatchString(label) ||
+		if len(label) == 0 || len(label) > 63 || !fqdnLabel.MatchString(label) || fullWidth.MatchString(label) ||
 			strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
 			return false
 		}

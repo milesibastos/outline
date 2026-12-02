@@ -32,10 +32,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// audited are the collections these endpoints write with audit events that
-// no other group audits. Teams are audited with collections.Audited.
-var audited = []string{"team_domains", "authentication_providers"}
-
 // Register binds the Team model's hooks, auditing for the collections only
 // these endpoints write, and the endpoints. deps must already have its
 // defaults applied (service.Deps.WithDefaults).
@@ -57,6 +53,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "authenticationProviders.delete", Fn: h.providerDelete, Role: policy.RoleAdmin, AppOnly: true},
 		{Name: "authenticationProviders.list", Fn: h.providerList, Role: policy.RoleAdmin},
 	}
+
 	// installation.* is only mounted in a self-hosted deployment.
 	if !deps.Auth.CloudHosted {
 		routes = append(routes, service.Route{Name: "installation.info", Fn: h.installationInfo})
@@ -71,11 +68,6 @@ func Register(app core.App, deps service.Deps) {
 	})
 }
 
-type handlers struct {
-	deps service.Deps
-	cfg  auth.Config
-}
-
 // AllowedDomains returns the names of the workspace's allowed domains, oldest
 // first.
 func AllowedDomains(app core.App, teamID string) ([]string, error) {
@@ -83,6 +75,15 @@ func AllowedDomains(app core.App, teamID string) ([]string, error) {
 	err := app.DB().Select("name").From("team_domains").
 		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
 	return names, err
+}
+
+// audited are the collections these endpoints write with audit events that
+// no other group audits. Teams are audited with collections.Audited.
+var audited = []string{"team_domains", "authentication_providers"}
+
+type handlers struct {
+	deps service.Deps
+	cfg  auth.Config
 }
 
 // presentTeam is presentTeam for a response. domains are the workspace's
