@@ -12,7 +12,7 @@ var collections = []string{"stars", "pins", "reactions"}
 // RegisterHooks binds the record hooks for stars, pins and reactions: a
 // transaction around every write and the audit events (events.Register),
 // Pin's limit and Reaction's comment summary. pub receives audit events
-// after commit.
+// inside the write's transaction.
 func RegisterHooks(app core.App, pub events.Publisher) {
 	events.Register(app, pub, collections...)
 

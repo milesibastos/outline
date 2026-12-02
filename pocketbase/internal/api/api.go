@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
+	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/apis"
@@ -40,6 +40,27 @@ func AuthenticationError(msg string) error {
 
 func AuthorizationError() error {
 	return &Error{http.StatusForbidden, "authorization_error", "Authorization error"}
+}
+
+// RoleRequiredError is the authorization error of a route that needs a
+// higher role ("Member role required").
+func RoleRequiredError(role string) error {
+	return &Error{http.StatusForbidden, "authorization_error", strings.ToUpper(role[:1]) + role[1:] + " role required"}
+}
+
+// DocumentConflictError is a document update that lost a race with another
+// change to the document.
+func DocumentConflictError(msg string) error {
+	if msg == "" {
+		msg = "Document has been modified since the provided revision"
+	}
+	return &Error{http.StatusConflict, "document_conflict", msg}
+}
+
+// PaymentRequiredError is the error of a resource that needs a paid plan,
+// such as a document imported during a trial.
+func PaymentRequiredError() error {
+	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
 }
 
 func NotFoundError() error {
@@ -86,60 +107,6 @@ func OK(e *core.RequestEvent, body map[string]any) error {
 	body["status"] = http.StatusOK
 	body["ok"] = true
 	return e.JSON(http.StatusOK, body)
-}
-
-// Pagination is the offset and limit of a list route, as the pagination
-// middleware in the Node server. Embed it in the route's body.
-type Pagination struct {
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
-}
-
-// Check reads limit and offset from the query string, where nextPath
-// carries them and where they win over the body as in the Node server,
-// fills in the default limit and refuses values out of range.
-//
-// @param e the request.
-// @return an InvalidRequestError when a value is not a number or out of range.
-func (p *Pagination) Check(e *core.RequestEvent) error {
-	params := []struct {
-		name string
-		dst  *int
-	}{{"limit", &p.Limit}, {"offset", &p.Offset}}
-	for _, param := range params {
-		raw := e.Request.URL.Query().Get(param.name)
-		if raw == "" {
-			continue
-		}
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", param.name))
-		}
-		*param.dst = n
-	}
-	if p.Limit == 0 {
-		p.Limit = 25
-	}
-	if p.Limit < 0 || p.Limit > 100 {
-		return InvalidRequestError("Pagination limit must be between 1 and 100")
-	}
-	if p.Offset < 0 {
-		return InvalidRequestError("Pagination offset must be greater than or equal to 0")
-	}
-	return nil
-}
-
-// Response is the pagination field of a list answer, with the path of the
-// next page.
-//
-// @param path the path of the list route.
-// @return the offset, limit and nextPath of the answer.
-func (p Pagination) Response(path string) map[string]any {
-	return map[string]any{
-		"offset":   p.Offset,
-		"limit":    p.Limit,
-		"nextPath": fmt.Sprintf("%s?limit=%d&offset=%d", path, p.Limit, p.Offset+p.Limit),
-	}
 }
 
 // statusIDs maps PocketBase error statuses to Outline error ids.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/pocketbase/pocketbase/core"
 	"strings"
 	"testing"
 )
@@ -78,5 +79,22 @@ func TestUniqueIndexSkipsEmptyNullableColumns(t *testing.T) {
 	}, map[string]bool{"domain": true})
 	if !ok || !strings.HasSuffix(got, `WHERE "domain" != ''`) {
 		t.Fatalf("expected the index to skip empty domains, got %q", got)
+	}
+}
+
+func TestNullableBooleansAreJSON(t *testing.T) {
+	def := "true"
+	cases := []struct {
+		col  column
+		want string
+	}{
+		{column{Table: "collections", Name: "commenting", DataType: "boolean", Nullable: true}, core.FieldTypeJSON},
+		{column{Table: "collections", Name: "sharing", DataType: "boolean", Default: &def}, core.FieldTypeBool},
+		{column{Table: "documents", Name: "fullWidth", DataType: "boolean"}, core.FieldTypeBool},
+	}
+	for _, c := range cases {
+		if got := toField(c.col, nil).Type(); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.col.Name, got, c.want)
+		}
 	}
 }

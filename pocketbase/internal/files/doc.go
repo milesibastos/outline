@@ -43,11 +43,12 @@ Requests are attributed to the workspace user of the Outline session from
 internal/auth, read by auth.OptionalUser so signed and public downloads
 still work without one (override with Config.ResolveActor).
 
+Attaching files to a document and listing its attachments check Outline's
+document policies from internal/policy (Config.CanUpdateDocument and
+Config.CanReadDocument).
+
 # Not ported yet
 
-  - Document permissions: attaching to a document only checks that the
-    document is in the actor's workspace and not deleted or archived
-    (Config.CanUpdateDocument), not collection memberships.
   - attachments.createFromUrl, presigned PUT uploads, and audit events for
     attachment changes.
 */

@@ -15,8 +15,9 @@ storage, search and collaboration follow.
     1764612100_outline_search.go adds the SQLite FTS5 search indexes,
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
-    for sign-in, and 1764710000_attachments_key_index.go an index for file
-    lookups by storage key.
+    for sign-in, 1764710000_attachments_key_index.go an index for file
+    lookups by storage key, and 1764720500_jobs_kv.go the _jobs and _kv
+    system collections.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
@@ -29,6 +30,35 @@ storage, search and collaboration follow.
   - internal/repo/, internal/events/, internal/reqctx/,
     internal/fractional/: data access for stars, pins and reactions, with
     their hooks and audit events; see docs/data-access-spike.md.
+  - internal/jobs/: background jobs, event processors and cron tasks on
+    SQLite, in place of Bull and Redis; see the package doc.
+  - internal/kv/: short-lived keys on SQLite (email verification codes,
+    logout tokens), in place of Redis keys.
+  - internal/cache/: in-memory cache with expiry, in place of CacheHelper.
+    Redis locks (MutexLock) have no port: one process owns the database, so
+    a transaction or a job key does their work.
+  - internal/cleanup/: cron tasks that prune old events, search queries
+    and OAuth authorization codes.
+  - internal/policy/: Outline's collection and document policies, with the
+    membership ids that grant each ability; see Policies below.
+  - internal/present/: the Node presenters for users, collections,
+    documents, memberships and groups.
+  - internal/content/: the content conversions served by the Node sidecar
+    (markdown, ProseMirror, Y.js), its HTTP client and a test stub.
+  - internal/collab/: the internal routes the Node collaboration sidecar
+    uses to authorize connections and store documents, and the proxy for
+    /collaboration WebSockets; see Collaboration below.
+  - internal/urls/: slugs, urlIds and frontend paths of documents and
+    collections, matching the Node server's.
+  - internal/service/: what the ported endpoint groups share: their
+    dependencies (sidecar, job queue, event publisher) and the request
+    context (actor, audited writes, presenter).
+  - internal/collections/, internal/documents/: the collections.* and
+    documents.* endpoints; see API endpoints below.
+  - internal/filter/: Outline's "filters" DSL for list endpoints, validated
+    against a field allowlist and turned into a where clause.
+  - internal/testutil/: a migrated app, record helpers and an API client
+    for tests.
   - internal/pgimport/: the import-postgres command, which copies an
     existing Outline Postgres database into PocketBase; see Importing from
     Postgres below.
@@ -73,7 +103,9 @@ migrations instead.
   - createdAt / updatedAt: autodate.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
-  - Boolean: bool.
+  - Boolean: bool. A nullable boolean without a default is json instead,
+    so it can hold null: collections.commenting uses null for "the team
+    setting applies".
   - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
     (see Search).
   - Composite primary key (group_users): generated id plus a unique index on
@@ -158,12 +190,28 @@ A document search looks like this:
 	  AND d.teamId = {:teamId} AND d.deletedAt = ''
 	ORDER BY bm25(_documents_fts, 10.0, 2.0, 1.0)
 
-Differences to handle in the Go search provider:
+documents.search and documents.search_titles (internal/documents/search.go)
+query these tables like PostgresSearchProvider. Differences from Postgres:
 
   - Query syntax. to_tsquery and FTS5 MATCH differ (& | ! versus AND OR NOT,
-    :* versus *, <-> versus "phrase"). The provider builds MATCH strings from
-    user input and must quote each term, as bare FTS5 syntax errors on input
-    like foo-bar or a lone double quote.
+    :* versus *, <-> versus "phrase"). ftsQuery builds the MATCH string from
+    user input and quotes each term, as bare FTS5 syntax errors on input
+    like foo-bar or a lone double quote. Words must all match, "quoted
+    phrases" match as phrases, -word excludes and "or" joins two terms, and
+    the last word matches as a prefix unless the whole query is quoted.
+    Quoting also lets the tokenizer split identifiers such as
+    config.ws_value into a phrase, which Outline matches as literal text
+    instead. As in Outline, quoted phrases and URLs must also appear as
+    literal text, and a query that matches nothing is tried again as
+    literal text.
+  - Ranking. The ranking in results is -bm25 with the popularity boost, so
+    higher is better, as ts_rank was, but the values differ.
+  - Context. The snippet around the first match is cut from the stored
+    Markdown text, where Outline uses the plain text of the content.
+  - Letter case. documents.search_titles matches titles through
+    _documents_title_trgm, which folds case beyond ASCII, as iLike does;
+    queries under 3 characters, and quoted phrases matched as literal text,
+    compare with SQLite's lower(), which folds ASCII only.
   - Stop words. Postgres's english configuration drops stop words. FTS5
     indexes every word, so a search for "the" matches more, and bm25
     discounts common words in ranking instead.
@@ -171,9 +219,6 @@ Differences to handle in the Go search provider:
     differently.
   - Accents. Postgres's english configuration keeps accents. FTS5 folds
     them, so "cafe" now also matches "Café".
-  - Popularity boost. Multiply as before. bm25 is negative, so
-    bm25(...) * (1 + 0.25 * ln(1 + popularityScore)) still sorts best first
-    in ascending order.
   - Column filters. title:foo or {title previousTitles}:foo restrict a term
     to columns, as setweight labels could.
 
@@ -194,6 +239,88 @@ Constraints this puts on later migrations:
     INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild'), and check
     it with INSERT INTO _documents_fts(_documents_fts, rank) VALUES
     ('integrity-check', 1).
+
+# Policies
+
+internal/policy ports server/policies/collection.ts and document.ts.
+LoadCollection and LoadDocument fetch the actor's user and group
+memberships, as Outline's withMembership scope does, and CollectionAbility
+or DocumentAbility answer for one action. CollectionPolicy and
+DocumentPolicy serialize every ability for API responses.
+
+Conditions return what Outline's and/or helpers return, not booleans: an
+ability granted by memberships is the list of those membership ids, which
+the web app uses to drop abilities when a membership goes away
+(PoliciesStore.removeForMembership). Every team is on the Community plan,
+as in a self-hosted Outline, so its only entitlement is document owners.
+
+policy.CanReadDocument and CanUpdateDocument take plain records, for the
+file routes and the collaboration server.
+
+# API endpoints
+
+Each ported endpoint group binds its routes under /api with the same
+middleware as the Node server: the response envelope, a signed-in user,
+CSRF for cookie sessions and Outline's rate limits. Request bodies are
+read like Koa's: JSON, a form, or the query string of a GET. Responses keep
+the Node shapes: data, policies and pagination, with ProseMirror content
+under data for x-api-version 3 and up and markdown otherwise.
+
+main.go builds one service.Deps for every group and registers auditing once
+for the collections the groups write (collections.Audited). Writes go
+through SaveWithContext with event options, so each one is audited like
+Outline's insertEvent. Model behavior that every writer needs is a record
+hook, such as Collection.onBeforeSave keeping description and content in
+step; handlers convert content before their transaction, so no sidecar
+call holds SQLite's write lock. Membership events take the
+collection's namespace (collections.add_user), and models whose
+eventNamespace differs from their table keep Outline's name
+(fileOperations.create). Work Outline runs in a queue goes to the job queue
+or waits for its event: exports start from fileOperations.create, as in
+FileOperationCreatedProcessor.
+
+List endpoints scope documents like Document.findAllWithCtx:
+policy.AccessibleDocuments limits them to collections the actor can read
+and documents they are a member of, and the default scope hides drafts,
+templates and trial imports. Outline's NULL ordering is kept (NULLs last
+ascending, first descending), and when the web app sends x-client-version
+a page fetches one extra row instead of counting, as paginateQuery does.
+documents.info answers for ids and urlId slugs only; shared links wait
+for the shares endpoints, as does searching a share (documents.search with
+shareId).
+
+The Document model's hooks are record hooks on documents (bindHooks in
+internal/documents): every save fills the urlId and version, limits the
+title to 100 characters, counts a revision, keeps previousTitles and
+collaboratorIds, refuses to nest a document inside its own subtree, removes
+the pins of a document being deleted, records owner changes
+(documents.add_owner), and keeps the collection's documentStructure in
+step: a document leaving it (archived, deleted, unpublished) is removed,
+and a new title, icon or color reaches its node. Moves, restores and
+publishing place documents in the structure themselves, as they choose the
+position. Descendants of an archived, deleted, restored or moved document
+are updated in bulk without the save hooks, where Outline saves each one.
+Templates share the documents table but are Outline's Template model:
+they only get a urlId from these hooks, and the documents.* endpoints do
+not find them. Hooks on user_permissions and group_permissions copy a
+document's membership to its published descendants (sourceId), as
+UserMembership and GroupMembership do.
+
+Memberships of collections and documents share one implementation
+(collections.SaveMembership and friends, keyed by a Scope): the events take
+the collection's or document's namespace (documents.add_user), and only
+collections refuse to remove their last manager. Removing a membership
+disconnects the affected users from collaboration after the commit
+(service.Deps.Disconnect).
+
+documents.create and documents.update send text to the sidecar
+(content.Converter.ApplyUpdate) before their transaction. The update
+transaction then refuses, with Outline's document_conflict error, to save
+text over a document whose state or content changed meanwhile, as well as
+a stale lastRevision; editors are told to reload new state after the
+commit. Creating from a template or into a personal collection that does
+not exist yet is refused until templates and personal collections are
+ported.
 
 # Sign-in
 
@@ -230,6 +357,10 @@ the details.
     kept in memory for five minutes and consumed before verification.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
+  - auth.info also returns a collaborationToken: the same token with a
+    "collaboration" scope and a 24 hour lifetime, which the web app hands to
+    the collaboration server. The API refuses scoped tokens, as the Node
+    server refuses collaboration JWTs.
 
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
@@ -268,5 +399,22 @@ live in PocketBase's filesystem under their Outline storage key
 (uploads/<userId>/<attachmentId>/<name>), so PocketBase's storage settings
 decide between the local disk (pb_data/storage) and S3. The package doc has
 the details and the environment variables.
+
+# Collaboration
+
+Y.js collaboration (Hocuspocus) and ProseMirror conversions stay in Node, in
+a sidecar without Postgres or Redis (server/sidecar, see its index.ts).
+internal/collab connects the two, authenticated with SIDECAR_SECRET:
+
+  - /collaboration/<room> is proxied to the sidecar at SIDECAR_URL
+    (default http://127.0.0.1:3002), WebSocket upgrades included, so the web
+    app connects to Outline's origin as before.
+  - The sidecar calls POST /internal/collaboration.authenticate, .load,
+    .initialize, .store and .view. authenticate verifies the session or
+    collaboration token and applies policy.CanReadDocument and
+    CanUpdateDocument; store is documentCollaborativeUpdater, including the
+    documents.update event, and also saves the Markdown text so the FTS5
+    index follows collaborative edits.
+  - internal/content calls the sidecar's conversion routes.
 */
 package main

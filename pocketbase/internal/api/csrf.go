@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/router"
 )
 
 // CSRF token names, as in shared/constants.ts.
@@ -59,11 +61,22 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 				Value:    hex.EncodeToString(raw) + "." + signCSRF(raw, secret),
 				Path:     "/",
 				HttpOnly: false,
-				Secure:   isSecure(e),
+				Secure:   IsSecure(e),
 				SameSite: http.SameSiteLaxMode,
 			})
 			return e.Next()
 		},
+	}
+}
+
+// BindCSRFToken binds AttachCSRFToken to every route of r once, however many
+// ported features call it.
+func BindCSRFToken(r *router.Router[*core.RequestEvent], secret string) {
+	h := AttachCSRFToken(secret)
+	// Not Unbind then Bind: Unbind also excludes the middleware from the
+	// routes already added.
+	if !slices.ContainsFunc(r.Middlewares, func(m *hook.Handler[*core.RequestEvent]) bool { return m.Id == h.Id }) {
+		r.Bind(h)
 	}
 }
 
@@ -139,13 +152,15 @@ func RequestScheme(e *core.RequestEvent) string {
 // csrfCookieName resolves the cookie name the same way when attaching and
 // verifying, so the host-bound cookie cannot be swapped for the weaker one.
 func csrfCookieName(e *core.RequestEvent) string {
-	if isSecure(e) {
+	if IsSecure(e) {
 		return CSRFSecureCookieName
 	}
 	return CSRFCookieName
 }
 
-func isSecure(e *core.RequestEvent) bool {
+// IsSecure reports whether the request came over HTTPS, directly or through
+// a proxy that says so in X-Forwarded-Proto.
+func IsSecure(e *core.RequestEvent) bool {
 	return RequestScheme(e) == "https"
 }
 

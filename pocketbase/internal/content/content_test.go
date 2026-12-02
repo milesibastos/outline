@@ -1,0 +1,46 @@
+package content
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestSidecarClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer s3cret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"authentication_required","message":"no"}`))
+			return
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		switch r.URL.Path {
+		case "/markdown.toProsemirror":
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc", "md": in["markdown"]}})
+		case "/documents.applyUpdate":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"validation_error","message":"findText not found"}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	s := NewSidecar(srv.URL+"/", "s3cret")
+	data, err := s.MarkdownToProsemirror(context.Background(), "hi")
+	if err != nil || string(data) != `{"md":"hi","type":"doc"}` {
+		t.Fatalf("%s %v", data, err)
+	}
+	if _, err := s.ApplyUpdate(context.Background(), Update{Markdown: "x", EditMode: EditPatch}); !IsValidation(err) {
+		t.Fatalf("want validation error, got %v", err)
+	}
+	if err := s.Reload(context.Background(), "doc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewSidecar(srv.URL, "wrong").Reload(context.Background(), "doc"); err == nil || IsValidation(err) {
+		t.Fatalf("want auth error, got %v", err)
+	}
+}

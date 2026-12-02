@@ -129,6 +129,9 @@ type env struct {
 
 func setup(t *testing.T, cfg auth.Config) *env {
 	t.Helper()
+	if cfg.SecretKey == "" {
+		cfg.SecretKey = "test-secret"
+	}
 	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
 	if err := app.Bootstrap(); err != nil {
 		t.Fatal(err)

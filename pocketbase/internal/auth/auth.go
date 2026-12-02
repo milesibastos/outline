@@ -100,6 +100,9 @@ func Register(app core.App, cfg Config) {
 		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
 			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
+		if cfg.SecretKey == "" {
+			se.App.Logger().Warn("SECRET_KEY is not set: signing out with a session cookie will fail the CSRF check")
+		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
 
@@ -113,6 +116,7 @@ func Register(app core.App, cfg Config) {
 		se.Router.POST("/api/auth.info", h.info).Bind(RequireUser(cfg))
 		// Signing out changes data, so a cookie request needs the CSRF token,
 		// as the Node server's verifyCSRFToken requires.
+		api.BindCSRFToken(se.Router, cfg.SecretKey)
 		se.Router.POST("/api/auth.delete", h.signOut).Bind(api.Envelope(), RequireUser(cfg), RequireAppSession(),
 			api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
 		h.registerPasskeys(se.Router, byIP)
@@ -392,6 +396,10 @@ func (h *handlers) config(e *core.RequestEvent) error {
 // signed in. The full presenters belong to the API port.
 func (h *handlers) info(e *core.RequestEvent) error {
 	user, team := CurrentUser(e)
+	collaborationToken, err := NewCollaborationToken(e.Auth, team.Id)
+	if err != nil {
+		return err
+	}
 	return e.JSON(http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"user": map[string]any{
@@ -408,6 +416,7 @@ func (h *handlers) info(e *core.RequestEvent) error {
 				"subdomain": team.GetString("subdomain"),
 				"avatarUrl": team.GetString("avatarUrl"),
 			},
+			"collaborationToken": collaborationToken,
 		},
 	})
 }

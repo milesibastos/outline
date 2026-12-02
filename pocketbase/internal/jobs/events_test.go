@@ -1,0 +1,68 @@
+package jobs_test
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+)
+
+// An audit event is queued for processors in the change's transaction, so it
+// is never queued for a change that rolled back.
+func TestEventsAreQueuedInTheChangesTransaction(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	var got atomic.Pointer[events.Event]
+	q.Processor("TeamsProcessor", []string{"teams.create"}, func(_ context.Context, _ core.App, ev events.Event) error {
+		got.Store(&ev)
+		return nil
+	})
+	events.Register(app, q, "teams")
+	start(t, q)
+
+	teams, err := app.FindCollectionByNameOrId("teams")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := reqctx.WithEvent(context.Background(), reqctx.EventOptions{})
+	save := func(fail bool) (*core.Record, error) {
+		team := core.NewRecord(teams)
+		team.Set("name", "Acme")
+		err := app.RunInTransaction(func(tx core.App) error {
+			if err := tx.SaveWithContext(ctx, team); err != nil {
+				return err
+			}
+			if n, _ := tx.CountRecords(jobs.Collection, dbx.HashExp{"name": "TeamsProcessor"}); n != 1 {
+				t.Errorf("the event's job is not in the transaction: %d jobs", n)
+			}
+			if fail {
+				return errors.New("rollback")
+			}
+			return nil
+		})
+		return team, err
+	}
+
+	if _, err := save(true); err == nil {
+		t.Fatal("expected the rollback error")
+	}
+	if n, _ := app.CountRecords(jobs.Collection); n != 0 {
+		t.Fatalf("a rolled back change left %d jobs", n)
+	}
+
+	team, err := save(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the processor to get the event", func() bool { return got.Load() != nil })
+	if ev := got.Load(); ev.Name != "teams.create" || ev.ModelID != team.Id || ev.ID == "" {
+		t.Fatalf("event: %+v", ev)
+	}
+}

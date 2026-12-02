@@ -266,18 +266,24 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 
 func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 	actor, team := CurrentUser(e)
+	b, err := api.ReadBody(e)
+	if err != nil {
+		return err
+	}
+	page, err := api.Paginate(e, b)
+	if err != nil {
+		return err
+	}
 	var body struct {
 		UserID    string `json:"userId"`
 		Query     string `json:"query"`
 		Sort      string `json:"sort"`
 		Direction string `json:"direction"`
-		api.Pagination
 	}
-	if err := e.BindBody(&body); err != nil {
-		return api.ValidationError("Invalid request body")
-	}
-	if err := body.Check(e); err != nil {
-		return err
+	for key, dst := range map[string]*string{"userId": &body.UserID, "query": &body.Query, "sort": &body.Sort, "direction": &body.Direction} {
+		if *dst, err = b.String(key); err != nil {
+			return err
+		}
 	}
 	sort := body.Sort
 	if sort == "" {
@@ -315,8 +321,8 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 
 	var keys []*core.Record
 	// Keys made within the same millisecond keep the order they were made in.
-	err := q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction), "[[apiKeys.rowid]] "+direction).
-		Offset(int64(body.Offset)).Limit(int64(body.Limit)).All(&keys)
+	err = q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction), "[[apiKeys.rowid]] "+direction).
+		Offset(int64(page.Offset)).Limit(int64(page.Limit)).All(&keys)
 	if err != nil {
 		return err
 	}
@@ -338,7 +344,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		data[i] = presentAPIKey(key, owners[key.GetString("userId")])
 	}
 	return api.OK(e, map[string]any{
-		"pagination": body.Response("/api/apiKeys.list"),
+		"pagination": page.Info(),
 		"data":       data,
 	})
 }

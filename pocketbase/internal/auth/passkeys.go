@@ -519,21 +519,22 @@ func (h *handlers) registerPasskeyAPI(g *router.RouterGroup[*core.RequestEvent])
 
 func (h *handlers) passkeysList(e *core.RequestEvent) error {
 	user, _ := CurrentUser(e)
-	var body api.Pagination
-	if err := e.BindBody(&body); err != nil {
-		return api.ValidationError("Invalid request body")
+	b, err := api.ReadBody(e)
+	if err != nil {
+		return err
 	}
-	if err := body.Check(e); err != nil {
+	page, err := api.Paginate(e, b)
+	if err != nil {
 		return err
 	}
 	var passkeys []*core.Record
 
 	// Passkeys made within the same millisecond keep the order they were
 	// made in, so pages neither repeat nor skip one.
-	err := e.App.RecordQuery(passkeysCollection).
+	err = e.App.RecordQuery(passkeysCollection).
 		AndWhere(dbx.HashExp{"userId": user.Id}).
 		OrderBy("[[createdAt]] DESC", "[[rowid]] DESC").
-		Offset(int64(body.Offset)).Limit(int64(body.Limit)).
+		Offset(int64(page.Offset)).Limit(int64(page.Limit)).
 		All(&passkeys)
 	if err != nil {
 		return err
@@ -542,7 +543,7 @@ func (h *handlers) passkeysList(e *core.RequestEvent) error {
 	for i, p := range passkeys {
 		data[i] = presentPasskey(p)
 	}
-	return api.OK(e, map[string]any{"pagination": body.Response("/api/passkeys.list"), "data": data})
+	return api.OK(e, map[string]any{"pagination": page.Info(), "data": data})
 }
 
 func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
