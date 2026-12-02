@@ -76,10 +76,15 @@ func run(w io.Writer, dir string, verbose bool, args []string) error {
 			return fmt.Errorf("%s is not a range such as A..B: a single commit would be diffed against the working tree; give the range before any path", rng)
 		}
 	} else {
-		if _, err := git(dir, "rev-parse", "--verify", "--quiet", "upstream/main^{commit}"); err != nil {
-			return fmt.Errorf("%w\nfetch upstream first:\n\tgit remote add upstream https://github.com/outline/outline\n\tgit fetch upstream", err)
+		// The synced commit only exists here once upstream is fetched, as
+		// sync branches are squash merged.
+		synced := porting.Synced()
+		for _, rev := range []string{"upstream/main", synced} {
+			if _, err := git(dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err != nil {
+				return fmt.Errorf("%w\nfetch upstream first:\n\tgit remote add upstream https://github.com/outline/outline\n\tgit fetch upstream", err)
+			}
 		}
-		rng = porting.Synced() + "..upstream/main"
+		rng = synced + "..upstream/main"
 	}
 	if len(args) == 0 {
 		args = porting.Roots

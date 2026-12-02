@@ -40,11 +40,14 @@ type fakeIdP struct {
 	*httptest.Server
 	mu   sync.Mutex
 	next identity
+
 	// sparse makes /userinfo return only "sub", as ADFS does; the rest is
 	// in the id_token.
 	sparse bool
+
 	// refresh is the refresh token /token returns, if any.
 	refresh string
+
 	// fail makes a path answer with a status, as a provider that is down.
 	fail       map[string]int
 	codes      map[string]identity

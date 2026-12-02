@@ -219,7 +219,10 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	// A provider that answers 500 or more is down, which is not the
 	// person's fault: they are told it is unavailable, as passport.ts does
 	// for an InternalOAuthError with a 5xx status.
-	outage := &outageTransport{}
+	outage := &outageTransport{base: oauth2.NewClient(provider.Context(), nil).Transport}
+	if outage.base == nil {
+		outage.base = http.DefaultTransport
+	}
 	provider.SetContext(context.WithValue(provider.Context(), oauth2.HTTPClient, &http.Client{Transport: outage}))
 	failProvider := func(err error) error {
 		if outage.status >= http.StatusInternalServerError {
@@ -245,9 +248,13 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	if fetchExtra := providers[name].fetchExtra; fetchExtra != nil {
 		if err := fetchExtra(provider, token, authUser); err != nil {
 			// fail logs unexpected errors; a refusal's reason, such as a
-			// Graph error, is logged here.
+			// Graph error, is logged here, and so is an outage's cause,
+			// which fail no longer sees once failProvider replaces it.
 			var authErr *Error
-			if errors.As(err, &authErr) {
+			switch {
+			case outage.status >= http.StatusInternalServerError:
+				e.App.Logger().Warn("Failed to fetch the provider's details", "provider", name, "status", outage.status, "error", err)
+			case errors.As(err, &authErr):
 				e.App.Logger().Info("Sign-in refused by the provider's details", "provider", name, "error", err)
 			}
 			return failProvider(err)
@@ -327,11 +334,15 @@ func (h *handlers) fail(e *core.RequestEvent, err error) error {
 }
 
 // outageTransport keeps the status of the provider's last answer, so a
-// failed step can tell an outage from a refusal. It serves one sign-in.
-type outageTransport struct{ status int }
+// failed step can tell an outage from a refusal. It serves one sign-in and
+// sends the requests through base, the transport the context had before.
+type outageTransport struct {
+	base   http.RoundTripper
+	status int
+}
 
 func (t *outageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	res, err := http.DefaultTransport.RoundTrip(req)
+	res, err := t.base.RoundTrip(req)
 	if err == nil {
 		t.status = res.StatusCode
 	}
