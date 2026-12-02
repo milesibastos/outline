@@ -9,7 +9,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // The presenters below are the Node presenters the live updates need. Some
@@ -132,50 +131,20 @@ func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any
 // presentShare is server/presenters/share.ts for a team member who is not
 // an admin, so without lastAccessedAt.
 func (p *Processor) presentShare(app core.App, share *core.Record) (map[string]any, error) {
-	out := map[string]any{
-		"id":                    share.Id,
-		"collectionId":          present.Nullable(share.GetString("outlineCollectionId")),
-		"documentId":            present.Nullable(share.GetString("documentId")),
-		"published":             share.GetBool("published"),
-		"urlId":                 present.Nullable(share.GetString("urlId")),
-		"includeChildDocuments": share.GetBool("includeChildDocuments"),
-		"allowIndexing":         share.GetBool("allowIndexing"),
-		"allowSubscriptions":    share.GetBool("allowSubscriptions"),
-		"showLastUpdated":       share.GetBool("showLastUpdated"),
-		"showTOC":               share.GetBool("showTOC"),
-		"title":                 present.Nullable(share.GetString("title")),
-		"iconUrl":               present.Nullable(share.GetString("iconUrl")),
-		"expiresAt":             present.Time(share.GetDateTime("expiresAt")),
-		"views":                 share.GetInt("views"),
-		"domain":                present.Nullable(share.GetString("domain")),
-		"createdAt":             present.Time(share.GetDateTime("createdAt")),
-		"updatedAt":             present.Time(share.GetDateTime("updatedAt")),
-	}
-	if c := findCollection(app, share.GetString("outlineCollectionId"), true); c != nil {
-		out["sourceTitle"] = c.GetString("name")
-		out["sourcePath"] = urls.CollectionPath(c.GetString("name"), c.GetString("urlId"))
-	}
-	if id := share.GetString("documentId"); id != "" {
-		if d, err := app.FindRecordById("documents", id); err == nil {
-			docPath := urls.DocumentPath(d.GetString("title"), d.GetString("urlId"))
-			out["documentTitle"] = d.GetString("title")
-			out["documentUrl"] = docPath
-			if out["sourceTitle"] == nil {
-				out["sourceTitle"] = d.GetString("title")
-				out["sourcePath"] = docPath
-			}
-		}
-	}
-	if u := findUser(app, share.GetString("userId")); u != nil {
-		out["createdBy"] = present.User(u)
-	}
-
 	team, err := app.FindRecordById("teams", share.GetString("teamId"))
 	if err != nil {
 		return nil, err
 	}
-	out["url"] = auth.ShareURL(p.Auth, team, share)
-	return out, nil
+	m := present.ShareModels{
+		Share:      share,
+		Collection: findCollection(app, share.GetString("outlineCollectionId"), true),
+		User:       findUser(app, share.GetString("userId")),
+		URL:        auth.ShareURL(p.Auth, team, share),
+	}
+	if id := share.GetString("documentId"); id != "" {
+		m.Document, _ = app.FindRecordById("documents", id)
+	}
+	return present.Share(m, present.ShareOptions{}), nil
 }
 
 // presentNotification is server/presenters/notification.ts, with the

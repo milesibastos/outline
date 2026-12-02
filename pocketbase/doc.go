@@ -95,6 +95,8 @@ storage, search and collaboration follow.
     processors that create notifications and subscriptions from events
     and revoke notifications when their recipient loses access.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
+  - internal/shares/: the shares.* endpoints, public links to documents and
+    collections; see the package doc.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
   - internal/accessrequests/: the accessRequests.* endpoints.

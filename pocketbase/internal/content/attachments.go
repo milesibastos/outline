@@ -77,37 +77,6 @@ type pmMark struct {
 // one attribute of an unexpected type does not hide the document's links.
 type pmAttrs map[string]any
 
-// SignAttachmentURLs is the rewrite of ProsemirrorHelper.signAttachmentUrls:
-// image and video sources, attachment and link hrefs that point at an
-// attachment of signed, keyed by lowercase id, point at its signed URL
-// instead.
-func SignAttachmentURLs(signed map[string]string) Rewrite {
-	sign := func(attrs map[string]any, key string) bool {
-		href, ok := attrs[key].(string)
-		if !ok || href == "" {
-			return false
-		}
-		if m := attachmentRedirectRe.FindStringSubmatch(href); m != nil {
-			if url, ok := signed[strings.ToLower(m[1])]; ok {
-				attrs[key] = url
-			}
-		}
-		return true
-	}
-	return func(n map[string]any) {
-		if attrs, ok := n["attrs"].(map[string]any); ok && (sign(attrs, "src") || sign(attrs, "href")) {
-			return
-		}
-		marks, _ := n["marks"].([]any)
-		for _, m := range marks {
-			mark, _ := m.(map[string]any)
-			if attrs, ok := mark["attrs"].(map[string]any); ok {
-				sign(attrs, "href")
-			}
-		}
-	}
-}
-
 // ImageSource is a URL that a document embeds, which an import copies to an
 // attachment, and the name of that attachment.
 type ImageSource struct{ URL, Name string }
