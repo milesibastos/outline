@@ -69,7 +69,11 @@ func IncorrectEditionError(msg string) error {
 	return &Error{http.StatusPaymentRequired, "incorrect_edition", msg}
 }
 
-func NotFoundError() error {
+// NotFoundError is a missing resource, with an optional message.
+func NotFoundError(msg ...string) error {
+	if len(msg) > 0 {
+		return &Error{http.StatusNotFound, "not_found", msg[0]}
+	}
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }
 
