@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -53,6 +54,11 @@ type Deps struct {
 
 	// Events receives audit events after commit.
 	Events events.Publisher
+
+	// Files configures file storage and signed URLs (the environment by
+	// default), and Storage holds the files.
+	Files   *files.Config
+	Storage *files.Storage
 }
 
 // WithDefaults fills in missing dependencies: the sidecar from the
@@ -72,6 +78,13 @@ func (d Deps) WithDefaults(app core.App) Deps {
 	}
 	if d.Events == nil {
 		d.Events = logEvents{app}
+	}
+	if d.Files == nil {
+		cfg := files.ConfigFromEnv()
+		d.Files = &cfg
+	}
+	if d.Storage == nil {
+		d.Storage = files.NewStorage(app, d.Files.KeyPrefix)
 	}
 	return d
 }

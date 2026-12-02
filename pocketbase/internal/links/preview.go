@@ -170,7 +170,7 @@ func (u *unfurler) sectionMarkdown(ctx context.Context, root pmNode, anchor stri
 	if err != nil {
 		return "", err
 	}
-	return u.content.ProsemirrorToMarkdown(ctx, data, "")
+	return u.content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{})
 }
 
 // headingText is a heading's textContent. Inline leaf nodes, such as

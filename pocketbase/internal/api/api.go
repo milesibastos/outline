@@ -63,6 +63,12 @@ func PaymentRequiredError() error {
 	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
 }
 
+// IncorrectEditionError is functionality that Outline's community edition
+// does not have.
+func IncorrectEditionError(msg string) error {
+	return &Error{http.StatusPaymentRequired, "incorrect_edition", msg}
+}
+
 // NotFoundError is a missing resource, with an optional message.
 func NotFoundError(msg ...string) error {
 	if len(msg) > 0 {

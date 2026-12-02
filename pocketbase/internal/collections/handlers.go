@@ -920,36 +920,63 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 	return h.createExport(r, nil, r.Actor.Team.GetString("name"), format, includeAttachments, map[string]any{"includePrivate": includePrivate})
 }
 
-// createExport is FileOperation.createExport. The export task runs from the
-// fileOperations.create event, as in FileOperationCreatedProcessor.
+// createExport exports a collection, or the workspace when c is nil.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
+	options["includeAttachments"] = includeAttachments
+	source := ExportSource{Name: name, IncludeAttachments: &includeAttachments, Options: options}
+	if c != nil {
+		source.CollectionID = c.Id
+	}
+	return CreateExport(r, format, source)
+}
+
+// ExportSource is what an export copies: a collection, a document, or
+// the workspace when it has neither.
+type ExportSource struct {
+	// Name names the export's file, and the export unless it is the
+	// workspace's.
+	Name         string
+	CollectionID string
+	DocumentID   string
+
+	// IncludeAttachments is left to the column's default when nil.
+	IncludeAttachments *bool
+	Options            map[string]any
+}
+
+// CreateExport is FileOperation.createExport: it saves an export of the
+// source and responds with it. The export task runs from the
+// fileOperations.create event, as in FileOperationCreatedProcessor.
+func CreateExport(r *service.Request, format string, source ExportSource) error {
 	app := r.E.App
 	op, err := records.NewIn(app, "file_operations")
 	if err != nil {
 		return err
 	}
-	options["includeAttachments"] = includeAttachments
 	op.Load(map[string]any{
-		"type":               "export",
-		"state":              "creating",
-		"format":             format,
-		"key":                exportKey(name, r.Actor.TeamID(), format),
-		"size":               0,
-		"userId":             r.Actor.ID(),
-		"teamId":             r.Actor.TeamID(),
-		"includeAttachments": includeAttachments,
-		"options":            options,
+		"type":                "export",
+		"state":               "creating",
+		"format":              format,
+		"key":                 exportKey(source.Name, r.Actor.TeamID(), format),
+		"size":                0,
+		"userId":              r.Actor.ID(),
+		"teamId":              r.Actor.TeamID(),
+		"outlineCollectionId": source.CollectionID,
+		"documentId":          source.DocumentID,
 	})
-	if c != nil {
-		op.Set("outlineCollectionId", c.Id)
+	if source.Options != nil {
+		op.Set("options", source.Options)
+	}
+	if source.IncludeAttachments != nil {
+		op.Set("includeAttachments", *source.IncludeAttachments)
 	}
 	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
 		return err
 	}
 
 	// presentFileOperation names a workspace export after its file.
-	presented := name
-	if c == nil {
+	presented := source.Name
+	if source.CollectionID == "" && source.DocumentID == "" {
 		presented = path.Base(op.GetString("key"))
 	}
 	return api.OK(r.E, map[string]any{

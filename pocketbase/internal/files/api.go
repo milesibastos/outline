@@ -315,7 +315,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	}
 
 	attachment := Present(rec)
-	attachment["url"] = redirectURL(id)
+	attachment["url"] = RedirectURL(id)
 
 	return api.OK(e, map[string]any{
 		"data": map[string]any{
@@ -582,7 +582,7 @@ func (h *handlers) get(e *core.RequestEvent) error {
 	hdr.Set("Access-Control-Allow-Origin", "*")
 	hdr.Set("Cache-Control", "max-age=604800, immutable")
 	hdr.Set("Content-Type", contentType)
-	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fileName}))
+	hdr.Set("Content-Disposition", ContentDisposition(disposition, fileName))
 
 	// Serve opens the file before writing anything, so a missing file or a
 	// storage error can still be answered without the file's headers, which
@@ -614,7 +614,9 @@ func isPrivate(rec *core.Record) bool {
 	return true
 }
 
-func redirectURL(id string) string {
+// RedirectURL is Attachment.redirectUrl: the URL documents use for the
+// attachment with the id.
+func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
 
@@ -626,7 +628,7 @@ func AttachmentURL(rec *core.Record) string {
 	case rec == nil:
 		return ""
 	case isPrivate(rec):
-		return redirectURL(rec.Id)
+		return RedirectURL(rec.Id)
 	}
 	return URLForKey(rec.GetString("key"))
 }

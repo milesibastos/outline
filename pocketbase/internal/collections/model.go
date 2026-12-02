@@ -54,7 +54,7 @@ func convertContent(ctx context.Context, conv content.Converter, b api.Body, des
 		if data == nil {
 			return map[string]any{"description": "", "content": nil}, nil
 		}
-		md, err := conv.ProsemirrorToMarkdown(ctx, content.Data(data), "")
+		md, err := conv.ProsemirrorToMarkdown(ctx, content.Data(data), content.MarkdownOptions{})
 		return map[string]any{"description": md, "content": data}, err
 	}
 	return nil, nil
@@ -89,7 +89,7 @@ func syncContent(conv content.Converter) func(*core.RecordEvent) error {
 			md := ""
 			if !records.IsNull(c, "content") {
 				var err error
-				if md, err = conv.ProsemirrorToMarkdown(e.Context, content.Data(c.GetString("content")), ""); err != nil {
+				if md, err = conv.ProsemirrorToMarkdown(e.Context, content.Data(c.GetString("content")), content.MarkdownOptions{}); err != nil {
 					return err
 				}
 			}

@@ -359,8 +359,10 @@ Templates share the documents table but are Outline's Template model:
 they only get a urlId from these hooks, and the documents.* endpoints do
 not find them, nor list them with drafts. The templates.* endpoints and
 documents.templatize (internal/documents/templates.go) load them with
-policy.LoadDocuments and authorize them with policy.CanTemplate, and their
-events are named templates.* and carry no documentId (events.Record). Hooks on user_permissions and group_permissions copy a
+policy.LoadTemplates and authorize them with policy.CanTemplate, and their
+events are named templates.* and carry no documentId (events.Record).
+
+Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
 UserMembership and GroupMembership do.
 
@@ -376,9 +378,10 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template or into a personal collection that does
-not exist yet is refused until templates and personal collections are
-ported.
+commit. Creating from a template is refused, as Outline formats its
+{date} and {time} placeholders in the user's locale with Intl, and so is
+creating into a personal collection that does not exist yet, until
+personal collections are ported.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through
@@ -396,6 +399,15 @@ content.ReplaceDocumentReferences points links and mentions of the
 duplicated documents at their copies), and asks the sidecar for the
 markdown text, all before its transaction. The duplicates are created like
 documents.create creates documents (insert in edit.go).
+
+documents.export (internal/documents/export.go) picks the format from the
+Accept header, as Outline does. Without one it answers the markdown as
+JSON; the sidecar writes the markdown (CommonMark) and the HTML. HTML
+inlines images of up to 100KB referenced once, and a document with other
+attachments is streamed as a zip with them (files.Archive), or as a
+TextBundle. signedUrls signs the attachments' URLs in Go
+(content.SignAttachmentURLs). With includeChildDocuments it saves an export
+file operation (collections.CreateExport) like collections.export.
 
 # Sign-in
 

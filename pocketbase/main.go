@@ -88,6 +88,7 @@ func main() {
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
 	collections.Register(app, deps)

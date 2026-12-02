@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -34,12 +35,15 @@ type fixture struct {
 	jobs *testutil.Jobs
 }
 
+// testFiles is the file storage configuration of the tests.
+var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
+
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	jobs := &testutil.Jobs{}
-	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
+	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs, Files: &testFiles}.WithDefaults(app)
 
 	// Registered as in main.go: repo audits the pins the endpoints delete.
 	repo.RegisterHooks(app, deps.Events)
