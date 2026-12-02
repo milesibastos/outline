@@ -258,10 +258,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		q = q.AndWhere(dbx.HashExp{"users.id": actor.Id})
 	}
 	if body.Query != "" {
-		// dbx.Like escapes with backslashes but names no escape character,
-		// which SQLite's LIKE needs, so "_" and "%" would never match.
-		q = q.AndWhere(dbx.NewExp(`[[apiKeys.name]] LIKE {:query} ESCAPE '\'`,
-			dbx.Params{"query": "%" + likeEscaper.Replace(body.Query) + "%"}))
+		q = q.AndWhere(api.LikeContains("apiKeys.name", body.Query))
 	}
 
 	var keys []*core.Record
@@ -372,9 +369,6 @@ func isoDate(d types.DateTime) any {
 	}
 	return d.Time().UTC().Format("2006-01-02T15:04:05.000Z")
 }
-
-// likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // membersCanCreateAPIKeys is the team's membersCanCreateApiKey preference,
 // on unless turned off.

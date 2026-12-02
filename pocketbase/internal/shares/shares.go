@@ -1,7 +1,8 @@
 // Package shares ports Outline's shares.* API endpoints
 // (server/routes/api/shares), the public links to a document or a
 // collection, with server/commands/shareLoader.ts, which finds the share a
-// public page shows and the shares of a document.
+// public page shows and the shares of a document. LoadPublic gives it to
+// the other endpoint groups that serve public content.
 //
 // A share is public once published, until it is revoked or expires. Its
 // policies are in internal/policy/share.go and its presenter in
