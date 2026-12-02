@@ -257,7 +257,7 @@ ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/aut
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
 todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
-partial plugins/webhooks/server/**                  pocketbase/internal/webhooks # webhookSubscriptions.*; delivery is F7.2
+ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3

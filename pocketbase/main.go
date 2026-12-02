@@ -83,6 +83,7 @@ func main() {
 	groups.Register(app, deps)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
+	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	stars.Register(app, deps)
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
