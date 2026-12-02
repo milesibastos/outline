@@ -104,8 +104,19 @@ var (
 
 	durationRe = regexp.MustCompile(`^-?P(?:(\d+W)|((?:\d+Y)?(?:\d+M)?(?:\d+D)?)(T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$`)
 	dateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
 	// dateTimeRe is z.iso.datetime({offset: true}).
 	dateTimeRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$`)
+
+	// dateLayouts parse every value dateRe and dateTimeRe accept: seconds
+	// and their fraction are optional, and offsets take an optional colon.
+	// Fractional seconds are read even though no layout spells them.
+	dateLayouts = []string{
+		"2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05Z0700",
+		"2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700",
+		time.DateOnly,
+	}
+
 	// sqlOperators are the comparisons written as SQL operators.
 	sqlOperators = map[string]string{"eq": "=", "neq": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
 )
@@ -495,14 +506,19 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 	if n.Operator == "eq" {
 		return exp
 	}
+
 	// SQL comparisons never match NULL, which PocketBase stores as "".
 	return dbx.And(dbx.NewExp(col+" != ''"), exp)
 }
 
-// scalar converts a value to what the column stores: booleans as 0/1, and
-// dates and durations in PocketBase's datetime format.
+// scalar converts a value to what the column stores: uuids in lowercase,
+// booleans as 0/1, and dates and durations in PocketBase's datetime format.
 func (b *builder) scalar(kind Kind, operator string, v any) any {
 	switch kind {
+	case UUID:
+		if id, ok := urls.CanonicalUUID(v.(string)); ok {
+			return id
+		}
 	case Boolean:
 		if v == true {
 			return 1
@@ -514,12 +530,23 @@ func (b *builder) scalar(kind Kind, operator string, v any) any {
 			dt, _ := types.ParseDateTime(FromDuration(b.now, s))
 			return dt.String()
 		}
-		if dt, err := types.ParseDateTime(s); err == nil && !dt.IsZero() {
+		if t, ok := parseDate(s); ok {
+			dt, _ := types.ParseDateTime(t)
 			return dt.String()
 		}
 		return s
 	}
 	return v
+}
+
+// parseDate parses a date or datetime that matchesKind accepted.
+func parseDate(s string) (time.Time, bool) {
+	for _, layout := range dateLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // match is the iLike and like patterns, with instr and substr so the

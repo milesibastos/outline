@@ -19,16 +19,31 @@ import (
 // memberKind is a kind of membership: a user's or a group's.
 type memberKind struct {
 	table string
+
 	// key is the member's column and members its table.
 	key, members string
+
 	// added and removed name the events (collections.add_user).
 	added, removed string
+
+	// paranoid is set when deleted memberships are kept with a deletedAt,
+	// like GroupMembership's ParanoidModel. They grant nothing.
+	paranoid bool
 }
 
 var (
 	userMember  = memberKind{table: usersMembers, key: "userId", members: "users", added: "add_user", removed: "remove_user"}
-	groupMember = memberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group"}
+	groupMember = memberKind{table: groupsMembers, key: "groupId", members: "groups", added: "add_group", removed: "remove_group", paranoid: true}
 )
+
+// live returns the condition that leaves out deleted memberships of the
+// kind, or nil when it keeps none.
+func (k memberKind) live() dbx.Expression {
+	if !k.paranoid {
+		return nil
+	}
+	return dbx.HashExp{k.table + ".deletedAt": ""}
+}
 
 // membershipEvent is the event options of a membership change: it belongs
 // to the collection ("collections.add_user"), as in UserMembership and
@@ -49,6 +64,7 @@ func findMembership(app core.App, k memberKind, collectionID, id string) (*core.
 	rec := &core.Record{}
 	err := app.RecordQuery(k.table).
 		AndWhere(dbx.HashExp{"outlineCollectionId": collectionID, k.key: id}).
+		AndWhere(k.live()).
 		Limit(1).One(rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -56,22 +72,27 @@ func findMembership(app core.App, k memberKind, collectionID, id string) (*core.
 	return rec, err
 }
 
-// checkLastManager refuses to remove the last manage permission of a
-// collection held by a user when no group holds one
-// (UserMembership.validateLastAdminPermission).
-func checkLastManager(app core.App, collectionID string) error {
+// checkLastManager refuses to remove the manage permission of a
+// membership of kind k when it is the collection's last one: the last user
+// manager while no group manages it, or the last group manager while no
+// user does (UserMembership and GroupMembership.validateLastAdminPermission).
+func checkLastManager(app core.App, k memberKind, collectionID string) error {
 	var counts struct {
 		Users  int `db:"users"`
 		Groups int `db:"groups"`
 	}
 	err := app.DB().NewQuery(`SELECT
 		(SELECT count(*) FROM user_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS users,
-		(SELECT count(*) FROM group_permissions WHERE outlineCollectionId = {:c} AND permission = {:p}) AS groups`).
+		(SELECT count(*) FROM group_permissions WHERE outlineCollectionId = {:c} AND permission = {:p} AND deletedAt = '') AS groups`).
 		Bind(dbx.Params{"c": collectionID, "p": policy.PermissionAdmin}).One(&counts)
 	if err != nil {
 		return err
 	}
-	if counts.Users == 1 && counts.Groups == 0 {
+	last := counts.Users == 1 && counts.Groups == 0
+	if k == groupMember {
+		last = counts.Users == 0 && counts.Groups == 1
+	}
+	if last {
 		return api.ValidationError("At least one user or group must have manage permissions")
 	}
 	return nil
@@ -90,8 +111,8 @@ func saveMembership(ctx context.Context, app core.App, k memberKind, collectionI
 		if permission == "" || permission == m.GetString("permission") {
 			return m, nil
 		}
-		if k == userMember && m.GetString("permission") == policy.PermissionAdmin {
-			if err := checkLastManager(app, collectionID); err != nil {
+		if m.GetString("permission") == policy.PermissionAdmin {
+			if err := checkLastManager(app, k, collectionID); err != nil {
 				return nil, err
 			}
 		}
@@ -243,14 +264,21 @@ func pageMemberships(r *service.Request, q MembershipQuery, k memberKind, scope 
 	app := r.E.App
 	where := func(sq *dbx.SelectQuery) *dbx.SelectQuery {
 		sq = sq.InnerJoin(k.members+" member", dbx.NewExp("member.id = [["+k.table+"."+k.key+"]] AND member.deletedAt = ''"))
+		if live := k.live(); live != nil {
+			sq = sq.AndWhere(live)
+		}
 		for col, v := range scope {
 			sq = sq.AndWhere(dbx.HashExp{k.table + "." + col: v})
 		}
 		if q.Permission != "" {
 			sq = sq.AndWhere(dbx.HashExp{k.table + ".permission": q.Permission})
 		}
+
+		// instr rather than LIKE: SQLite's LIKE has no escape character
+		// unless one is declared, so a query with % or _ would not match.
+		// lower() folds ASCII, as LIKE does.
 		if q.Query != "" {
-			sq = sq.AndWhere(dbx.Like("member.name", q.Query))
+			sq = sq.AndWhere(dbx.NewExp("instr(lower([[member.name]]), lower({:query})) > 0", dbx.Params{"query": q.Query}))
 		}
 		return sq
 	}
