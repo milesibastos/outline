@@ -2,8 +2,11 @@
 //
 // The Node server's SMTP_* variables are saved on PocketBase's mail settings
 // when the server starts, so an existing deployment keeps its configuration
-// and the PocketBase dashboard shows it. Emails are sent right away; they
-// move to the job queue once there is one.
+// and the PocketBase dashboard shows it.
+//
+// Emails are templates (ports of server/emails/templates) rendered to HTML
+// and text in the recipient's language, and queued as EmailTask jobs, which
+// retry a failed send. See Template and Schedule.
 package mail
 
 import (
@@ -12,12 +15,19 @@ import (
 	"strconv"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/mailer"
+
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
 // Register saves the SMTP settings found in the environment when the server
-// starts.
-func Register(app core.App) {
+// starts, and sends the emails scheduled with Schedule through the queue
+// as EmailTask jobs.
+func Register(app core.App, q *jobs.Queue) {
+	cfg := ConfigFromEnv()
+	if cfg.LocalesDir == "" {
+		app.Logger().Warn("shared/i18n/locales not found from the working directory: emails will be in English")
+	}
+	app.Store().Set(storeKey, New(cfg, q))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := ConfigureFromEnv(se.App, os.Getenv); err != nil {
 			return err
@@ -84,24 +94,4 @@ func ConfigureFromEnv(app core.App, getenv func(string) string) error {
 // Enabled reports whether emails can be sent, Outline's EMAIL_ENABLED.
 func Enabled(app core.App) bool {
 	return app.Settings().SMTP.Enabled
-}
-
-// Message is an email to one person.
-type Message struct {
-	To      string
-	Subject string
-	HTML    string
-	Text    string
-}
-
-// Send sends the message from the configured sender.
-func Send(app core.App, m Message) error {
-	meta := app.Settings().Meta
-	return app.NewMailClient().Send(&mailer.Message{
-		From:    mail.Address{Name: meta.SenderName, Address: meta.SenderAddress},
-		To:      []mail.Address{{Address: m.To}},
-		Subject: m.Subject,
-		HTML:    m.HTML,
-		Text:    m.Text,
-	})
 }
