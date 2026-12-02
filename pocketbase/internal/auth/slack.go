@@ -25,6 +25,12 @@ var slackSpec = providerSpec{
 		p.Subdomain, _ = team["domain"].(string)
 		p.TeamAvatarURL, _ = team["image_230"].(string)
 		p.Domain = emailDomain(p.Email)
+
+		// The identity.team and identity.email scopes are requested, so a
+		// profile without them is refused, as in the plugin.
+		if p.ProviderID == "" || p.Domain == "" {
+			return errInvalidAuthentication("Slack did not return the workspace and email, but they are required.")
+		}
 		return nil
 	},
 }

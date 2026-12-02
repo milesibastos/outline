@@ -508,13 +508,26 @@ func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error
 	}
 
 	if external == nil && p.Subject != "" {
-		external = core.NewExternalAuth(tx)
-		external.SetCollectionRef(accounts.Id)
-		external.SetRecordRef(account.Id)
-		external.SetProvider(p.Provider)
-		external.SetProviderId(p.Subject)
-		if err := tx.Save(external); err != nil {
+		// An account links one identity per provider, but a person can have
+		// several, eg a Slack user in each Slack workspace. Only the first is
+		// linked; the workspace's user_authentications still records this one.
+		held, err := tx.FindFirstExternalAuthByExpr(dbx.HashExp{
+			"collectionRef": accounts.Id,
+			"recordRef":     account.Id,
+			"provider":      p.Provider,
+		})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
+		}
+		if held == nil {
+			external = core.NewExternalAuth(tx)
+			external.SetCollectionRef(accounts.Id)
+			external.SetRecordRef(account.Id)
+			external.SetProvider(p.Provider)
+			external.SetProviderId(p.Subject)
+			if err := tx.Save(external); err != nil {
+				return nil, err
+			}
 		}
 	}
 
