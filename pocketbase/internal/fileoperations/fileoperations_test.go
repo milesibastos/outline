@@ -172,7 +172,11 @@ func TestList(t *testing.T) {
 	admin := f.user(f.team, "admin")
 	creator := f.user(f.team, "admin")
 	c := f.collection(map[string]any{"createdById": creator.Id})
-	workspace := f.op(map[string]any{"userId": admin.Id, "createdAt": types.NowDateTime().Add(-time.Minute)})
+	// createdAt is set on create, so the older operation is dated after.
+	workspace := f.op(map[string]any{"userId": admin.Id})
+	if _, err := f.app.DB().Update("file_operations", dbx.Params{"createdAt": types.NowDateTime().Add(-time.Minute).String()}, dbx.HashExp{"id": workspace.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
 	collection := f.op(map[string]any{"userId": creator.Id, "outlineCollectionId": c.Id})
 	f.op(map[string]any{"userId": admin.Id, "type": "import"})
 
