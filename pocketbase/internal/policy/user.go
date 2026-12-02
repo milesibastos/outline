@@ -24,12 +24,6 @@ func UserPolicies(a *Actor, users []*core.Record) []Policy {
 // CanListUsers is the listUsers ability on the actor's team.
 func CanListUsers(a *Actor) bool { return !a.IsGuest() }
 
-// CanReadUserDetails is "readDetails" on a user: themselves or an admin of
-// their team.
-func CanReadUserDetails(a *Actor, u *core.Record) bool {
-	return u != nil && a.canUser("readDetails", u)
-}
-
 // canUser answers server/policies/user.ts for a user target.
 func (a *Actor) canUser(action string, u *core.Record) bool {
 	sameTeam := u.GetString("teamId") == a.TeamID()
