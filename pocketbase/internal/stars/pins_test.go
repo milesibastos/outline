@@ -34,6 +34,7 @@ func TestPinsCreate(t *testing.T) {
 	expectMessage(t, member.Post("/api/pins.create", nil).Expect(t, http.StatusBadRequest), "documentId: required")
 	expectMessage(t, member.Post("/api/pins.create", map[string]any{"documentId": "foo"}).Expect(t, http.StatusBadRequest),
 		"documentId: must be uuid or url slug")
+	member.Post("/api/pins.create", map[string]any{"documentId": nil}).Expect(t, http.StatusBadRequest)
 	expectMessage(t, member.Post("/api/pins.create", map[string]any{"documentId": "foo1234567", "index": "😀"}).Expect(t, http.StatusBadRequest),
 		"index: must be between x20 to x7E ASCII")
 

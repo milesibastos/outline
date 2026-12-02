@@ -62,9 +62,10 @@ func readIndex(b api.Body, required bool, message string) (string, error) {
 }
 
 // readDocumentID reads a key that must be a uuid or a url slug
-// (ValidateDocumentId), or "" when it is not sent.
+// (ValidateDocumentId), or "" when it is not sent. null is refused, as by
+// zod's optional().
 func readDocumentID(b api.Body, key, message string) (string, error) {
-	if !b.Set(key) {
+	if !b.Has(key) {
 		return "", nil
 	}
 	id, err := b.ID(key)

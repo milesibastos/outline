@@ -31,9 +31,13 @@ func createStar(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	collectionID, err := b.OptionalUUID("collectionId")
-	if err != nil {
-		return err
+
+	// collectionId is optional() but not nullable.
+	var collectionID string
+	if b.Has("collectionId") {
+		if collectionID, err = b.UUID("collectionId"); err != nil {
+			return err
+		}
 	}
 	index, err := readIndex(b, false, starIndexMessage)
 	if err != nil {
@@ -61,6 +65,7 @@ func createStar(r *service.Request, b api.Body) error {
 			if err != nil {
 				return err
 			}
+
 			// starCreator finds the star by its document when there is
 			// one, so the collection is not stored with a document.
 			if docID == "" {

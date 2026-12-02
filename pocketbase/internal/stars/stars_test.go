@@ -24,6 +24,10 @@ func TestStarsCreate(t *testing.T) {
 	res = member.Post("/api/stars.create", map[string]any{"collectionId": f.open.Id, "index": "😀"}).Expect(t, http.StatusBadRequest)
 	expectMessage(t, res, "index: Must be between x20 to x7E ASCII")
 
+	// optional() refuses null.
+	member.Post("/api/stars.create", map[string]any{"documentId": nil, "collectionId": f.open.Id}).Expect(t, http.StatusBadRequest)
+	member.Post("/api/stars.create", map[string]any{"collectionId": nil}).Expect(t, http.StatusBadRequest)
+
 	// should create a star
 	d := f.doc(t, f.open, f.member, nil)
 	res = member.Post("/api/stars.create", map[string]any{"documentId": d.Id}).Expect(t, http.StatusOK)
@@ -94,13 +98,21 @@ func TestStarsList(t *testing.T) {
 
 // Stars made before indexes existed get one on stars.list (starIndexing):
 // the stars of the most recently updated documents first, after any
-// indexed star before them.
+// indexed star before them. Documents outside the default scope, such as
+// drafts, are not ranked and sort first.
 func TestStarsListIndexesStars(t *testing.T) {
 	f := setup(t)
-	older := f.doc(t, f.open, f.member, map[string]any{"updatedAt": "2024-01-01 00:00:00.000Z"})
-	newer := f.doc(t, f.open, f.member, map[string]any{"updatedAt": "2025-01-01 00:00:00.000Z"})
+
+	// Created newest first, so that only updatedAt gives the order.
+	newer := f.doc(t, f.open, f.member, nil)
+	older := f.doc(t, f.open, f.member, nil)
+	draft := f.draft(t, f.open, f.member)
+	f.touch(t, newer, "2025-01-01 00:00:00.000Z")
+	f.touch(t, older, "2024-01-01 00:00:00.000Z")
+	f.touch(t, draft, "2023-01-01 00:00:00.000Z")
 	a := f.star(t, f.member, older, "")
 	b := f.star(t, f.member, newer, "")
+	c := f.star(t, f.member, draft, "")
 	before := f.find(t, "stars", a.Id).GetString("updatedAt")
 
 	data := f.as(t, f.member).Post("/api/stars.list", nil).Expect(t, http.StatusOK).JSON["data"].(map[string]any)
@@ -111,6 +123,9 @@ func TestStarsListIndexesStars(t *testing.T) {
 	}
 	if indexes[a.Id] == "" || indexes[b.Id] == "" || indexes[b.Id] >= indexes[a.Id] {
 		t.Fatalf("expected the newer document's star first, got %v", indexes)
+	}
+	if indexes[c.Id] == "" || indexes[c.Id] >= indexes[b.Id] {
+		t.Fatalf("expected the draft's star before the ranked ones, got %v", indexes)
 	}
 	stored := f.find(t, "stars", a.Id)
 	if stored.GetString("index") != indexes[a.Id] || stored.GetString("updatedAt") != before {

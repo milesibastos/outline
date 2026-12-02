@@ -28,16 +28,26 @@ func (s *Store) IndexStars(ctx context.Context, userID string) (map[string]strin
 				documentIDs = append(documentIDs, star.DocumentID)
 			}
 		}
+		// Document.unsafeFindAll keeps the default scope and is paranoid, so
+		// deleted documents, drafts, templates and trial imports are not
+		// ranked.
 		var recent []string
 		if len(documentIDs) > 0 {
 			err = tx.app.DB().Select("id").From("documents").
-				Where(dbx.In("id", list.ToInterfaceSlice(documentIDs)...)).
+				Where(dbx.And(
+					dbx.In("id", list.ToInterfaceSlice(documentIDs)...),
+					dbx.HashExp{"deletedAt": ""},
+					dbx.NewExp("[[publishedAt]] != ''"),
+					dbx.NewExp("[[template]] = 0"),
+					dbx.NewExp("json_extract([[sourceMetadata]], '$.trial') IS NULL"),
+				)).
 				OrderBy("updatedAt DESC").Column(&recent)
 			if err != nil {
 				return err
 			}
 		}
-		// Stars of collections, and of documents that are gone, sort first
+
+		// Stars of collections, and of documents left out above, sort first
 		// (findIndex returns -1), as in Outline.
 		rank := make(map[string]int, len(recent))
 		for i, id := range recent {

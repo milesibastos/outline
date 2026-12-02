@@ -181,3 +181,11 @@ func (f *fixture) find(t *testing.T, collection, id string) *core.Record {
 	}
 	return rec
 }
+
+// touch sets a document's updatedAt, which record.Set ignores (autodate).
+func (f *fixture) touch(t *testing.T, d *core.Record, updatedAt string) {
+	t.Helper()
+	if _, err := f.app.DB().Update("documents", dbx.Params{"updatedAt": updatedAt}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
