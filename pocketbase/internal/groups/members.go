@@ -169,6 +169,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 			})
 			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "add_user"}), member)
 		}
+
 		// An existing member keeps their permission unless one is given.
 		if permissionSet && member.GetString("permission") != permission {
 			member.Set("permission", permission)

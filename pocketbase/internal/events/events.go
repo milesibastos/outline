@@ -340,9 +340,16 @@ func updateChanges(rec, orig *core.Record) *Changes {
 
 // skippedChanges are the fields Outline marks @SkipChangeset, by
 // collection: a document's content, its derived text and Y.js state are
-// large and change with every edit, so events leave them out.
+// large and change with every edit, so events leave them out. A user's
+// jwtSecret is a BLOB column, which Outline's changesets also leave out:
+// it signs email sign-in and email change tokens and derives the account
+// deletion code, so it must never be logged.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
+	"users": {
+		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
+		"lastSigninEmailSentAt",
+	},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {

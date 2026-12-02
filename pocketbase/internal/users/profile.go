@@ -122,11 +122,13 @@ func readPreferences(raw json.RawMessage) (map[string]any, error) {
 			}
 			out[key] = v
 		default:
-			var v bool
-			if json.Unmarshal(value, &v) != nil {
+			// A pointer, as null decodes into a bool as false without an
+			// error, and z.boolean() rejects null.
+			var v *bool
+			if json.Unmarshal(value, &v) != nil || v == nil {
 				return nil, invalid
 			}
-			out[key] = v
+			out[key] = *v
 		}
 	}
 	return out, nil

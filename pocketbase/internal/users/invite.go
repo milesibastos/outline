@@ -49,9 +49,6 @@ func (h *handlers) invite(r *service.Request, b api.Body) error {
 		if !slices.Contains(roles, inv.Role) {
 			return api.ValidationError("invites.%d.role: Invalid option", i)
 		}
-		if err := validateName(inv.Name); err != nil {
-			return err
-		}
 	}
 	suppressEmail, err := b.Bool("suppressEmail", false)
 	if err != nil {
@@ -138,6 +135,14 @@ func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite
 			return res, api.ValidationError("Users with an email on a workspace domain cannot be added as guests")
 		}
 		res.sent = append(res.sent, inv)
+	}
+
+	// Like the User model's validation, names are checked only for the
+	// users that are created, and before any of them is.
+	for _, inv := range res.sent {
+		if err := validateName(inv.Name); err != nil {
+			return res, err
+		}
 	}
 
 	c, err := tx.FindCachedCollectionByNameOrId(collectionName)

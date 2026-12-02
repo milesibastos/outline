@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -55,8 +56,10 @@ const (
 var (
 	colorRe = regexp.MustCompile(`(?i)(^#[0-9A-F]{6}$)|(^#[0-9A-F]{3}$)`)
 
-	// urlRe is containsUrl, which NotContainsUrl rejects in names.
-	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+[\w]`)
+	// urlRe is containsUrl, which NotContainsUrl rejects in names. The
+	// negated class is JavaScript's \s, which also covers Unicode spaces;
+	// Go's \s is ASCII only.
+	urlRe = regexp.MustCompile(`(www\.|file:|http:|https:)[^\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+\w`)
 
 	errSynced = api.ValidationError("This group is managed by an external provider and its membership cannot be modified")
 )
@@ -98,34 +101,51 @@ type handlers struct{ deps service.Deps }
 // lengths, no URL in the name, a hex color, and a name unique in the
 // workspace ignoring case among groups with the same externalId
 // (isUniqueNameInTeam).
+//
+// As in Sequelize, the attribute checks run on a new group and on the
+// attributes a save changes, so a group stored before a check existed can
+// still be updated and deleted; the name check runs on every save, as a
+// model validator does.
 func validateGroup(e *core.RecordEvent) error {
 	g := e.Record
+	orig := g.Original()
+	changed := func(field string) bool {
+		return g.IsNew() || g.GetString(field) != orig.GetString(field)
+	}
 	name := g.GetString("name")
 	switch {
-	case len([]rune(name)) > maxNameLength:
+	case changed("name") && len([]rune(name)) > maxNameLength:
 		return api.ValidationError("name must be %d characters or less", maxNameLength)
-	case urlRe.MatchString(name):
+	case changed("name") && urlRe.MatchString(name):
 		return api.ValidationError("Must not contain a URL")
-	case len([]rune(g.GetString("description"))) > maxDescriptionLength:
+	case changed("description") && len([]rune(g.GetString("description"))) > maxDescriptionLength:
 		return api.ValidationError("description must be %d characters or less", maxDescriptionLength)
-	case g.GetString("color") != "" && !colorRe.MatchString(g.GetString("color")):
+	case changed("color") && g.GetString("color") != "" && !colorRe.MatchString(g.GetString("color")):
 		return api.ValidationError("color: Must be a hex value (please use format #FFFFFF)")
 	}
+
 	// A deleted group no longer holds its name.
 	if !g.GetDateTime("deletedAt").IsZero() {
 		return e.Next()
 	}
-	var taken int
-	err := e.App.DB().Select("count(*)").From(groupsName).
+
+	// SQLite's lower() folds ASCII only, so names are compared here with
+	// Unicode lowercasing, as Postgres's lower() does. Lowercasing keeps the
+	// number of characters, which narrows the candidates.
+	var names []string
+	err := e.App.DB().Select("name").From(groupsName).
 		Where(dbx.HashExp{"teamId": g.GetString("teamId"), "externalId": g.GetString("externalId"), "deletedAt": ""}).
 		AndWhere(dbx.Not(dbx.HashExp{"id": g.Id})).
-		AndWhere(dbx.NewExp("lower(name) = lower({:name})", dbx.Params{"name": name})).
-		Row(&taken)
+		AndWhere(dbx.NewExp("length(name) = {:length}", dbx.Params{"length": utf8.RuneCountInString(name)})).
+		Column(&names)
 	if err != nil {
 		return err
 	}
-	if taken > 0 {
-		return api.ValidationError("The name of this group is already in use (isUniqueNameInTeam)")
+	folded := strings.ToLower(name)
+	for _, n := range names {
+		if strings.ToLower(n) == folded {
+			return api.ValidationError("The name of this group is already in use (isUniqueNameInTeam)")
+		}
 	}
 	return e.Next()
 }
@@ -244,7 +264,10 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if sort == "" {
+
+	// prefault("updatedAt") applies only when sort is not sent: an empty
+	// string is an invalid sort parameter.
+	if !b.Set("sort") {
 		sort = "updatedAt"
 	}
 	if _, ok := sortable[sort]; !ok && sort != "source" {
@@ -337,6 +360,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		"pagination": page.Page(total),
 		"data": map[string]any{
 			"groups": data,
+
 			// Deprecated in Outline, kept for the web app.
 			"groupMemberships": members,
 		},
@@ -370,6 +394,7 @@ func avatarMembers(app core.App, groups []*core.Record) ([]any, error) {
 	if len(groups) == 0 {
 		return out, nil
 	}
+
 	// Members ranked within their group, admins first; the first
 	// maxAvatarDisplay of each are shown.
 	params := dbx.Params{"max": maxAvatarDisplay}
@@ -548,6 +573,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			}
 		}
 		g.Load(fields)
+
 		// Like Sequelize, an update that changes nothing is not saved and
 		// records no event.
 		if !records.Changed(g.Record) {

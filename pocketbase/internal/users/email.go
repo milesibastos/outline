@@ -1,6 +1,7 @@
 package users
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -172,7 +173,7 @@ func (h *handlers) confirmEmailUpdate(r *service.Request, b api.Body) error {
 		u.Set("email", email)
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), u)
 	})
-	if err == errExpiredToken {
+	if errors.Is(err, errExpiredToken) {
 		return e.Redirect(http.StatusFound, "/?notice=expired-token")
 	}
 	if err != nil {

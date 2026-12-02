@@ -398,6 +398,7 @@ func TestUpdate(t *testing.T) {
 		{"invalidPreference": "invalidValue"},
 		{"rememberLastPath": "invalidValue"},
 		{"rememberLastPath": []string{"starred"}},
+		{"rememberLastPath": nil},
 		{"sidebarSectionOrder": []string{"invalidSection"}},
 	} {
 		c.Post("/api/users.update", map[string]any{"preferences": prefs}).Expect(t, http.StatusBadRequest)
@@ -656,7 +657,9 @@ func TestInvite(t *testing.T) {
 	f.as(t, admin).Post("/api/users.invite", map[string]any{"invites": "nope"}).Expect(t, http.StatusBadRequest)
 
 	f.enableEmail(t)
-	data := invite(f.as(t, admin), one("Test@Example.com", "member"), one(member.GetString("email"), "member")).Expect(t, http.StatusOK).Data()
+	// Names are checked for the users created only, not for existing ones.
+	existing := map[string]any{"email": member.GetString("email"), "name": "", "role": "member"}
+	data := invite(f.as(t, admin), one("Test@Example.com", "member"), existing).Expect(t, http.StatusOK).Data()
 	if len(data["sent"].([]any)) != 1 || len(data["unsent"].([]any)) != 1 || len(data["users"].([]any)) != 1 {
 		t.Fatalf("unexpected invites %v", data)
 	}
@@ -668,8 +671,18 @@ func TestInvite(t *testing.T) {
 	if job["templateName"] != "InviteEmail" || job["props"].(map[string]any)["to"] != "test@example.com" {
 		t.Fatalf("unexpected email %v", job)
 	}
-	if rec := f.reload(t, &core.Record{Id: invited["id"].(string)}); rec.GetString("jwtSecret") == "" || rec.GetString("invitedById") != admin.Id {
+	rec := f.reload(t, &core.Record{Id: invited["id"].(string)})
+	if rec.GetString("jwtSecret") == "" || rec.GetString("invitedById") != admin.Id {
 		t.Fatal("expected a jwtSecret and the inviter")
+	}
+
+	// The secret signs the user's tokens, so the event must not log it.
+	ev, err := f.app.FindFirstRecordByData("events", "name", "users.invite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes := ev.GetString("changes"); strings.Contains(changes, "jwtSecret") || strings.Contains(changes, rec.GetString("jwtSecret")) {
+		t.Fatalf("expected the jwtSecret left out of the event, got %s", changes)
 	}
 
 	// Roles: only admins invite admins, viewers only invite viewers.
@@ -705,6 +718,7 @@ func TestInvite(t *testing.T) {
 		many[i] = one("u"+strings.Repeat("x", i)+"@example.com", "member")
 	}
 	invite(f.as(t, admin), many...).Expect(t, http.StatusBadRequest)
+	invite(f.as(t, admin), map[string]any{"email": "noname@example.com", "name": "", "role": "member"}).Expect(t, http.StatusBadRequest)
 
 	// Members are held to the allowed domains.
 	testutil.Save(t, f.app, "team_domains", map[string]any{"teamId": f.team.Id, "name": "acme.com", "createdById": admin.Id})

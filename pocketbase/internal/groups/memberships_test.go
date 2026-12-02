@@ -52,6 +52,7 @@ func TestGroupMembershipsList(t *testing.T) {
 		if groups := list(data["groups"]); len(groups) != 1 || groups[0]["id"] != group.Id {
 			t.Fatalf("unexpected groups: %v", groups)
 		}
+
 		// Policies for the document, the membership and the group.
 		if p := policies(res); len(p) != 3 || abilities(p[0])["read"] == false {
 			t.Fatalf("unexpected policies: %v", p)
@@ -65,6 +66,7 @@ func TestGroupMembershipsList(t *testing.T) {
 		c := admin.Post("/api/collections.list", nil).Expect(t, http.StatusOK).List()[0]
 		parent := admin.Post("/api/documents.create", map[string]any{"title": "Parent", "collectionId": c["id"], "publish": true}).
 			Expect(t, http.StatusOK).Data()["id"].(string)
+
 		// The child is shared first, then its parent.
 		share(parent)
 		admin.Post("/api/documents.add_group", map[string]any{"id": parent, "groupId": group.Id}).Expect(t, http.StatusOK)
