@@ -26,8 +26,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -90,7 +92,7 @@ type fixture struct {
 	app     core.App
 	handler http.Handler
 	gh      *fakeGitHub
-	p       *plugin
+	p       *Plugin
 	q       *jobs.Queue
 	events  *testutil.Events
 	team    *core.Record
@@ -127,6 +129,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.p = p
+	links.Register(app, deps, files.Config{SecretKey: "secret"}, p.UnfurlProvider())
 	f.handler = testutil.Handler(t, app)
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
@@ -347,12 +350,14 @@ func TestCanManageInstallation(t *testing.T) {
 	}
 }
 
-func (f *fixture) integration(t *testing.T, installationID int64, sources string) *core.Record {
+// integration saves a GitHub integration for an installation on the owner's
+// account.
+func (f *fixture) integration(t *testing.T, installationID int64, owner, sources string) *core.Record {
 	t.Helper()
 	authn := testutil.Save(t, f.app, integrations.AuthenticationsCollection, map[string]any{"service": Service, "teamId": f.team.Id, "scopes": []string{"issues:read"}})
 	data := map[string]any{
 		"service": Service, "type": "embed", "teamId": f.team.Id, "userId": f.admin.Id, "authenticationId": authn.Id,
-		"settings": map[string]any{"github": map[string]any{"installation": map[string]any{"id": installationID, "account": map[string]any{"id": 2, "name": "acme"}}}},
+		"settings": map[string]any{"github": map[string]any{"installation": map[string]any{"id": installationID, "account": map[string]any{"id": 2, "name": owner}}}},
 	}
 	if sources != "" {
 		data["issueSources"] = json.RawMessage(sources)
@@ -421,7 +426,7 @@ func TestWebhookTask(t *testing.T) {
 	repo := func(id, name string) string {
 		return `{"id":"` + id + `","name":"` + name + `","owner":{"id":"2","name":"acme"},"service":"github"}`
 	}
-	i := f.integration(t, 1, "["+repo("10", "api")+"]")
+	i := f.integration(t, 1, "acme", "["+repo("10", "api")+"]")
 	handle := func(event, payload string) {
 		t.Helper()
 		if err := f.p.handleWebhook(ctx, f.app, webhookProps{Event: event, Payload: json.RawMessage(payload)}); err != nil {
@@ -468,7 +473,7 @@ func TestWebhookTask(t *testing.T) {
 func TestIntegrationProcessors(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	plugin := f.p.integrationsPlugin()
+	plugin := f.p.Integrations()
 
 	// fetchSources reads every page of the installation's repositories.
 	var page []string
@@ -477,7 +482,7 @@ func TestIntegrationProcessors(t *testing.T) {
 	}
 	f.gh.set("GET api.github.com/installation/repositories", 200, `{"repositories":[`+strings.Join(page, ",")+`]}`)
 	f.gh.set("GET api.github.com/installation/repositories?2", 200, `{"repositories":[{"id":100,"name":"last","owner":{"id":2,"login":"acme"}}]}`)
-	i := f.integration(t, 1, "")
+	i := f.integration(t, 1, "acme", "")
 	sources, err := plugin.FetchSources(ctx, f.app, i)
 	if err != nil || len(sources) != 101 || sources[100].Name != "last" || sources[0].Owner.Name != "acme" {
 		t.Fatalf("sources %d %v", len(sources), err)
@@ -506,7 +511,7 @@ func TestIntegrationProcessors(t *testing.T) {
 
 	// An installation already removed on GitHub does not stop the
 	// integration from being destroyed, but other errors do.
-	gone := f.integration(t, 2, "")
+	gone := f.integration(t, 2, "acme", "")
 	if err := plugin.Uninstall(ctx, f.app, gone); err != nil {
 		t.Errorf("uninstalling a removed installation: %v", err)
 	}
@@ -522,7 +527,7 @@ func TestWebhookTaskEdgeCases(t *testing.T) {
 	repo := func(id, name string) string {
 		return `{"id":"` + id + `","name":"` + name + `","owner":{"id":"2","name":"acme"},"service":"github"}`
 	}
-	i := f.integration(t, 1, "["+repo("10", "api")+"]")
+	i := f.integration(t, 1, "acme", "["+repo("10", "api")+"]")
 
 	// A repository the sources already list is not added again.
 	err := f.p.handleWebhook(ctx, f.app, webhookProps{Event: "installation_repositories", Payload: json.RawMessage(
@@ -551,7 +556,7 @@ func TestWebhookTaskEdgeCases(t *testing.T) {
 	}
 
 	// An installation with no repositories has its empty sources stored.
-	empty := f.integration(t, 1, "")
+	empty := f.integration(t, 1, "acme", "")
 	if err := integrations.UpdateIssueSources(f.app, empty.Id, func([]integrations.IssueSource) []integrations.IssueSource {
 		return []integrations.IssueSource{}
 	}); err != nil {

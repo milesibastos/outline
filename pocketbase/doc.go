@@ -82,7 +82,8 @@ storage, search and collaboration follow.
   - internal/slack/: the Slack plugin (slack.post, the hooks and
     SlackProcessor); sign-in with Slack is in internal/auth.
   - internal/github/: the GitHub plugin (installing the GitHub app, its
-    webhooks and the repositories it reaches); plugins give the integration
+    webhooks, the repositories it reaches and unfurling issues, pull
+    requests and projects); plugins give the integration
     processors their uninstall hook and issue sources as an
     integrations.Plugin.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
