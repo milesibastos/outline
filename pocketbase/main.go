@@ -31,6 +31,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
@@ -90,6 +91,7 @@ func main() {
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	stars.Register(app, deps)
+	shares.Register(app, deps, shares.ConfigFromEnv())
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)

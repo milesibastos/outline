@@ -1,24 +1,22 @@
 package webhooks
 
 import (
-	"cmp"
 	"context"
-	"net/url"
 	"path"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // The presenters below are the Node presenters webhook payloads need that
 // the present package has no Go port of yet. Each names the file it
 // matches; move it to the present package when that model's API is ported
-// (comments #41, revisions W10, shares F3.3, views W14, teams W5), and
+// (comments #41, revisions W10, views W14, teams W5), and
 // call it from there.
 
 // presentView is server/presenters/view.ts.
@@ -82,69 +80,21 @@ func presentFileOperation(app core.App, f *core.Record) map[string]any {
 
 // presentShare is server/presenters/share.ts without options, as webhook
 // payloads present it: not for an admin, so without lastAccessedAt.
-// baseURL is the server's URL, whose protocol and port a share on a custom
-// domain keeps.
-func presentShare(app core.App, teamURL, baseURL string, s *core.Record) map[string]any {
-	var sourceTitle, sourcePath, documentTitle, documentURL any
-	if c, _ := app.FindRecordById("collections", s.GetString("outlineCollectionId")); c != nil {
-		sourceTitle, sourcePath = c.GetString("name"), urls.CollectionPath(c.GetString("name"), c.GetString("urlId"))
+func presentShare(app core.App, cfg auth.Config, s *core.Record) map[string]any {
+	find := func(collection, id string) *core.Record {
+		r, _ := app.FindRecordById(collection, id)
+		return r
 	}
-	if d, _ := app.FindRecordById("documents", s.GetString("documentId")); d != nil {
-		documentTitle, documentURL = d.GetString("title"), urls.DocumentPath(d.GetString("title"), d.GetString("urlId"))
-		if sourceTitle == nil {
-			sourceTitle, sourcePath = documentTitle, documentURL
-		}
+	m := present.ShareModels{
+		Share:      s,
+		Collection: find("collections", s.GetString("outlineCollectionId")),
+		Document:   find("documents", s.GetString("documentId")),
+		User:       find("users", s.GetString("userId")),
 	}
-	out := map[string]any{
-		"id":                    s.Id,
-		"sourceTitle":           sourceTitle,
-		"sourcePath":            sourcePath,
-		"collectionId":          present.Nullable(s.GetString("outlineCollectionId")),
-		"documentId":            present.Nullable(s.GetString("documentId")),
-		"documentTitle":         documentTitle,
-		"documentUrl":           documentURL,
-		"published":             s.GetBool("published"),
-		"url":                   shareURL(teamURL, baseURL, s),
-		"urlId":                 present.Nullable(s.GetString("urlId")),
-		"includeChildDocuments": s.GetBool("includeChildDocuments"),
-		"allowIndexing":         s.GetBool("allowIndexing"),
-		"allowSubscriptions":    s.GetBool("allowSubscriptions"),
-		"showLastUpdated":       s.GetBool("showLastUpdated"),
-		"showTOC":               s.GetBool("showTOC"),
-		"title":                 present.Nullable(s.GetString("title")),
-		"iconUrl":               present.Nullable(s.GetString("iconUrl")),
-		"expiresAt":             present.Time(s.GetDateTime("expiresAt")),
-		"views":                 s.GetInt("views"),
-		"domain":                present.Nullable(s.GetString("domain")),
-		"createdAt":             present.Time(s.GetDateTime("createdAt")),
-		"updatedAt":             present.Time(s.GetDateTime("updatedAt")),
+	if team := find("teams", s.GetString("teamId")); team != nil {
+		m.URL = auth.ShareURL(cfg, team, s)
 	}
-	if u, _ := app.FindRecordById("users", s.GetString("userId")); u != nil {
-		out["createdBy"] = present.User(u)
-	}
-	return out
-}
-
-// shareURL is Share.canonicalUrl: the custom domain, with the server's
-// protocol and port, or the share's path on the team's url.
-func shareURL(teamURL, baseURL string, s *core.Record) string {
-	if domain := s.GetString("domain"); domain != "" {
-		base, err := url.Parse(baseURL)
-		if err != nil || base.Scheme == "" {
-			return "https://" + domain
-		}
-
-		// URL.port is empty for the scheme's default port.
-		port := base.Port()
-		if (base.Scheme == "https" && port == "443") || (base.Scheme == "http" && port == "80") {
-			port = ""
-		}
-		if port != "" {
-			return base.Scheme + "://" + domain + ":" + port
-		}
-		return base.Scheme + "://" + domain
-	}
-	return teamURL + "/s/" + cmp.Or(s.GetString("urlId"), s.Id)
+	return present.Share(m, present.ShareOptions{})
 }
 
 // teamPreferences are TeamPreference's values: presentTeam drops other keys.

@@ -1,0 +1,442 @@
+package shares
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+)
+
+// --- shares.info -----------------------------------------------------------
+
+// info answers a public link's share with what its page shows when id is
+// sent, and otherwise the share of a collection or document, with the
+// share it inherits from a parent, for the share popover.
+func (h *handlers) info(r *service.Request, b api.Body) error {
+	id, err := readShareID(b, "id", true)
+	if err != nil {
+		return err
+	}
+	var ids [2]string
+	for i, key := range []string{"collectionId", "documentId"} {
+		if b.Set(key) {
+			if ids[i], err = b.ID(key); err != nil {
+				return err
+			}
+		}
+	}
+	collectionID, documentID := ids[0], ids[1]
+	if id == "" && collectionID == "" && documentID == "" {
+		return api.ValidationError("body: one of id, collectionId, or documentId is required")
+	}
+	if id != "" {
+		return h.publicInfo(r, id, collectionID, documentID)
+	}
+	if r.Actor == nil {
+		return api.AuthenticationError("Authentication required")
+	}
+	shares, err := h.withParent(r, collectionID, documentID)
+	if err != nil {
+		return err
+	}
+	if len(shares) == 0 {
+		return r.E.NoContent(http.StatusNoContent)
+	}
+	data := make([]map[string]any, len(shares))
+	ps := make([]*policy.Share, len(shares))
+	for i, s := range shares {
+		data[i] = h.present(s, present.ShareOptions{IsAdmin: r.Actor.IsAdmin()})
+		ps[i] = s.Share
+	}
+	return api.OK(r.E, map[string]any{
+		"data":     map[string]any{"shares": data},
+		"policies": policies(r, ps...),
+	})
+}
+
+// readShareID reads a zodShareIdType key: a uuid or a share slug. It is ""
+// when the key is not set and optional.
+func readShareID(b api.Body, key string, optional bool) (string, error) {
+	if optional && !b.Set(key) {
+		return "", nil
+	}
+	id, _, _ := api.Get[string](b, key)
+	if _, ok := urls.CanonicalUUID(id); !ok && !slugRe.MatchString(id) {
+		return "", api.ValidationError("%s: Must be a valid UUID or share slug", key)
+	}
+	return id, nil
+}
+
+// publicInfo answers shares.info for a public link.
+func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID string) error {
+	team, err := auth.TeamForRequest(r.E, h.deps.Auth)
+	if err != nil {
+		return err
+	}
+	var teamID string
+	if team != nil {
+		teamID = team.Id
+	}
+	ps, err := loadPublic(r.E.App, id, collectionID, documentID, teamID)
+	if err != nil {
+		return err
+	}
+
+	// A signed in viewer who can read them sees them as a member.
+	var collection *policy.Collection
+	var document *policy.Document
+	if r.Actor != nil {
+		if ps.collection != nil {
+			if collection, err = policy.LoadCollection(r.E.App, r.Actor, ps.collection); err != nil {
+				return err
+			}
+		}
+		if ps.document != nil {
+			if document, err = policy.LoadDocument(r.E.App, r.Actor, ps.document); err != nil {
+				return err
+			}
+		}
+	}
+	pub := present.PublicOptions{
+		ShareID:          ps.share.Id,
+		IncludeUpdatedAt: ps.share.GetBool("showLastUpdated"),
+		SignURL: func(key string) (string, error) {
+			return h.cfg.Files.SignedURL(key, present.SignedURLExpiry)
+		},
+	}
+	var collectionData, documentData any
+	if ps.collection != nil {
+		if collection != nil && policy.CanCollection(r.Actor, "read", collection) {
+			collectionData, err = r.Present.Collection(r.Ctx, ps.collection, present.CollectionOptions{})
+		} else {
+			collectionData, err = r.Present.PublicCollection(r.Ctx, ps.collection, pub)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if ps.document != nil {
+		if document != nil && policy.CanDocument(r.Actor, "read", document) {
+			documentData, err = r.Present.Document(r.Ctx, document, present.DocumentOptions{})
+		} else {
+			documentData, err = r.Present.PublicDocument(r.Ctx, ps.document, pub)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	s, err := loadOne(r.E.App, r.Actor, ps.share)
+	if err != nil {
+		return err
+	}
+	opts := present.ShareOptions{IsPublic: true}
+	if r.Actor != nil {
+		opts.IsAdmin = r.Actor.IsAdmin() && r.Actor.TeamID() == s.GetString("teamId")
+		opts.IsPublic = !policy.CanShare(r.Actor, "read", s.Share)
+	}
+	brandingPublic, _ := policy.TeamPreference(ps.team, "publicBranding").(bool)
+	return api.OK(r.E, map[string]any{
+		"data": map[string]any{
+			"shares":     []any{h.present(s, opts)},
+			"sharedTree": ps.tree,
+			"team":       present.PublicTeam(ps.team, brandingPublic),
+			"collection": collectionData,
+			"document":   documentData,
+		},
+		"policies": policies(r, s.Share),
+	})
+}
+
+// publicShare is what a public link shows (loadPublicShare).
+type publicShare struct {
+	share, team *core.Record
+
+	// collection is the shared collection, nil for a document share.
+	collection *core.Record
+
+	// document is the shared document, or the document of the tree that
+	// was asked for.
+	document *core.Record
+
+	// tree is the shared collection or document with the documents under
+	// it, nil when child documents are not shared.
+	tree *node
+}
+
+// loadPublic is loadPublicShare: the published, live share with the id or
+// urlId (which needs teamID), and the collection or document of it that was
+// asked for. A share that does not exist, has expired, belongs to another
+// workspace or a suspended one, or shares something archived is not found;
+// a share whose workspace or collection no longer allows sharing is
+// refused.
+func loadPublic(app core.App, id, collectionID, documentID, teamID string) (*publicShare, error) {
+	where := dbx.HashExp{"revokedAt": "", "published": true}
+	if _, isUUID := urls.CanonicalUUID(id); !isUUID && slugRe.MatchString(id) {
+		if teamID == "" {
+			return nil, api.InvalidRequestError("teamId required for fetching share using urlId")
+		}
+		where["urlId"], where["teamId"] = id, teamID
+	} else {
+		where["id"] = id
+	}
+	rec, err := findShare(app, where)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, api.NotFoundError()
+	}
+	ps := &publicShare{share: rec}
+	if ps.team, err = liveRecord(app, "teams", rec.GetString("teamId")); err != nil {
+		return nil, err
+	}
+	if ps.collection, err = liveRecord(app, "collections", rec.GetString("outlineCollectionId")); err != nil {
+		return nil, err
+	}
+	shared, err := findDocument(app, rec.GetString("documentId"))
+	if err != nil {
+		return nil, err
+	}
+	var parent *core.Record
+	if shared != nil {
+		if parent, err = liveRecord(app, "collections", shared.GetString("outlineCollectionId")); err != nil {
+			return nil, err
+		}
+	}
+
+	expiresAt := rec.GetDateTime("expiresAt")
+	if ps.team == nil ||
+		(!expiresAt.IsZero() && !expiresAt.Time().After(time.Now())) ||
+		(teamID != "" && rec.GetString("teamId") != teamID) ||
+		!ps.team.GetDateTime("suspendedAt").IsZero() ||
+		(ps.collection != nil && !ps.collection.GetDateTime("archivedAt").IsZero()) ||
+		(shared != nil && !shared.GetDateTime("archivedAt").IsZero()) {
+		return nil, api.NotFoundError()
+	}
+
+	draftWithoutCollection := shared != nil && shared.GetDateTime("publishedAt").IsZero() && shared.GetString("outlineCollectionId") == ""
+	associated := ps.collection
+	if associated == nil {
+		associated = parent
+	}
+	if !ps.team.GetBool("sharing") || (!draftWithoutCollection && (associated == nil || !associated.GetBool("sharing"))) {
+		return nil, api.AuthorizationError()
+	}
+
+	switch {
+	case ps.collection != nil:
+		ps.tree = collectionTree(ps.collection)
+	case shared != nil && rec.GetBool("includeChildDocuments") && associated != nil:
+		ps.tree = documentTree(associated, shared.Id)
+	}
+	if ps.tree != nil && rec.GetString("domain") != "" {
+		ps.tree.URL = ""
+	}
+
+	if collectionID != "" && collectionID != rec.GetString("outlineCollectionId") {
+		return nil, api.AuthorizationError()
+	}
+	ps.document = shared
+	if documentID != "" && documentID != rec.GetString("documentId") {
+		doc, err := findDocument(app, documentID)
+		if err != nil {
+			return nil, err
+		}
+		if doc == nil || doc.GetDateTime("publishedAt").IsZero() {
+			return nil, api.NotFoundError()
+		}
+		accessible := rec.GetString("documentId") == doc.Id
+		if rec.GetBool("includeChildDocuments") {
+			accessible = list.ExistInSlice(doc.Id, ps.tree.ids())
+		}
+		if !accessible {
+			return nil, api.AuthorizationError()
+		}
+		ps.document = doc
+	}
+	if ps.document != nil && isTrialImport(ps.document) {
+		return nil, api.PaymentRequiredError()
+	}
+	return ps, nil
+}
+
+// liveRecord finds a record that is not deleted, or nil.
+func liveRecord(app core.App, collection, id string) (*core.Record, error) {
+	if id == "" {
+		return nil, nil
+	}
+	return auth.LiveRecord(app, collection, id)
+}
+
+// isTrialImport is Document.isTrialImport: imported during a trial, so not
+// shown until the workspace upgrades.
+func isTrialImport(d *core.Record) bool {
+	var meta struct {
+		Trial bool `json:"trial"`
+	}
+	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+	return d.GetString("importId") != "" && meta.Trial
+}
+
+// withParent is loadShareWithParent: the live share of the collection or
+// document, and for a document the published share it inherits, from its
+// collection or else from the nearest parent document shared with its
+// children. It is empty when there is neither.
+func (h *handlers) withParent(r *service.Request, collectionID, documentID string) ([]*share, error) {
+	app, a := r.E.App, r.Actor
+	where := dbx.HashExp{"revokedAt": "", "teamId": a.TeamID()}
+	if collectionID != "" {
+		where["outlineCollectionId"] = collectionID
+	} else {
+		where["documentId"] = documentID
+	}
+	rec, err := findShare(app, where)
+	if err != nil {
+		return nil, err
+	}
+	var own *share
+	if rec != nil {
+		if own, err = loadOne(app, a, rec); err != nil {
+			return nil, err
+		}
+	}
+
+	if collectionID != "" {
+		if own == nil {
+			return nil, nil
+		}
+		if err := authorize(r, "read", own); err != nil {
+			return nil, err
+		}
+		if !policy.CanCollection(a, "read", own.Collection) {
+			return nil, api.AuthorizationError()
+		}
+		return []*share{own}, nil
+	}
+
+	var document *policy.Document
+	if own != nil {
+		if err := authorize(r, "read", own); err != nil {
+			return nil, err
+		}
+		if !policy.CanDocument(a, "read", own.Document) {
+			return nil, api.AuthorizationError()
+		}
+		document = own.Document
+	} else {
+		rec, err := findDocument(app, documentID)
+		if err != nil {
+			return nil, err
+		}
+		if rec != nil {
+			if document, err = policy.LoadDocument(app, a, rec); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if document == nil || !policy.CanDocument(a, "read", document) {
+		return nil, nil
+	}
+
+	out := []*share{}
+	if own != nil {
+		out = append(out, own)
+	}
+	parent, err := h.parentShare(r, document)
+	if err != nil {
+		return nil, err
+	}
+	if parent != nil {
+		out = append(out, parent)
+	}
+	return out, nil
+}
+
+// parentShare is the published, unexpired share a document inherits: its
+// collection's, when the actor can read it, else the first of its parent
+// documents' shares that include children. Drafts and archived documents
+// are not in the shared tree, so they inherit none from a parent document.
+func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, error) {
+	app, a := r.E.App, r.Actor
+	collectionID := d.GetString("outlineCollectionId")
+	if collectionID == "" {
+		return nil, nil
+	}
+	live := dbx.And(
+		dbx.HashExp{"revokedAt": "", "published": true, "teamId": a.TeamID()},
+		dbx.Or(dbx.HashExp{"expiresAt": ""}, dbx.NewExp("[[expiresAt]] > {:now}", dbx.Params{"now": types.NowDateTime().String()})),
+	)
+	rec, err := findShare(app, live, dbx.HashExp{"outlineCollectionId": collectionID})
+	if err != nil {
+		return nil, err
+	}
+	if rec != nil {
+		s, err := loadOne(app, a, rec)
+		if err != nil {
+			return nil, err
+		}
+		if policy.CanShare(a, "read", s.Share) && policy.CanCollection(a, "read", s.Collection) {
+			return s, nil
+		}
+	}
+
+	if d.IsDraft() || !d.GetDateTime("archivedAt").IsZero() {
+		return nil, nil
+	}
+	parents, err := parentDocumentIDs(app, d.Record)
+	if err != nil || len(parents) == 0 {
+		return nil, err
+	}
+	var recs []*core.Record
+	err = app.RecordQuery(sharesName).
+		AndWhere(live).
+		AndWhere(dbx.HashExp{"includeChildDocuments": true, "documentId": list.ToInterfaceSlice(parents)}).
+		OrderBy("createdAt ASC").
+		All(&recs)
+	if err != nil {
+		return nil, err
+	}
+	shares, err := load(app, a, recs...)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range shares {
+		if policy.CanShare(a, "read", s.Share) && policy.CanDocument(a, "read", s.Document) {
+			return s, nil
+		}
+	}
+	return nil, nil
+}
+
+// parentDocumentIDs is Document.findAllParentDocumentIds: the document's
+// live ancestors, nearest first.
+func parentDocumentIDs(app core.App, d *core.Record) ([]string, error) {
+	parent := d.GetString("parentDocumentId")
+	if parent == "" {
+		return nil, nil
+	}
+	var ids []string
+	err := app.DB().NewQuery(`
+		WITH RECURSIVE parents(id, parentDocumentId, depth) AS (
+			SELECT id, parentDocumentId, 1 FROM documents WHERE id = {:parent} AND deletedAt = ''
+			UNION ALL
+			SELECT d.id, d.parentDocumentId, p.depth + 1 FROM documents d
+			JOIN parents p ON d.id = p.parentDocumentId
+			WHERE d.deletedAt = ''
+		)
+		SELECT id FROM parents ORDER BY depth`).
+		Bind(dbx.Params{"parent": parent}).
+		Column(&ids)
+	return ids, err
+}

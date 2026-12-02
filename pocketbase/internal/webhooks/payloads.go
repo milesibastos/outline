@@ -59,12 +59,6 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 	}
 	user := func(m *core.Record) any { return present.User(find("users", m.GetString("userId"))) }
 	group := func(m *core.Record) (any, error) { return d.group(app, find("groups", m.GetString("groupId"))) }
-	teamURL := func() string {
-		if t := find("teams", ev.TeamID); t != nil {
-			return auth.TeamURL(d.deps.Auth, t)
-		}
-		return d.deps.Auth.URL
-	}
 
 	switch ns, action, _ := strings.Cut(ev.Name, "."); ns {
 	case "attachments":
@@ -199,7 +193,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "shares":
 		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentShare(app, teamURL(), d.deps.Auth.URL, r)
+			return presentShare(app, d.deps.Auth, r)
 		}))
 
 	case "webhookSubscriptions":
