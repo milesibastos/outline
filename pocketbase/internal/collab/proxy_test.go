@@ -136,7 +136,17 @@ func TestProxyCountsCollaborationSessions(t *testing.T) {
 
 	first.Close()
 	second.Close()
-	waitFor(t, func() bool { return !SessionExists(app, "abc") })
+	s := sessionsOf(app)
+	waitFor(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.count["abc"] == 0
+	})
+
+	// The document counts as open for a while after its last connection.
+	if !SessionExists(app, "abc") {
+		t.Fatal("the session ended without the grace period")
+	}
 }
 
 // waitFor waits until cond holds, as a closed connection ends its proxied

@@ -149,8 +149,13 @@ func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 		t.Fatal("state was replaced while a session is open")
 	}
 
-	// Once the last session closes.
+	// Not until the sidecar had time to store the room once the last
+	// session closed.
 	s.close(e.app, e.doc.Id)
+	if e.flatten(time.Now()) {
+		t.Fatal("state was replaced right after the last session closed")
+	}
+	s.closed[e.doc.Id] = time.Now().Add(-closeGrace)
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
 	}

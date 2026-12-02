@@ -21,15 +21,21 @@ import (
 // its clients can connect again before a document counts as closed. The
 // counts here start empty with the process, so every document counts as
 // open for as long after the proxy starts serving.
+//
+// A document also counts as open for closeGrace after its last connection
+// closes, which Outline does not do: the sidecar stores the room after its
+// last connection leaves, and state flattened before that store arrives
+// would refuse it as a save of an earlier generation, losing the last edits.
 
 // SessionExists is collaborationSessionExists: whether a collaboration
-// connection to the document is open, or may be about to open again after
-// the server started.
+// connection to the document is open, closed moments ago, or may be about
+// to open again after the server started.
 func SessionExists(app core.App, documentID string) bool {
 	s := sessionsOf(app)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.count[documentID] > 0 || time.Now().Before(s.reconnecting)
+	now := time.Now()
+	return s.count[documentID] > 0 || now.Before(s.reconnecting) || now.Before(s.closed[documentID].Add(closeGrace))
 }
 
 // sessionsKey is where an app keeps its open sessions.
@@ -42,6 +48,11 @@ const sessionsKey = "outlineCollaborationSessions"
 // SessionExtension lives without a refresh.
 const reconnectGrace = 90 * time.Second
 
+// closeGrace is how long after its last connection closes a document still
+// counts as open, so that the sidecar's last store of the room lands first.
+// It is shorter than the delay of FlattenDocumentStateTask.
+const closeGrace = 30 * time.Second
+
 // sessions counts open collaboration connections per document.
 type sessions struct {
 	mu    sync.Mutex
@@ -50,12 +61,15 @@ type sessions struct {
 	// reconnecting is when clients connected to an earlier process are
 	// expected to have connected again.
 	reconnecting time.Time
-	closed       func(app core.App, documentID string)
+	// closed holds when the last connection to a document closed, for
+	// closeGrace.
+	closed  map[string]time.Time
+	onClose func(app core.App, documentID string)
 }
 
 func sessionsOf(app core.App) *sessions {
 	return app.Store().GetOrSet(sessionsKey, func() any {
-		return &sessions{count: map[string]int{}}
+		return &sessions{count: map[string]int{}, closed: map[string]time.Time{}}
 	}).(*sessions)
 }
 
@@ -68,16 +82,23 @@ func (s *sessions) open(documentID string) {
 // close ends a connection, and calls the onClosed function when it was the
 // last one to the document.
 func (s *sessions) close(app core.App, documentID string) {
+	now := time.Now()
 	s.mu.Lock()
 	s.count[documentID]--
 	last := s.count[documentID] <= 0
 	if last {
 		delete(s.count, documentID)
+		for id, at := range s.closed {
+			if !now.Before(at.Add(closeGrace)) {
+				delete(s.closed, id)
+			}
+		}
+		s.closed[documentID] = now
 	}
-	closed := s.closed
+	onClose := s.onClose
 	s.mu.Unlock()
-	if last && closed != nil {
-		closed(app, documentID)
+	if last && onClose != nil {
+		onClose(app, documentID)
 	}
 }
 
@@ -86,7 +107,7 @@ func (s *sessions) close(app core.App, documentID string) {
 func (s *sessions) onClosed(fn func(app core.App, documentID string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closed = fn
+	s.onClose = fn
 }
 
 // serving records that the proxy started accepting connections at now.
