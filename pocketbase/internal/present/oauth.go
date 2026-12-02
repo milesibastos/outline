@@ -11,21 +11,13 @@ import (
 // secret is the decrypted client secret, included only when it is not
 // empty: callers pass it only when the credential may manage clients.
 func OAuthClient(c *core.Record, secret string) map[string]any {
-	out := map[string]any{
-		"id":            c.Id,
-		"name":          c.GetString("name"),
-		"description":   Nullable(c.GetString("description")),
-		"developerName": Nullable(c.GetString("developerName")),
-		"developerUrl":  Nullable(c.GetString("developerUrl")),
-		"avatarUrl":     Nullable(c.GetString("avatarUrl")),
-		"clientId":      c.GetString("clientId"),
-		"clientType":    c.GetString("clientType"),
-		"redirectUris":  oauthStrings(c, "redirectUris"),
-		"published":     c.GetBool("published"),
-		"lastActiveAt":  Time(c.GetDateTime("lastActiveAt")),
-		"createdAt":     Time(c.GetDateTime("createdAt")),
-		"updatedAt":     Time(c.GetDateTime("updatedAt")),
-	}
+	out := PublishedOAuthClient(c)
+	out["id"] = c.Id
+	out["clientType"] = c.GetString("clientType")
+	out["redirectUris"] = oauthStrings(c, "redirectUris")
+	out["lastActiveAt"] = Time(c.GetDateTime("lastActiveAt"))
+	out["createdAt"] = Time(c.GetDateTime("createdAt"))
+	out["updatedAt"] = Time(c.GetDateTime("updatedAt"))
 	if secret != "" {
 		out["clientSecret"] = secret
 	}

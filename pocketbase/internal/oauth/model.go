@@ -1,10 +1,9 @@
 package oauth
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -159,16 +158,8 @@ func FindClientByRegistrationToken(app core.App, token string) (*Client, error) 
 
 // findClient returns the first live client matching where, or nil.
 func findClient(app core.App, where dbx.Expression) (*Client, error) {
-	r := &core.Record{}
-	err := app.RecordQuery(ClientsCollection).
-		AndWhere(where).
-		AndWhere(dbx.HashExp{"deletedAt": ""}).
-		Limit(1).
-		One(r)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	r, err := findLive(app, ClientsCollection, where)
+	if err != nil || r == nil {
 		return nil, err
 	}
 	return &Client{r}, nil
@@ -194,7 +185,7 @@ func validateClient(c Client, changed func(field string) bool) error {
 	tooLong := func(field string, max int) error {
 		return invalid(field, fmt.Sprintf("%s must be %d characters or less", field, max))
 	}
-	length := func(field string) int { return len([]rune(c.GetString(field))) }
+	length := func(field string) int { return utf8.RuneCountInString(c.GetString(field)) }
 
 	name := c.GetString("name")
 

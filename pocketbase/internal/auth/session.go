@@ -90,21 +90,31 @@ func RequireUser(cfg Config) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRequireUser",
 		Func: func(e *core.RequestEvent) error {
-			s, err := sessionUser(e, cfg)
-			if err == nil {
-				err = s.authorize(e)
-			}
-			if err != nil {
+			if err := Authenticate(e, cfg); err != nil {
 				var authErr *Error
 				if errors.As(err, &authErr) {
 					return apiError(e, authErr)
 				}
 				return err
 			}
-			s.set(e)
 			return e.Next()
 		},
 	}
+}
+
+// Authenticate is RequireUser for a route that answers errors in its own
+// format: it loads the session the same way, and returns the error (an
+// *Error) instead of answering it.
+func Authenticate(e *core.RequestEvent, cfg Config) error {
+	s, err := sessionUser(e, cfg)
+	if err == nil {
+		err = s.authorize(e)
+	}
+	if err != nil {
+		return err
+	}
+	s.set(e)
+	return nil
 }
 
 // RequireAppSession is route middleware, bound after RequireUser, for
@@ -113,12 +123,21 @@ func RequireAppSession() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRequireAppSession",
 		Func: func(e *core.RequestEvent) error {
-			if CurrentAuthType(e) != AuthTypeApp {
-				return apiError(e, errAuthorization("Invalid authentication type"))
+			if err := CheckAppSession(e); err != nil {
+				return apiError(e, err)
 			}
 			return e.Next()
 		},
 	}
+}
+
+// CheckAppSession is RequireAppSession for a route that answers errors in
+// its own format: it refuses a request not made with a session.
+func CheckAppSession(e *core.RequestEvent) *Error {
+	if CurrentAuthType(e) != AuthTypeApp {
+		return errAuthorization("Invalid authentication type")
+	}
+	return nil
 }
 
 // CurrentUser returns the workspace user and workspace RequireUser loaded.

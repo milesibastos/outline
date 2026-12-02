@@ -29,7 +29,7 @@ dropped server/models/decorators/**                 # Sequelize decorators
 ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook and OAuth client secrets; other encrypted columns still store plain values
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
-partial server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/migrations # validators and credential generation; refresh token lookups and copied logo cleanup are F8.3
+partial server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/migrations # validators, credential generation and token lookups; copied logo cleanup is F8.3
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
@@ -92,6 +92,7 @@ dropped server/utils/SearchProviderManager.ts       # one search implementation 
 partial server/utils/permissions.ts                 pocketbase/internal/policy
 ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # files.Archive
 ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
+ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
 todo    server/utils/sitemap.ts                     # F8.1
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
@@ -234,10 +235,10 @@ partial server/routes/auth/**                       pocketbase/internal/auth # /
 todo    server/routes/errors.ts                     # F8.1
 partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: share pages (renderShare), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors, embeds and shares routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
-partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are F8.3
+partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
 todo    server/routes/{shares,embeds}.ts            # F8.2
-todo    server/routes/oauth/**                      # F8.3
+ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 todo    server/{routes/,}mcp/**                     # F7.4
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
 todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails

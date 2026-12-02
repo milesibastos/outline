@@ -18,10 +18,11 @@ import (
 var Audited = []string{ClientsCollection, AuthenticationsCollection}
 
 // Register binds the client validators, the oauthClients.* and
-// oauthAuthentications.* endpoints and, when q is not nil, the event
-// processors that revoke grants. deps must already have its defaults
-// applied (service.Deps.WithDefaults).
-func Register(app core.App, deps service.Deps, q *jobs.Queue) {
+// oauthAuthentications.* endpoints, the /oauth routes with the discovery
+// documents and, when q is not nil, the event processors that revoke
+// grants. deps must already have its defaults applied
+// (service.Deps.WithDefaults); cfg gets its defaults here.
+func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 	app.OnRecordValidate(ClientsCollection).BindFunc(func(e *core.RecordEvent) error {
 		if err := validateClient(Client{e.Record}, changedFields(e.Record)); err != nil {
 			return err
@@ -46,9 +47,10 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue) {
 		return e.Next()
 	})
 
-	h := &handlers{deps: deps}
+	h := &handlers{deps: deps, cfg: cfg.withDefaults()}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, h.routes())
+		h.bindRoutes(se.Router)
 		return se.Next()
 	})
 	if q != nil {
@@ -62,7 +64,8 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue) {
 func RegisterProcessors(q *jobs.Queue) {
 	q.Processor("OAuthClientDeletedProcessor", []string{"oauthClients.delete"},
 		func(_ context.Context, app core.App, ev events.Event) error {
-			return revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})
+			_, err := revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})
+			return err
 		})
 
 	q.Processor("OAuthClientUnpublishedProcessor", []string{"oauthClients.update"},
@@ -80,18 +83,24 @@ func RegisterProcessors(q *jobs.Queue) {
 			}
 
 			// Users outside the client's workspace lose access.
-			return revokeGrants(app, dbx.And(
+			_, err = revokeGrants(app, dbx.And(
 				dbx.HashExp{"oauthClientId": c.Id},
 				dbx.NewExp("[[userId]] NOT IN (SELECT [[id]] FROM {{users}} WHERE [[teamId]] = {:team} AND [[deletedAt]] = '')", dbx.Params{"team": team}),
 			))
+			return err
 		})
 }
 
 // revokeGrants soft deletes the live oauth_authentications matching where,
-// as OAuthAuthentication.destroy does, without hooks or events.
-func revokeGrants(app core.App, where dbx.Expression) error {
-	_, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
+// as OAuthAuthentication.destroy does, without hooks or events, and returns
+// how many it revoked. The update is atomic, so of concurrent requests
+// revoking one grant only one revokes it.
+func revokeGrants(app core.App, where dbx.Expression) (int64, error) {
+	res, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
 		dbx.Params{"deletedAt": types.NowDateTime().String()},
 		dbx.And(where, dbx.HashExp{"deletedAt": ""})).Execute()
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

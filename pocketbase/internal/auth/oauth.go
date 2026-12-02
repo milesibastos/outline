@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"cmp"
 	"database/sql"
 	"errors"
 	"slices"
@@ -11,7 +10,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
@@ -62,10 +60,6 @@ func RequestTeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string 
 
 const scopeKey = "outline.scope"
 
-// oauthActivityInterval is how stale lastActiveAt may be before a request
-// writes it again, as in OAuthAuthentication.updateActiveAt.
-const oauthActivityInterval = 5 * time.Minute
-
 // oauthSession loads the user of an OAuth access token, checking it has not
 // expired.
 func oauthSession(e *core.RequestEvent, token string, fromCookie bool) (*session, error) {
@@ -85,17 +79,24 @@ func oauthSession(e *core.RequestEvent, token string, fromCookie bool) (*session
 	if err != nil {
 		return nil, err
 	}
-	client, err := liveRecord(e.App, "oauth_clients", authn.GetString("oauthClientId"))
-	if err != nil || client == nil {
-		return nil, cmp.Or(err, error(invalid))
+	live := func(collection, id string) (*core.Record, error) {
+		r, err := LiveRecord(e.App, collection, id)
+		if err == nil && r == nil {
+			err = invalid
+		}
+		return r, err
 	}
-	user, err := liveRecord(e.App, "users", authn.GetString("userId"))
-	if err != nil || user == nil {
-		return nil, cmp.Or(err, error(invalid))
+	client, err := live("oauth_clients", authn.GetString("oauthClientId"))
+	if err != nil {
+		return nil, err
 	}
-	team, err := liveRecord(e.App, "teams", user.GetString("teamId"))
-	if err != nil || team == nil {
-		return nil, cmp.Or(err, error(invalid))
+	user, err := live("users", authn.GetString("userId"))
+	if err != nil {
+		return nil, err
+	}
+	team, err := live("teams", user.GetString("teamId"))
+	if err != nil {
+		return nil, err
 	}
 	if authn.GetDateTime("accessTokenExpiresAt").Time().Before(time.Now()) {
 		return nil, errAuthentication("Access token is expired")
@@ -116,9 +117,9 @@ func oauthSession(e *core.RequestEvent, token string, fromCookie bool) (*session
 	}, nil
 }
 
-// liveRecord returns the record unless it is missing or deleted, in which
+// LiveRecord returns the record unless it is missing or deleted, in which
 // case it returns nil.
-func liveRecord(app core.App, collection, id string) (*core.Record, error) {
+func LiveRecord(app core.App, collection, id string) (*core.Record, error) {
 	r, err := app.FindRecordById(collection, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -145,19 +146,8 @@ func oauthCanAccess(path string, scope []string) bool {
 	return api.CanAccess(path, scope)
 }
 
-// touchOAuth records that an access token and its client were used, at most
-// every five minutes. Raw updates leave updatedAt alone, as Node's silent
-// saves do.
+// touchOAuth records that an access token and its client were used.
 func touchOAuth(e *core.RequestEvent, authn, client *core.Record) {
-	now := types.NowDateTime().String()
-	for _, r := range []*core.Record{authn, client} {
-		if last := r.GetDateTime("lastActiveAt"); !last.IsZero() && time.Since(last.Time()) <= oauthActivityInterval {
-			continue
-		}
-		_, err := e.App.NonconcurrentDB().Update(r.Collection().Name,
-			dbx.Params{"lastActiveAt": now}, dbx.HashExp{"id": r.Id}).Execute()
-		if err != nil {
-			e.App.Logger().Warn("Could not update lastActiveAt", "collection", r.Collection().Name, "id", r.Id, "error", err)
-		}
-	}
+	touchLastActive(e, authn)
+	touchLastActive(e, client)
 }
