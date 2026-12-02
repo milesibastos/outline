@@ -13,12 +13,3 @@ func BaseURL(cfg Config, e *core.RequestEvent) string {
 	}
 	return api.RequestScheme(e) + "://" + e.Request.Host
 }
-
-// TeamBaseURL is Team.url: the workspace's own URL when cloud hosted,
-// otherwise BaseURL.
-func TeamBaseURL(cfg Config, e *core.RequestEvent, team *core.Record) string {
-	if u := teamURL(cfg, team); u != "" {
-		return u
-	}
-	return BaseURL(cfg, e)
-}
