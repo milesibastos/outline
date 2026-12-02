@@ -36,11 +36,13 @@ partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # h
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
-partial server/models/{User,Team,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/{User,Team,TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents # memberships that grant access
-partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events # validation, touching updatedAt, modelId of member events
+partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events pocketbase/internal/present # validation, filterByMember (groups.list userId), memberCount (present.Groups), touching updatedAt, namespace and modelId of member events
 
-dropped server/storage/{database,redis,LockHelper,QueryHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
+dropped server/storage/{database,redis,LockHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
+partial server/storage/QueryHelper.ts               pocketbase/internal/groups # likeContains (containsText); the rest is Sequelize plumbing
 ported  server/storage/files/**                     pocketbase/internal/files # PocketBase's filesystem replaces Local and S3 storage
 ported  plugins/storage/server/**                   pocketbase/internal/files # files.create and files.get
 ported  plugins/search-postgres/server/**           pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector
@@ -87,7 +89,7 @@ ported  server/queues/tasks/base/**                 pocketbase/internal/jobs # B
 ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
 dropped server/queues/processors/DebounceProcessor.ts    # jobs carry a delay and a key (internal/jobs)
-partial server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/service pocketbase/internal/collab # disconnects on access changes; F5.3 makes it event driven
+partial server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/service pocketbase/internal/collab pocketbase/internal/groups # disconnects on access changes (groups.add_user, remove_user and delete in internal/groups); F5.3 makes it event driven
 partial server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/collections # exports enqueue their task; the zip tasks are F2.11
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
@@ -214,8 +216,8 @@ ported  shared/utils/color.ts                       pocketbase/internal/present
 ported  shared/utils/naturalSort.ts                 pocketbase/internal/natural
 ported  shared/helpers/FilterHelper.ts              pocketbase/internal/filter
 partial shared/helpers/AuthenticationHelper.ts      pocketbase/internal/auth/apikeys.go # API key scopes
-partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections # limits and cookie names copied to Go
-partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth # URL and file type checks
+partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/groups # limits and cookie names copied to Go (GroupValidation, MAX_AVATAR_DISPLAY in internal/groups)
+partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth pocketbase/internal/groups # URL and file type checks; containsUrl in group names
 partial shared/types/**                             pocketbase/internal/policy pocketbase/internal/present # enums such as roles and permissions
 
 # --- Plugins -----------------------------------------------------------------
