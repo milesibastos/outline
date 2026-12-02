@@ -1,7 +1,6 @@
 package notifications
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -279,8 +278,14 @@ func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.E
 	mentioned := map[string]bool{}
 	var toSubscribe []*core.Record
 	for _, m := range mentionsOf(mentions, "user") {
-		actorID := cmp.Or(m.ActorID, ev.ActorID)
-		recipient := findUser(app, m.ModelID)
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return err
+		}
+		recipient, err := findUser(app, m.ModelID)
+		if err != nil {
+			return err
+		}
 		if recipient == nil || recipient.Id == actorID {
 			continue
 		}
@@ -301,10 +306,15 @@ func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.E
 
 	// Members of mentioned groups are notified but not subscribed.
 	for _, m := range mentionsOf(mentions, "group") {
-		if !mentionable(app, m.ModelID) {
+		if ok, err := mentionable(app, m.ModelID); err != nil {
+			return err
+		} else if !ok {
 			continue
 		}
-		actorID := cmp.Or(m.ActorID, ev.ActorID)
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return err
+		}
 		members, err := groupMembers(app, m.ModelID, actorID, "documents.group_mentioned", readers)
 		if err != nil {
 			return err
@@ -341,9 +351,9 @@ func (t *tasks) documentAddUser(ctx context.Context, app core.App, ev events.Eve
 		app.Logger().Info("permission not available in the DocumentAddUserNotificationsTask event", "name", ev.Name, "modelId", ev.ModelID)
 		return nil
 	}
-	recipient := activeUser(app, ev.UserID)
-	if recipient == nil || !subscribedTo(recipient, "documents.add_user") {
-		return nil
+	recipient, err := activeUser(app, ev.UserID)
+	if err != nil || recipient == nil || !subscribedTo(recipient, "documents.add_user") {
+		return err
 	}
 	d, err := documents.Find(app, ev.DocumentID, false)
 	if err != nil || d == nil {
@@ -369,9 +379,9 @@ func (t *tasks) documentAddUser(ctx context.Context, app core.App, ev events.Eve
 // documentAddOwner is DocumentAddOwnerNotificationsTask: it notifies a user
 // made an owner of a document they can read.
 func (t *tasks) documentAddOwner(ctx context.Context, app core.App, ev events.Event) error {
-	recipient := activeUser(app, ev.UserID)
-	if recipient == nil || !subscribedTo(recipient, "documents.add_owner") {
-		return nil
+	recipient, err := activeUser(app, ev.UserID)
+	if err != nil || recipient == nil || !subscribedTo(recipient, "documents.add_owner") {
+		return err
 	}
 	d, err := ownedDocument(app, recipient, ev.DocumentID)
 	if err != nil || d == nil {
@@ -425,14 +435,14 @@ func (t *tasks) collectionCreated(ctx context.Context, app core.App, ev events.E
 // collectionAddUser is CollectionAddUserNotificationsTask: it notifies a
 // user given access to a collection, unless they own it.
 func (t *tasks) collectionAddUser(ctx context.Context, app core.App, ev events.Event) error {
-	recipient := activeUser(app, ev.UserID)
-	if recipient == nil || !subscribedTo(recipient, "collections.add_user") {
-		return nil
+	recipient, err := activeUser(app, ev.UserID)
+	if err != nil || recipient == nil || !subscribedTo(recipient, "collections.add_user") {
+		return err
 	}
 
 	// Owners receive a notification for being made an owner instead.
 	if subscribedTo(recipient, "collections.add_owner") {
-		c, err := collections.Find(app, ev.CollectionID, true)
+		c, err := collections.Find(app, ev.CollectionID, false)
 		if err != nil {
 			return err
 		}
@@ -449,9 +459,9 @@ func (t *tasks) collectionAddUser(ctx context.Context, app core.App, ev events.E
 // collectionAddOwner is CollectionAddOwnerNotificationsTask: it notifies a
 // user made an owner of a collection they can read.
 func (t *tasks) collectionAddOwner(ctx context.Context, app core.App, ev events.Event) error {
-	recipient := activeUser(app, ev.UserID)
-	if recipient == nil || !subscribedTo(recipient, "collections.add_owner") {
-		return nil
+	recipient, err := activeUser(app, ev.UserID)
+	if err != nil || recipient == nil || !subscribedTo(recipient, "collections.add_owner") {
+		return err
 	}
 	if c, err := ownedCollection(app, recipient, ev.CollectionID); err != nil || c == nil {
 		return err
@@ -477,15 +487,15 @@ func (t *tasks) groupUser(ctx context.Context, app core.App, ev events.Event) er
 	if err := deleteUnreadGroupNotifications(ctx, app, ev); err != nil {
 		return err
 	}
-	recipient := activeUser(app, ev.UserID)
-	if recipient == nil || !subscribedTo(recipient, "groups.add_user") {
-		return nil
+	recipient, err := activeUser(app, ev.UserID)
+	if err != nil || recipient == nil || !subscribedTo(recipient, "groups.add_user") {
+		return err
 	}
 
 	// Memberships of externally managed groups only change through sync.
-	g := findLive(app, "groups", ev.ModelID)
-	if g == nil || g.GetString("externalId") != "" {
-		return nil
+	g, err := findLive(app, "groups", ev.ModelID)
+	if err != nil || g == nil || g.GetString("externalId") != "" {
+		return err
 	}
 	return createNotifications(ctx, app, t.pub, notification{
 		Event: ev.Name, UserID: ev.UserID, ActorID: ev.ActorID, TeamID: ev.TeamID, GroupID: g.Id,
@@ -503,7 +513,11 @@ func deleteUnreadGroupNotifications(ctx context.Context, app core.App, ev events
 		if err != nil || len(ns) == 0 {
 			return err
 		}
-		ctx := reqctx.WithEvent(actorContext(ctx, findUser(tx, ev.ActorID), ev), reqctx.EventOptions{Name: "delete"})
+		actor, err := findUser(tx, ev.ActorID)
+		if err != nil {
+			return err
+		}
+		ctx := reqctx.WithEvent(actorContext(ctx, actor, ev), reqctx.EventOptions{Name: "delete"})
 		for _, n := range ns {
 			if err := tx.DeleteWithContext(ctx, n); err != nil {
 				return err
@@ -519,9 +533,9 @@ func deleteUnreadGroupNotifications(ctx context.Context, app core.App, ev events
 // subscribes a new owner to the collection's documents, unless they
 // unsubscribed before.
 func (t *tasks) collectionSubscriptionAddOwner(ctx context.Context, app core.App, ev events.Event) error {
-	user := activeUser(app, ev.UserID)
-	if user == nil {
-		return nil
+	user, err := activeUser(app, ev.UserID)
+	if err != nil || user == nil {
+		return err
 	}
 	c, err := ownedCollection(app, user, ev.CollectionID)
 	if err != nil || c == nil {
@@ -534,9 +548,9 @@ func (t *tasks) collectionSubscriptionAddOwner(ctx context.Context, app core.App
 // documentSubscriptionAddOwner is DocumentSubscriptionAddOwnerTask: it
 // subscribes a new owner to the document, unless they unsubscribed before.
 func (t *tasks) documentSubscriptionAddOwner(ctx context.Context, app core.App, ev events.Event) error {
-	user := activeUser(app, ev.UserID)
-	if user == nil {
-		return nil
+	user, err := activeUser(app, ev.UserID)
+	if err != nil || user == nil {
+		return err
 	}
 	d, err := ownedDocument(app, user, ev.DocumentID)
 	if err != nil || d == nil {
@@ -550,9 +564,9 @@ func (t *tasks) documentSubscriptionAddOwner(ctx context.Context, app core.App, 
 // it deletes the subscription to the collection of a user who can no longer
 // read it.
 func (t *tasks) collectionSubscriptionRemoveUser(ctx context.Context, app core.App, ev events.Event) error {
-	user := findUser(app, ev.UserID)
-	if user == nil {
-		return nil
+	user, err := findUser(app, ev.UserID)
+	if err != nil || user == nil {
+		return err
 	}
 	actor, c, err := loadCollection(app, user, ev.CollectionID)
 	if err != nil || (c != nil && policy.CanCollection(actor, "read", c)) {
@@ -565,9 +579,9 @@ func (t *tasks) collectionSubscriptionRemoveUser(ctx context.Context, app core.A
 // deletes the subscription to the document of a user who can no longer
 // read it.
 func (t *tasks) documentSubscriptionRemoveUser(ctx context.Context, app core.App, ev events.Event) error {
-	user := findUser(app, ev.UserID)
-	if user == nil {
-		return nil
+	user, err := findUser(app, ev.UserID)
+	if err != nil || user == nil {
+		return err
 	}
 	d, err := documents.Find(app, ev.DocumentID, false)
 	if err != nil {
@@ -625,9 +639,9 @@ func unsubscribe(ctx context.Context, app core.App, user *core.Record, ev events
 
 // mentionable reports whether a group's mentions notify its members: a
 // deleted group's still do, as in Node.
-func mentionable(app core.App, groupID string) bool {
-	g := findLive(app, "groups", groupID)
-	return g == nil || !g.GetBool("disableMentions")
+func mentionable(app core.App, groupID string) (bool, error) {
+	g, err := findLive(app, "groups", groupID)
+	return err == nil && (g == nil || !g.GetBool("disableMentions")), err
 }
 
 // groupMembers returns the members of a mentioned group, other than the

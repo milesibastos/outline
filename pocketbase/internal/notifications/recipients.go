@@ -2,7 +2,9 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/pocketbase/dbx"
@@ -41,38 +43,67 @@ func subscribedTo(user *core.Record, eventType string) bool {
 
 // findLive returns the record of a paranoid model that is not deleted, or
 // nil. Ids from document content are not validated, so a bad one is just
-// not found.
-func findLive(app core.App, collection, id string) *core.Record {
+// not found. Other errors are returned, so the task is retried rather than
+// treating a failed read as a missing record.
+func findLive(app core.App, collection, id string) (*core.Record, error) {
 	rec, err := app.FindFirstRecordByFilter(collection, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
-	if err != nil {
-		return nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return rec
+	return rec, err
 }
 
 // findUser is User.findByPk: a user that is not deleted, or nil.
-func findUser(app core.App, id string) *core.Record {
+func findUser(app core.App, id string) (*core.Record, error) {
 	return findLive(app, "users", id)
 }
 
 // isSuspended is User.isSuspended: the user or their workspace is
 // suspended.
-func isSuspended(app core.App, user *core.Record) bool {
+func isSuspended(app core.App, user *core.Record) (bool, error) {
 	if !user.GetDateTime("suspendedAt").IsZero() {
-		return true
+		return true, nil
 	}
 	team, err := app.FindRecordById("teams", user.GetString("teamId"))
-	return err == nil && !team.GetDateTime("suspendedAt").IsZero()
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !team.GetDateTime("suspendedAt").IsZero(), nil
 }
 
 // activeUser returns the user when they exist and are not suspended, or
 // nil.
-func activeUser(app core.App, id string) *core.Record {
-	u := findUser(app, id)
-	if u == nil || isSuspended(app, u) {
-		return nil
+func activeUser(app core.App, id string) (*core.Record, error) {
+	u, err := findUser(app, id)
+	if err != nil || u == nil {
+		return nil, err
 	}
-	return u
+	if suspended, err := isSuspended(app, u); err != nil || suspended {
+		return nil, err
+	}
+	return u, nil
+}
+
+// mentionActor is mention.actorId ?? event.actorId. The mention's actor
+// comes from the document's content, which editors control, so one that
+// names no user falls back to the event's actor: a notification with an
+// unknown actorId fails validation and, as a task's notifications are
+// saved together, would fail every notification of the document.
+func mentionActor(app core.App, mentionActorID, eventActorID string) (string, error) {
+	if mentionActorID == "" {
+		return eventActorID, nil
+	}
+	_, err := app.FindRecordById("users", mentionActorID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return eventActorID, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return mentionActorID, nil
 }
 
 // readers is canUserAccessDocument for one document: whether each user may

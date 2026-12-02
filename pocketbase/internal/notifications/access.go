@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"slices"
 
 	"github.com/pocketbase/dbx"
@@ -25,8 +27,11 @@ func (t *tasks) documentAccessRequest(ctx context.Context, app core.App, ev even
 		return err
 	}
 	req, err := app.FindRecordById("access_requests", ev.ModelID)
-	if err != nil || req.GetString("status") != accessrequests.StatusPending {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
+	}
+	if err != nil || req.GetString("status") != accessrequests.StatusPending {
+		return err
 	}
 	recipients, err := documentAdmins(app, d)
 	if err != nil {

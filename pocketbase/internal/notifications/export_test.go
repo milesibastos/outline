@@ -14,6 +14,8 @@ import (
 // publishing to pub.
 type Tasks = tasks
 
+// NewTasks returns the processors and tasks, scheduling on jobs and
+// publishing to pub.
 func NewTasks(jobs service.Enqueuer, pub events.Publisher) *Tasks {
 	return &tasks{jobs: jobs, pub: pub}
 }

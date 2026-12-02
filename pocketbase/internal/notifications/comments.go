@@ -1,7 +1,6 @@
 package notifications
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -261,9 +260,9 @@ func commentContext(app core.App, ev events.Event) (*readers, *core.Record, erro
 	if err != nil || r == nil {
 		return nil, nil, err
 	}
-	c := findLive(app, "comments", ev.ModelID)
-	if c == nil {
-		return nil, nil, nil
+	c, err := findLive(app, "comments", ev.ModelID)
+	if err != nil || c == nil {
+		return nil, nil, err
 	}
 	return r, c, nil
 }
@@ -278,14 +277,21 @@ func (t *tasks) notifyMentions(ctx context.Context, app core.App, ev events.Even
 		if m.Type != "user" || notified[m.ModelID] || m.ActorID == "" {
 			continue
 		}
-		recipient := findUser(app, m.ModelID)
-		if recipient == nil || recipient.Id == m.ActorID || !subscribedTo(recipient, "comments.mentioned") {
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return nil, err
+		}
+		recipient, err := findUser(app, m.ModelID)
+		if err != nil {
+			return nil, err
+		}
+		if recipient == nil || recipient.Id == actorID || !subscribedTo(recipient, "comments.mentioned") {
 			continue
 		}
 		if ok, err := r.can(recipient); err != nil {
 			return nil, err
 		} else if ok {
-			ns = append(ns, r.commentNotification("comments.mentioned", recipient.Id, m.ActorID, c.Id))
+			ns = append(ns, r.commentNotification("comments.mentioned", recipient.Id, actorID, c.Id))
 			notified[recipient.Id] = true
 		}
 	}
@@ -295,11 +301,17 @@ func (t *tasks) notifyMentions(ctx context.Context, app core.App, ev events.Even
 
 	// Each mentioned group's members are notified by a task of its own.
 	for _, m := range mentionsOf(mentions, "group") {
-		if !mentionable(app, m.ModelID) {
+		if ok, err := mentionable(app, m.ModelID); err != nil {
+			return nil, err
+		} else if !ok {
 			continue
 		}
+		actorID, err := mentionActor(app, m.ActorID, ev.ActorID)
+		if err != nil {
+			return nil, err
+		}
 		e := ev
-		e.Data = map[string]any{"groupId": m.ModelID, "actorId": cmp.Or(m.ActorID, ev.ActorID)}
+		e.Data = map[string]any{"groupId": m.ModelID, "actorId": actorID}
 		if err := t.jobs.Enqueue(app, groupMentionedTask, e); err != nil {
 			return nil, err
 		}
@@ -316,7 +328,11 @@ func (t *tasks) commentCreated(ctx context.Context, app core.App, ev events.Even
 		return err
 	}
 	author := c.GetString("createdById")
-	if u := findUser(app, author); u != nil {
+	u, err := findUser(app, author)
+	if err != nil {
+		return err
+	}
+	if u != nil {
 		if _, err := Subscribe(actorContext(ctx, u, ev), app, Target{DocumentID: r.doc.Id}, false); err != nil {
 			return err
 		}
@@ -399,8 +415,8 @@ func (t *tasks) commentResolved(ctx context.Context, app core.App, ev events.Eve
 func (t *tasks) groupMentionedInComment(ctx context.Context, app core.App, ev events.Event) error {
 	groupID, _ := ev.Data["groupId"].(string)
 	actorID, _ := ev.Data["actorId"].(string)
-	if !mentionable(app, groupID) {
-		return nil
+	if ok, err := mentionable(app, groupID); err != nil || !ok {
+		return err
 	}
 	r, err := documentReaders(app, ev.DocumentID)
 	if err != nil || r == nil {
@@ -429,8 +445,14 @@ func (t *tasks) reactionCreated(ctx context.Context, app core.App, ev events.Eve
 	if err != nil || c == nil {
 		return err
 	}
-	actor := findUser(app, ev.ActorID)
-	recipient := findUser(app, c.GetString("createdById"))
+	actor, err := findUser(app, ev.ActorID)
+	if err != nil {
+		return err
+	}
+	recipient, err := findUser(app, c.GetString("createdById"))
+	if err != nil {
+		return err
+	}
 	if actor == nil || recipient == nil || actor.Id == recipient.Id || !subscribedTo(recipient, "reactions.create") {
 		return nil
 	}
@@ -455,9 +477,9 @@ func (t *tasks) reactionRemoved(ctx context.Context, app core.App, ev events.Eve
 	if ev.Name != "comments.remove_reaction" {
 		return nil
 	}
-	user := findUser(app, ev.ActorID)
-	if user == nil {
-		return nil
+	user, err := findUser(app, ev.ActorID)
+	if err != nil || user == nil {
+		return err
 	}
 	ctx = reqctx.WithEvent(actorContext(ctx, user, ev), reqctx.EventOptions{})
 	return app.RunInTransaction(func(tx core.App) error {
