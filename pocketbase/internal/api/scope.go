@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// API key scopes, as in AuthenticationHelper (server/models/helpers).
+// API key scopes, as in AuthenticationHelper (shared/helpers).
 
 // scopeGrammar is AuthenticationHelper.scopeGrammarRegex.
 var scopeGrammar = regexp.MustCompile(`^(\*|read|write|create|\w+:(read|write|create)|/api/(\*|\w+)\.(\*|\w+))$`)
@@ -38,6 +38,10 @@ func CanAccess(path string, scopes []string) bool {
 	if slices.Contains(scopes, "*") {
 		return true
 	}
+
+	// A query string or fragment is never part of the scope match.
+	path, _, _ = strings.Cut(path, "?")
+	path, _, _ = strings.Cut(path, "#")
 	resource := path[strings.LastIndex(path, "/")+1:]
 	namespace, method, _ := strings.Cut(resource, ".")
 	method, _, _ = strings.Cut(method, ".")

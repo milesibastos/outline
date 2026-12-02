@@ -23,6 +23,11 @@ func TestCanAccess(t *testing.T) {
 		{"/api/documents.info", []string{"/api/documents.list:read"}, false},
 		{"/api/documents.info", []string{"bad scope", "documents:read"}, true},
 		{"/api/documents.info", nil, false},
+		{"/api/documents.info?foo=bar", []string{"/api/documents.info"}, true},
+		{"/api/documents.create#foo/api/documents.info", []string{"/api/documents.info"}, false},
+		{"/api/documents.info#foo/api/documents.create", []string{"/api/documents.info"}, true},
+		{"/api/documents.create?x=1#foo/api/documents.info", []string{"/api/documents.info"}, false},
+		{"/api/documents.create#foo/api/documents.info", []string{"read"}, false},
 	} {
 		if got := CanAccess(c.path, c.scopes); got != c.want {
 			t.Errorf("CanAccess(%q, %q) = %v, want %v", c.path, c.scopes, got, c.want)

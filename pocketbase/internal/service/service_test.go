@@ -3,6 +3,7 @@ package service_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -18,6 +19,7 @@ import (
 func TestCSRFOnlyOnRoutesThatChangeData(t *testing.T) {
 	app := testutil.App(t)
 	deps := service.Deps{SecretKey: "test-secret"}.WithDefaults(app)
+
 	// Each route answers with the status the CSRF check should leave it.
 	cases := map[string]int{
 		"things.list":   http.StatusOK,
@@ -47,6 +49,9 @@ func TestCSRFOnlyOnRoutesThatChangeData(t *testing.T) {
 		handler.ServeHTTP(res, req)
 		if res.Code != want {
 			t.Errorf("%s without a CSRF token: got %d, want %d", route, res.Code, want)
+		}
+		if want == http.StatusForbidden && !strings.Contains(res.Body.String(), `"csrf_error"`) {
+			t.Errorf("%s without a CSRF token: got %s, want a csrf_error", route, res.Body.String())
 		}
 	}
 }
