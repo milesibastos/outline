@@ -70,7 +70,8 @@ storage, search and collaboration follow.
     the package doc.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
-    processors that create notifications and subscriptions from events.
+    processors that create notifications and subscriptions from events
+    and revoke notifications when their recipient loses access.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
