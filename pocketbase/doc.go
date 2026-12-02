@@ -400,7 +400,7 @@ internal/mail sends emails through PocketBase's mailer. The Node server's
 SMTP_* variables (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 SMTP_SECURE, SMTP_FROM_EMAIL) are saved on PocketBase's mail settings at
 startup, and email is enabled when SMTP is (Outline's EMAIL_ENABLED). Emails
-are sent during the request for now; they move to the job queue later.
+are templates queued as EmailTask jobs; see the package doc.
 
 # Importing from Postgres
 
