@@ -229,7 +229,8 @@ ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/n
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
-todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
+todo    server/routes/api/{events,urls,emojis}/**   # F3.8
+ported  server/routes/api/{views,searches,relationships}/** pocketbase/internal/views pocketbase/internal/searches pocketbase/internal/relationships # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
