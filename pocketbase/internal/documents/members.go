@@ -53,7 +53,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	)
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		var err error
-		if d, err = load(r, tx, id, "manageUsers", false); err != nil {
+		if d, err = Load(r, tx, id, "manageUsers", false); err != nil {
 			return err
 		}
 		if user, err = collections.FindTeamUser(tx, r.Actor, userID); err != nil {
@@ -180,7 +180,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 		if userID == r.Actor.ID() {
 			action = "read"
 		}
-		d, err := load(r, tx, id, action, false)
+		d, err := Load(r, tx, id, action, false)
 		if err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 	}
 	var m *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "manageUsers", false)
+		d, err := Load(r, tx, id, "manageUsers", false)
 		if err != nil {
 			return err
 		}
@@ -264,7 +264,7 @@ func (h *handlers) removeGroup(r *service.Request, b api.Body) error {
 	}
 	var members []string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "manageUsers", false)
+		d, err := Load(r, tx, id, "manageUsers", false)
 		if err != nil {
 			return err
 		}

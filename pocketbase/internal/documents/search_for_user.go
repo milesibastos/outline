@@ -67,7 +67,7 @@ func CreateSearchQuery(r *service.Request, query string, results int) error {
 // can(user, "read", document): the document, or nil when there is none
 // (templates included) or the actor may not read it.
 func FindReadable(r *service.Request, id string) (*policy.Document, error) {
-	doc, err := load(r, r.E.App, id, "read", false)
+	doc, err := Load(r, r.E.App, id, "read", false)
 	if ae := (*api.Error)(nil); errors.As(err, &ae) && ae.ID == "authorization_error" {
 		return nil, nil
 	}

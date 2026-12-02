@@ -148,7 +148,7 @@ func (p profile) apply(u *core.Record) error {
 			return api.ValidationError("avatarUrl: Must be a URL or relative path")
 		}
 		u.Set("avatarUrl", p.avatarURL)
-		setFlag(u, flagAvatarUpdated, p.avatarURL != "")
+		SetFlag(u, flagAvatarUpdated, p.avatarURL != "")
 	}
 	if p.language != "" {
 		u.Set("language", p.language)
@@ -197,16 +197,21 @@ func validAvatarURL(s string) bool {
 	return false
 }
 
-// setFlag is User.setFlag: the flag set to 1 or 0.
-func setFlag(u *core.Record, flag string, value bool) {
+// FlagMCP is UserFlag.MCP, set on users who used the MCP endpoint.
+const FlagMCP = "mcp"
+
+// SetFlag is User.setFlag: the flag set to 1 or 0. It reports whether the
+// flag changed.
+func SetFlag(u *core.Record, flag string, value bool) bool {
 	f := jsonObject[int](u, "flags")
 	v := 0
 	if value {
 		v = 1
 	}
 	if current, ok := f[flag]; ok && current == v {
-		return
+		return false
 	}
 	f[flag] = v
 	u.Set("flags", f)
+	return true
 }
