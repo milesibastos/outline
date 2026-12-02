@@ -954,7 +954,7 @@ func (h *handlers) createExport(r *service.Request, c *core.Record, name, format
 	}
 	return api.OK(r.E, map[string]any{
 		"success": true,
-		"data":    map[string]any{"fileOperation": presentFileOperation(op, presented, r.Actor.User)},
+		"data":    map[string]any{"fileOperation": present.FileOperation(op, presented, r.Actor.User)},
 	})
 }
 
@@ -964,24 +964,6 @@ func exportKey(name, teamID, format string) string {
 	// directory. SanitizeKey sanitizes the rest of it as the file name.
 	fileName := strings.ReplaceAll(truncate(name, 100), "/", "") + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
 	return files.SanitizeKey("uploads/" + teamID + "/" + uuid.NewString() + "/" + fileName)
-}
-
-// presentFileOperation is presentFileOperation.
-func presentFileOperation(op *core.Record, name string, user *core.Record) map[string]any {
-	return map[string]any{
-		"id":           op.Id,
-		"type":         op.GetString("type"),
-		"format":       op.GetString("format"),
-		"name":         name,
-		"state":        op.GetString("state"),
-		"error":        present.Nullable(op.GetString("error")),
-		"size":         op.GetInt("size"),
-		"collectionId": present.Nullable(op.GetString("outlineCollectionId")),
-		"documentId":   present.Nullable(op.GetString("documentId")),
-		"user":         present.User(user),
-		"createdAt":    present.Time(op.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(op.GetDateTime("updatedAt")),
-	}
 }
 
 // --- collections.update ----------------------------------------------------
