@@ -292,6 +292,55 @@ func TestSubscribeChecksTheOrigin(t *testing.T) {
 	}
 }
 
+// An origin must match the URL setting exactly, not be a prefix of it.
+func TestSameOrigin(t *testing.T) {
+	cases := []struct {
+		origin string
+		want   bool
+	}{
+		{"https://docs.acme.test", true},
+		{"https://DOCS.acme.test", true},
+		{"https://docs.acme.test:443", true},
+		{"https://docs.acme.te", false},
+		{"https:", false},
+		{"http://docs.acme.test", false},
+		{"https://docs.acme.test:8443", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := sameOrigin("https://docs.acme.test/", c.origin); got != c.want {
+			t.Errorf("sameOrigin(%q) = %v, want %v", c.origin, got, c.want)
+		}
+	}
+}
+
+// Rotating the account's token key, as signing out does, closes the
+// subscriptions opened with its sessions.
+func TestRevokedSessionsDisconnect(t *testing.T) {
+	e := newEnv(t, auth.Config{})
+	l := e.listen(e.member)
+	other := e.listen(e.admin)
+
+	account, err := e.app.FindRecordById(auth.AccountsCollection, e.member.GetString("accountId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	account.RefreshTokenKey()
+	if err := e.app.Save(account); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-l.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the signed out user's connection is still open")
+	}
+	select {
+	case <-other.closed:
+		t.Fatal("another user's connection was closed")
+	default:
+	}
+}
+
 func TestRooms(t *testing.T) {
 	e := newEnv(t, auth.Config{})
 	group := testutil.Save(t, e.app, "groups", map[string]any{"name": "G", "teamId": e.team.Id, "createdById": e.admin.Id})
@@ -487,6 +536,34 @@ func TestCollectionMadePrivateRevokesAccess(t *testing.T) {
 	doc := e.document(e.open, e.member, true)
 	got = e.perform(events.Event{Name: "documents.update", DocumentID: doc.Id, ActorID: e.member.Id, TeamID: e.team.Id})
 	expectNames(t, got, map[string][]string{"admin@acme.test": {}, "member@acme.test": {"documents.update"}})
+}
+
+// Access is still revoked when another event of the team read the rooms
+// again after the change and before the collection's update was processed.
+func TestCollectionMadePrivateRevokesAfterAnotherRefresh(t *testing.T) {
+	e := newEnv(t, auth.Config{})
+	e.membership(e.member, e.open)
+	e.listenAll()
+
+	e.open.Set("permission", "")
+	if err := e.app.Save(e.open); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.hub.Refresh(e.team.Id, ""); err != nil {
+		t.Fatal(err)
+	}
+	got := e.perform(events.Event{
+		Name: "collections.update", CollectionID: e.open.Id, ActorID: e.member.Id, TeamID: e.team.Id,
+		Changes: &events.Changes{Attributes: map[string]any{"permission": ""}, Previous: map[string]any{"permission": "read_write"}},
+	})
+	// The admin already left the collection's room, so only the revocation
+	// reaches them.
+	expectNames(t, got, map[string][]string{
+		"admin@acme.test":     {"collections.revoke_access"},
+		"member@acme.test":    {"collections.update"},
+		"guest@acme.test":     {},
+		"outsider@other.test": {},
+	})
 }
 
 // A demoted user leaves the members room and the team-visible collections.

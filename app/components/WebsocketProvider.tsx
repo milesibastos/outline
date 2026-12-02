@@ -43,7 +43,7 @@ import type {
 } from "~/types";
 import { AuthorizationError, NotFoundError } from "~/utils/errors";
 import Logger from "~/utils/Logger";
-import PocketBaseRealtime from "~/utils/PocketBaseRealtime";
+import { PocketBaseRealtime } from "~/utils/PocketBaseRealtime";
 import { getVisibilityListener, getPageVisible } from "~/utils/pageVisibility";
 
 /**
@@ -940,6 +940,7 @@ function WebsocketProvider({ children }: React.PropsWithChildren<object>) {
           reconnectionDelayMax: 30000,
           withCredentials: true,
         });
+
         // on reconnection, reset the transports option, as the Websocket
         // connection may have failed (caused by proxy, firewall, browser, ...)
         socket.io.on("reconnect_attempt", () => {

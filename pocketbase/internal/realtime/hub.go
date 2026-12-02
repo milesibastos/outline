@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/subscriptions"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
@@ -54,7 +56,7 @@ type Message struct {
 
 // member is a subscribed client: who it is and the rooms it is in.
 type member struct {
-	userID, teamID string
+	accountID, userID, teamID string
 
 	mu    sync.RWMutex
 	rooms map[string]bool
@@ -85,6 +87,23 @@ func NewHub(app core.App, cfg auth.Config) *Hub {
 		Id:   "outlineRealtimeSubscribe",
 		Func: h.subscribe,
 	})
+
+	// Rotating an account's tokenKey revokes its sessions, as signing out
+	// does, and no users.signout event is written for it. Subscriptions were
+	// authorized with those sessions, so they are closed like
+	// disconnectSockets; the web app reconnects and is refused.
+	app.OnRecordUpdate(auth.AccountsCollection).Bind(&hook.Handler[*core.RecordEvent]{
+		Id: "outlineRealtimeRevokeSessions",
+		Func: func(e *core.RecordEvent) error {
+			revoked := e.Record.TokenKey() != e.Record.Original().TokenKey()
+			if err := e.Next(); err != nil || !revoked {
+				return err
+			}
+			accountID := e.Record.Id
+			events.AfterCommit(e.App, func() { h.disconnectAccount(accountID) })
+			return nil
+		},
+	})
 	return h
 }
 
@@ -100,8 +119,7 @@ func (h *Hub) subscribe(e *core.RealtimeSubscribeRequestEvent) error {
 	// As the Node server does for the websocket upgrade, on premises the
 	// request must come from the deployed URL.
 	if !h.cfg.CloudHosted && h.cfg.URL != "" {
-		origin := e.Request.Header.Get("Origin")
-		if origin == "" || !strings.HasPrefix(h.cfg.URL, origin) {
+		if !sameOrigin(h.cfg.URL, e.Request.Header.Get("Origin")) {
 			return auth.WriteError(e.RequestEvent, &auth.Error{ID: "authorization_error", Status: http.StatusForbidden, Message: "Invalid origin"})
 		}
 	}
@@ -118,8 +136,38 @@ func (h *Hub) subscribe(e *core.RealtimeSubscribeRequestEvent) error {
 	if err != nil {
 		return err
 	}
-	e.Client.Set(clientKey, &member{userID: s.User.Id, teamID: s.Team.Id, rooms: rooms})
+	e.Client.Set(clientKey, &member{accountID: s.Account.Id, userID: s.User.Id, teamID: s.Team.Id, rooms: rooms})
 	return e.Next()
+}
+
+// sameOrigin reports whether origin, an Origin header, is the origin of
+// base: the same scheme, host and port, with default ports filled in. A
+// string prefix is not enough, as "https://outline.example.co" is a prefix
+// of "https://outline.example.com".
+func sameOrigin(base, origin string) bool {
+	if origin == "" {
+		return false
+	}
+	b, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	o, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(b.Scheme, o.Scheme) &&
+		strings.EqualFold(b.Hostname(), o.Hostname()) &&
+		port(b) == port(o)
 }
 
 // Rooms returns the rooms the Node server joins a user's socket to on
@@ -257,11 +305,20 @@ func (h *Hub) Disconnect(userID string) {
 	}
 }
 
+// disconnectAccount closes the connections opened with an account's
+// sessions, in every workspace.
+func (h *Hub) disconnectAccount(accountID string) {
+	for _, s := range h.members() {
+		if s.accountID == accountID {
+			s.client.Discard()
+		}
+	}
+}
+
 // Refresh reads the rooms of the team's clients again, or only the user's
-// when userID is set, and returns the clients that left room. It is what
-// the Node server's socketsJoin and socketsLeave calls amount to.
-func (h *Hub) Refresh(teamID, userID, room string) ([]subscriptions.Client, error) {
-	var left []subscriptions.Client
+// when userID is set. It is what the Node server's socketsJoin and
+// socketsLeave calls amount to.
+func (h *Hub) Refresh(teamID, userID string) error {
 	byUser := map[string]map[string]bool{}
 	for _, s := range h.members() {
 		if s.teamID != teamID || (userID != "" && s.userID != userID) {
@@ -273,17 +330,27 @@ func (h *Hub) Refresh(teamID, userID, room string) ([]subscriptions.Client, erro
 			rooms = map[string]bool{userRoom(s.userID): true}
 			if user, err := h.app.FindRecordById("users", s.userID); err == nil {
 				if rooms, err = Rooms(h.app, user); err != nil {
-					return nil, err
+					return err
 				}
 			}
 			byUser[s.userID] = rooms
 		}
 		s.mu.Lock()
-		if room != "" && s.rooms[room] && !rooms[room] {
-			left = append(left, s.client)
-		}
 		s.rooms = rooms
 		s.mu.Unlock()
 	}
-	return left, nil
+	return nil
+}
+
+// outside returns the team's clients that are in none of rooms. It reads
+// the rooms as they are now, not how they were before an event, so it does
+// not depend on which event refreshed them first.
+func (h *Hub) outside(teamID string, rooms ...string) []subscriptions.Client {
+	var out []subscriptions.Client
+	for _, s := range h.members() {
+		if s.teamID == teamID && !s.in(rooms) {
+			out = append(out, s.client)
+		}
+	}
+	return out
 }

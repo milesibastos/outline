@@ -316,7 +316,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err := h.Emit(rooms, nil, ev.Name, data); err != nil {
 			return err
 		}
-		_, err = h.Refresh(c.GetString("teamId"), "", "")
+		err = h.Refresh(c.GetString("teamId"), "")
 		return err
 
 	case "collections.update":
@@ -334,13 +334,22 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if !hasChange(ev, "permission") {
 			return nil
 		}
-		// Access follows the new permission. Everyone who could read the
-		// collection only because it was team-visible must discard it.
-		room := collectionRoom(c.Id)
-		left, err := h.Refresh(c.GetString("teamId"), "", room)
-		if err != nil {
+
+		// Access follows the new permission.
+		teamID := c.GetString("teamId")
+		if err := h.Refresh(teamID, ""); err != nil {
 			return err
 		}
+		if c.GetString("permission") != "" {
+			return nil
+		}
+
+		// Everyone who could read the collection only because it was
+		// team-visible must discard it: the team's members left out of its
+		// room. They are found from the rooms as they are now, so an event
+		// that refreshed the rooms first does not hide them. Guests never
+		// had that access.
+		left := h.outside(teamID, collectionRoom(c.Id), guestsRoom(teamID))
 		return h.send(left, "collections.revoke_access", map[string]any{"modelId": c.Id})
 
 	case "collections.delete":
@@ -375,7 +384,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err := h.Emit(rooms, nil, ev.Name, present.Membership(m)); err != nil {
 			return err
 		}
-		_, err = h.Refresh(ev.TeamID, ev.UserID, "")
+		err = h.Refresh(ev.TeamID, ev.UserID)
 		return err
 
 	case "collections.remove_user":
@@ -386,7 +395,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		}); err != nil {
 			return err
 		}
-		_, err := h.Refresh(ev.TeamID, ev.UserID, "")
+		err := h.Refresh(ev.TeamID, ev.UserID)
 		return err
 
 	case "collections.add_group":
@@ -398,7 +407,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err := h.Emit(rooms, nil, ev.Name, present.GroupMembership(m)); err != nil {
 			return err
 		}
-		_, err = h.Refresh(ev.TeamID, "", "")
+		err = h.Refresh(ev.TeamID, "")
 		return err
 
 	case "collections.remove_group":
@@ -407,7 +416,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		}); err != nil {
 			return err
 		}
-		_, err := h.Refresh(ev.TeamID, "", "")
+		err := h.Refresh(ev.TeamID, "")
 		return err
 
 	case "fileOperations.create", "fileOperations.update":
@@ -535,7 +544,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				return err
 			}
 		}
-		_, err = h.Refresh(ev.TeamID, ev.UserID, "")
+		err = h.Refresh(ev.TeamID, ev.UserID)
 		return err
 
 	case "groups.remove_user":
@@ -556,7 +565,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				return err
 			}
 		}
-		_, err = h.Refresh(ev.TeamID, ev.UserID, "")
+		err = h.Refresh(ev.TeamID, ev.UserID)
 		return err
 
 	case "groups.delete":
@@ -580,7 +589,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				return err
 			}
 		}
-		_, err = h.Refresh(ev.TeamID, "", "")
+		err = h.Refresh(ev.TeamID, "")
 		return err
 
 	case "subscriptions.create":
@@ -606,7 +615,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		if err := h.Emit([]string{userRoom(user.Id)}, nil, ev.Name, presentUserDetails(user)); err != nil {
+		if err := h.Emit([]string{userRoom(user.Id)}, nil, ev.Name, presentUserDetails(user, p.Auth.DefaultLanguage)); err != nil {
 			return err
 		}
 		return h.Emit([]string{teamRoom(user.GetString("teamId"))}, nil, ev.Name, present.User(user))
@@ -616,7 +625,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 			return err
 		}
 		// The collections the user can access may have changed with the role.
-		_, err := h.Refresh(ev.TeamID, ev.UserID, "")
+		err := h.Refresh(ev.TeamID, ev.UserID)
 		return err
 
 	case "users.signout", "users.suspend":

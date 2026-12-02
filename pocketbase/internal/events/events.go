@@ -194,6 +194,12 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CollectionID = rec.Id
 	case "teams":
 		ev.TeamID = rec.Id
+
+	// GroupMembership and GroupUser define modelId as their group, which
+	// insertEvent stores in place of the row's id. The membership's own id
+	// travels in data.membershipId.
+	case "group_permissions", "group_users":
+		ev.ModelID = rec.GetString("groupId")
 	}
 	if ev.UserID == "" {
 		ev.UserID = rec.GetString("userId")

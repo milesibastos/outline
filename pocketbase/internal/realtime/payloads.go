@@ -7,6 +7,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -43,11 +44,16 @@ func presentSubscription(s *core.Record) map[string]any {
 }
 
 // presentUserDetails is presentUser with includeDetails, for the user
-// themselves.
-func presentUserDetails(u *core.Record) map[string]any {
+// themselves. A user without a language has defaultLanguage, as
+// DEFAULT_LANGUAGE in Node.
+func presentUserDetails(u *core.Record, defaultLanguage string) map[string]any {
 	out := present.User(u)
 	out["email"] = present.Nullable(u.GetString("email"))
-	out["language"] = present.Nullable(u.GetString("language"))
+	language := u.GetString("language")
+	if language == "" {
+		language = defaultLanguage
+	}
+	out["language"] = present.Nullable(language)
 	out["preferences"] = present.JSON(u, "preferences")
 	out["notificationSettings"] = present.JSON(u, "notificationSettings")
 	return out
@@ -163,7 +169,7 @@ func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any
 		"memberTeamCreate":       team.GetBool("memberTeamCreate"),
 		"defaultCollectionId":    present.Nullable(team.GetString("defaultCollectionId")),
 		"documentEmbeds":         team.GetBool("documentEmbeds"),
-		"guestSignin":            team.GetBool("guestSignin"),
+		"guestSignin":            team.GetBool("guestSignin") && mail.Enabled(app),
 		"passkeysEnabled":        team.GetBool("passkeysEnabled"),
 		"subdomain":              present.Nullable(team.GetString("subdomain")),
 		"domain":                 present.Nullable(team.GetString("domain")),

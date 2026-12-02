@@ -1,4 +1,4 @@
-import PocketBaseRealtime from "./PocketBaseRealtime";
+import { PocketBaseRealtime } from "./PocketBaseRealtime";
 
 /** An EventSource that the test drives. */
 class FakeEventSource {
@@ -40,6 +40,7 @@ describe("PocketBaseRealtime", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -137,6 +138,84 @@ describe("PocketBaseRealtime", () => {
     vi.advanceTimersByTime(1000);
     expect(FakeEventSource.instances).toHaveLength(2);
     realtime.close();
-    vi.useRealTimers();
+  });
+
+  it("should retry rather than stop when the subscription fails without Outline's error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            status: 404,
+            message: "Missing or invalid client id.",
+            data: {},
+          }),
+          { status: 404 }
+        )
+      )
+    );
+    const realtime = new PocketBaseRealtime();
+    const unauthorized = vi.fn();
+    realtime.on("unauthorized", unauthorized);
+
+    FakeEventSource.instances[0].send("PB_CONNECT", { clientId: "client" });
+    await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(2), {
+      timeout: 3000,
+    });
+
+    expect(unauthorized).not.toHaveBeenCalled();
+    expect(FakeEventSource.instances[0].readyState).toBe(
+      FakeEventSource.CLOSED
+    );
+    realtime.close();
+  });
+
+  it("should ignore the answer of a subscription closed meanwhile", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: "authentication_required",
+            message: "Authentication required",
+          }),
+          { status: 401 }
+        )
+      )
+    );
+    const realtime = new PocketBaseRealtime();
+    const unauthorized = vi.fn();
+    realtime.on("unauthorized", unauthorized);
+
+    FakeEventSource.instances[0].send("PB_CONNECT", { clientId: "client" });
+    realtime.close();
+    await flush();
+    await flush();
+
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  it("should open one connection when both the connection and its subscription fail", async () => {
+    let failSubscription: (err: Error) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(
+        new Promise((_resolve, reject) => {
+          failSubscription = reject;
+        })
+      )
+    );
+    vi.useFakeTimers();
+    const realtime = new PocketBaseRealtime();
+    const source = FakeEventSource.instances[0];
+    source.send("PB_CONNECT", { clientId: "client" });
+
+    source.readyState = FakeEventSource.CLOSED;
+    source.onerror?.();
+    failSubscription(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(FakeEventSource.instances).toHaveLength(2);
+    realtime.close();
   });
 });
