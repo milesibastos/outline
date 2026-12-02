@@ -82,7 +82,7 @@ func related(app core.App, emojis []*core.Record) (attachments, users map[string
 // respond answers with one emoji and its policy.
 func respond(r *service.Request, emoji, attachment, createdBy *core.Record) error {
 	return api.OK(r.E, map[string]any{
-		"data":     present.Emoji(emoji, attachment, createdBy),
+		"data":     present.Emoji(emoji, files.AttachmentURL(attachment), createdBy),
 		"policies": policy.EmojiPolicies(r.Actor, []*core.Record{emoji}),
 	})
 }
@@ -169,7 +169,7 @@ func list(r *service.Request, b api.Body) error {
 	}
 	data := make([]map[string]any, len(emojis))
 	for i, e := range emojis {
-		data[i] = present.Emoji(e, attachments[e.GetString("attachmentId")], users[e.GetString("createdById")])
+		data[i] = present.Emoji(e, files.AttachmentURL(attachments[e.GetString("attachmentId")]), users[e.GetString("createdById")])
 	}
 	return api.OK(r.E, map[string]any{
 		"pagination": p.Page(int(total)),
