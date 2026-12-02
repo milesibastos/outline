@@ -29,7 +29,7 @@ dropped server/models/decorators/**                 # Sequelize decorators
 ported  server/models/decorators/Encrypted.ts       pocketbase/internal/encrypted # same SECRET_KEY encryption as Node
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
-ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/migrations # validators, hooks and credential generation
+partial server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/migrations # validators and credential generation; refresh token lookups and copied logo cleanup are F8.3
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
@@ -187,7 +187,7 @@ todo    server/routes/api/authenticationProviders/** # F1.7
 todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
-ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
+partial server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth # oauthClients.info does not fetch client ID metadata documents yet (F8.3)
 todo    server/routes/api/integrations/**           # F3.11
 todo    server/routes/api/{developer,batch}/**      # F3.12
 ported  server/routes/api/cron/**                   pocketbase/internal/jobs # app.Cron() runs the cron tasks; no HTTP trigger needed

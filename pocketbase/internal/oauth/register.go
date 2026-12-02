@@ -23,15 +23,19 @@ var Audited = []string{ClientsCollection, AuthenticationsCollection}
 // applied (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps, q *jobs.Queue) {
 	app.OnRecordValidate(ClientsCollection).BindFunc(func(e *core.RecordEvent) error {
-		if err := validateClient(Client{e.Record}); err != nil {
+		if err := validateClient(Client{e.Record}, changedFields(e.Record)); err != nil {
 			return err
 		}
 		return e.Next()
 	})
 
 	// The IsScope validator of OAuthAuthentication and
-	// OAuthAuthorizationCode.
+	// OAuthAuthorizationCode. Like the other validators it only checks a
+	// changed scope, so a grant with an older scope can still be revoked.
 	app.OnRecordValidate(AuthenticationsCollection, CodesCollection).BindFunc(func(e *core.RecordEvent) error {
+		if !changedFields(e.Record)("scope") {
+			return e.Next()
+		}
 		var scope []string
 		_ = e.Record.UnmarshalJSONField("scope", &scope)
 		for _, s := range scope {
@@ -74,6 +78,7 @@ func RegisterProcessors(q *jobs.Queue) {
 			if team == "" {
 				return nil
 			}
+
 			// Users outside the client's workspace lose access.
 			return revokeGrants(app, dbx.And(
 				dbx.HashExp{"oauthClientId": c.Id},
