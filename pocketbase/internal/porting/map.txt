@@ -39,6 +39,8 @@ partial server/models/{Document,Template}.ts        pocketbase/internal/document
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
+partial server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # all but the active scope, which comes with ShareSubscriptionNotificationsTask
+partial server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/shares/subscriptions.go # confirmUrl; unsubscribeUrl comes with ShareSubscriptionNotificationsTask
 partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
@@ -70,9 +72,9 @@ ported  server/middlewares/transaction.ts           pocketbase/internal/service 
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
 todo    server/middlewares/{apexAuthRedirect,apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
-partial server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go # shares.RootShare for the shares.* API; the share pages (server/routes/shares.ts) wait for F8.2
+ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
-partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
+partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy and allowFraming; allowStyleSrc waits for embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
 partial server/routes/api/middlewares/editor.ts     pocketbase/internal/documents pocketbase/internal/collab # editor version checks
 partial server/routes/api/index.ts                  pocketbase/main.go pocketbase/internal/service # each ported group registers in main.go
@@ -235,7 +237,7 @@ partial server/routes/api/documents/**              pocketbase/internal/document
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
-partial server/routes/api/shares/**                 pocketbase/internal/shares # F3.3: shares.subscribe, confirmSubscription and unsubscribe are not ported yet
+ported  server/routes/api/shares/**                 pocketbase/internal/shares
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
 ported  server/routes/api/suggestions/**            pocketbase/internal/suggestions pocketbase/internal/documents/suggest.go # F3.4
 ported  server/routes/api/{stars,pins}/**           pocketbase/internal/stars pocketbase/internal/repo # the store reads and writes stars and pins
@@ -262,11 +264,12 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
 todo    server/routes/errors.ts                     # F8.1
-partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: share pages (renderShare), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors, embeds and shares routers in index.ts
+partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: the content renderShare renders for bots (toStaticHTML), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors and embeds routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
 partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
-todo    server/routes/{shares,embeds}.ts            # F8.2
+ported  server/routes/shares.ts                     pocketbase/internal/web/share.go pocketbase/internal/shares/page.go
+todo    server/routes/embeds.ts                     # F8.2
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 todo    server/mcp/**                               # F7.4
 ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses

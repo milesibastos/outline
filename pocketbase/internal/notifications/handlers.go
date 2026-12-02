@@ -308,7 +308,7 @@ func (h *handlers) unsubscribeLink(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if answered, err := h.followOnClient(e); answered {
+	if answered, err := auth.FollowOnClient(h.deps.Auth, e); answered {
 		return err
 	}
 	team, err := h.unsubscribe(e, p)
@@ -341,11 +341,11 @@ func (h *handlers) unsubscribeOneClick(e *core.RequestEvent) error {
 // pixel is notifications.pixel, an image in notification emails that marks
 // the notification as viewed.
 func (h *handlers) pixel(e *core.RequestEvent) error {
-	id, err := queryUUID(e, "id")
+	id, err := api.QueryUUID(e, "id")
 	if err != nil {
 		return err
 	}
-	token, err := queryString(e, "token")
+	token, err := api.QueryString(e, "token")
 	if err != nil {
 		return err
 	}

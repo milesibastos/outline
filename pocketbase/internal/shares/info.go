@@ -101,7 +101,7 @@ func canonicalID(app core.App, table, id string) (string, error) {
 
 // publicInfo answers shares.info for a public link.
 func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID string) error {
-	team, err := h.requestTeam(r.E)
+	team, err := requestTeam(r.E, h.deps.Auth)
 	if err != nil {
 		return err
 	}

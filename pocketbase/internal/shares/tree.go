@@ -52,19 +52,7 @@ func collectionTree(c *core.Record) *node {
 // collection's structure with its children sorted, or nil for a document
 // that is not in it, such as a draft.
 func documentTree(c *core.Record, documentID string) *node {
-	var find func(nodes []*node) *node
-	find = func(nodes []*node) *node {
-		for _, n := range nodes {
-			if n.ID == documentID {
-				return n
-			}
-			if found := find(n.Children); found != nil {
-				return found
-			}
-		}
-		return nil
-	}
-	n := find(structure(c))
+	n := (&node{Children: structure(c)}).find(documentID)
 	if n != nil {
 		sortNodes(n.Children, c)
 	}
@@ -93,6 +81,19 @@ func sortNodes(nodes []*node, c *core.Record) {
 		}
 	}
 	walk(nodes)
+}
+
+// find is the node with the id among n's descendants, or nil.
+func (n *node) find(id string) *node {
+	for _, c := range n.Children {
+		if c.ID == id {
+			return c
+		}
+		if found := c.find(id); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 // ids are the ids of every node in the tree (getAllIdsInSharedTree).
