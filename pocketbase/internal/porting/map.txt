@@ -32,9 +32,9 @@ ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
 ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/internal/oauth/tasks.go pocketbase/migrations # validators, credential generation, token lookups and copied logo cleanup
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
-partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
+partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
-partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the ported tasks; getDocumentNotificationRecipients for revisions comes with them
+partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
@@ -125,8 +125,9 @@ ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/coll
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/tasks/*NotificationsTask.ts     # F4.5: revisions and shares
-partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # revisions and shares come with their ports
+todo    server/queues/tasks/ShareSubscriptionNotificationsTask.ts # F4.5: comes with the shares port
+partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask comes with the shares port
+ported  server/queues/tasks/RevisionCreatedNotificationsTask.ts pocketbase/internal/notifications/revision.go
 ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{CommentCreated,CommentUpdated,GroupMentionedInComment,ReactionCreated,ReactionRemoved}NotificationsTask.ts pocketbase/internal/notifications/comments.go
@@ -237,7 +238,7 @@ ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/p
 ported  server/routes/api/views/**                  pocketbase/internal/views
 ported  server/routes/api/events/**                 pocketbase/internal/activity
 ported  server/routes/api/searches/**               pocketbase/internal/searches
-partial server/routes/api/urls/**                   pocketbase/internal/links # external URLs unfurl through plugins, none ported yet
+ported  server/routes/api/urls/**                   pocketbase/internal/links # plugins pass their unfurl providers to links.Register
 ported  server/routes/api/relationships/**          pocketbase/internal/relationships
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 ported  server/routes/api/fileOperations/**         pocketbase/internal/fileoperations
@@ -306,6 +307,7 @@ todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
-todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
+todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
