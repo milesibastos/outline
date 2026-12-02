@@ -62,6 +62,9 @@ storage, search and collaboration follow.
   - internal/pgimport/: the import-postgres command, which copies an
     existing Outline Postgres database into PocketBase; see Importing from
     Postgres below.
+  - internal/porting/, cmd/upstream/: map.txt says where each Node file is
+    ported; "go run ./cmd/upstream" lists the upstream changes to reapply in
+    Go. Move a file's rule to ported when you port it.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
