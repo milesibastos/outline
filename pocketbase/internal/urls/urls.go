@@ -138,3 +138,25 @@ func TemplatePath(title, urlID string) string { return path("/settings/templates
 
 // CollectionPath is Collection.getPath: /collection/<slug>-<urlId>.
 func CollectionPath(name, urlID string) string { return path("/collection/", name, urlID) }
+
+// encodeURIKept are the characters besides ASCII letters and digits that
+// encodeURI leaves as they are.
+const encodeURIKept = ";,/?:@&=+$-_.!~*'()#"
+
+// EncodeURI is JavaScript's encodeURI: s with every byte of its UTF-8 form
+// percent-encoded, except for letters, digits and encodeURIKept.
+func EncodeURI(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(encodeURIKept, c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}

@@ -22,9 +22,11 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/github"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
@@ -39,6 +41,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/internal/slack"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
@@ -71,6 +74,7 @@ func main() {
 	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
+	webConfig := web.ConfigFromEnv(authConfig)
 	auth.Register(app, authConfig)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
@@ -88,24 +92,27 @@ func main() {
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
+	fileoperations.Register(app, deps)
 	documents.RegisterTasks(queue)
+	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps, filesConfig)
+	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
-	notifications.RegisterTasks(queue)
+	notifications.RegisterTasks(queue, deps)
 	integrations.Register(app, deps)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
 	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
@@ -117,6 +124,7 @@ func main() {
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
+	shares.Register(app, deps, shares.ConfigFromEnv())
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)
@@ -127,7 +135,8 @@ func main() {
 	oauthConfig := oauth.ConfigFromEnv()
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
-	web.Register(app, web.ConfigFromEnv(authConfig))
+	webConfig.Content = deps.Content
+	web.Register(app, webConfig)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
