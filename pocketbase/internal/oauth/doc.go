@@ -17,7 +17,7 @@
 // (ConfigFromEnv).
 //
 // Client secrets are encrypted with SECRET_KEY like the Node server's
-// (internal/encrypted), so clients imported from Postgres keep working.
+// (internal/vault), so clients imported from Postgres keep working.
 // Access, refresh and registration tokens and authorization codes are only
 // stored as SHA-256 hashes. Access tokens are accepted by
 // internal/auth's RequireUser.
