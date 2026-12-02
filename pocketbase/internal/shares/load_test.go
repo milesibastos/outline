@@ -59,6 +59,12 @@ func TestLoadPublic(t *testing.T) {
 		t.Fatalf("expected an expired share not found, got %v", err)
 	}
 	testutil.Set(t, app, share, "expiresAt", "")
+	testutil.Set(t, app, doc, "importId", "00000000-0000-4000-8000-000000000001")
+	testutil.Set(t, app, doc, "sourceMetadata", map[string]any{"trial": true})
+	if _, err := shares.LoadPublic(app, share.Id, "", ""); status(err) != http.StatusPaymentRequired {
+		t.Fatalf("expected a trial import's share to need payment, got %v", err)
+	}
+	testutil.Set(t, app, doc, "importId", "")
 	testutil.Set(t, app, doc, "archivedAt", types.NowDateTime())
 	if _, err := shares.LoadPublic(app, share.Id, "", ""); status(err) != http.StatusNotFound {
 		t.Fatalf("expected an archived document's share not found, got %v", err)

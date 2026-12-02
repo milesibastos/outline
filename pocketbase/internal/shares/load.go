@@ -19,9 +19,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-// slug is UrlHelper.SHARE_URL_SLUG_REGEX, a share's custom urlId.
-var slug = regexp.MustCompile(`^[0-9a-z-]+$`)
-
 // ValidID reports whether id is a uuid or a share slug (zodShareIdType).
 func ValidID(id string) bool {
 	_, ok := urls.CanonicalUUID(id)
@@ -32,9 +29,11 @@ func ValidID(id string) bool {
 type Public struct {
 	Share *core.Record
 	Team  *core.Record
+
 	// Document is the shared document, or the one of its tree that was asked
 	// for; nil for a shared collection.
 	Document *core.Record
+
 	// Collection is the shared collection, or the shared document's.
 	Collection *core.Record
 }
@@ -45,7 +44,8 @@ type Public struct {
 // not found; one whose team or collection disallows sharing is an
 // authorization error. With documentID (a uuid or urlId slug), Document is
 // that document, which must be the shared one or, when the share includes
-// child documents, in the shared tree.
+// child documents, in the shared tree. A document imported during a trial
+// needs payment.
 func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 	// A share of another team is not found either.
 	where := dbx.HashExp{"revokedAt": "", "published": true}
@@ -114,6 +114,9 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 		}
 		p.Document = doc
 	}
+	if trialImport(p.Document) {
+		return nil, api.PaymentRequiredError()
+	}
 	return p, nil
 }
 
@@ -177,7 +180,31 @@ func CanonicalURL(cfg auth.Config, share, team *core.Record) string {
 	return auth.TeamURL(cfg, team) + "/s/" + id
 }
 
+// slug is UrlHelper.SHARE_URL_SLUG_REGEX, a share's custom urlId.
+var slug = regexp.MustCompile(`^[0-9a-z-]+$`)
+
 func archived(r *core.Record) bool { return r != nil && !r.GetDateTime("archivedAt").IsZero() }
+
+// trialImport is Document.isTrialImport: a document imported during a trial,
+// which loadPublicShare refuses with a payment required error.
+func trialImport(d *core.Record) bool {
+	if d == nil || d.GetString("importId") == "" {
+		return false
+	}
+	var meta map[string]any
+	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
+	switch v := meta["trial"].(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	}
+	return true
+}
 
 // find returns the record with id, or nil when id is empty or the record
 // is missing or deleted (the paranoid includes of Share.findOne).

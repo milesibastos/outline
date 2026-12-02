@@ -39,6 +39,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
+partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{User,TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/web/workspace.go # sign-in, provisioning and session rules; url and publicAvatarUrl for the app shell
@@ -147,7 +148,7 @@ todo    server/commands/documentImporter.ts         # F2.11
 todo    server/commands/documentStateFlattener.ts   # F4.2
 todo    server/commands/{userInviter,teamPermanentDeleter,groupsSyncer}.ts # F3.1, F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
-todo    server/commands/shareLoader.ts              # F3.3, F8.2
+partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect; the rest is F3.3, F8.2
 todo    server/commands/subscriptionCreator.ts      # F3.6
 
 # --- Policies and presenters -------------------------------------------------
