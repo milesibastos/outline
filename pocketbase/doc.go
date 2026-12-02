@@ -57,6 +57,8 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
+    clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.

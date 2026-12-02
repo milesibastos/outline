@@ -129,7 +129,7 @@ func CurrentUser(e *core.RequestEvent) (user, team *core.Record) {
 }
 
 // CurrentAuthType returns how the request RequireUser loaded was
-// authenticated: AuthTypeApp or AuthTypeAPI.
+// authenticated: AuthTypeApp, AuthTypeAPI or AuthTypeOAuth.
 func CurrentAuthType(e *core.RequestEvent) string {
 	t, _ := e.Get(authTypeKey).(string)
 	return t
@@ -143,10 +143,20 @@ type session struct {
 	scope []string
 	// apiKey is the key of an API key session, nil otherwise.
 	apiKey *core.Record
+
+	// oauth is the oauth_authentications record of an OAuth access token,
+	// and oauthClient its client, nil otherwise.
+	oauth, oauthClient *core.Record
 }
 
 // authorize refuses a route outside an API key's scope.
 func (s *session) authorize(e *core.RequestEvent) error {
+	if s.oauth != nil {
+		if !oauthCanAccess(e.Request.URL.Path, s.scope) {
+			return errAuthorization("Access token does not have access to this resource")
+		}
+		return nil
+	}
 	if s.scope != nil && !api.CanAccess(e.Request.URL.Path, s.scope) {
 		return errAuthorization("API key does not have access to this resource")
 	}
@@ -162,8 +172,12 @@ func (s *session) set(e *core.RequestEvent) {
 	e.Set(userKey, s.user)
 	e.Set(teamKey, s.team)
 	e.Set(authTypeKey, s.authType)
+	e.Set(scopeKey, s.scope)
 	if s.apiKey != nil {
 		touchAPIKey(e, s.apiKey)
+	}
+	if s.oauth != nil {
+		touchOAuth(e, s.oauth, s.oauthClient)
 	}
 }
 
@@ -188,7 +202,9 @@ func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
 
 	var s *session
 	var err error
-	if isAPIKey(token) {
+	if strings.HasPrefix(token, OAuthAccessTokenPrefix) {
+		s, err = oauthSession(e, token, fromCookie)
+	} else if isAPIKey(token) {
 		if fromCookie {
 			return nil, errAuthentication("API key must not be passed in the cookie")
 		}
