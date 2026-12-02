@@ -14,8 +14,8 @@ import (
 )
 
 // These tests port server/mcp/tools/documents.test.ts. Where the Go server
-// does not do something yet (creating the personal collection, documents
-// from templates or HTML), the tool reports it, and the test checks that.
+// does not do something yet (documents from templates or HTML), the tool
+// reports it, and the test checks that.
 
 // draft creates a draft without a collection as user.
 func (f *fixture) draft(t *testing.T, user *core.Record) *core.Record {
@@ -302,13 +302,12 @@ func TestCreateDocumentPersonal(t *testing.T) {
 	f := setup(t)
 	token := f.token(t, f.user)
 
-	// The Go server does not create the personal collection yet.
-	res := f.callTool(t, token, "create_document", map[string]any{"title": "Personal Document", "collectionId": "personal"})
-	if !res.isError() || !strings.Contains(res.texts()[0], "personal collection") {
-		t.Fatalf("without a personal collection: %v", res.texts())
-	}
-	personal := f.personal(t, f.user)
+	// The first use creates the personal collection.
 	data := f.callTool(t, token, "create_document", map[string]any{"title": "Personal Document", "collectionId": "personal"}).object(t)
+	if data["success"] != true {
+		t.Fatalf("create: %v", data)
+	}
+	personal := f.findPersonal(t, f.user)
 	if d := f.record(t, "documents", data["id"].(string)); d.GetString("outlineCollectionId") != personal.Id {
 		t.Fatalf("document in %q", d.GetString("outlineCollectionId"))
 	}
@@ -492,12 +491,11 @@ func TestUpdateDocumentPublish(t *testing.T) {
 		t.Fatalf("published %v", d.FieldsData())
 	}
 
-	personal := f.personal(t, f.user)
 	draft = f.draft(t, f.user)
 	if res := f.callTool(t, token, "update_document", map[string]any{"id": draft.Id, "publish": true, "collectionId": "personal"}); res.isError() {
 		t.Fatal(res.texts())
 	}
-	if d := f.reload(t, draft); d.GetString("outlineCollectionId") != personal.Id || d.GetString("publishedAt") == "" {
+	if d := f.reload(t, draft); d.GetString("outlineCollectionId") != f.findPersonal(t, f.user).Id || d.GetString("publishedAt") == "" {
 		t.Fatalf("published %v", d.FieldsData())
 	}
 
@@ -566,8 +564,7 @@ func TestMoveDocument(t *testing.T) {
 		t.Fatalf("no destination: %v", res.texts())
 	}
 
-	personal := f.personal(t, f.user)
-	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); res.isError() || f.reload(t, doc).GetString("outlineCollectionId") != personal.Id {
+	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); res.isError() || f.reload(t, doc).GetString("outlineCollectionId") != f.findPersonal(t, f.user).Id {
 		t.Fatalf("move to the personal collection: %v", res.texts())
 	}
 }

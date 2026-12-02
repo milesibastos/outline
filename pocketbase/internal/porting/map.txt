@@ -165,7 +165,8 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go
-partial server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
+partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
+ported  server/commands/personalCollectionLoader.ts pocketbase/internal/collections/personal.go
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
@@ -233,7 +234,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-partial server/routes/api/documents/**              pocketbase/internal/documents # waiting: searching a share (shareId, F3.3), creating from a template and into personal collections
+partial server/routes/api/documents/**              pocketbase/internal/documents # waiting: searching a share (shareId, F3.3) and creating from a template
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
@@ -277,7 +278,7 @@ ported  server/mcp/{index,util}.ts                  pocketbase/internal/mcp # cr
 ported  server/mcp/skills/**                        pocketbase/internal/mcp/skills.go pocketbase/internal/mcp/skills # skills/ is a copy; TestSkillsMatchNode fails when it drifts
 ported  server/mcp/tools/users.ts                   pocketbase/internal/mcp/users.go
 ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts pocketbase/internal/mcp # writes go through the API routes (dispatch.go)
-partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML or a template, and creating the personal collection, wait for the documents API
+partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML or a template waits for the documents API
 ported  server/mcp/tools/revisions.ts               pocketbase/internal/mcp/revisions.go pocketbase/internal/linediff # reads revisions directly, as the Node tool does; markdown comes from the sidecar
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
 todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails

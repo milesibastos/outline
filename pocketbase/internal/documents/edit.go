@@ -2,7 +2,6 @@ package documents
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -360,7 +359,7 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		}
 		return parent.GetString("outlineCollectionId"), nil
 	case collectionID == PersonalCollectionID:
-		c, err := PersonalCollection(app, r.Actor)
+		c, err := PersonalCollection(r)
 		if err != nil {
 			return "", err
 		}
@@ -379,18 +378,10 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 }
 
 // PersonalCollection is personalCollectionLoader: the actor's personal
-// collection, the one PersonalCollectionId ("personal") names.
-func PersonalCollection(app core.App, actor *policy.Actor) (*core.Record, error) {
-	c := &core.Record{}
-	err := app.RecordQuery("collections").
-		AndWhere(dbx.HashExp{"ownerId": actor.ID(), "teamId": actor.TeamID(), "deletedAt": ""}).
-		Limit(1).One(c)
-	if errors.Is(err, sql.ErrNoRows) {
-		// personalCollectionLoader creates the collection, which comes with
-		// personal collections.
-		return nil, api.InvalidRequestError("creating a personal collection is not supported yet")
-	}
-	return c, err
+// collection, the one PersonalCollectionId ("personal") names, created when
+// the actor has none yet.
+func PersonalCollection(r *service.Request) (*core.Record, error) {
+	return collections.LoadPersonal(r.Ctx, r.E.App, r.Actor)
 }
 
 // --- documents.update ------------------------------------------------------

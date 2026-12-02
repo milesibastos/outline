@@ -326,7 +326,7 @@ func withSourceMetadata(meta map[string]any) apiOption {
 // personal collection for "personal".
 func (c *call) collectionUUID(id string) (string, error) {
 	if id == documents.PersonalCollectionID {
-		col, err := documents.PersonalCollection(c.E.App, c.Actor)
+		col, err := documents.PersonalCollection(c.Request)
 		if err != nil {
 			return "", err
 		}
@@ -448,7 +448,7 @@ func (c *call) updateDocument(args Args) (*Result, error) {
 	}
 
 	// The document is read with the update check first, as the tool does,
-	// so the personal collection is only looked up for those who may
+	// so the personal collection is only created for those who may
 	// update it.
 	stored, err := documents.Load(c.Request, c.E.App, id, "update", false)
 	if err != nil {
