@@ -12,10 +12,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-// RegisterProcessors registers ApiKeyCleanupProcessor on q.
-func RegisterProcessors(q *jobs.Queue) {
+// RegisterTasks registers ApiKeyCleanupProcessor on q.
+func RegisterTasks(q *jobs.Queue) {
 	q.ProcessorIf("ApiKeyCleanupProcessor", []string{"teams.update"},
-		func(_ core.App, ev events.Event) bool { return apiKeysTurnedOff(ev) },
+		apiKeysTurnedOff,
 		func(_ context.Context, app core.App, ev events.Event) error {
 			n, err := deleteMemberAPIKeys(app, ev.TeamID)
 			if n > 0 {
@@ -27,7 +27,7 @@ func RegisterProcessors(q *jobs.Queue) {
 
 // apiKeysTurnedOff reports whether a teams.update event turned off the
 // preference that lets members create API keys.
-func apiKeysTurnedOff(ev events.Event) bool {
+func apiKeysTurnedOff(_ core.App, ev events.Event) bool {
 	if ev.Changes == nil {
 		return false
 	}

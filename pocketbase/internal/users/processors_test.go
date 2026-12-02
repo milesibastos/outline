@@ -13,7 +13,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
-	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/users"
@@ -36,18 +35,10 @@ func setupProcessors(t *testing.T) *processorFixture {
 	t.Helper()
 	app := testutil.App(t)
 
-	// Scheduled emails are queued on a queue that never runs them.
-	settings := app.Settings()
-	settings.SMTP.Enabled = true
-	settings.SMTP.Host = "smtp.example.com"
-	settings.SMTP.Port = 587
-	if err := app.Save(settings); err != nil {
-		t.Fatal(err)
-	}
-	mail.Register(app, jobs.New(app, jobs.Config{}))
+	testutil.EnableEmail(t, app)
 
 	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
-	users.RegisterProcessors(q, auth.Config{URL: "https://docs.example.com"})
+	users.RegisterTasks(q, auth.Config{URL: "https://docs.example.com"})
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +65,7 @@ func (f *processorFixture) publish(t *testing.T, name string, user *core.Record,
 	if err := f.queue.Publish(f.app, ev); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if testutil.Count(t, f.app, jobs.Collection, dbx.In("name", processorNames...)) == 0 {
-			return
-		}
-	}
-	t.Fatal("the processors did not finish")
+	testutil.WaitForJobs(t, f.app, dbx.In("name", processorNames...))
 }
 
 // queued returns the payloads of the queued jobs of a task whose payload

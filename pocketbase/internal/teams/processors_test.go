@@ -34,7 +34,7 @@ func TestApiKeyCleanupProcessor(t *testing.T) {
 	// from !allowed to allowed, and waits for the processor.
 	update := func(t *testing.T, app core.App, team *core.Record, allowed bool) {
 		q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
-		teams.RegisterProcessors(q)
+		teams.RegisterTasks(q)
 		if err := q.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -46,20 +46,16 @@ func TestApiKeyCleanupProcessor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if testutil.Count(t, app, jobs.Collection) == 0 {
-				return
-			}
-		}
-		t.Fatal("the processor did not finish")
+		testutil.WaitForJobs(t, app)
 	}
-	deleted := func(t *testing.T, app core.App, key *core.Record) bool {
+	deletedAt := func(t *testing.T, app core.App, key *core.Record) types.DateTime {
 		fresh, err := app.FindRecordById("apiKeys", key.Id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return !fresh.GetDateTime("deletedAt").IsZero()
+		return fresh.GetDateTime("deletedAt")
 	}
+	deleted := func(t *testing.T, app core.App, key *core.Record) bool { return !deletedAt(t, app, key).IsZero() }
 
 	t.Run("deletes the keys of non-admins when members may no longer create them", func(t *testing.T) {
 		app, team, k := setup(t)
@@ -87,12 +83,8 @@ func TestApiKeyCleanupProcessor(t *testing.T) {
 		at, _ := types.ParseDateTime("2020-01-01 00:00:00.000Z")
 		testutil.Set(t, app, k.member, "deletedAt", at)
 		update(t, app, team, false)
-		fresh, err := app.FindRecordById("apiKeys", k.member.Id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !fresh.GetDateTime("deletedAt").Equal(at) {
-			t.Errorf("deletedAt %s", fresh.GetDateTime("deletedAt"))
+		if got := deletedAt(t, app, k.member); !got.Equal(at) {
+			t.Errorf("deletedAt %s", got)
 		}
 	})
 }

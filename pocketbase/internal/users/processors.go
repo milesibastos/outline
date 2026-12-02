@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -19,9 +20,9 @@ import (
 // server/queues/processors: UserCreatedProcessor, UserDeletedProcessor,
 // UserDemotedProcessor, UserSuspendedProcessor and UserUpdatedProcessor.
 
-// RegisterProcessors registers the user event processors on q. cfg builds
+// RegisterTasks registers the user event processors on q. cfg builds
 // the workspace URLs in their emails.
-func RegisterProcessors(q *jobs.Queue, cfg auth.Config) {
+func RegisterTasks(q *jobs.Queue, cfg auth.Config) {
 	q.Processor("UserCreatedProcessor", []string{"users.create", "users.invite_accepted"},
 		func(_ context.Context, app core.App, ev events.Event) error {
 			return sendWelcomeEmail(app, cfg, ev)
@@ -37,7 +38,7 @@ func RegisterProcessors(q *jobs.Queue, cfg auth.Config) {
 		})
 	q.Processor("UserSuspendedProcessor", []string{"users.suspend"},
 		func(_ context.Context, app core.App, ev events.Event) error {
-			_, err := records.SoftDelete(app, "oauth_authentications", dbx.HashExp{"userId": ev.UserID})
+			_, err := records.SoftDelete(app, oauth.AuthenticationsCollection, dbx.HashExp{"userId": ev.UserID})
 			return err
 		})
 	q.Processor("UserUpdatedProcessor", []string{"users.update"},
@@ -50,8 +51,13 @@ func RegisterProcessors(q *jobs.Queue, cfg auth.Config) {
 // or to an invited user once they accept the invite and sign in. An invited
 // user got an InviteEmail when invited, so their users.create sends none.
 func sendWelcomeEmail(app core.App, cfg auth.Config, ev events.Event) error {
-	user, team, err := findUserAndTeam(app, ev.UserID, ev.TeamID)
-	if user == nil || team == nil || err != nil {
+	// The user or team may have been deleted since.
+	user, err := findUser(app, ev.UserID)
+	if user == nil || err != nil {
+		return err
+	}
+	team, err := records.FindByPk(app, "teams", ev.TeamID, false)
+	if team == nil || err != nil {
 		return err
 	}
 	if ev.Name == "users.create" && isInvited(user) {
@@ -99,6 +105,9 @@ func sendEmailUpdatedEmail(app core.App, cfg auth.Config, ev events.Event) error
 // memberships, subscriptions, API keys, OAuth grants and stars, takes them
 // off owner lists, turns their personal collection into a private one that
 // admins can recover, and disables the webhooks they created.
+//
+// The conditions name the team, and match the partial indexes, so no
+// statement scans a whole table while it holds the write lock.
 func removeRelationships(ctx context.Context, app core.App, userID, teamID string) error {
 	byUser := dbx.HashExp{"userId": userID}
 	return app.RunInTransaction(func(tx core.App) error {
@@ -114,38 +123,47 @@ func removeRelationships(ctx context.Context, app core.App, userID, teamID strin
 		}
 
 		// Bulk deletes, which run no hooks in Outline either.
+		db := tx.NonconcurrentDB()
 		for _, table := range []string{"user_authentications", "user_permissions", "stars"} {
-			if _, err := tx.NonconcurrentDB().Delete(table, byUser).Execute(); err != nil {
+			if _, err := db.Delete(table, byUser).Execute(); err != nil {
 				return err
 			}
 		}
-		for _, table := range []string{"subscriptions", "apiKeys", "oauth_authentications"} {
-			if _, err := records.SoftDelete(tx, table, byUser); err != nil {
+		for _, d := range []struct {
+			table string
+			where dbx.Expression
+		}{
+			// A subscription is to a document or to a collection.
+			{"subscriptions", dbx.And(byUser, dbx.NewExp("[[documentId]] != ''"))},
+			{"subscriptions", dbx.And(byUser, dbx.NewExp("[[outlineCollectionId]] != ''"))},
+			{"apiKeys", byUser},
+			{oauth.AuthenticationsCollection, byUser},
+		} {
+			if _, err := records.SoftDelete(tx, d.table, d.where); err != nil {
 				return err
 			}
 		}
 
+		// The personal collection becomes an ordinary private collection.
 		now := types.NowDateTime().String()
-		updates := []struct {
-			table string
-			set   dbx.Params
-			where dbx.HashExp
-		}{
-			// The personal collection becomes an ordinary private collection.
-			{"collections", dbx.Params{"ownerId": "", "updatedAt": now}, dbx.HashExp{"ownerId": userID, "deletedAt": ""}},
-			{"webhook_subscriptions", dbx.Params{"enabled": false, "updatedAt": now}, dbx.HashExp{"createdById": userID, "enabled": true, "deletedAt": ""}},
+		_, err := db.Update("collections", dbx.Params{"ownerId": "", "updatedAt": now}, dbx.And(
+			dbx.HashExp{"ownerId": userID, "teamId": teamID, "deletedAt": ""}, dbx.NewExp("[[ownerId]] != ''"))).Execute()
+		if err != nil {
+			return err
 		}
-		for _, u := range updates {
-			if _, err := tx.NonconcurrentDB().Update(u.table, u.set, u.where).Execute(); err != nil {
-				return err
-			}
+		_, err = db.Update("webhook_subscriptions", dbx.Params{"enabled": false, "updatedAt": now},
+			dbx.HashExp{"teamId": teamID, "createdById": userID, "enabled": true, "deletedAt": ""}).Execute()
+		if err != nil {
+			return err
 		}
 
 		// Owner lists of deleted records too, without touching updatedAt.
+		// instr skips parsing the JSON of rows that cannot name the user.
 		for _, table := range []string{"documents", "collections"} {
-			_, err := tx.NonconcurrentDB().NewQuery(`UPDATE {{` + table + `}} SET [[ownerIds]] = (
+			_, err := db.NewQuery(`UPDATE {{` + table + `}} SET [[ownerIds]] = (
 					SELECT json_group_array(value) FROM json_each([[ownerIds]]) WHERE value != {:user})
-				WHERE [[teamId]] = {:team} AND EXISTS (SELECT 1 FROM json_each([[ownerIds]]) WHERE value = {:user})`).
+				WHERE [[teamId]] = {:team} AND instr([[ownerIds]], {:user}) > 0
+					AND EXISTS (SELECT 1 FROM json_each([[ownerIds]]) WHERE value = {:user})`).
 				Bind(dbx.Params{"user": userID, "team": teamID}).Execute()
 			if err != nil {
 				return err
@@ -153,17 +171,6 @@ func removeRelationships(ctx context.Context, app core.App, userID, teamID strin
 		}
 		return nil
 	})
-}
-
-// findUserAndTeam is User.findByPk and Team.findByPk: either is nil when it
-// was deleted.
-func findUserAndTeam(app core.App, userID, teamID string) (*core.Record, *core.Record, error) {
-	user, err := findUser(app, userID)
-	if user == nil || err != nil {
-		return nil, nil, err
-	}
-	team, err := records.FindByPk(app, "teams", teamID, false)
-	return user, team, err
 }
 
 // isInvited is User.isInvited: the user never signed in.

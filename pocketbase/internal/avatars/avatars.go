@@ -6,17 +6,15 @@ package avatars
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -49,37 +47,33 @@ type TeamProps struct {
 // Register registers AvatarProcessor and the two upload tasks on q. They
 // store files with storage, under cfg's limits and download client.
 func Register(q *jobs.Queue, cfg files.Config, storage *files.Storage) {
-	u := &uploader{cfg: cfg, storage: storage}
+	u := &uploader{cfg: &cfg, storage: storage}
 	opts := jobs.TaskOptions{MaxAttempts: 3}
-	userTask := jobs.Define(q, UploadUserAvatarTask, opts, u.uploadUserAvatar)
-	teamTask := jobs.Define(q, UploadTeamAvatarTask, opts, u.uploadTeamAvatar)
+	jobs.Define(q, UploadUserAvatarTask, opts, u.uploadUserAvatar)
+	jobs.Define(q, UploadTeamAvatarTask, opts, u.uploadTeamAvatar)
 
 	q.Processor("AvatarProcessor", []string{"users.create", "teams.create"},
 		func(_ context.Context, app core.App, ev events.Event) error {
-			// The user or team may have been deleted before this runs.
+			collection, id, task := "teams", ev.TeamID, UploadTeamAvatarTask
 			if ev.Name == "users.create" {
-				user, err := records.FindByPk(app, "users", ev.UserID, false)
-				if user == nil || err != nil || user.GetString("avatarUrl") == "" {
-					return err
-				}
-				return userTask.Schedule(app, UserProps{UserID: user.Id, AvatarURL: user.GetString("avatarUrl")})
+				collection, id, task = "users", ev.UserID, UploadUserAvatarTask
 			}
-			team, err := records.FindByPk(app, "teams", ev.TeamID, false)
-			if team == nil || err != nil || team.GetString("avatarUrl") == "" {
+			// The user or team may have been deleted before this runs.
+			rec, err := records.FindByPk(app, collection, id, false)
+			if rec == nil || err != nil || rec.GetString("avatarUrl") == "" {
 				return err
 			}
-			return teamTask.Schedule(app, TeamProps{TeamID: team.Id, AvatarURL: team.GetString("avatarUrl")})
+			if task == UploadUserAvatarTask {
+				return q.Enqueue(app, task, UserProps{UserID: rec.Id, AvatarURL: rec.GetString("avatarUrl")})
+			}
+			return q.Enqueue(app, task, TeamProps{TeamID: rec.Id, AvatarURL: rec.GetString("avatarUrl")})
 		})
 }
 
 type uploader struct {
-	cfg     files.Config
+	cfg     *files.Config
 	storage *files.Storage
 }
-
-// redirectID finds the attachment of an avatar URL that is an
-// attachments.redirect link.
-var redirectID = regexp.MustCompile(`attachments\.redirect\?id=([^&]+)`)
 
 // uploadUserAvatar is UploadUserAvatarTask: it copies the avatar into file
 // storage, named by the hash of its URL, and points the user at the copy.
@@ -89,8 +83,7 @@ func (u *uploader) uploadUserAvatar(ctx context.Context, app core.App, p UserPro
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256([]byte(p.AvatarURL))
-	hash := hex.EncodeToString(sum[:])
+	hash := security.SHA256(p.AvatarURL)
 
 	// Old canonical storage URLs carry the hash in their path, redirect
 	// URLs in their attachment's key.
@@ -98,8 +91,8 @@ func (u *uploader) uploadUserAvatar(ctx context.Context, app core.App, p UserPro
 	if strings.Contains(current, hash) {
 		return nil
 	}
-	if m := redirectID.FindStringSubmatch(current); m != nil {
-		existing, err := app.FindRecordById("attachments", m[1])
+	if id := files.RedirectID(current); id != "" {
+		existing, err := app.FindRecordById("attachments", id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

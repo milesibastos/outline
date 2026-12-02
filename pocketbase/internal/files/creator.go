@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"regexp"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
-
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // FromURL is an attachment to create from the file at a URL.
@@ -26,46 +25,38 @@ type FromURL struct {
 }
 
 // CreateFromURL is attachmentCreator with a url, for background tasks: it
-// downloads the file, stores it and saves an attachment owned by actor for
-// it. As in storeFromUrl, a URL of this server, a failed or empty download,
-// a file over the preset's size limit, a failed store and, for avatars, a
-// file that is not a PNG, JPEG, GIF or WebP image are logged and return a
-// nil attachment with no error. Unlike attachments.createFromUrl, the record
-// is saved only once the file is stored.
-func CreateFromURL(ctx context.Context, app core.App, cfg Config, storage *Storage, actor *Actor, in FromURL) (*core.Record, error) {
-	cfg.WithDefaults()
-	h := &handlers{app: app, cfg: cfg, storage: storage}
-	log := app.Logger().With("url", loggedURL(in.URL))
-	if urls.IsInternal(cfg.URL, escapeStrayPercents(in.URL)) {
-		return nil, nil
-	}
-	content, contentType, err := h.download(ctx, in.URL, cfg.MaxUploadSize(in.Preset), in.Header)
-	if err != nil {
-		log.Warn("Error fetching URL to upload", "error", err)
-		return nil, nil
-	}
-	if len(content) == 0 {
-		return nil, nil
-	}
-	if in.Preset == PresetAvatar {
-		if contentType, _ = DetectImageType(content); contentType == "" {
-			log.Info("URL to upload is not a supported image")
-			return nil, nil
-		}
-	} else {
-		contentType = storedContentType(contentType)
-	}
+// downloads and stores the file as storeFromUrl does (fetchAndStore), then
+// saves an attachment owned by actor for it. As in Outline, a file that
+// could not be copied is only logged and returns a nil attachment with no
+// error. Unlike attachments.createFromUrl, the record is saved only once the
+// file is stored.
+func CreateFromURL(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, in FromURL) (*core.Record, error) {
+	// A copy with the defaults, as in CopyToAttachments.
+	h := &handlers{app: app, cfg: *cfg, storage: storage}
+	h.cfg.WithDefaults()
 
 	id := uuid.NewString()
 	key := AttachmentKey(id, in.Name, actor.ID)
-	if err := storage.StoreReader(key, bytes.NewReader(content), contentType); err != nil {
-		log.Error("Error uploading to file storage from URL", "key", key, "error", err)
+	content, contentType, err := h.fetchAndStore(ctx, key, in.URL, in.Preset, in.Header)
+	if err != nil {
+		app.Logger().Warn("Error uploading from URL", "url", loggedURL(in.URL), "error", err)
 		return nil, nil
 	}
 	return h.saveAttachment(actor, newAttachment{
 		ID: id, Key: key, Preset: in.Preset, ContentType: contentType, Size: int64(len(content)),
 	})
 }
+
+// RedirectID is the attachment id of a RedirectURL, or "" when url is not
+// one.
+func RedirectID(url string) string {
+	if m := redirectURL.FindStringSubmatch(url); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var redirectURL = regexp.MustCompile(`attachments\.redirect\?id=([0-9a-fA-F-]{36})`)
 
 // DetectImageType is ImageHelper.detectType: the content type and file
 // extension of a PNG, JPEG, GIF or WebP image, or empty strings.

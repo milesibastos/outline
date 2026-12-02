@@ -1,8 +1,6 @@
 package avatars_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/avatars"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -67,24 +66,22 @@ func setup(t *testing.T) *fixture {
 	return &fixture{app: app, queue: q, web: web, team: team, user: testutil.User(t, app, team, "ada@example.com", "member")}
 }
 
-// run queues a task, or publishes an event, and waits for every job.
-func (f *fixture) run(t *testing.T, task string, props any) {
+// enqueue queues a task and waits for every job.
+func (f *fixture) enqueue(t *testing.T, task string, props any) {
 	t.Helper()
-	var err error
-	if ev, ok := props.(events.Event); ok {
-		err = f.queue.Publish(f.app, ev)
-	} else {
-		err = f.queue.Enqueue(f.app, task, props)
-	}
-	if err != nil {
+	if err := f.queue.Enqueue(f.app, task, props); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if testutil.Count(t, f.app, jobs.Collection) == 0 {
-			return
-		}
+	testutil.WaitForJobs(t, f.app)
+}
+
+// publish publishes an event and waits for every job.
+func (f *fixture) publish(t *testing.T, ev events.Event) {
+	t.Helper()
+	if err := f.queue.Publish(f.app, ev); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("the jobs did not finish")
+	testutil.WaitForJobs(t, f.app)
 }
 
 func (f *fixture) reload(t *testing.T, r *core.Record) *core.Record {
@@ -124,14 +121,13 @@ func TestUploadUserAvatarTask(t *testing.T) {
 	t.Run("fetches the avatar with the stored access token", func(t *testing.T) {
 		f := setup(t)
 		authn := f.authentication(t, f.user, "token")
-		f.run(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL, UserAuthenticationID: authn.Id})
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL, UserAuthenticationID: authn.Id})
 
 		if len(f.web.auth) != 1 || f.web.auth[0] != "Bearer token" {
 			t.Fatalf("Authorization headers %q", f.web.auth)
 		}
 		a := f.attachment(t, f.reload(t, f.user).GetString("avatarUrl"))
-		sum := sha256.Sum256([]byte(avatarURL))
-		if !strings.HasSuffix(a.GetString("key"), "/"+hex.EncodeToString(sum[:])) {
+		if !strings.HasSuffix(a.GetString("key"), "/"+security.SHA256(avatarURL)) {
 			t.Errorf("key %s is not named by the URL's hash", a.GetString("key"))
 		}
 		if a.GetString("contentType") != "image/png" || a.GetString("acl") != "public-read" || a.GetString("userId") != f.user.Id {
@@ -139,7 +135,7 @@ func TestUploadUserAvatarTask(t *testing.T) {
 		}
 
 		// The same avatar is not copied again.
-		f.run(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
 		if n := f.web.Requests(avatarURL); n != 1 {
 			t.Fatalf("fetched %d times", n)
 		}
@@ -149,7 +145,7 @@ func TestUploadUserAvatarTask(t *testing.T) {
 		f := setup(t)
 		other := testutil.User(t, f.app, f.team, "other@example.com", "member")
 		authn := f.authentication(t, other, "token")
-		f.run(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL, UserAuthenticationID: authn.Id})
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL, UserAuthenticationID: authn.Id})
 		if n := f.web.Requests(avatarURL); n != 0 {
 			t.Fatalf("fetched %d times", n)
 		}
@@ -157,7 +153,7 @@ func TestUploadUserAvatarTask(t *testing.T) {
 
 	t.Run("fetches without authorization when no authentication is given", func(t *testing.T) {
 		f := setup(t)
-		f.run(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
 		if len(f.web.auth) != 1 || f.web.auth[0] != "" {
 			t.Fatalf("Authorization headers %q", f.web.auth)
 		}
@@ -167,7 +163,7 @@ func TestUploadUserAvatarTask(t *testing.T) {
 		f := setup(t)
 		f.web.Handle(avatarURL, testutil.WebResponse{Body: "<svg></svg>"})
 		testutil.Set(t, f.app, f.user, "avatarUrl", avatarURL)
-		f.run(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
 		if got := f.reload(t, f.user).GetString("avatarUrl"); got != avatarURL {
 			t.Fatalf("avatarUrl %q", got)
 		}
@@ -181,14 +177,14 @@ func TestAvatarProcessor(t *testing.T) {
 	t.Run("copies the avatar of a new user", func(t *testing.T) {
 		f := setup(t)
 		testutil.Set(t, f.app, f.user, "avatarUrl", avatarURL)
-		f.run(t, "", events.Event{Name: "users.create", UserID: f.user.Id, TeamID: f.team.Id})
+		f.publish(t, events.Event{Name: "users.create", UserID: f.user.Id, TeamID: f.team.Id})
 		f.attachment(t, f.reload(t, f.user).GetString("avatarUrl"))
 	})
 
 	t.Run("copies the avatar of a new team", func(t *testing.T) {
 		f := setup(t)
 		testutil.Set(t, f.app, f.team, "avatarUrl", avatarURL)
-		f.run(t, "", events.Event{Name: "teams.create", TeamID: f.team.Id, ModelID: f.team.Id})
+		f.publish(t, events.Event{Name: "teams.create", TeamID: f.team.Id, ModelID: f.team.Id})
 		a := f.attachment(t, f.reload(t, f.team).GetString("avatarUrl"))
 		if !strings.HasSuffix(a.GetString("key"), "/avatar") || a.GetString("userId") != f.user.Id {
 			t.Errorf("attachment %v", a.FieldsData())
@@ -197,8 +193,8 @@ func TestAvatarProcessor(t *testing.T) {
 
 	t.Run("does nothing without an avatar", func(t *testing.T) {
 		f := setup(t)
-		f.run(t, "", events.Event{Name: "users.create", UserID: f.user.Id, TeamID: f.team.Id})
-		f.run(t, "", events.Event{Name: "teams.create", TeamID: f.team.Id, ModelID: f.team.Id})
+		f.publish(t, events.Event{Name: "users.create", UserID: f.user.Id, TeamID: f.team.Id})
+		f.publish(t, events.Event{Name: "teams.create", TeamID: f.team.Id, ModelID: f.team.Id})
 		if n := f.web.Requests(avatarURL); n != 0 {
 			t.Fatalf("fetched %d times", n)
 		}

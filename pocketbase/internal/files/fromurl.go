@@ -198,7 +198,7 @@ func (h *handlers) saveFromURL(ctx context.Context, timeout time.Duration, actor
 // fill uploads the file at rawURL to the new attachment rec. When that
 // fails it deletes rec, and with it the stored file, if any.
 func (h *handlers) fill(ctx context.Context, rec *core.Record, rawURL string, preset Preset) error {
-	err := h.uploadFromURL(ctx, rec, rawURL, h.cfg.MaxUploadSize(preset))
+	err := h.uploadFromURL(ctx, rec, rawURL, preset)
 	if err == nil {
 		return nil
 	}
@@ -210,29 +210,48 @@ func (h *handlers) fill(ctx context.Context, rec *core.Record, rawURL string, pr
 
 // uploadFromURL ports UploadAttachmentFromUrlTask and storeFromUrl: it
 // stores the file at rawURL under the attachment's key and records its size
-// and content type. URLs of this server are not copied.
-func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL string, maxSize int64) error {
-	// Check the URL as it is fetched, with stray "%" signs encoded.
-	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
-		return errors.New("the URL points at this server")
-	}
-
-	// Download in full before storing, as storeFromUrl does: the download
-	// timeout then covers only the download, not a slow write to S3.
-	content, contentType, err := h.download(ctx, rawURL, maxSize, nil)
+// and content type.
+func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL string, preset Preset) error {
+	content, contentType, err := h.fetchAndStore(ctx, rec.GetString("key"), rawURL, preset, nil)
 	if err != nil {
-		return err
-	}
-	if len(content) == 0 {
-		return errors.New("the file is empty")
-	}
-	contentType = storedContentType(contentType)
-	if err := h.storage.StoreReader(rec.GetString("key"), bytes.NewReader(content), contentType); err != nil {
 		return err
 	}
 	rec.Set("size", len(content))
 	rec.Set("contentType", contentType)
 	return h.app.Save(rec)
+}
+
+// fetchAndStore is storeFromUrl: it downloads the file at rawURL with
+// header, within the preset's size limit, and stores it under key. It
+// returns the content and the content type it was stored with. URLs of
+// this server are not copied, and an avatar must be a PNG, JPEG, GIF or
+// WebP image (imagesOnly).
+func (h *handlers) fetchAndStore(ctx context.Context, key, rawURL string, preset Preset, header http.Header) ([]byte, string, error) {
+	// Check the URL as it is fetched, with stray "%" signs encoded.
+	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
+		return nil, "", errors.New("the URL points at this server")
+	}
+
+	// Download in full before storing, as storeFromUrl does: the download
+	// timeout then covers only the download, not a slow write to S3.
+	content, contentType, err := h.download(ctx, rawURL, h.cfg.MaxUploadSize(preset), header)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(content) == 0 {
+		return nil, "", errors.New("the file is empty")
+	}
+	if preset == PresetAvatar {
+		if contentType, _ = DetectImageType(content); contentType == "" {
+			return nil, "", errors.New("the file is not a supported image")
+		}
+	} else {
+		contentType = storedContentType(contentType)
+	}
+	if err := h.storage.StoreReader(key, bytes.NewReader(content), contentType); err != nil {
+		return nil, "", err
+	}
+	return content, contentType, nil
 }
 
 // download returns the content and content type at rawURL: a data: URL, or a
