@@ -56,7 +56,8 @@ storage, search and collaboration follow.
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
   - internal/notifications/: the notifications.* and subscriptions.*
-    endpoints, and the unsubscribe and tracking links in emails.
+    endpoints, the unsubscribe and tracking links in emails, and the
+    processors that create notifications and subscriptions from events.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client

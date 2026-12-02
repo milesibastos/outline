@@ -1,6 +1,8 @@
 // Package notifications ports Outline's notifications.* and subscriptions.*
 // API endpoints (server/routes/api/notifications, subscriptions) and the
-// subscriptionCreator command.
+// subscriptionCreator command, and the NotificationsProcessor and
+// DocumentSubscriptionProcessor event processors with their tasks
+// (RegisterTasks).
 //
 // notifications.unsubscribe, notifications.pixel and the GET form of
 // subscriptions.delete are opened from emails without a session: a token
