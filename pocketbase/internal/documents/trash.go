@@ -83,7 +83,7 @@ func (h *handlers) emptyTrash(r *service.Request, _ api.Body) error {
 // permanentDelete is the permanent branch of documents.delete.
 func (h *handlers) permanentDelete(r *service.Request, id string) error {
 	return r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := load(r, tx, id, "permanentDelete", true)
+		d, err := Load(r, tx, id, "permanentDelete", true)
 		if err != nil {
 			return err
 		}

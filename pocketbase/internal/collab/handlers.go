@@ -1,7 +1,6 @@
 package collab
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +19,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -244,7 +243,7 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		}
 
 		current, _ := present.JSON(doc, "content").(json.RawMessage)
-		if sameJSON(current, req.Content) {
+		if content.Equal(current, req.Content) {
 			return nil
 		}
 
@@ -359,20 +358,6 @@ func (h *handlers) view(e *core.RequestEvent) error {
 		return err
 	}
 	return e.JSON(http.StatusOK, map[string]any{"ok": true})
-}
-
-// sameJSON reports whether two JSON documents hold the same value. The
-// sidecar sends canonical content and it is stored verbatim, so unchanged
-// content is usually byte for byte the same.
-func sameJSON(a, b json.RawMessage) bool {
-	if bytes.Equal(a, b) {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // newerVersion returns the greater of two editor versions (x.y.z), either of

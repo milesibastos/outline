@@ -29,7 +29,7 @@ import (
 
 const (
 	apiKeysCollection = "apiKeys"
-	apiKeyPrefix      = "ol_api_"
+	APIKeyPrefix      = "ol_api_" // starts every API key
 	apiKeySecretLen   = 38
 )
 
@@ -37,7 +37,7 @@ const (
 var apiKeyBody = regexp.MustCompile(`^\w{38}$`)
 
 func isAPIKey(token string) bool {
-	return apiKeyBody.MatchString(strings.Replace(token, apiKeyPrefix, "", 1))
+	return apiKeyBody.MatchString(strings.Replace(token, APIKeyPrefix, "", 1))
 }
 
 // apiKeySession loads the user an API key belongs to, checking the key
@@ -189,7 +189,7 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	value := apiKeyPrefix + security.RandomString(apiKeySecretLen)
+	value := APIKeyPrefix + security.RandomString(apiKeySecretLen)
 	key := core.NewRecord(collection)
 	key.Load(map[string]any{
 		"name":      body.Name,

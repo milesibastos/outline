@@ -35,6 +35,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/linear"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
@@ -144,6 +145,7 @@ func main() {
 	oauthConfig := oauth.ConfigFromEnv()
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
+	mcp.Register(app, deps, filesConfig)
 	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
 

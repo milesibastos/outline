@@ -134,6 +134,10 @@ type Converter interface {
 	// ProsemirrorToMarkdown serializes content as markdown.
 	ProsemirrorToMarkdown(ctx context.Context, content Data, opts MarkdownOptions) (string, error)
 
+	// ProsemirrorToRawMarkdown is the serializer's output without the
+	// export normalization, which patch edits match against.
+	ProsemirrorToRawMarkdown(ctx context.Context, content Data) (string, error)
+
 	// ProsemirrorToHTML renders content as an HTML page, for export.
 	ProsemirrorToHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error)
 
@@ -327,6 +331,12 @@ func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, opts 
 	}
 	var out struct{ Markdown string }
 	err := s.call(ctx, "prosemirror.toMarkdown", in, &out)
+	return out.Markdown, err
+}
+
+func (s *Sidecar) ProsemirrorToRawMarkdown(ctx context.Context, content Data) (string, error) {
+	var out struct{ Markdown string }
+	err := s.call(ctx, "prosemirror.serialize", map[string]any{"content": content}, &out)
 	return out.Markdown, err
 }
 

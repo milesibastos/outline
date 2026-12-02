@@ -23,6 +23,7 @@ import {
   prosemirrorToState,
   restoreRevision,
   serializeImport,
+  serializeProsemirror,
   stateToProsemirror,
 } from "./content";
 import type {
@@ -74,6 +75,9 @@ export class Api {
           title: optionalString(body, "title"),
           commonMark: body.commonMark === true,
         }),
+      }),
+      "prosemirror.serialize": (body) => ({
+        markdown: serializeProsemirror(content(body, "content")),
       }),
       "prosemirror.toPlainText": (body) => ({
         text: prosemirrorToPlainText(content(body, "content")),
