@@ -188,7 +188,7 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 
 		// The link proves the email, so the user is linked to an account
 		// as a verified email from a provider would be.
-		account, err = signInUser(tx, h.cfg, user, team, e.RealIP(), "email", true)
+		account, err = signInUser(tx, h.cfg, publisherOf(h.queue), user, team, e.RealIP(), "email", true)
 		return err
 	})
 	if err != nil {

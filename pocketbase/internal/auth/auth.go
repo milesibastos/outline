@@ -54,9 +54,6 @@ type Config struct {
 	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
 	// change data through the API routes here must carry.
 	SecretKey string
-	// Queue records the events of sign-ins and queues the tasks they
-	// schedule. Without it sign-ins record no events.
-	Queue Queue
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -85,13 +82,14 @@ func (cfg Config) Language() string {
 
 // Register adds the sign-in routes to the app. Provider settings found in
 // the environment (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, ...) are saved on the
-// accounts collection when the server starts.
-func Register(app core.App, cfg Config) {
+// accounts collection when the server starts. Sign-ins record their events
+// and queue their tasks on q, when it is not nil.
+func Register(app core.App, cfg Config, q Queue) {
 	if cfg.AppName == "" {
 		cfg.AppName = "Outline"
 	}
 	cfg.DefaultLanguage = cfg.Language()
-	h := &handlers{cfg: cfg}
+	h := &handlers{cfg: cfg, queue: q}
 
 	// PocketBase's own OAuth2 sign-in would link identities and create
 	// accounts outside Outline's rules, so it stays closed even if the
@@ -144,6 +142,7 @@ func Register(app core.App, cfg Config) {
 
 type handlers struct {
 	cfg        Config
+	queue      Queue
 	challenges challenges
 }
 
@@ -283,7 +282,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		teamID = team.Id
 	}
 
-	result, err := Provision(e.App, h.cfg, teamID, profile, e.RealIP())
+	result, err := Provision(e.App, h.cfg, h.queue, teamID, profile, e.RealIP())
 	if err != nil {
 		return h.fail(e, err)
 	}

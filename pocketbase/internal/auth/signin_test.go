@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func setupSignIn(t *testing.T) *signInEnv {
 	mail.Register(app, jobs.New(app, jobs.Config{}))
 
 	q := &signInQueue{}
-	return &signInEnv{app: app, queue: q, cfg: auth.Config{URL: "https://docs.example.com", Queue: q}}
+	return &signInEnv{app: app, queue: q, cfg: auth.Config{URL: "https://docs.example.com"}}
 }
 
 func googleProfile(sub, email, avatar string) auth.Profile {
@@ -65,11 +66,23 @@ func googleProfile(sub, email, avatar string) auth.Profile {
 
 func (e *signInEnv) provision(t *testing.T, teamID string, p auth.Profile) *auth.Result {
 	t.Helper()
-	result, err := auth.Provision(e.app, e.cfg, teamID, p, signInIP)
+	var q auth.Queue // nil when e.queue is
+	if e.queue != nil {
+		q = e.queue
+	}
+	result, err := auth.Provision(e.app, e.cfg, q, teamID, p, signInIP)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return result
+}
+
+// workspace signs ada in to a new workspace, and forgets its events.
+func (e *signInEnv) workspace(t *testing.T) *auth.Result {
+	t.Helper()
+	first := e.provision(t, "", googleProfile("ada", "ada@acme.com", ""))
+	e.queue.Events = testutil.Events{}
+	return first
 }
 
 // only returns the one event published as name.
@@ -118,11 +131,10 @@ func TestSignInEvents(t *testing.T) {
 
 	t.Run("records invite_accepted against the invited user and team", func(t *testing.T) {
 		e := setupSignIn(t)
-		first := e.provision(t, "", googleProfile("admin", "admin@acme.com", ""))
+		first := e.workspace(t)
 		invite := testutil.Save(t, e.app, "users", map[string]any{
 			"name": "Bob", "email": "bob@acme.com", "teamId": first.Team.Id, "role": "member", "invitedById": first.User.Id,
 		})
-		e.queue.Events = testutil.Events{}
 
 		r := e.provision(t, first.Team.Id, googleProfile("bob", "bob@acme.com", ""))
 		if r.User.Id != invite.Id {
@@ -142,23 +154,22 @@ func TestSignInEvents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(payloads) != 1 || !strings.Contains(payloads[0], `"to":"admin@acme.com"`) || !strings.Contains(payloads[0], `"invitedName":"bob"`) {
+		if len(payloads) != 1 || !strings.Contains(payloads[0], `"to":"ada@acme.com"`) || !strings.Contains(payloads[0], `"invitedName":"bob"`) {
 			t.Errorf("InviteAcceptedEmail jobs %v", payloads)
 		}
 	})
 
 	t.Run("schedules the avatar copy of an existing user", func(t *testing.T) {
 		e := setupSignIn(t)
-		first := e.provision(t, "", googleProfile("ada", "ada@acme.com", ""))
-		e.queue.Events = testutil.Events{}
+		first := e.workspace(t)
 
 		e.provision(t, first.Team.Id, googleProfile("ada", "ada@acme.com", "https://example.com/ada.png"))
 		if e.queue.Has("users.create") || len(e.queue.Events.Named("users.signin")) != 1 {
 			t.Errorf("events %+v", e.queue.All())
 		}
 		copies := e.queue.Jobs.Named("UploadUserAvatarTask")
-		want := map[string]any{"userId": first.User.Id, "avatarUrl": "https://example.com/ada.png"}
-		if len(copies) != 1 || copies[0].(map[string]any)["userId"] != want["userId"] || copies[0].(map[string]any)["avatarUrl"] != want["avatarUrl"] {
+		want := []any{map[string]any{"userId": first.User.Id, "avatarUrl": "https://example.com/ada.png"}}
+		if !reflect.DeepEqual(copies, want) {
 			t.Fatalf("avatar copies %v", copies)
 		}
 
@@ -172,14 +183,13 @@ func TestSignInEvents(t *testing.T) {
 
 	t.Run("records the sign-in of a user without a provider identity", func(t *testing.T) {
 		e := setupSignIn(t)
-		first := e.provision(t, "", googleProfile("ada", "ada@acme.com", ""))
-		e.queue.Events = testutil.Events{}
+		first := e.workspace(t)
 
 		req := httptest.NewRequest("POST", "/auth/email.callback", nil)
 		req.RemoteAddr = signInIP + ":1234"
 		re := &core.RequestEvent{App: e.app, Event: router.Event{Request: req}}
 		err := e.app.RunInTransaction(func(tx core.App) error {
-			_, err := auth.RecordSignIn(tx, re, e.cfg, first.User, first.Team, "email")
+			_, err := auth.RecordSignIn(tx, re, e.cfg, e.queue, first.User, first.Team, "email")
 			return err
 		})
 		if err != nil {
@@ -193,11 +203,10 @@ func TestSignInEvents(t *testing.T) {
 
 	t.Run("records nothing without a queue", func(t *testing.T) {
 		e := setupSignIn(t)
-		e.cfg.Queue = nil
+		e.queue = nil
 		e.provision(t, "", googleProfile("ada", "ada@acme.com", ""))
 		if n := testutil.Count(t, e.app, events.Collection); n != 0 {
 			t.Fatalf("%d events stored", n)
 		}
 	})
-
 }
