@@ -36,8 +36,8 @@ func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, 
 
 func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts MarkdownOptions) (string, error) {
 	text, err := plainText(content)
-	if opts.Title != "" {
-		text = "# " + opts.Title + "\n\n" + text
+	if opts.Title != nil {
+		text = "# " + *opts.Title + "\n\n" + text
 	}
 	return text, err
 }

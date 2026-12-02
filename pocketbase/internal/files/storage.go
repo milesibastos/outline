@@ -107,15 +107,52 @@ func (s *Storage) Read(key string) ([]byte, error) {
 // Copy streams the file at key to w. A missing file is
 // filesystem.ErrNotFound.
 func (s *Storage) Copy(key string, w io.Writer) error {
+	return s.CopyContext(context.Background(), key, w)
+}
+
+// CopyContext is Copy that stops reading the file once ctx is done, such as
+// when the client of an export disconnects.
+func (s *Storage) CopyContext(ctx context.Context, key string, w io.Writer) error {
 	return s.withFS(key, func(fs *filesystem.System, path string) error {
+		fs.SetContext(ctx)
 		r, err := fs.GetReader(path)
 		if err != nil {
 			return err
 		}
 		defer r.Close()
-		_, err = io.Copy(w, r)
-		return err
+		if _, err := io.Copy(w, r); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
+}
+
+// ErrTooLarge is returned by ReadAtMost for a file over its limit.
+var ErrTooLarge = errors.New("file is too large")
+
+// ReadAtMost returns the whole file at key, reading no more than limit
+// bytes of it: a larger file is ErrTooLarge.
+func (s *Storage) ReadAtMost(ctx context.Context, key string, limit int64) ([]byte, error) {
+	var b bytes.Buffer
+	err := s.withFS(key, func(fs *filesystem.System, path string) error {
+		fs.SetContext(ctx)
+		r, err := fs.GetReader(path)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		if _, err := io.Copy(&b, io.LimitReader(r, limit+1)); err != nil {
+			return err
+		}
+		if int64(b.Len()) > limit {
+			return ErrTooLarge
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
 
 // Exists reports whether a file is stored at key.

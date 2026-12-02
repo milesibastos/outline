@@ -116,6 +116,12 @@ func TestExportNested(t *testing.T) {
 		t.Fatal("expected a fileOperations.create event")
 	}
 
+	// A slug finds the document, and the export stores its id.
+	op = f.export(t, "text/markdown", map[string]any{"id": "nested-export-" + d.GetString("urlId"), "includeChildDocuments": true}).Expect(t, http.StatusOK).Data()["fileOperation"].(map[string]any)
+	if op["documentId"] != d.Id || f.find(t, "file_operations", op["id"].(string)).GetString("documentId") != d.Id {
+		t.Fatalf("unexpected file operation %v", op)
+	}
+
 	// An untitled document is named as Document.displayTitle, and a nested
 	// export needs a format.
 	untitled := f.doc(t, f.open, f.member, "", nil)
@@ -160,6 +166,20 @@ func TestExportMarkdown(t *testing.T) {
 		t.Fatalf("unexpected markdown %q", got)
 	}
 
+	// An untitled document keeps an empty heading, as DocumentHelper.toMarkdown
+	// writes one.
+	untitled := f.doc(t, f.open, f.member, "", map[string]any{"content": paragraphs("Hello")})
+	if got := f.export(t, "", map[string]any{"id": untitled.Id}).Expect(t, http.StatusOK).JSON["data"]; got != "# \n\nHello" {
+		t.Fatalf("unexpected markdown %q", got)
+	}
+
+	// A deleted document is exported to who can restore it.
+	deleted := f.doc(t, f.open, f.member, "Plan", map[string]any{"content": paragraphs("Hello"), "deletedAt": types.NowDateTime(), "deletedById": f.member.Id})
+	if got := f.export(t, "", map[string]any{"id": deleted.Id}).Expect(t, http.StatusOK).JSON["data"]; got != markdown {
+		t.Fatalf("unexpected markdown %q", got)
+	}
+	f.as(t, f.viewer).Post("/api/documents.export", map[string]any{"id": deleted.Id}).Expect(t, http.StatusForbidden)
+
 	// HTML without attachments is served as a file too.
 	res = f.export(t, "text/html", map[string]any{"id": published.Id}).Expect(t, http.StatusOK)
 	if res.Header().Get("Content-Type") != "text/html" || res.Header().Get("Content-Disposition") != `attachment; filename="plan.html"` || !strings.Contains(res.Body.String(), "<h1>Plan</h1>") {
@@ -190,6 +210,13 @@ func TestExportAuthorization(t *testing.T) {
 
 	// PDF export is not in the community edition.
 	f.export(t, "application/pdf", map[string]any{"id": d.Id}).Expect(t, http.StatusPaymentRequired)
+
+	// As documentLoader: a missing document is not found, and one imported
+	// during a trial needs a paid plan.
+	f.export(t, "", map[string]any{"id": "0b4f1c1e-0000-4000-8000-00000000dead"}).Expect(t, http.StatusNotFound)
+	trial := f.doc(t, f.open, f.member, "Trial", map[string]any{"importId": "00000000-0000-4000-8000-000000000001", "sourceMetadata": map[string]any{"trial": true}})
+	f.export(t, "", map[string]any{"id": trial.Id}).Expect(t, http.StatusPaymentRequired)
+	f.export(t, "text/markdown", map[string]any{"id": trial.Id, "includeChildDocuments": true}).Expect(t, http.StatusPaymentRequired)
 }
 
 // should stream a zip when the document has attachments
@@ -228,6 +255,31 @@ func TestExportHTMLInlinesSmallImages(t *testing.T) {
 	html := entries["export-test.html"]
 	if len(entries[location]) != maxInlineImageSize+1 || !strings.Contains(html, base64.StdEncoding.EncodeToString([]byte("small-data"))) ||
 		strings.Contains(html, files.RedirectURL(imageID)) || !strings.Contains(html, location) {
+		t.Fatalf("unexpected html %q", html)
+	}
+}
+
+// An inlined image's data URI takes the media type alone, an image with
+// a content type that is not one is kept in the zip, and so is an empty
+// file, as in HTMLHelper.inlineImage.
+func TestExportHTMLInlineChecks(t *testing.T) {
+	f := setup(t)
+	const oddID, emptyID = "0b4f1c1e-0000-4000-8000-0000000000a3", "0b4f1c1e-0000-4000-8000-0000000000a4"
+	f.storedAttachment(t, imageID, "small.png", `image/png; name="small.png"`, []byte("small-data"))
+	f.storedAttachment(t, oddID, "odd.png", `image/x" onerror="alert(1)`, []byte("odd-data"))
+	f.storedAttachment(t, emptyID, "empty.png", "image/png", []byte{})
+	empty := f.find(t, "attachments", emptyID)
+	empty.Set("size", 10)
+	if err := f.app.Save(empty); err != nil {
+		t.Fatal(err)
+	}
+	d := f.doc(t, f.open, f.member, "Export Test", map[string]any{"content": referencing(imageID, oddID, emptyID)})
+
+	entries := unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
+	if got := entryNames(entries); !slices.Equal(got, []string{"attachments/" + oddID, "attachments/" + emptyID + ".png", "export-test.html"}) {
+		t.Fatalf("unexpected entries %v", got)
+	}
+	if html := entries["export-test.html"]; !strings.Contains(html, "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte("small-data"))) {
 		t.Fatalf("unexpected html %q", html)
 	}
 }
@@ -308,7 +360,8 @@ func TestExportMissingAttachment(t *testing.T) {
 }
 
 // Signing the attachments' URLs (content.SignAttachmentURLs, unit tested
-// in internal/content) needs their files' keys.
+// in internal/content) needs their files' keys. The stub sidecar writes no
+// links, so TestExportMarkdownSignsAttachmentURLs checks the signed URLs.
 func TestExportSignedURLs(t *testing.T) {
 	f := setup(t)
 	f.storedAttachment(t, fileID, "notes.pdf", "application/pdf", []byte("pdf bytes"))

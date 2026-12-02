@@ -103,6 +103,25 @@ func TestHumanBytes(t *testing.T) {
 	}
 }
 
+// Extension gives mime-db's first extension for common types, whatever the
+// host's mime.types holds.
+func TestExtension(t *testing.T) {
+	for contentType, want := range map[string]string{
+		"image/png":                     ".png",
+		"IMAGE/PNG; charset=binary":     ".png",
+		"application/vnd.ms-excel":      ".xls",
+		"application/vnd.ms-powerpoint": ".ppt",
+		"application/x-tar":             ".tar",
+		"application/octet-stream":      ".bin",
+		"audio/mp4":                     ".m4a",
+		"":                              "",
+	} {
+		if got := Extension(contentType); got != want {
+			t.Errorf("Extension(%q) = %q, want %q", contentType, got, want)
+		}
+	}
+}
+
 func TestSerializeFilename(t *testing.T) {
 	for in, want := range map[string]string{
 		"notes.pdf":    "notes.pdf",
