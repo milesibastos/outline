@@ -16,6 +16,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
@@ -209,11 +210,12 @@ func (h *handlers) presentDCRClient(e *core.RequestEvent, team *core.Record, c C
 	return out, nil
 }
 
-// saveRegistered saves a registered client with an audit event and, when
-// logoURL is set, schedules the copy of its logo to file storage in the same
-// transaction.
-func (h *handlers) saveRegistered(e *core.RequestEvent, c Client, logoURL string) error {
-	return e.App.RunInTransaction(func(tx core.App) error {
+// saveRegistered saves a registered client with an audit event in app's
+// transaction and, when logoURL is set, schedules the copy of its logo to
+// file storage once that transaction commits. The logo is optional, so a
+// queue failure is logged and does not fail the save.
+func (h *handlers) saveRegistered(app core.App, e *core.RequestEvent, c Client, logoURL string) error {
+	return app.RunInTransaction(func(tx core.App) error {
 		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{})
 		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
 			return err
@@ -221,7 +223,13 @@ func (h *handlers) saveRegistered(e *core.RequestEvent, c Client, logoURL string
 		if logoURL == "" {
 			return nil
 		}
-		return h.deps.Jobs.Enqueue(tx, UploadLogoTask, map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL})
+		events.AfterCommit(tx, func() {
+			props := map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL}
+			if err := h.deps.Jobs.Enqueue(e.App, UploadLogoTask, props); err != nil {
+				e.App.Logger().Warn("Could not queue the OAuth client's logo upload", "clientId", c.ClientID(), "error", err)
+			}
+		})
+		return nil
 	})
 }
 
@@ -260,7 +268,7 @@ func (h *handlers) register(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if err := h.saveRegistered(e, c, in.logoURI); err != nil {
+	if err := h.saveRegistered(e.App, e, c, in.logoURI); err != nil {
 		return err
 	}
 	e.App.Logger().Info("OAuth client registered", "clientId", c.ClientID(), "redirectUris", in.redirectURIs, "teamId", team.Id)
@@ -274,8 +282,10 @@ func (h *handlers) register(e *core.RequestEvent) error {
 
 // registeredClient is registrationAuth: the client whose registration
 // access token is the request's bearer token, which must be the client of
-// the path.
-func registeredClient(e *core.RequestEvent) (*Client, error) {
+// the path. Pass a transaction's app to change the client: writes are
+// serialized, so a concurrent request that rotated the token or deleted the
+// client commits first and this one no longer finds it.
+func registeredClient(app core.App, e *core.RequestEvent) (*Client, error) {
 	token, ok := strings.CutPrefix(e.Request.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		return nil, api.AuthenticationError("Missing or invalid Authorization header")
@@ -283,7 +293,7 @@ func registeredClient(e *core.RequestEvent) (*Client, error) {
 	if token == "" {
 		return nil, api.AuthenticationError("Missing registration access token")
 	}
-	c, err := FindClientByRegistrationToken(e.App, token)
+	c, err := FindClientByRegistrationToken(app, token)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +321,7 @@ func clientTeam(app core.App, c *Client) (*core.Record, error) {
 // readRegistration answers RFC 7592 §2.1: the client's metadata, without
 // its secret or registration access token.
 func (h *handlers) readRegistration(e *core.RequestEvent) error {
-	c, err := registeredClient(e)
+	c, err := registeredClient(e.App, e)
 	if err != nil {
 		return err
 	}
@@ -338,26 +348,35 @@ func (h *handlers) updateRegistration(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	c, err := registeredClient(e)
-	if err != nil {
-		return err
-	}
-	if err := assertValidRedirectURIs(in.redirectURIs); err != nil {
-		return err
-	}
-	team, err := clientTeam(e.App, c)
-	if err != nil {
-		return err
-	}
 
-	c.Set("name", in.name)
-	c.Set("redirectUris", in.redirectURIs)
-	c.Set("developerUrl", in.clientURI)
-	if in.logoURI == "" {
-		c.Set("avatarUrl", "")
-	}
-	token := c.RotateRegistrationToken()
-	if err := h.saveRegistered(e, *c, in.logoURI); err != nil {
+	// The client is loaded and saved in one transaction, as Node locks its
+	// row, so concurrent updates cannot both rotate the token and an update
+	// cannot write back a client deleted meanwhile.
+	var c *Client
+	var team *core.Record
+	var token string
+	err = e.App.RunInTransaction(func(tx core.App) error {
+		var err error
+		if c, err = registeredClient(tx, e); err != nil {
+			return err
+		}
+		if err := assertValidRedirectURIs(in.redirectURIs); err != nil {
+			return err
+		}
+		if team, err = clientTeam(tx, c); err != nil {
+			return err
+		}
+
+		c.Set("name", in.name)
+		c.Set("redirectUris", in.redirectURIs)
+		c.Set("developerUrl", in.clientURI)
+		if in.logoURI == "" {
+			c.Set("avatarUrl", "")
+		}
+		token = c.RotateRegistrationToken()
+		return h.saveRegistered(tx, e, *c, in.logoURI)
+	})
+	if err != nil {
 		return err
 	}
 	body, err := h.presentDCRClient(e, team, *c, false, token)
@@ -370,13 +389,16 @@ func (h *handlers) updateRegistration(e *core.RequestEvent) error {
 // deleteRegistration deletes the client (RFC 7592 §2.3). Its grants are
 // revoked by OAuthClientDeletedProcessor.
 func (h *handlers) deleteRegistration(e *core.RequestEvent) error {
-	c, err := registeredClient(e)
+	err := e.App.RunInTransaction(func(tx core.App) error {
+		c, err := registeredClient(tx, e)
+		if err != nil {
+			return err
+		}
+		c.Set("deletedAt", types.NowDateTime())
+		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{Name: "delete", Data: map[string]any{"name": c.GetString("name")}})
+		return tx.SaveWithContext(ctx, c.Record)
+	})
 	if err != nil {
-		return err
-	}
-	c.Set("deletedAt", types.NowDateTime())
-	ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{Name: "delete", Data: map[string]any{"name": c.GetString("name")}})
-	if err := e.App.SaveWithContext(ctx, c.Record); err != nil {
 		return err
 	}
 	return e.NoContent(http.StatusNoContent)
