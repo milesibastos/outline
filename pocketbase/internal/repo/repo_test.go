@@ -452,9 +452,21 @@ func reactions(t *testing.T, app core.App, commentID string) map[string][]string
 func TestRegisteringACollectionTwicePanics(t *testing.T) {
 	f := setup(t, 1, 0)
 	defer func() {
-		if recover() == nil {
-			t.Fatal("expected a panic")
+		if got := recover(); got != "events: pins is already registered" {
+			t.Fatalf("expected the duplicate registration panic, got %v", got)
 		}
 	}()
 	events.Register(f.app, f.pub, "pins")
+}
+
+// Hooks bound without tags would audit every collection, so registering no
+// collection panics.
+func TestRegisteringNoCollectionPanics(t *testing.T) {
+	f := setup(t, 1, 0)
+	defer func() {
+		if got := recover(); got != "events: Register needs at least one collection" {
+			t.Fatalf("expected the empty registration panic, got %v", got)
+		}
+	}()
+	events.Register(f.app, f.pub)
 }
