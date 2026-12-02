@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,10 +20,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
-
-// errUploadFromURL is the error of UploadAttachmentFromUrlTask when the file
-// could not be fetched or stored.
-const errUploadFromURL = "Failed to upload file from URL"
 
 // NewFetchClient returns the client attachments.createFromUrl downloads
 // with, the options of storeFromUrl in the Node server: private addresses
@@ -56,16 +53,8 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	if body.URL == nil {
 		return api.ValidationError("url: Required")
 	}
-	var ok bool
-	if body.ID != "" {
-		if body.ID, ok = urls.CanonicalUUID(body.ID); !ok {
-			return api.ValidationError("id: must be a valid uuid")
-		}
-	}
-	if body.DocumentID != "" {
-		if body.DocumentID, ok = urls.CanonicalUUID(body.DocumentID); !ok {
-			return api.ValidationError("documentId: must be a valid uuid")
-		}
+	if err := cmp.Or(canonicalUUID("id", &body.ID), canonicalUUID("documentId", &body.DocumentID)); err != nil {
+		return err
 	}
 	if body.Preset == "" {
 		body.Preset = PresetDocumentAttachment
@@ -77,88 +66,67 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 		return err
 	}
 
-	id := body.ID
-	if id == "" {
-		id = uuid.NewString()
-	}
+	id := cmp.Or(body.ID, uuid.NewString())
 	name, ok := fileNameFromURL(*body.URL)
 	if !ok {
 		name = "file"
 	}
-	collection, err := h.app.FindCachedCollectionByNameOrId(attachmentsCollection)
+	// Saved before the download, as in the Node server, so a taken id fails
+	// without fetching anything.
+	rec, err := h.saveAttachment(actor, newAttachment{
+		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: body.Preset,
+		ContentType: "application/octet-stream", DocumentID: body.DocumentID,
+	})
 	if err != nil {
 		return err
 	}
-	rec := core.NewRecord(collection)
-	rec.Id = id
-	rec.Set("key", AttachmentKey(id, name, actor.ID))
-	rec.Set("acl", h.cfg.ACL(body.Preset))
-	rec.Set("size", 0)
-	rec.Set("contentType", "application/octet-stream")
-	rec.Set("documentId", body.DocumentID)
-	rec.Set("teamId", actor.TeamID)
-	rec.Set("userId", actor.ID)
-	if exp := Expiry(body.Preset, time.Now()); !exp.IsZero() {
-		rec.Set("expiresAt", exp)
-	}
-	if err := h.app.Save(rec); err != nil {
-		if _, findErr := h.app.FindRecordById(attachmentsCollection, id); findErr == nil {
-			return api.ValidationError("An attachment with this id already exists")
-		}
-		return err
-	}
-
 	if err := h.uploadFromURL(rec, *body.URL, h.cfg.MaxUploadSize(body.Preset)); err != nil {
+		e.App.Logger().Warn("Failed to upload attachment from URL", "url", *body.URL, "id", rec.Id, "error", err)
 		// The stored file, if any, goes with the record.
 		if delErr := h.app.Delete(rec); delErr != nil {
 			e.App.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
 		}
-		return api.InvalidRequestError(err.Error())
+		return api.InvalidRequestError("Failed to upload file from URL")
 	}
 	return api.OK(e, map[string]any{"data": present(rec)})
 }
 
 // uploadFromURL ports UploadAttachmentFromUrlTask and storeFromUrl: it
 // stores the file at rawURL under the attachment's key and records its size
-// and content type. Download failures are logged and reported as
-// errUploadFromURL, as in the Node server.
+// and content type. URLs of this server are not copied.
 func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64) error {
-	key := rec.GetString("key")
-	if h.isInternalURL(rawURL) {
-		return errors.New(errUploadFromURL)
+	if urls.IsInternal(h.cfg.URL, rawURL) {
+		return errors.New("the URL points at this server")
 	}
-	content, contentType, err := h.download(rawURL, maxSize)
+	body, contentType, err := h.open(rawURL, maxSize)
 	if err != nil {
-		h.app.Logger().Warn("Error fetching URL to upload", "url", rawURL, "key", key, "error", err)
-		return errors.New(errUploadFromURL)
+		return err
 	}
-	if len(content) == 0 {
-		return errors.New(errUploadFromURL)
+	defer body.Close()
+	content := &limitedReader{r: body, remaining: maxSize}
+	if err := h.storage.StoreReader(rec.GetString("key"), content, contentType); err != nil {
+		return err
 	}
-	if err := h.storage.StoreReader(key, bytes.NewReader(content), contentType); err != nil {
-		h.app.Logger().Error("Error uploading to file storage from URL", "url", rawURL, "key", key, "error", err)
-		return errors.New(errUploadFromURL)
+	if content.read == 0 {
+		return errors.New("the file is empty")
 	}
-	rec.Set("size", len(content))
+	rec.Set("size", content.read)
 	rec.Set("contentType", contentType)
 	return h.app.Save(rec)
 }
 
-// base64URL matches data: URLs, like isBase64Url in shared/utils/urls.ts.
-var base64URL = regexp.MustCompile(`(?i)^data:([a-z]+/[^;]+);base64,(.*)`)
-
-// download returns the content and content type at rawURL, a data: URL or
-// a remote URL fetched with the browser user agent, failing above maxSize.
-func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error) {
-	if m := base64URL.FindStringSubmatch(rawURL); m != nil {
-		content, err := base64.StdEncoding.DecodeString(m[2])
+// open returns the content and content type at rawURL: a data: URL, or a
+// remote URL fetched with the browser user agent.
+func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, error) {
+	if contentType, data, ok := parseBase64URL(rawURL); ok {
+		if int64(base64.StdEncoding.DecodedLen(len(data))) > maxSize+2 {
+			return nil, "", errTooLarge(maxSize)
+		}
+		content, err := base64.StdEncoding.DecodeString(data)
 		if err != nil {
 			return nil, "", err
 		}
-		if int64(len(content)) > maxSize {
-			return nil, "", fmt.Errorf("base64 URL exceeds size limit of %d bytes", maxSize)
-		}
-		return content, m[1], nil
+		return io.NopCloser(bytes.NewReader(content)), contentType, nil
 	}
 
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
@@ -170,45 +138,48 @@ func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		res.Body.Close()
 		return nil, "", fmt.Errorf("error fetching URL to upload: %d", res.StatusCode)
 	}
-	content, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil {
-		return nil, "", err
-	}
-	if int64(len(content)) > maxSize {
-		return nil, "", fmt.Errorf("content size over limit: %d", maxSize)
-	}
-	contentType := res.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	return content, contentType, nil
+	return res.Body, cmp.Or(res.Header.Get("Content-Type"), "application/octet-stream"), nil
 }
 
-// isInternalURL reports whether rawURL points at this server, like
-// isInternalUrl in shared/utils/urls.ts: storeFromUrl does not copy those.
-func (h *handlers) isInternalURL(rawURL string) bool {
-	if rawURL == "" {
-		return false
+// parseBase64URL splits a data: URL with base64 content into its media
+// type and data, like isBase64Url in shared/utils/urls.ts.
+func parseBase64URL(rawURL string) (contentType, data string, ok bool) {
+	if len(rawURL) < 5 || !strings.EqualFold(rawURL[:5], "data:") {
+		return "", "", false
 	}
-	if strings.HasPrefix(rawURL, "/") {
-		return true
+	contentType, data, ok = strings.Cut(rawURL[5:], ";base64,")
+	if !ok || !mediaType.MatchString(contentType) {
+		return "", "", false
 	}
-	if h.cfg.URL == "" {
-		return false
+	return contentType, data, true
+}
+
+// mediaType is the media type part of isBase64Url's pattern.
+var mediaType = regexp.MustCompile(`(?i)^[a-z]+/[^;]+$`)
+
+func errTooLarge(maxSize int64) error {
+	return fmt.Errorf("the file is over the size limit of %d bytes", maxSize)
+}
+
+// limitedReader reads r, counting the bytes, and fails once more than
+// remaining bytes come, so the store aborts the write.
+type limitedReader struct {
+	r         io.Reader
+	remaining int64
+	read      int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	l.read += int64(n)
+	if l.read > l.remaining {
+		return n, errTooLarge(l.remaining)
 	}
-	self, err := url.Parse(h.cfg.URL)
-	if err != nil {
-		return false
-	}
-	target, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(self.Hostname(), target.Hostname()) && self.Port() == target.Port()
+	return n, err
 }
 
 // fileNameFromURL is getFileNameFromUrl from shared/utils/files.ts: the

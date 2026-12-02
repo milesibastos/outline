@@ -1,6 +1,7 @@
 package files
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"mime"
@@ -119,6 +120,54 @@ func (h *handlers) findAttachmentByKey(key string) *core.Record {
 	return rec
 }
 
+// canonicalUUID canonicalizes the optional UUID field name in place.
+func canonicalUUID(name string, v *string) error {
+	if *v == "" {
+		return nil
+	}
+	id, ok := urls.CanonicalUUID(*v)
+	if !ok {
+		return api.ValidationError("%s: must be a valid uuid", name)
+	}
+	*v = id
+	return nil
+}
+
+// newAttachment is an attachment to create for actor.
+type newAttachment struct {
+	ID, Key, ContentType, DocumentID string
+	Preset                           Preset
+	Size                             int64
+}
+
+// saveAttachment saves a new attachment owned by actor, with the ACL and
+// expiry of its preset.
+func (h *handlers) saveAttachment(actor *Actor, a newAttachment) (*core.Record, error) {
+	collection, err := h.app.FindCachedCollectionByNameOrId(attachmentsCollection)
+	if err != nil {
+		return nil, err
+	}
+	rec := core.NewRecord(collection)
+	rec.Id = a.ID
+	rec.Set("key", a.Key)
+	rec.Set("acl", h.cfg.ACL(a.Preset))
+	rec.Set("size", a.Size)
+	rec.Set("contentType", a.ContentType)
+	rec.Set("documentId", a.DocumentID)
+	rec.Set("teamId", actor.TeamID)
+	rec.Set("userId", actor.ID)
+	if exp := Expiry(a.Preset, time.Now()); !exp.IsZero() {
+		rec.Set("expiresAt", exp)
+	}
+	if err := h.app.Save(rec); err != nil {
+		if _, findErr := h.app.FindRecordById(attachmentsCollection, a.ID); findErr == nil {
+			return nil, api.ValidationError("An attachment with this id already exists")
+		}
+		return nil, err
+	}
+	return rec, nil
+}
+
 // --- attachments.list ------------------------------------------------------
 
 func (h *handlers) list(e *core.RequestEvent) error {
@@ -144,16 +193,8 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	if body.Offset < 0 {
 		return api.ValidationError("offset: must be 0 or more")
 	}
-	var ok bool
-	if body.UserID != "" {
-		if body.UserID, ok = urls.CanonicalUUID(body.UserID); !ok {
-			return api.ValidationError("userId: must be a valid uuid")
-		}
-	}
-	if body.DocumentID != "" {
-		if body.DocumentID, ok = urls.CanonicalUUID(body.DocumentID); !ok {
-			return api.ValidationError("documentId: must be a valid uuid")
-		}
+	if err := cmp.Or(canonicalUUID("userId", &body.UserID), canonicalUUID("documentId", &body.DocumentID)); err != nil {
+		return err
 	}
 
 	where := dbx.HashExp{"teamId": actor.TeamID, "userId": actor.ID}
@@ -220,16 +261,8 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	if body.Size == nil || *body.Size < 0 {
 		return api.ValidationError("size: must be a non-negative integer")
 	}
-	var ok bool
-	if body.ID != "" {
-		if body.ID, ok = urls.CanonicalUUID(body.ID); !ok {
-			return api.ValidationError("id: must be a valid uuid")
-		}
-	}
-	if body.DocumentID != "" {
-		if body.DocumentID, ok = urls.CanonicalUUID(body.DocumentID); !ok {
-			return api.ValidationError("documentId: must be a valid uuid")
-		}
+	if err := cmp.Or(canonicalUUID("id", &body.ID), canonicalUUID("documentId", &body.DocumentID)); err != nil {
+		return err
 	}
 	if body.ContentType == "" {
 		body.ContentType = "application/octet-stream"
@@ -265,7 +298,6 @@ func (h *handlers) create(e *core.RequestEvent) error {
 		id = uuid.NewString()
 	}
 	key := AttachmentKey(id, *body.Name, actor.ID)
-	acl := h.cfg.ACL(body.Preset)
 
 	// Sign before saving, so a missing SECRET_KEY leaves no attachment
 	// without a way to upload its file.
@@ -274,26 +306,11 @@ func (h *handlers) create(e *core.RequestEvent) error {
 		return err
 	}
 
-	collection, err := h.app.FindCachedCollectionByNameOrId(attachmentsCollection)
+	rec, err := h.saveAttachment(actor, newAttachment{
+		ID: id, Key: key, Preset: body.Preset, Size: *body.Size,
+		ContentType: body.ContentType, DocumentID: body.DocumentID,
+	})
 	if err != nil {
-		return err
-	}
-	rec := core.NewRecord(collection)
-	rec.Id = id
-	rec.Set("key", key)
-	rec.Set("acl", acl)
-	rec.Set("size", *body.Size)
-	rec.Set("contentType", body.ContentType)
-	rec.Set("documentId", body.DocumentID)
-	rec.Set("teamId", actor.TeamID)
-	rec.Set("userId", actor.ID)
-	if exp := Expiry(body.Preset, time.Now()); !exp.IsZero() {
-		rec.Set("expiresAt", exp)
-	}
-	if err := h.app.Save(rec); err != nil {
-		if _, findErr := h.app.FindRecordById(attachmentsCollection, id); findErr == nil {
-			return api.ValidationError("An attachment with this id already exists")
-		}
 		return err
 	}
 
@@ -308,7 +325,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 				"Cache-Control": "max-age=31557600",
 				"Content-Type":  body.ContentType,
 				"key":           key,
-				"acl":           acl,
+				"acl":           rec.GetString("acl"),
 				"maxUploadSize": strconv.FormatInt(maxUploadSize, 10),
 				"contentType":   body.ContentType,
 				"sig":           sig,

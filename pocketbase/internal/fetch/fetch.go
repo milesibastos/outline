@@ -3,10 +3,9 @@ Package fetch ports server/utils/fetch.ts and its request filtering agent: an
 HTTP client for URLs that users supply, which refuses to connect to private,
 loopback, link-local and other non-unicast addresses unless they are allowed.
 
-Every address a host name resolves to is checked, and the client dials the
-checked address itself, so a DNS answer that changes between the check and
-the connection cannot reach a private address. Redirects are checked the same
-way. When a proxy is configured in the environment (HTTP_PROXY, HTTPS_PROXY,
+Direct connections check the address being dialed, after DNS resolution, so
+a DNS answer that changes between a check and the connection cannot reach a
+private address. Redirects are checked the same way. When a proxy is configured in the environment (HTTP_PROXY, HTTPS_PROXY,
 NO_PROXY), requests go through it and the target host is checked before the
 proxy is asked to connect; the proxy resolves the name again, so only egress
 rules on the proxy can fully prevent DNS rebinding there.
@@ -27,7 +26,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 )
 
@@ -79,7 +78,8 @@ func IsBlocked(err error) bool {
 }
 
 // NewClient returns an http.Client that filters the addresses it connects
-// to. See requestGuard for the headers it changes.
+// to. Requests without a User-Agent header get the Node server's
+// outlineUserAgent ("Outline-", which Node follows with a version when set).
 func NewClient(opts Options) *http.Client {
 	if opts.AllowIPAddressList == nil {
 		opts.AllowIPAddressList = splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))
@@ -99,46 +99,33 @@ func NewClient(opts Options) *http.Client {
 		resolver: opts.Resolver,
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = func(req *http.Request) (*url.URL, error) {
-		proxy, err := opts.Proxy(req)
-		if err != nil || proxy == nil {
-			return proxy, err
-		}
-		// The proxy connects to the target, so check the target here; the
-		// connection to the proxy itself is trusted.
-		if _, err := f.resolve(req.Context(), req.URL.Hostname()); err != nil {
-			return nil, err
-		}
-		f.trustProxy(proxyAddr(proxy))
-		return proxy, nil
-	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if f.trusted(addr) {
-			return dialer.DialContext(ctx, network, addr)
-		}
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := f.resolve(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		var dialErr error
-		for _, ip := range ips {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
+	// Direct connections check the address actually dialed, after DNS, so a
+	// changing DNS answer cannot reach a private address.
+	direct := http.DefaultTransport.(*http.Transport).Clone()
+	direct.Proxy = nil
+	direct.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Resolver:  opts.Resolver,
+		ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
 			}
-			dialErr = err
-		}
-		return nil, dialErr
-	}
+			ip, err := netip.ParseAddr(host)
+			if err != nil {
+				return err
+			}
+			return f.check(host, ip)
+		},
+	}).DialContext
+	// Proxied connections go to the proxy, which is trusted; the target is
+	// checked in RoundTrip instead.
+	proxied := http.DefaultTransport.(*http.Transport).Clone()
+	proxied.Proxy = opts.Proxy
 
 	return &http.Client{
-		Transport: requestGuard{transport},
+		Transport: &transport{proxy: opts.Proxy, direct: direct, proxied: proxied, filter: f},
 		Timeout:   opts.Timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > opts.MaxRedirects {
@@ -149,81 +136,75 @@ func NewClient(opts Options) *http.Client {
 	}
 }
 
-// requestGuard sets the Outline user agent on requests that have none, like
-// outlineUserAgent in the Node server (which appends a version when set),
-// and drops a Host header that differs from the URL: through a proxy, Go
-// writes that host into the request line, so the proxy would connect to a
-// host that was never checked.
-type requestGuard struct{ next http.RoundTripper }
+// transport sends each request, redirects included, directly or through
+// the proxy the environment picks for it.
+type transport struct {
+	proxy           func(*http.Request) (*url.URL, error)
+	direct, proxied *http.Transport
+	filter          *filter
+}
 
-func (g requestGuard) RoundTrip(req *http.Request) (*http.Response, error) {
-	setAgent := req.Header.Get("User-Agent") == ""
-	if setAgent || (req.Host != "" && req.Host != req.URL.Host) {
+func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("User-Agent") == "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", "Outline-")
+	}
+	proxy, err := t.proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxy == nil {
+		return t.direct.RoundTrip(req)
+	}
+	// The proxy connects to the target, so check the target first. Through
+	// a proxy, Go writes a custom Host header into the request line, and the
+	// proxy would connect to that host instead: drop it.
+	if err := t.filter.checkHost(req.Context(), req.URL.Hostname()); err != nil {
+		return nil, err
+	}
+	if req.Host != "" && req.Host != req.URL.Host {
 		req = req.Clone(req.Context())
 		req.Host = ""
-		if setAgent {
-			req.Header.Set("User-Agent", "Outline-")
-		}
 	}
-	return g.next.RoundTrip(req)
+	return t.proxied.RoundTrip(req)
 }
 
 type filter struct {
 	allowAll bool
 	allow    []netip.Prefix
 	resolver *net.Resolver
-
-	mu      sync.Mutex
-	proxies map[string]bool
 }
 
-func (f *filter) trustProxy(addr string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.proxies == nil {
-		f.proxies = map[string]bool{}
-	}
-	f.proxies[addr] = true
-}
-
-func (f *filter) trusted(addr string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.proxies[addr]
-}
-
-// resolve returns host's addresses, failing if any of them is not allowed,
-// as the Node filtering agent does.
-func (f *filter) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	var ips []netip.Addr
+// checkHost fails if any address host resolves to is not allowed, as the
+// Node filtering agent does.
+func (f *filter) checkHost(ctx context.Context, host string) error {
+	ips := []netip.Addr{}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		ips = []netip.Addr{ip}
-	} else {
-		if ips, err = f.resolver.LookupNetIP(ctx, "ip", host); err != nil {
-			return nil, err
+		ips = append(ips, ip)
+	} else if ips, err = f.resolver.LookupNetIP(ctx, "ip", host); err != nil {
+		return err
+	}
+	for _, ip := range ips {
+		if err := f.check(host, ip); err != nil {
+			return err
 		}
 	}
-	for i, ip := range ips {
-		ips[i] = ip.Unmap()
-		if !f.allowed(ips[i]) {
-			return nil, &BlockedAddressError{Host: host, Address: ips[i]}
-		}
-	}
-	return ips, nil
+	return nil
 }
 
-// allowed mirrors validateIPAddress: listed addresses are allowed, and
+// check mirrors validateIPAddress: listed addresses are allowed, and
 // otherwise only unicast addresses are.
-func (f *filter) allowed(ip netip.Addr) bool {
-	if f.allowAll {
-		return true
+func (f *filter) check(host string, ip netip.Addr) error {
+	ip = ip.Unmap()
+	if f.allowAll || IsPublic(ip) {
+		return nil
 	}
 	for _, p := range f.allow {
 		if p.Contains(ip) {
-			return true
+			return nil
 		}
 	}
-	return IsPublic(ip)
+	return &BlockedAddressError{Host: host, Address: ip}
 }
 
 // IsPublic reports whether ip is in the range ipaddr.js calls "unicast":
@@ -296,20 +277,4 @@ func splitList(s string) []string {
 		}
 	}
 	return out
-}
-
-// proxyAddr is the host:port the transport dials for proxy.
-func proxyAddr(proxy *url.URL) string {
-	port := proxy.Port()
-	if port == "" {
-		switch proxy.Scheme {
-		case "https":
-			port = "443"
-		case "socks5", "socks5h":
-			port = "1080"
-		default:
-			port = "80"
-		}
-	}
-	return net.JoinHostPort(proxy.Hostname(), port)
 }
