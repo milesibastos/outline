@@ -8,7 +8,8 @@ import (
 	"context"
 	"errors"
 	"math"
-	"sync"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -29,7 +30,7 @@ const sectionTimeLimit = time.Second
 // Register binds suggestions.mention. deps must already have its defaults
 // applied.
 func Register(app core.App, deps service.Deps) {
-	register(app, deps, &handlers{deps: deps, titles: documents.SearchTitles, limit: sectionTimeLimit})
+	register(app, deps, &handlers{deps: deps, titles: documents.SearchTitles})
 }
 
 func register(app core.App, deps service.Deps, h *handlers) {
@@ -40,15 +41,16 @@ func register(app core.App, deps service.Deps, h *handlers) {
 	})
 }
 
+// titleSearch searches the titles of documents (documents.SearchTitles).
+type titleSearch func(r *service.Request, text string, offset, limit int) ([]*policy.Document, error)
+
 type handlers struct {
-	deps service.Deps
-
-	// titles searches the titles of documents (documents.SearchTitles).
-	titles func(r *service.Request, text string, offset, limit int) ([]*policy.Document, error)
-
-	// limit is the time limit of each section.
-	limit time.Duration
+	deps   service.Deps
+	titles titleSearch
 }
+
+// section is one part of the suggestions: the keys it adds to the data.
+type section func(ctx context.Context) (map[string]any, error)
 
 func (h *handlers) mention(r *service.Request, b api.Body) error {
 	page, err := api.Paginate(r.E, b)
@@ -59,141 +61,141 @@ func (h *handlers) mention(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	s := search{r: r, text: text, page: page}
-
-	data := map[string]any{
-		"documents": []map[string]any{}, "users": []map[string]any{},
-		"groups": []any{}, "collections": []map[string]any{},
-		"familiarity": map[string]float64{},
+	language := h.deps.Auth.DefaultLanguage
+	if language == "" {
+		language = "en_US"
 	}
-	var mu sync.Mutex
-	var timedOut []string
+	s := search{r: r, text: text, page: page, titles: h.titles, language: language}
+
+	names := []string{"documents", "users", "groups", "collections"}
+	sections := []section{s.documents, s.users, s.groups, s.collections}
+	results := make([]map[string]any, len(sections))
 	g, ctx := errgroup.WithContext(r.Ctx)
-	section := func(name string, run func(context.Context) (map[string]any, error)) {
+	for i, run := range sections {
 		g.Go(func() error {
-			out, err := within(ctx, h.limit, run)
-			mu.Lock()
-			defer mu.Unlock()
+			out, err := within(ctx, sectionTimeLimit, run)
 			if errors.Is(err, errTimedOut) {
-				timedOut = append(timedOut, name)
+				r.E.App.Logger().Warn("suggestions.mention left out a slow section", "section", names[i])
 				return nil
 			}
-			for k, v := range out {
-				data[k] = v
-			}
+			results[i] = out
 			return err
 		})
 	}
-	section("documents", func(ctx context.Context) (map[string]any, error) {
-		docs, err := h.titles(r, text, page.Offset, page.Limit)
-		if err != nil {
-			return nil, err
-		}
-		out, err := r.Present.Documents(ctx, docs, present.DocumentOptions{})
-		return map[string]any{"documents": out}, err
-	})
-	section("users", func(context.Context) (map[string]any, error) { return s.users(h.defaultLanguage()) })
-	section("groups", func(context.Context) (map[string]any, error) { return s.groups() })
-	section("collections", s.collections)
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	if len(timedOut) > 0 {
-		r.E.App.Logger().Warn("suggestions.mention left out slow sections", "sections", timedOut)
+	data := map[string]any{
+		"documents": []any{}, "users": []any{}, "groups": []any{}, "collections": []any{},
+		"familiarity": map[string]float64{},
+	}
+	for _, out := range results {
+		for k, v := range out {
+			data[k] = v
+		}
 	}
 	return api.OK(r.E, map[string]any{"pagination": page.Info(), "data": data})
-}
-
-// defaultLanguage is DEFAULT_LANGUAGE, for the users the actor may read the
-// details of.
-func (h *handlers) defaultLanguage() string {
-	if l := h.deps.Auth.DefaultLanguage; l != "" {
-		return l
-	}
-	return "en_US"
 }
 
 // errTimedOut is a section that took longer than its time limit.
 var errTimedOut = errors.New("suggestions: section timed out")
 
 // within is withinTimeLimit: run's result, or errTimedOut when it takes
-// longer than limit. run gets a context that is canceled then, but is not
-// waited for, as Node does not wait for the slow promise.
-func within[T any](ctx context.Context, limit time.Duration, run func(context.Context) (T, error)) (T, error) {
+// longer than limit. run's context is canceled then, but run is not waited
+// for: not every query and presenter stops on it, as in Node.
+func within(ctx context.Context, limit time.Duration, run section) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	type result struct {
-		v   T
+		out map[string]any
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		v, err := run(ctx)
-		done <- result{v, err}
+		out, err := run(ctx)
+		done <- result{out, err}
 	}()
+	var res result
 	select {
-	case res := <-done:
-		if res.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			res.err = errTimedOut
-		}
-		return res.v, res.err
+	case res = <-done:
 	case <-ctx.Done():
-		var zero T
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return zero, errTimedOut
-		}
-		return zero, ctx.Err()
+		res.err = ctx.Err()
 	}
+	if res.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, errTimedOut
+	}
+	return res.out, res.err
 }
 
-// search is one suggestions.mention request: the query text and page.
+// search is one suggestions.mention request.
 type search struct {
-	r    *service.Request
-	text string
-	page api.Pagination
+	r        *service.Request
+	text     string
+	page     api.Pagination
+	titles   titleSearch
+	language string // DEFAULT_LANGUAGE, for users presented with details
+}
+
+// find runs a section's query for the page: rows that match the text, when
+// there is one, in order.
+func (s search) find(ctx context.Context, q *dbx.SelectQuery, match dbx.Expression, order ...string) ([]*core.Record, error) {
+	if s.text != "" {
+		q.AndWhere(match)
+	}
+	var recs []*core.Record
+	err := q.OrderBy(order...).Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).
+		WithContext(ctx).All(&recs)
+	return recs, err
 }
 
 // contains is unaccent(LOWER(column)) like '%text%'. SQLite has no
 // unaccent, and its lower() folds ASCII only.
-func contains(column, text string) dbx.Expression {
-	return dbx.NewExp("instr(lower("+column+"), lower({:suggest})) > 0", dbx.Params{"suggest": text})
+func (s search) contains(column string) dbx.Expression {
+	return dbx.NewExp("instr(lower("+column+"), lower({:suggest})) > 0", dbx.Params{"suggest": s.text})
 }
 
-// actorGroups selects the groups the actor is a member of (User.groupIds),
-// with the actor's id bound as {:familiar}.
-const actorGroups = `SELECT gu.groupId FROM group_users gu
-	JOIN groups g ON g.id = gu.groupId AND g.deletedAt = ''
-	WHERE gu.userId = {:familiar}`
+// documents are the published titles that match (searchTitlesForUser).
+func (s search) documents(ctx context.Context) (map[string]any, error) {
+	docs, err := s.titles(s.r, s.text, s.page.Offset, s.page.Limit)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.r.Present.Documents(ctx, docs, present.DocumentOptions{})
+	return map[string]any{"documents": out}, err
+}
 
 // users are the team's active users matching the text by name, or by email
 // when the actor may read the team's emails, those who share the most
 // groups with the actor first (FamiliarityHelper.userOrder), with their
 // familiarity scores.
-func (s search) users(defaultLanguage string) (map[string]any, error) {
+func (s search) users(ctx context.Context) (map[string]any, error) {
 	actor, app := s.r.Actor, s.r.E.App
 	if !policy.CanListUsers(actor) {
 		return nil, nil
 	}
-	q := app.RecordQuery("users").AndWhere(dbx.HashExp{
-		"users.teamId": actor.TeamID(), "users.suspendedAt": "", "users.deletedAt": "",
-	})
-	if s.text != "" {
-		match := contains("[[users.name]]", s.text)
-		if policy.CanReadTeamEmails(actor) {
-			match = dbx.Or(match, contains("[[users.email]]", s.text))
-		}
-		q.AndWhere(match)
-	}
-	var users []*core.Record
-	err := q.OrderBy(
-		"(SELECT COUNT(*) FROM group_users f WHERE f.userId = [[users.id]] AND f.groupId IN ("+actorGroups+")) DESC",
-		"[[users.name]] COLLATE NOCASE ASC",
-	).AndBind(dbx.Params{"familiar": actor.ID()}).
-		Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&users)
+	groupIDs, err := actorGroupIDs(ctx, app, actor.ID())
 	if err != nil {
 		return nil, err
 	}
-	familiarity, err := familiarity(app, actor.ID(), users)
+	q := app.RecordQuery("users").AndWhere(dbx.HashExp{
+		"users.teamId": actor.TeamID(), "users.suspendedAt": "", "users.deletedAt": "",
+	})
+	order := []string{"[[users.name]] COLLATE NOCASE ASC"}
+	if len(groupIDs) > 0 {
+		in, params := inGroups(groupIDs)
+		q.LeftJoin("(SELECT userId, COUNT(*) AS shared FROM group_users WHERE "+in+" GROUP BY userId) f",
+			dbx.NewExp("f.userId = [[users.id]]")).AndBind(params)
+		order = append([]string{"COALESCE(f.shared, 0) DESC"}, order...)
+	}
+	match := s.contains("[[users.name]]")
+	if policy.CanReadTeamEmails(actor) {
+		match = dbx.Or(match, s.contains("[[users.email]]"))
+	}
+	users, err := s.find(ctx, q, match, order...)
+	if err != nil {
+		return nil, err
+	}
+	familiarity, err := familiarity(ctx, app, users, groupIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +204,32 @@ func (s search) users(defaultLanguage string) (map[string]any, error) {
 		out[i] = present.UserWith(u, present.UserOptions{
 			IncludeEmail:    policy.CanUser(actor, "readEmail", u),
 			IncludeDetails:  policy.CanUser(actor, "readDetails", u),
-			DefaultLanguage: defaultLanguage,
+			DefaultLanguage: s.language,
 		})
 	}
 	return map[string]any{"users": out, "familiarity": familiarity}, nil
+}
+
+// actorGroupIDs is User.groupIds: the groups the user is a member of.
+func actorGroupIDs(ctx context.Context, app core.App, userID string) ([]string, error) {
+	var ids []string
+	err := app.DB().Select("gu.groupId").From("group_users gu").
+		InnerJoin("groups g", dbx.NewExp("g.id = gu.groupId AND g.deletedAt = ''")).
+		Where(dbx.HashExp{"gu.userId": userID}).WithContext(ctx).Column(&ids)
+	return ids, err
+}
+
+// inGroups is "groupId IN (ids)" with the ids as its parameters, for a
+// clause dbx does not bind itself.
+func inGroups(ids []string) (string, dbx.Params) {
+	params := dbx.Params{}
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		name := "familiar" + strconv.Itoa(i)
+		params[name] = id
+		names[i] = "{:" + name + "}"
+	}
+	return "groupId IN (" + strings.Join(names, ", ") + ")", params
 }
 
 // The familiarity scores of FamiliarityHelper: a user starts at 1 and gains
@@ -217,24 +241,24 @@ const (
 )
 
 // familiarity is FamiliarityHelper.forUsers: the scores of the users who
-// share a group with the actor, by user id.
-func familiarity(app core.App, actorID string, users []*core.Record) (map[string]float64, error) {
+// share one of the groups with the actor, by user id.
+func familiarity(ctx context.Context, app core.App, users []*core.Record, groupIDs []string) (map[string]float64, error) {
 	scores := map[string]float64{}
-	if len(users) == 0 {
+	if len(users) == 0 || len(groupIDs) == 0 {
 		return scores, nil
 	}
 	ids := make([]any, len(users))
 	for i, u := range users {
 		ids[i] = u.Id
 	}
+	in, params := inGroups(groupIDs)
 	var rows []struct {
 		UserID string `db:"userId"`
 		Shared int    `db:"shared"`
 	}
 	err := app.DB().Select("userId", "count(*) AS shared").From("group_users").
-		Where(dbx.In("userId", ids...)).
-		AndWhere(dbx.NewExp("groupId IN ("+actorGroups+")", dbx.Params{"familiar": actorID})).
-		GroupBy("userId").All(&rows)
+		Where(dbx.In("userId", ids...)).AndWhere(dbx.NewExp(in, params)).
+		GroupBy("userId").WithContext(ctx).All(&rows)
 	for _, row := range rows {
 		scores[row.UserID] = math.Min(defaultScore+sharedGroupWeight*float64(row.Shared), maxScore)
 	}
@@ -243,7 +267,7 @@ func familiarity(app core.App, actorID string, users []*core.Record) (map[string
 
 // groups are the team's groups that can be mentioned whose name matches
 // the text, by name.
-func (s search) groups() (map[string]any, error) {
+func (s search) groups(ctx context.Context) (map[string]any, error) {
 	actor, app := s.r.Actor, s.r.E.App
 	if !policy.CanListGroups(actor) {
 		return nil, nil
@@ -251,12 +275,7 @@ func (s search) groups() (map[string]any, error) {
 	q := app.RecordQuery("groups").AndWhere(dbx.HashExp{
 		"groups.teamId": actor.TeamID(), "groups.disableMentions": false, "groups.deletedAt": "",
 	})
-	if s.text != "" {
-		q.AndWhere(contains("[[groups.name]]", s.text))
-	}
-	var groups []*core.Record
-	err := q.OrderBy("[[groups.name]] COLLATE NOCASE ASC").
-		Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&groups)
+	groups, err := s.find(ctx, q, s.contains("[[groups.name]]"), "[[groups.name]] COLLATE NOCASE ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -268,12 +287,7 @@ func (s search) groups() (map[string]any, error) {
 // read whose name matches the text, by name, presented without their data.
 func (s search) collections(ctx context.Context) (map[string]any, error) {
 	q := s.r.E.App.RecordQuery("collections").AndWhere(policy.AccessibleCollections(s.r.Actor, false))
-	if s.text != "" {
-		q.AndWhere(contains("[[collections.name]]", s.text))
-	}
-	var collections []*core.Record
-	err := q.OrderBy("[[collections.name]] COLLATE NOCASE ASC").
-		Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&collections)
+	collections, err := s.find(ctx, q, s.contains("[[collections.name]]"), "[[collections.name]] COLLATE NOCASE ASC")
 	if err != nil {
 		return nil, err
 	}

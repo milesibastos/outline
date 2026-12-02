@@ -36,7 +36,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	deps := service.Deps{Content: stub, Collab: stub}.WithDefaults(app)
-	h := &handlers{deps: deps, titles: documents.SearchTitles, limit: sectionTimeLimit}
+	h := &handlers{deps: deps, titles: documents.SearchTitles}
 	register(app, deps, h)
 	return &fixture{app: app, handler: testutil.Handler(t, app), team: testutil.Team(t, app, "Acme"), h: h}
 }
@@ -90,12 +90,10 @@ func (f *fixture) mention(t *testing.T, as *core.Record, body map[string]any) ma
 }
 
 func ids(section any) []string {
-	var out []string
-	switch items := section.(type) {
-	case []any:
-		for _, item := range items {
-			out = append(out, item.(map[string]any)["id"].(string))
-		}
+	items, _ := section.([]any)
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.(map[string]any)["id"].(string)
 	}
 	return out
 }
@@ -234,9 +232,11 @@ func TestSlowSection(t *testing.T) {
 	f := setup(t)
 	user := f.user(t, "member", nil)
 	other := f.user(t, "member", map[string]any{"name": "Elizabeth"})
-	f.h.titles = func(r *service.Request, _ string, _, _ int) ([]*policy.Document, error) {
-		<-r.Ctx.Done()
-		return nil, r.Ctx.Err()
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	f.h.titles = func(*service.Request, string, int, int) ([]*policy.Document, error) {
+		<-stuck
+		return nil, nil
 	}
 
 	data := f.mention(t, user, nil)
@@ -308,19 +308,20 @@ func TestRequiresAuthentication(t *testing.T) {
 
 func TestWithin(t *testing.T) {
 	ctx := context.Background()
-	v, err := within(ctx, time.Second, func(context.Context) (int, error) { return 1, nil })
-	if v != 1 || err != nil {
-		t.Fatalf("within = %v, %v", v, err)
+	want := map[string]any{"users": []any{}}
+	out, err := within(ctx, time.Second, func(context.Context) (map[string]any, error) { return want, nil })
+	if len(out) != 1 || err != nil {
+		t.Fatalf("within = %v, %v", out, err)
 	}
-	_, err = within(ctx, time.Millisecond, func(ctx context.Context) (int, error) {
+	_, err = within(ctx, time.Millisecond, func(ctx context.Context) (map[string]any, error) {
 		<-ctx.Done()
-		return 0, ctx.Err()
+		return nil, ctx.Err()
 	})
 	if !errors.Is(err, errTimedOut) {
 		t.Fatalf("err = %v, want errTimedOut", err)
 	}
 	boom := errors.New("boom")
-	if _, err = within(ctx, time.Second, func(context.Context) (int, error) { return 0, boom }); !errors.Is(err, boom) {
+	if _, err = within(ctx, time.Second, func(context.Context) (map[string]any, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
 	}
 }
