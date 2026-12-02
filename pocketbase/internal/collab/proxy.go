@@ -42,7 +42,9 @@ func newProxy(sidecarURL string) (func(*core.RequestEvent) error, error) {
 	}
 	return func(e *core.RequestEvent) error {
 		ctx := context.WithValue(e.Request.Context(), clientIPKey{}, e.RealIP())
-		proxy.ServeHTTP(e.Response, e.Request.WithContext(ctx))
+		trackSession(e.App, e.Request, func() {
+			proxy.ServeHTTP(e.Response, e.Request.WithContext(ctx))
+		})
 		return nil
 	}, nil
 }

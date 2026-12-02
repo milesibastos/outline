@@ -35,9 +35,8 @@
 // finds both, so a build made after the server started is picked up.
 //
 // Not ported yet: public share pages (/s/..., server/routes/shares.ts), the
-// embeds routes (/embeds/...), the OAuth discovery documents under
-// /.well-known (they wait for the OAuth provider), and the sessions cookie
-// that sends a cloud-hosted root domain to a signed-in workspace.
+// embeds routes (/embeds/...), and the sessions cookie that sends a
+// cloud-hosted root domain to a signed-in workspace.
 package web
 
 import (
