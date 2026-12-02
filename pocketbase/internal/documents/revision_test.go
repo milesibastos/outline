@@ -105,6 +105,7 @@ func TestRestoreRevision(t *testing.T) {
 	if f.events(t, "documents.restore", d.Id) != 1 {
 		t.Fatal("expected a documents.restore event")
 	}
+
 	// A document without collaborative state gets none, and no editor
 	// reloads.
 	if restored.GetString("state") != "" || len(f.stub.Reloaded) != 0 {
@@ -138,6 +139,68 @@ func TestRestoreRevision(t *testing.T) {
 	}
 	if f.events(t, "documents.restore", d.Id) != 2 {
 		t.Fatal("expected no documents.restore event for refused restores")
+	}
+}
+
+// A document given by its slug is restored, and is known by its id.
+func TestRestoreRevisionBySlug(t *testing.T) {
+	f := setup(t)
+	d := f.doc(t, f.open, f.member, "Original", map[string]any{"content": paragraphs("original"), "text": "original"})
+	rev := f.revision(t, d, f.member, nil)
+	f.edit(t, d.Id, map[string]any{"content": paragraphs("updated"), "text": "updated", "title": "Updated"})
+
+	slug := "updated-" + d.GetString("urlId")
+	data := f.as(t, f.member).Post("/api/documents.restore", map[string]any{"id": slug, "revisionId": rev.Id}).Expect(t, http.StatusOK).Data()
+	if data["id"] != d.Id || data["title"] != "Original" {
+		t.Fatalf("unexpected document %v", data)
+	}
+	if f.events(t, "documents.restore", d.Id) != 1 {
+		t.Fatal("expected a documents.restore event of the document's id")
+	}
+}
+
+// blockTypes is the types of the top-level nodes of content.
+func blockTypes(t *testing.T, data string) []string {
+	t.Helper()
+	var doc struct {
+		Content []struct {
+			Type string `json:"type"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(data), &doc); err != nil {
+		t.Fatal(err)
+	}
+	types := make([]string, len(doc.Content))
+	for i, n := range doc.Content {
+		types[i] = n.Type
+	}
+	return types
+}
+
+// The content and state restored from a revision end with the paragraph
+// the editor adds after a list.
+func TestRestoreRevisionTrailingParagraph(t *testing.T) {
+	f := setup(t)
+	item := map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "item"}}}
+	list := map[string]any{"type": "doc", "content": []any{map[string]any{
+		"type":    "bullet_list",
+		"content": []any{map[string]any{"type": "list_item", "content": []any{item}}},
+	}}}
+	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"content": list, "text": "item"})
+	rev := f.revision(t, d, f.member, nil)
+	f.edit(t, d.Id, map[string]any{"content": paragraphs("updated"), "text": "updated", "state": stubState(t, "updated")})
+
+	f.as(t, f.member).Post("/api/documents.restore", map[string]any{"id": d.Id, "revisionId": rev.Id}).Expect(t, http.StatusOK)
+	restored := f.find(t, "documents", d.Id)
+	state, err := (&content.Stub{}).StateToProsemirror(t.Context(), restored.GetString("state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bullet_list", "paragraph"}
+	for name, data := range map[string]string{"content": restored.GetString("content"), "state": string(state)} {
+		if got := blockTypes(t, data); !slices.Equal(got, want) {
+			t.Fatalf("expected the %s to end with a paragraph, got %v", name, got)
+		}
 	}
 }
 
