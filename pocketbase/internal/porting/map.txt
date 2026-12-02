@@ -142,7 +142,7 @@ ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/real
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # the unfurl cache is cleared by a record hook in internal/links
-ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass uninstall hooks to RegisterTasks; the unfurl cache is cleared by a record hook in internal/links
+ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
 ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go

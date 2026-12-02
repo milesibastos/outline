@@ -33,8 +33,9 @@ type resource struct {
 
 // parseURL is GitHub.parseUrl: the resource a github.com URL is, or nil.
 func parseURL(raw string) *resource {
+	// Host names are case-insensitive, and URL lowercases them in Node.
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() != "github.com" {
+	if err != nil || !strings.EqualFold(u.Hostname(), "github.com") {
 		return nil
 	}
 	parts := strings.Split(u.Path, "/")
@@ -95,10 +96,13 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if r == nil || actor == nil {
 		return nil, nil
 	}
+
+	// GitHub logins are case-insensitive, so a URL may spell the owner
+	// differently from the installation's account.
 	integration := &core.Record{}
 	err := app.RecordQuery(integrations.Collection).
 		AndWhere(dbx.HashExp{"service": Service, "type": policy.IntegrationTypeEmbed, "teamId": actor.TeamID(), "deletedAt": ""}).
-		OrderBy("CASE WHEN json_extract([[settings]], '$.github.installation.account.name') = {:owner} THEN 0 ELSE 1 END").
+		OrderBy("CASE WHEN lower(json_extract([[settings]], '$.github.installation.account.name')) = lower({:owner}) THEN 0 ELSE 1 END").
 		Bind(dbx.Params{"owner": r.Owner}).
 		Limit(1).One(integration)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -109,17 +113,24 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	}
 
 	token, err := p.gh.installationToken(ctx, installationID(integration))
-	if err == nil {
-		if r.Type == present.UnfurlTypeProject {
-			return p.unfurlProject(ctx, app, token, r)
-		}
-		var unfurl links.Unfurl
-		if unfurl, err = p.unfurlIssue(ctx, token, r); err == nil {
-			return unfurl, nil
-		}
+	if err != nil {
+		return nil, fetchFailed(app, err)
 	}
+	if r.Type == present.UnfurlTypeProject {
+		return p.unfurlProject(ctx, app, token, r)
+	}
+	unfurl, err := p.unfurlIssue(ctx, token, r)
+	if err != nil {
+		return nil, fetchFailed(app, err)
+	}
+	return unfurl, nil
+}
+
+// fetchFailed logs a failure to read a resource from GitHub, and returns it
+// as an UnfurlError, which is cached.
+func fetchFailed(app core.App, err error) error {
 	app.Logger().Warn("Failed to fetch resource from GitHub", "error", err)
-	return nil, &links.UnfurlError{Message: err.Error()}
+	return &links.UnfurlError{Message: err.Error()}
 }
 
 // user is the author of an issue or pull request.

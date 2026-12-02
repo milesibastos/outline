@@ -25,6 +25,7 @@ func TestParseURL(t *testing.T) {
 		{"https://github.com/acme/api/pull/7/files", &resource{Type: present.UnfurlTypePR, Owner: "acme", Repo: "api", ID: 7}},
 		{"https://github.com/orgs/acme/projects/3", &resource{Type: present.UnfurlTypeProject, Owner: "acme", OwnerType: "orgs", ID: 3}},
 		{"https://github.com/users/ana/projects/1/views/2", &resource{Type: present.UnfurlTypeProject, Owner: "ana", OwnerType: "users", ID: 1}},
+		{"https://GitHub.com/acme/api/issues/12", &resource{Type: present.UnfurlTypeIssue, Owner: "acme", Repo: "api", ID: 12}},
 		{"https://github.com/acme/api", nil},
 		{"https://github.com/acme/api/issues/new", nil},
 		{"https://github.com/acme/api/discussions/1", nil},
@@ -72,10 +73,19 @@ func TestUnfurl(t *testing.T) {
 		t.Errorf("issue request headers %v", f.gh.headers[last])
 	}
 
+	// The owner is matched whatever its case.
+	f.gh.set("GET api.github.com/repos/ACME/api/issues/14", 200, `{"number": 14, "state": "open", "labels": []}`)
+	if _, err := unfurl("https://github.com/ACME/api/issues/14"); err != nil {
+		t.Fatal(err)
+	}
+	if last := len(f.gh.headers) - 1; f.gh.headers[last].Get("Authorization") != "Bearer installation-token" {
+		t.Errorf("owner in another case used %q", f.gh.headers[last].Get("Authorization"))
+	}
+
 	// A closed issue that was not completed is canceled.
 	f.gh.set("GET api.github.com/repos/acme/api/issues/13", 200, `{"number": 13, "state": "closed", "state_reason": "not_planned", "labels": []}`)
-	if u, _ := unfurl("https://github.com/acme/api/issues/13"); u["state"].(map[string]any)["name"] != "canceled" || u["author"].(map[string]any)["name"] != "" {
-		t.Errorf("canceled issue %v", u)
+	if u, err := unfurl("https://github.com/acme/api/issues/13"); err != nil || u["state"].(map[string]any)["name"] != "canceled" || u["author"].(map[string]any)["name"] != "" {
+		t.Errorf("canceled issue %v %v", u, err)
 	}
 
 	// Pull requests: merged, and open drafts.
@@ -90,8 +100,8 @@ func TestUnfurl(t *testing.T) {
 		t.Errorf("pull unfurl\n got %s %v\nwant %s", got, err, want)
 	}
 	f.gh.set("GET api.github.com/repos/acme/api/pulls/8", 200, `{"number": 8, "state": "open", "draft": true, "user": {"login": "bo"}}`)
-	if u, _ := unfurl("https://github.com/acme/api/pull/8"); u["state"].(map[string]any)["color"] != "#848d97" {
-		t.Errorf("draft pull %v", u)
+	if u, err := unfurl("https://github.com/acme/api/pull/8"); err != nil || u["state"].(map[string]any)["color"] != "#848d97" {
+		t.Errorf("draft pull %v %v", u, err)
 	}
 
 	// A resource GitHub does not return is an unfurl error.
