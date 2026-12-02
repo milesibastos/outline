@@ -63,6 +63,7 @@ func TestAnchorText(t *testing.T) {
 	if text, ok := AnchorText(marks, "a"); !ok || text != "anchor text" {
 		t.Fatalf("got %q %v", text, ok)
 	}
+
 	// A mark on a node without text still anchors the comment.
 	if text, ok := AnchorText(marks, "c"); !ok || text != "" {
 		t.Fatalf("got %q %v", text, ok)

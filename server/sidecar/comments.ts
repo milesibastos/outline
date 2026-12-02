@@ -49,8 +49,8 @@ export function prepareComment(input: CommentInput): {
       throw ValidationError("data: Invalid data");
     }
   }
-  const data = input.text
-    ? (commentParser.parse(input.text).toJSON() as ProsemirrorData)
+  const data: ProsemirrorData | null | undefined = input.text
+    ? commentParser.parse(input.text).toJSON()
     : input.data;
   if (!data) {
     throw ValidationError("One of data or text is required");

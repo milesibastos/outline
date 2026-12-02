@@ -331,6 +331,7 @@ func TestCommentingDisabled(t *testing.T) {
 	if res.JSON["message"] != "Commenting is currently disabled" {
 		t.Fatalf("unexpected message %v", res.JSON["message"])
 	}
+
 	// reactions.list has no middleware, the policy refuses.
 	f.as(t, f.member).Post("/api/reactions.list", map[string]any{"commentId": c.Id}).Expect(t, http.StatusForbidden)
 }
@@ -475,6 +476,7 @@ func TestCreateAnchored(t *testing.T) {
 	if res.JSON["message"] != "anchorNodeId was not found in the document" {
 		t.Fatalf("unexpected message %v", res.JSON["message"])
 	}
+
 	// A failed anchor creates no comment.
 	var count int
 	_ = f.app.DB().Select("count(*)").From("comments").Row(&count)
@@ -580,6 +582,7 @@ func TestDelete(t *testing.T) {
 	if res.JSON["success"] != true {
 		t.Fatalf("unexpected response %v", res.JSON)
 	}
+
 	// Comments are paranoid: both stay, deleted, with the thread.
 	if f.find(t, "comments", c.Id).GetString("deletedAt") == "" || f.find(t, "comments", reply.Id).GetString("deletedAt") == "" {
 		t.Fatal("expected the comment and its reply deleted")
@@ -640,6 +643,11 @@ func TestAddReaction(t *testing.T) {
 	member.Post("/api/comments.add_reaction", map[string]any{"id": c.Id, "emoji": foreign.Id}).Expect(t, http.StatusForbidden)
 
 	member.Post("/api/comments.add_reaction", map[string]any{"id": c.Id, "emoji": "smile"}).Expect(t, http.StatusBadRequest)
+
+	// Keycap emojis and curved arrows, which the emoji picker offers.
+	for _, emoji := range []string{"1️⃣", "#️⃣", "⤴️"} {
+		member.Post("/api/comments.add_reaction", map[string]any{"id": c.Id, "emoji": emoji}).Expect(t, http.StatusOK)
+	}
 }
 
 func TestRemoveReaction(t *testing.T) {
@@ -664,6 +672,7 @@ func TestRemoveReaction(t *testing.T) {
 		if !jsonEqual(t, f.summary(t, c), want) {
 			t.Fatalf("unexpected summary %v, want %v", f.summary(t, c), want)
 		}
+
 		// A reaction that does not exist cannot be removed.
 		member.Post("/api/comments.remove_reaction", map[string]any{"id": c.Id, "emoji": "😄"}).Expect(t, http.StatusForbidden)
 	}
@@ -731,10 +740,57 @@ func TestCreateAnchoredRetriesWhenTheDocumentChanges(t *testing.T) {
 	doc := f.document(t, f.find(t, "collections", open["id"].(string)), map[string]any{"content": imageDocument()})
 
 	res := f.as(t, f.member).Post("/api/comments.create", map[string]any{"documentId": doc.Id, "text": "x", "anchorText": "brown fox"}).Expect(t, http.StatusOK)
+
 	// The mark was added to the changed document, which keeps the edit.
 	stored := f.find(t, "documents", doc.Id)
 	marks, _ := stub.CommentMarks(t.Context(), content.DocumentSource{Content: content.Data(stored.GetString("content"))})
 	if len(marks) != 1 || marks[0].ID != res.Data()["id"] || !strings.Contains(stored.GetString("content"), "jumps") {
 		t.Fatalf("expected the mark on the changed document, got %s", stored.GetString("content"))
+	}
+}
+
+// anchoringStub adds an inline comment while documents.update converts its
+// text, as another user commenting at the same moment would.
+type anchoringStub struct {
+	*content.Stub
+	anchor func()
+}
+
+func (s *anchoringStub) ApplyUpdate(ctx context.Context, u content.Update) (*content.Updated, error) {
+	if anchor := s.anchor; anchor != nil {
+		s.anchor = nil
+		anchor()
+	}
+	return s.Stub.ApplyUpdate(ctx, u)
+}
+
+func TestDocumentUpdateConflictsWithAnchoring(t *testing.T) {
+	app := testutil.App(t)
+	stub := &anchoringStub{Stub: &content.Stub{}}
+	deps := service.Deps{Content: stub, Collab: stub.Stub, Jobs: &testutil.Jobs{}}.WithDefaults(app)
+	repo.RegisterHooks(app, deps.Events)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, comments.Audited)...)
+	collections.Register(app, deps)
+	documents.Register(app, deps)
+	comments.Register(app, deps)
+	f := &fixture{app: app, handler: testutil.Handler(t, app)}
+	f.team = testutil.Team(t, app, "Acme")
+	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
+	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
+	open := f.as(t, f.admin).Post("/api/collections.create", map[string]any{"name": "Open", "permission": "read_write"}).Expect(t, http.StatusOK).Data()
+	doc := f.document(t, f.find(t, "collections", open["id"].(string)), map[string]any{"content": imageDocument()})
+
+	// Anchoring is silent, so updatedAt does not show the change: the update
+	// must not overwrite the content that now carries the mark.
+	var commentID string
+	stub.anchor = func() {
+		res := f.as(t, f.member).Post("/api/comments.create", map[string]any{"documentId": doc.Id, "text": "x", "anchorText": "brown fox"}).Expect(t, http.StatusOK)
+		commentID = res.Data()["id"].(string)
+	}
+	f.as(t, f.member).Post("/api/documents.update", map[string]any{"id": doc.Id, "text": "Replaced"}).Expect(t, http.StatusConflict)
+	stored := f.find(t, "documents", doc.Id)
+	marks, _ := stub.CommentMarks(t.Context(), content.DocumentSource{Content: content.Data(stored.GetString("content"))})
+	if len(marks) != 1 || marks[0].ID != commentID {
+		t.Fatalf("expected the comment mark kept, got %s", stored.GetString("content"))
 	}
 }

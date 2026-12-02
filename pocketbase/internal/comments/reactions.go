@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"database/sql"
 	"errors"
 	"unicode"
 
@@ -34,7 +35,8 @@ func readEmoji(b api.Body) (emoji string, custom bool, err error) {
 }
 
 // isEmoji approximates the emoji-regex package the Node server validates
-// with: pictographs, symbols and regional indicators shown as emoji.
+// with: pictographs, symbols and regional indicators shown as emoji, and
+// the keycap mark of the keycap emojis (#️⃣, *️⃣, 0️⃣ to 9️⃣).
 func isEmoji(r rune) bool {
 	switch {
 	case r >= 0x1F000 && r <= 0x1FAFF, // pictographs, emoticons, flags
@@ -43,6 +45,8 @@ func isEmoji(r rune) bool {
 		r >= 0x2B00 && r <= 0x2BFF, // arrows, stars, circles
 		r == 0x00A9, r == 0x00AE, r == 0x203C, r == 0x2049, r == 0x2122, r == 0x2139,
 		r >= 0x2194 && r <= 0x21AA, r == 0x24C2, r >= 0x25AA && r <= 0x25FE,
+		r == 0x2934, r == 0x2935, // right arrow curving up and down
+		r == 0x20E3, // combining enclosing keycap
 		r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299:
 		return unicode.IsPrint(r)
 	}
@@ -53,7 +57,10 @@ func (h *handlers) addReaction(r *service.Request, b api.Body) error {
 	return h.react(r, b, "addReaction", func(tx core.App, id, emoji string, custom bool) error {
 		if custom {
 			e, err := tx.FindRecordById("emojis", emoji)
-			if err != nil || !policy.CanReadEmoji(r.Actor, e) {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if e == nil || !policy.CanReadEmoji(r.Actor, e) {
 				return api.AuthorizationError()
 			}
 		}

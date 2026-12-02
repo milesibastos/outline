@@ -99,6 +99,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			}
 		}
 		err = r.E.App.RunInTransaction(func(tx core.App) error {
+			// The document was authorized before the slow sidecar calls:
+			// authorize it again, as Outline does under its row lock.
+			if _, err := loadDocument(r, tx, documentID, "comment"); err != nil {
+				return err
+			}
 			if marked != nil {
 				if err := saveAnchored(r, tx, d.Record, marked); err != nil {
 					return err
@@ -111,11 +116,15 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if !errors.Is(err, errDocumentChanged) || attempt == maxAnchorAttempts-1 {
 			break
 		}
+
 		// Another write changed the document while the mark was added: add
 		// it again to what is stored now.
 		if d, err = loadDocument(r, r.E.App, documentID, "comment"); err != nil {
 			return err
 		}
+	}
+	if errors.Is(err, errDocumentChanged) {
+		return api.DocumentConflictError("Document was modified while the comment was anchored")
 	}
 	if err != nil {
 		return err
@@ -221,6 +230,11 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if c, err = findComment(tx, id); err != nil {
 			return err
 		}
+
+		// Authorized again: the check above ran before the sidecar call.
+		if _, err := authorizeComment(r, tx, c, "update", "comment"); err != nil {
+			return err
+		}
 		before := content.Data(c.GetString("data"))
 		c.Set("data", data)
 		if !records.Changed(c) {
@@ -263,6 +277,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if _, err := authorizeComment(r, tx, c, "delete", "comment"); err != nil {
 			return err
 		}
+
 		// destroyWithCtx on a paranoid model: deletedAt is set and the event
 		// is comments.delete, without a changeset.
 		c.Set("deletedAt", types.NowDateTime())
