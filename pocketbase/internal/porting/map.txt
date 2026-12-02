@@ -68,6 +68,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go
 ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/documents/search.go
 dropped server/utils/SearchProviderManager.ts       # one search implementation (FTS5)
@@ -143,6 +144,8 @@ ported  server/policies/apiKey.ts                   pocketbase/internal/auth/api
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
 partial server/policies/{star,pins,reaction}.ts     pocketbase/internal/repo # the store checks ownership; endpoint policies are F3.4, F3.5
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
+ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
+ported  server/policies/searchQuery.ts              pocketbase/internal/searches # owner checks in the queries
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
@@ -152,6 +155,7 @@ ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/api
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 todo    server/presenters/env.ts                    # F8.1
+ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts pocketbase/internal/present
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -169,7 +173,12 @@ todo    server/routes/api/{stars,pins}/**           # F3.5; the store is in inte
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 todo    server/routes/api/{teams,installation,accessRequests}/** # F3.7
 todo    server/routes/api/authenticationProviders/** # F1.7
-todo    server/routes/api/{views,events,searches,urls,relationships,emojis}/** # F3.8
+ported  server/routes/api/views/**                  pocketbase/internal/views
+ported  server/routes/api/events/**                 pocketbase/internal/activity
+ported  server/routes/api/searches/**               pocketbase/internal/searches
+partial server/routes/api/urls/**                   pocketbase/internal/links # external URLs unfurl through plugins, none ported yet
+ported  server/routes/api/relationships/**          pocketbase/internal/relationships
+ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
 todo    server/routes/api/{oauthClients,oauthAuthentications}/** # F3.10
