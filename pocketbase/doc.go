@@ -63,6 +63,8 @@ storage, search and collaboration follow.
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
     validation).
+  - internal/fetch/: HTTP client for user supplied URLs that blocks private
+    addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client

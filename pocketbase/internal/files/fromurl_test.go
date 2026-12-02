@@ -1,0 +1,174 @@
+package files_test
+
+import (
+	"bytes"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
+)
+
+// Ports the attachments.createFromUrl tests of
+// server/routes/api/attachments/attachments.test.ts, plus the cases of
+// storeFromUrl the Node tests cover through mocks.
+
+var png = []byte("\x89PNG\r\n\x1a\nfake image")
+
+// remote serves png at /image.png, 404s elsewhere, and a file over the test
+// upload limit (1000 bytes) at /large.bin.
+func remote(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/image.png", "/My%20Image.png", "/My Image.png":
+			if r.UserAgent() != fetch.UserAgent {
+				http.Error(w, "browsers only", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		case "/large.bin":
+			_, _ = w.Write(bytes.Repeat([]byte("x"), 2000))
+		case "/empty":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newFromURLEnv is newEnv with downloads from 127.0.0.1 allowed.
+func newFromURLEnv(t *testing.T) *env {
+	return newEnvWith(t, func(c *files.Config) {
+		c.FetchClient = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{"127.0.0.1"}, Proxy: http.ProxyURL(nil)})
+	})
+}
+
+func (e *env) countAttachments() int {
+	e.t.Helper()
+	n, err := e.app.CountRecords("attachments")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return int(n)
+}
+
+func TestCreateFromURL(t *testing.T) {
+	e := newFromURLEnv(t)
+	srv := remote(t)
+	id := "4a1d6b52-6f0e-4d5c-9c47-6f1d2c3b4a59"
+
+	res := e.post("/api/attachments.createFromUrl", map[string]any{
+		"id": id, "url": srv.URL + "/My%20Image.png?v=2#top", "documentId": e.doc.Id,
+	}, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+
+	data := res.json["data"].(map[string]any)
+	if data["id"] != id || data["name"] != "My Image.png" || data["contentType"] != "image/png" ||
+		data["size"] != float64(len(png)) || data["documentId"] != e.doc.Id ||
+		data["url"] != "/api/attachments.redirect?id="+id {
+		t.Fatalf("unexpected attachment %v", data)
+	}
+	rec, err := e.app.FindRecordById("attachments", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.GetString("userId") != e.owner.Id || rec.GetString("teamId") != e.owner.GetString("teamId") ||
+		rec.GetString("acl") != "private" || !rec.GetDateTime("expiresAt").IsZero() {
+		t.Fatalf("unexpected record %v", rec)
+	}
+	stored, err := e.storage.Read(rec.GetString("key"))
+	if err != nil || !bytes.Equal(stored, png) {
+		t.Fatalf("stored %q, %v", stored, err)
+	}
+}
+
+func TestCreateFromDataURL(t *testing.T) {
+	e := newFromURLEnv(t)
+	res := e.post("/api/attachments.createFromUrl", map[string]any{
+		"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "documentId": e.doc.Id,
+	}, e.owner)
+	expectStatus(t, res, http.StatusOK, "")
+	data := res.json["data"].(map[string]any)
+	if data["contentType"] != "image/png" || data["size"] != float64(len(png)) {
+		t.Fatalf("unexpected attachment %v", data)
+	}
+}
+
+// "should fail and remove the attachment when the download fails"
+func TestCreateFromURLRemovesAttachmentWhenDownloadFails(t *testing.T) {
+	srv := remote(t)
+	blocked := newEnvWith(t, func(c *files.Config) {
+		c.FetchClient = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{}, Proxy: http.ProxyURL(nil)})
+	})
+	cases := []struct {
+		name string
+		e    *env
+		url  string
+	}{
+		{"missing file", newFromURLEnv(t), srv.URL + "/missing.png"},
+		{"empty file", newFromURLEnv(t), srv.URL + "/empty"},
+		{"over the size limit", newFromURLEnv(t), srv.URL + "/large.bin"},
+		{"data URL over the size limit", newFromURLEnv(t), "data:text/plain;base64," + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2000))},
+		{"private address", blocked, srv.URL + "/image.png"},
+		{"this server", newFromURLEnv(t), "https://outline.test/api/files.get?key=x"},
+		{"relative path", newFromURLEnv(t), "/api/files.get?key=x"},
+		{"not a URL", newFromURLEnv(t), "nope"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			id := "0b5f3c2e-8d1a-4e6b-a7c9-1f2e3d4c5b6a"
+			res := c.e.post("/api/attachments.createFromUrl", map[string]any{"id": id, "url": c.url, "documentId": c.e.doc.Id}, c.e.owner)
+			expectStatus(t, res, http.StatusBadRequest, "invalid_request")
+			if res.json["message"] != "Failed to upload file from URL" {
+				t.Fatalf("message = %v", res.json["message"])
+			}
+			if n := c.e.countAttachments(); n != 0 {
+				t.Fatalf("%d attachments left", n)
+			}
+		})
+	}
+}
+
+func TestCreateFromURLValidation(t *testing.T) {
+	e := newFromURLEnv(t)
+	srv := remote(t)
+	url := srv.URL + "/image.png"
+	cases := []struct {
+		name   string
+		body   map[string]any
+		actor  *core.Record
+		status int
+		errID  string
+	}{
+		{"anonymous", map[string]any{"url": url, "documentId": e.doc.Id}, nil, 401, "authentication_required"},
+		{"missing url", map[string]any{"documentId": e.doc.Id}, e.owner, 400, "validation_error"},
+		{"missing document", map[string]any{"url": url}, e.owner, 400, "validation_error"},
+		{"other preset", map[string]any{"url": url, "documentId": e.doc.Id, "preset": "avatar"}, e.owner, 400, "validation_error"},
+		{"bad id", map[string]any{"id": "nope", "url": url, "documentId": e.doc.Id}, e.owner, 400, "validation_error"},
+		{"other workspace's document", map[string]any{"url": url, "documentId": e.otherDoc.Id}, e.owner, 403, "authorization_error"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			expectStatus(t, e.post("/api/attachments.createFromUrl", c.body, c.actor), c.status, c.errID)
+		})
+	}
+	if n := e.countAttachments(); n != 0 {
+		t.Fatalf("%d attachments created", n)
+	}
+
+	// An id that is taken is refused without touching the attachment.
+	attachment, _ := e.createAttachment(map[string]any{"name": "a.txt", "size": 1, "documentId": e.doc.Id}, e.owner)
+	res := e.post("/api/attachments.createFromUrl", map[string]any{"id": attachment["id"], "url": url, "documentId": e.doc.Id}, e.owner)
+	expectStatus(t, res, http.StatusBadRequest, "validation_error")
+	if n := e.countAttachments(); n != 1 {
+		t.Fatalf("%d attachments, want 1", n)
+	}
+}

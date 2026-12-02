@@ -102,3 +102,28 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+// Ports the getFileNameFromUrl tests of shared/utils/files.test.ts.
+func TestFileNameFromURL(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://example.com/file":                       "file",
+		"https://example.com/file.txt":                   "file.txt",
+		"https://example.com/file.txt?query=string":      "file.txt",
+		"https://example.com/file.txt#hash":              "file.txt",
+		"https://example.com/file.txt?query=string#hash": "file.txt",
+		"https://example.com/":                           "",
+		"https://example.com/My%20Report.pdf":            "My Report.pdf",
+		"https://example.com/caf%C3%A9%20menu.png":       "café menu.png",
+		"https://example.com/report%20final.pdf?v=2#top": "report final.pdf",
+		"https://example.com/100%25.png":                 "100%.png",
+	} {
+		if got, ok := fileNameFromURL(url); !ok || got != want {
+			t.Errorf("fileNameFromURL(%q) = %q, %v; want %q", url, got, ok, want)
+		}
+	}
+	for _, url := range []string{"not a url", "/relative/file.txt", "1http://example.com/a"} {
+		if _, ok := fileNameFromURL(url); ok {
+			t.Errorf("fileNameFromURL accepted %q", url)
+		}
+	}
+}
