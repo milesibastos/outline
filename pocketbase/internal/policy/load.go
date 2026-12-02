@@ -33,15 +33,6 @@ func RoleAtLeast(role, min string) bool {
 	return roleRanks[role] >= roleRanks[min]
 }
 
-// teamPreferenceDefaults are the TeamPreferenceDefaults the policies read.
-var teamPreferenceDefaults = map[string]any{
-	"personalDocs":            true,
-	"viewersCanExport":        true,
-	"commenting":              CommentingMembers,
-	"membersCanDeleteAccount": true,
-	"emailDisplay":            "members",
-}
-
 // communityFeatures are the features of the Community plan, the plan every
 // team is on in a self-hosted Outline (Team.plan, PlanHelper.features).
 var communityFeatures = map[string]bool{FeatureDocumentOwners: true}
@@ -77,7 +68,7 @@ func (a *Actor) Preference(key string) any {
 	if v := a.prefs[key]; v != nil {
 		return v
 	}
-	return teamPreferenceDefaults[key]
+	return TeamPreferenceDefaults[key]
 }
 
 // Entitled is teamHasEntitlement for the actor's team.

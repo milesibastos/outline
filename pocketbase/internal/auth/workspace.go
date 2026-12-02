@@ -1,0 +1,98 @@
+package auth
+
+import (
+	"net/url"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+// Helpers for the API endpoints that create workspaces and manage how
+// people sign in to them (internal/teams).
+
+// TeamURL is Team.url: the workspace's custom domain, else its subdomain
+// when cloud hosted, else the URL setting (the request's origin when it is
+// not set).
+func TeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
+	h := &handlers{cfg: cfg}
+	if domain := team.GetString("domain"); domain != "" {
+		if u, err := url.Parse(h.baseURL(e)); err == nil {
+			host := domain
+			if port := u.Port(); port != "" {
+				host += ":" + port
+			}
+			return u.Scheme + "://" + host
+		}
+	}
+	return h.teamBaseURL(e, team)
+}
+
+// NewTransferToken is User.getTransferToken: a one-minute token that GET
+// /auth/redirect exchanges for a session of the user, once.
+func NewTransferToken(user *core.Record, service string) (string, error) {
+	return newTransferToken(user, service)
+}
+
+// SignIn signs a workspace user in, as signIn in server/utils/authentication.ts:
+// it records the sign-in, links the user to an account when it has none,
+// sets the session cookie and sends the browser to the workspace.
+func SignIn(e *core.RequestEvent, cfg Config, user, team *core.Record, service string) error {
+	var account *core.Record
+	err := e.App.RunInTransaction(func(tx core.App) error {
+		var err error
+		account, err = signInUser(tx, user, team, e.RealIP(), service, false)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return (&handlers{cfg: cfg}).startSession(e, account, team, service)
+}
+
+// AvailableSubdomain is Team.findAvailableSubdomain.
+func AvailableSubdomain(app core.App, cfg Config, requested string) (string, error) {
+	return availableSubdomain(app, requested, cfg.CloudHosted)
+}
+
+// ReservedSubdomain reports whether a subdomain is one of
+// RESERVED_SUBDOMAINS, which no workspace may take.
+func ReservedSubdomain(subdomain string) bool {
+	for _, s := range reservedSubdomains {
+		if s == subdomain {
+			return true
+		}
+	}
+	return false
+}
+
+// SignInProvider is a sign-in provider configured for the deployment, as in
+// AuthenticationHelper.providers.
+type SignInProvider struct {
+	// Name is the provider's id, eg "google".
+	Name string
+	// DisplayName names it, eg "Google".
+	DisplayName string
+}
+
+// SignInProviders are the OAuth2 providers configured on the accounts
+// collection that Outline knows, in the order they are configured. Email
+// and passkeys are not among them.
+func SignInProviders(app core.App) ([]SignInProvider, error) {
+	accounts, err := app.FindCachedCollectionByNameOrId(AccountsCollection)
+	if err != nil {
+		return nil, err
+	}
+	var out []SignInProvider
+	for _, p := range accounts.OAuth2.Providers {
+		if _, ok := providers[p.Name]; !ok {
+			continue
+		}
+		display := p.DisplayName
+		if display == "" {
+			if provider, err := p.InitProvider(); err == nil {
+				display = provider.DisplayName()
+			}
+		}
+		out = append(out, SignInProvider{Name: p.Name, DisplayName: display})
+	}
+	return out, nil
+}

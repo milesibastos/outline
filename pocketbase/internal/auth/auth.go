@@ -341,7 +341,7 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	accounts, err := e.App.FindCachedCollectionByNameOrId(AccountsCollection)
+	configured, err := SignInProviders(e.App)
 	if err != nil {
 		return err
 	}
@@ -362,20 +362,11 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	}
 
 	list := []providerConfig{}
-	for _, p := range accounts.OAuth2.Providers {
+	for _, p := range configured {
 		if on, known := enabled[p.Name]; known && !on {
 			continue
 		}
-		if _, ok := providers[p.Name]; !ok {
-			continue
-		}
-		display := p.DisplayName
-		if display == "" {
-			if provider, err := p.InitProvider(); err == nil {
-				display = provider.DisplayName()
-			}
-		}
-		list = append(list, providerConfig{ID: p.Name, Name: display, AuthURL: "/auth/" + p.Name})
+		list = append(list, providerConfig{ID: p.Name, Name: p.DisplayName, AuthURL: "/auth/" + p.Name})
 	}
 	if emailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
