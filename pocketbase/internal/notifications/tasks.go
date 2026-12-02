@@ -32,6 +32,12 @@ const (
 	collectionAddUserTask  = "CollectionAddUserNotificationsTask"
 	collectionAddOwnerTask = "CollectionAddOwnerNotificationsTask"
 	groupUserTask          = "GroupUserNotificationsTask"
+	accessRequestTask      = "DocumentAccessRequestNotificationsTask"
+	commentCreatedTask     = "CommentCreatedNotificationsTask"
+	commentUpdatedTask     = "CommentUpdatedNotificationsTask"
+	groupMentionedTask     = "GroupMentionedInCommentNotificationsTask"
+	reactionCreatedTask    = "ReactionCreatedNotificationsTask"
+	reactionRemovedTask    = "ReactionRemovedNotificationsTask"
 
 	collectionSubscriptionAddOwnerTask   = "CollectionSubscriptionAddOwnerTask"
 	collectionSubscriptionRemoveUserTask = "CollectionSubscriptionRemoveUserTask"
@@ -40,12 +46,13 @@ const (
 )
 
 // notificationEvents are the events NotificationsProcessor handles. Node's
-// processor also handles access_requests.create, revisions.create and the
-// comment events; their tasks come with those ports.
+// processor also handles revisions.create; its task comes with the
+// revisions port.
 var notificationEvents = []string{
 	"documents.publish", "documents.add_user", "documents.add_owner", "documents.add_group",
-	"collections.create", "collections.add_user", "collections.add_owner",
+	"access_requests.create", "collections.create", "collections.add_user", "collections.add_owner",
 	"groups.add_user", "groups.remove_user",
+	"comments.create", "comments.update", "comments.add_reaction", "comments.remove_reaction",
 }
 
 // subscriptionEvents are the events DocumentSubscriptionProcessor handles.
@@ -95,6 +102,12 @@ func (t *tasks) all() map[string]task {
 		collectionAddUserTask:  {t.collectionAddUser, background},
 		collectionAddOwnerTask: {t.collectionAddOwner, background},
 		groupUserTask:          {t.groupUser, background},
+		accessRequestTask:      {t.documentAccessRequest, background},
+		commentCreatedTask:     {t.commentCreated, background},
+		commentUpdatedTask:     {t.commentUpdated, jobs.TaskOptions{Priority: jobs.PriorityBackground, MaxAttempts: 1}},
+		groupMentionedTask:     {t.groupMentionedInComment, background},
+		reactionCreatedTask:    {t.reactionCreated, background},
+		reactionRemovedTask:    {t.reactionRemoved, background},
 
 		collectionSubscriptionAddOwnerTask:   {t.collectionSubscriptionAddOwner, jobs.TaskOptions{}},
 		collectionSubscriptionRemoveUserTask: {t.collectionSubscriptionRemoveUser, jobs.TaskOptions{}},
@@ -152,6 +165,16 @@ func (t *tasks) notifications(_ context.Context, app core.App, ev events.Event) 
 			return nil
 		}
 		task = groupUserTask
+	case "access_requests.create":
+		task = accessRequestTask
+	case "comments.create":
+		task = commentCreatedTask
+	case "comments.update":
+		task = commentUpdatedTask
+	case "comments.add_reaction":
+		task = reactionCreatedTask
+	case "comments.remove_reaction":
+		task = reactionRemovedTask
 	default:
 		return nil
 	}
@@ -226,14 +249,11 @@ func isEmpty(v any) bool {
 // members of mentioned groups, and then everyone who asked to hear about
 // new documents.
 func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.Event) error {
-	d, err := documents.Find(app, ev.DocumentID, false)
-	if err != nil || d == nil {
+	readers, err := documentReaders(app, ev.DocumentID)
+	if err != nil || readers == nil {
 		return err
 	}
-	readers, err := newReaders(app, d)
-	if err != nil {
-		return err
-	}
+	d := readers.doc
 
 	// createSubscriptionsForDocument.
 	var collaborators []*core.Record
@@ -255,54 +275,43 @@ func (t *tasks) documentPublished(ctx context.Context, app core.App, ev events.E
 			TeamID: d.GetString("teamId"), DocumentID: d.Id,
 		})
 	}
+	mentions := parseMentions(json.RawMessage(d.GetString("content")))
 	mentioned := map[string]bool{}
 	var toSubscribe []*core.Record
-	for _, m := range parseMentions(json.RawMessage(d.GetString("content"))) {
+	for _, m := range mentionsOf(mentions, "user") {
 		actorID := cmp.Or(m.ActorID, ev.ActorID)
-		switch m.Type {
-		case "user":
-			recipient := findUser(app, m.ModelID)
-			if recipient == nil || recipient.Id == actorID {
-				continue
-			}
-			if ok, err := readers.can(recipient); err != nil {
-				return err
-			} else if !ok {
-				continue
-			}
-			toSubscribe = append(toSubscribe, recipient)
-			if subscribedTo(recipient, "documents.mentioned") {
-				notify("documents.mentioned", recipient.Id, actorID, "")
-				mentioned[recipient.Id] = true
-			}
-
-		case "group":
-			// Members of a mentioned group are notified but not subscribed.
-			if g := findLive(app, "groups", m.ModelID); g != nil && g.GetBool("disableMentions") {
-				continue
-			}
-			var members []*core.Record
-			err := app.RecordQuery("users").
-				InnerJoin("group_users gu", dbx.NewExp("gu.userId = users.id")).
-				AndWhere(dbx.HashExp{"gu.groupId": m.ModelID, "users.deletedAt": ""}).
-				OrderBy("gu.permission ASC").All(&members)
-			if err != nil {
-				return err
-			}
-			for _, recipient := range members {
-				if recipient.Id == actorID || !subscribedTo(recipient, "documents.group_mentioned") {
-					continue
-				}
-				if ok, err := readers.can(recipient); err != nil {
-					return err
-				} else if ok {
-					notify("documents.group_mentioned", recipient.Id, actorID, m.ModelID)
-				}
-			}
+		recipient := findUser(app, m.ModelID)
+		if recipient == nil || recipient.Id == actorID {
+			continue
+		}
+		if ok, err := readers.can(recipient); err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
+		toSubscribe = append(toSubscribe, recipient)
+		if subscribedTo(recipient, "documents.mentioned") {
+			notify("documents.mentioned", recipient.Id, actorID, "")
+			mentioned[recipient.Id] = true
 		}
 	}
 	if err := subscribeAll(ctx, app, toSubscribe, d, ev); err != nil {
 		return err
+	}
+
+	// Members of mentioned groups are notified but not subscribed.
+	for _, m := range mentionsOf(mentions, "group") {
+		if !mentionable(app, m.ModelID) {
+			continue
+		}
+		actorID := cmp.Or(m.ActorID, ev.ActorID)
+		members, err := groupMembers(app, m.ModelID, actorID, "documents.group_mentioned", readers)
+		if err != nil {
+			return err
+		}
+		for _, u := range members {
+			notify("documents.group_mentioned", u.Id, actorID, m.ModelID)
+		}
 	}
 
 	// Last, everyone who turned on notifications of new documents and was
@@ -612,6 +621,29 @@ func unsubscribe(ctx context.Context, app core.App, user *core.Record, ev events
 		}
 		return softDelete(ctx, tx, sub)
 	})
+}
+
+// mentionable reports whether a group's mentions notify its members: a
+// deleted group's still do, as in Node.
+func mentionable(app core.App, groupID string) bool {
+	g := findLive(app, "groups", groupID)
+	return g == nil || !g.GetBool("disableMentions")
+}
+
+// groupMembers returns the members of a mentioned group, other than the
+// actor, who want the notification and may read the document, in the order
+// of their group permission.
+func groupMembers(app core.App, groupID, actorID, eventType string, r *readers) ([]*core.Record, error) {
+	var members []*core.Record
+	err := app.RecordQuery("users").
+		InnerJoin("group_users gu", dbx.NewExp("gu.userId = users.id")).
+		AndWhere(dbx.HashExp{"gu.groupId": groupID, "users.deletedAt": ""}).
+		AndWhere(dbx.Not(dbx.HashExp{"users.id": actorID})).
+		OrderBy("gu.permission ASC").All(&members)
+	if err != nil {
+		return nil, err
+	}
+	return r.filter(members, func(u *core.Record) bool { return subscribedTo(u, eventType) })
 }
 
 // ownedDocument returns the document when the user owns it and may read
