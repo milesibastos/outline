@@ -114,7 +114,7 @@ func TestAuthenticationProvidersList(t *testing.T) {
 		t.Fatalf("expected 3 providers, got %v", list)
 	}
 	want := []struct {
-		name, display string
+		name, display      string
 		enabled, connected bool
 	}{{"slack", "Slack", true, true}, {"google", "Google", false, true}, {"oidc", "Acme SSO", false, false}}
 	for i, w := range want {
