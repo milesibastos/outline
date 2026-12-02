@@ -1,12 +1,11 @@
 package mcp
 
 import (
-	"encoding/json"
-	"reflect"
+	"golang.org/x/sync/errgroup"
 
-	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
-	"github.com/milesibastos/outline/pocketbase/records"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // This file ports server/mcp/tools/comments.ts.
@@ -74,21 +73,20 @@ func commentTools(c *call) []*Tool {
 }
 
 func (c *call) listComments(args Args) (*Result, error) {
-	offset, limit := page(args)
-	body := map[string]any{"offset": offset, "limit": limit, "includeAnchorText": true}
-	for _, key := range []string{"documentId", "collectionId", "parentCommentId", "statusFilter"} {
-		if args.Has(key) {
-			body[key] = args[key]
-		}
-	}
+	body := args.copyTo(pageBody(args), "documentId", "collectionId", "parentCommentId", "statusFilter")
+	body["includeAnchorText"] = true
 	var comments []map[string]any
 	if err := c.api("comments.list", body, &comments); err != nil {
 		return nil, err
 	}
+	// Each comment's text is a sidecar call, made a few at a time.
+	var g errgroup.Group
+	g.SetLimit(content.SidecarConcurrency)
 	for _, comment := range comments {
-		if err := c.presentComment(comment); err != nil {
-			return nil, err
-		}
+		g.Go(func() error { return c.presentComment(comment) })
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	return SuccessList(comments), nil
 }
@@ -96,31 +94,19 @@ func (c *call) listComments(args Args) (*Result, error) {
 // presentComment is presentCommentWithText: the API's comment with its
 // text as markdown in place of its data.
 func (c *call) presentComment(comment map[string]any) error {
-	data, err := json.Marshal(comment["data"])
-	if err != nil {
-		return err
-	}
+	text, err := c.markdown(comment["data"])
 	delete(comment, "data")
-	text, err := c.deps.Content.ProsemirrorToMarkdown(c.Ctx, content.Data(data), "")
 	comment["text"] = text
 	return err
 }
 
 func (c *call) createComment(args Args) (*Result, error) {
-	// The API takes the document's uuid, where the tool also takes a urlId.
-	doc, err := records.FindByPk(c.E.App, "documents", args.String("documentId"), false)
+	documentID, err := c.uuidOf(args.String("documentId"), documents.Find)
 	if err != nil {
 		return nil, err
 	}
-	if doc == nil {
-		return nil, api.AuthorizationError()
-	}
-	body := map[string]any{"documentId": doc.Id, "text": args.String("text")}
-	for _, key := range []string{"parentCommentId", "anchorText", "anchorPrefix", "anchorSuffix"} {
-		if args.Has(key) {
-			body[key] = args[key]
-		}
-	}
+	body := args.copyTo(map[string]any{"documentId": documentID, "text": args.String("text")},
+		"parentCommentId", "anchorText", "anchorPrefix", "anchorSuffix")
 	var created map[string]any
 	if err := c.api("comments.create", body, &created); err != nil {
 		return nil, err
@@ -135,19 +121,31 @@ func commentWritten(comment map[string]any) *Result {
 
 func (c *call) updateComment(args Args) (*Result, error) {
 	id := args.String("id")
-	textChanged, err := c.commentTextChanged(id, args)
-	if err != nil {
-		return nil, err
-	}
-	if !textChanged && !args.Has("status") {
-		return ErrorResult("The update resulted in no changes to the comment. Ensure at least one field is provided and differs from the current comment."), nil
+	const unchanged = "The update resulted in no changes to the comment. Ensure at least one field is provided and differs from the current comment."
+	if !args.Has("text") && !args.Has("status") {
+		// The actor must still be allowed to read the comment, so an
+		// authorization error comes first, as in the Node tool.
+		if err := c.api("comments.info", map[string]any{"id": id}, nil); err != nil {
+			return nil, err
+		}
+		return ErrorResult(unchanged), nil
 	}
 	var written map[string]any
-	if textChanged {
+	if args.Has("text") {
+		// The route saves only a change, so an unchanged updatedAt means
+		// the text was the comment's own.
+		var before any
+		if rec, err := c.E.App.FindRecordById("comments", id); err == nil {
+			before = present.Time(rec.GetDateTime("updatedAt"))
+		}
 		if err := c.api("comments.update", map[string]any{"id": id, "text": args.String("text")}, &written); err != nil {
 			return nil, err
 		}
+		if !args.Has("status") && written["updatedAt"] == before {
+			return ErrorResult(unchanged), nil
+		}
 	}
+	var err error
 	switch args.String("status") {
 	case "resolved":
 		err = c.api("comments.resolve", map[string]any{"id": id}, &written)
@@ -158,28 +156,6 @@ func (c *call) updateComment(args Args) (*Result, error) {
 		return nil, err
 	}
 	return commentWritten(written), nil
-}
-
-// commentTextChanged tells whether the text argument changes the comment's
-// data, as Comment.changed() does after it is parsed.
-func (c *call) commentTextChanged(id string, args Args) (bool, error) {
-	if !args.Has("text") {
-		return false, nil
-	}
-	rec, err := c.E.App.FindRecordById("comments", id)
-	if err != nil {
-		// The API answers a missing comment.
-		return true, nil
-	}
-	prepared, err := c.deps.Content.(content.Comments).PrepareComment(c.Ctx, nil, args.String("text"))
-	if err != nil {
-		// The API reports invalid text.
-		return true, nil
-	}
-	var before, after any
-	_ = json.Unmarshal([]byte(rec.GetString("data")), &before)
-	_ = json.Unmarshal(prepared, &after)
-	return !reflect.DeepEqual(before, after), nil
 }
 
 func (c *call) deleteComment(args Args) (*Result, error) {

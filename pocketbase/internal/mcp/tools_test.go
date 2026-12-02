@@ -3,6 +3,7 @@ package mcp_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,13 +97,16 @@ func ids(items []map[string]any) []string {
 	return out
 }
 
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
+// personal is a personal collection of user, which Outline creates on
+// first use.
+func (f *fixture) personal(t *testing.T, user *core.Record) *core.Record {
+	t.Helper()
+	c := f.collection(t, user, map[string]any{"name": "Personal"})
+	c.Set("ownerId", user.Id)
+	if err := f.app.Save(c); err != nil {
+		t.Fatal(err)
 	}
-	return false
+	return c
 }
 
 func absolute(v any) bool {
@@ -118,12 +122,7 @@ func TestListCollections(t *testing.T) {
 	design := f.collection(t, f.user, map[string]any{"name": "Product Design"})
 	other := f.collection(t, f.user, map[string]any{"name": "Something else"})
 
-	// A personal collection, which Outline creates on first use.
-	personal := f.collection(t, f.user, map[string]any{"name": "Personal"})
-	personal.Set("ownerId", f.user.Id)
-	if err := f.app.Save(personal); err != nil {
-		t.Fatal(err)
-	}
+	personal := f.personal(t, f.user)
 
 	otherTeam := testutil.Team(t, f.app, "Other")
 	stranger := testutil.User(t, f.app, otherTeam, "stranger@other.test", "admin")
@@ -131,7 +130,7 @@ func TestListCollections(t *testing.T) {
 
 	list := f.callTool(t, token, "list_collections", nil).list(t)
 	got := ids(list)
-	if !contains(got, design.Id) || contains(got, foreign.Id) {
+	if !slices.Contains(got, design.Id) || slices.Contains(got, foreign.Id) {
 		t.Fatalf("listed %v", got)
 	}
 	for _, c := range list {
@@ -147,7 +146,7 @@ func TestListCollections(t *testing.T) {
 	}
 
 	got = ids(f.callTool(t, token, "list_collections", map[string]any{"query": "duct des"}).list(t))
-	if !contains(got, design.Id) || contains(got, other.Id) {
+	if !slices.Contains(got, design.Id) || slices.Contains(got, other.Id) {
 		t.Fatalf("query listed %v", got)
 	}
 
@@ -197,6 +196,12 @@ func TestCollectionOwners(t *testing.T) {
 	if err != nil || m.GetString("permission") != "admin" {
 		t.Fatalf("owner membership %v, %v", m, err)
 	}
+
+	// Only those who may manage owners change them, even to the same list.
+	res := f.callTool(t, f.token(t, f.user), "update_collection", map[string]any{"id": c.Id, "ownerIds": []string{other.Id}})
+	if !res.isError() || strings.Contains(res.texts()[0], "no changes") {
+		t.Fatalf("member set owners: %v", res.texts())
+	}
 }
 
 func TestUpdateCollection(t *testing.T) {
@@ -229,11 +234,7 @@ func TestUpdateCollection(t *testing.T) {
 		t.Fatalf("viewer: %v", res.texts())
 	}
 
-	personal := f.collection(t, f.user, map[string]any{"name": "Personal"})
-	personal.Set("ownerId", f.user.Id)
-	if err := f.app.Save(personal); err != nil {
-		t.Fatal(err)
-	}
+	personal := f.personal(t, f.user)
 	if res := f.callTool(t, token, "update_collection", map[string]any{"id": personal.Id, "name": "Notes"}); !res.isError() {
 		t.Fatal("renamed a personal collection")
 	}
@@ -242,30 +243,49 @@ func TestUpdateCollection(t *testing.T) {
 	}
 }
 
+// reasonCase is a reason argument of delete_collection: omitted, null, or
+// a string.
+type reasonCase struct {
+	omit  bool
+	value any
+}
+
+func (r reasonCase) args(args map[string]any) map[string]any {
+	if !r.omit {
+		args["reason"] = r.value
+	}
+	return args
+}
+
+// deletable is a collection the fixture's user may delete: one of two, as
+// the last collection of a workspace cannot be deleted.
+func (f *fixture) deletable(t *testing.T) *core.Record {
+	t.Helper()
+	c := f.collection(t, f.user, map[string]any{})
+	f.collection(t, f.user, map[string]any{})
+	return c
+}
+
 func TestDeleteCollection(t *testing.T) {
 	for _, archive := range []bool{false, true} {
-		for _, reason := range []any{nil, "  Replaced by a new guide.  ", "null", "   "} {
+		for _, tc := range []struct {
+			reason reasonCase
+			want   string
+		}{
+			{reasonCase{omit: true}, ""},
+			{reasonCase{value: "  Replaced by a new guide.  "}, "Replaced by a new guide."},
+			{reasonCase{value: nil}, ""},
+			{reasonCase{value: "   "}, ""},
+		} {
 			f := setup(t)
-			token := f.token(t, f.user)
-			c := f.collection(t, f.user, map[string]any{})
-			f.collection(t, f.user, map[string]any{})
-			args := map[string]any{"id": c.Id, "archive": archive}
-			if reason == "null" {
-				args["reason"] = nil
-			} else if reason != nil {
-				args["reason"] = reason
-			}
-			res := f.callTool(t, token, "delete_collection", args)
+			c := f.deletable(t)
+			res := f.callTool(t, f.token(t, f.user), "delete_collection", tc.reason.args(map[string]any{"id": c.Id, "archive": archive}))
 			if res.isError() || res.object(t)["success"] != true {
-				t.Fatalf("archive=%v reason=%v: %v", archive, reason, res.texts())
+				t.Fatalf("archive=%v reason=%+v: %v", archive, tc.reason, res.texts())
 			}
 			c = f.reload(t, c)
-			want := ""
-			if s, ok := reason.(string); ok && s != "null" {
-				want = strings.TrimSpace(s)
-			}
-			if c.GetString("deprecatedReason") != want {
-				t.Fatalf("reason %q, want %q", c.GetString("deprecatedReason"), want)
+			if c.GetString("deprecatedReason") != tc.want {
+				t.Fatalf("reason %q, want %q", c.GetString("deprecatedReason"), tc.want)
 			}
 			if field := map[bool]string{false: "deletedAt", true: "archivedAt"}[archive]; c.GetDateTime(field).IsZero() {
 				t.Fatalf("archive=%v: %s not set", archive, field)
@@ -273,8 +293,7 @@ func TestDeleteCollection(t *testing.T) {
 		}
 
 		f := setup(t)
-		c := f.collection(t, f.user, map[string]any{})
-		f.collection(t, f.user, map[string]any{})
+		c := f.deletable(t)
 		res := f.callTool(t, f.token(t, f.user), "delete_collection", map[string]any{"id": c.Id, "archive": archive, "reason": strings.Repeat("x", 2001)})
 		if !res.isError() {
 			t.Fatal("accepted an oversized reason")
@@ -291,31 +310,27 @@ func TestDeleteCollection(t *testing.T) {
 	}
 
 	// Deleting an archived collection keeps its reason unless one is given.
-	for _, reason := range []any{nil, "null", "   "} {
+	for _, tc := range []struct {
+		reason reasonCase
+		want   string
+	}{
+		{reasonCase{omit: true}, "Archived reason"},
+		{reasonCase{value: nil}, ""},
+		{reasonCase{value: "   "}, ""},
+	} {
 		f := setup(t)
-		c := f.collection(t, f.user, map[string]any{})
-		f.collection(t, f.user, map[string]any{})
+		c := f.deletable(t)
 		c.Set("archivedAt", types.NowDateTime())
 		c.Set("deprecatedReason", "Archived reason")
 		if err := f.app.Save(c); err != nil {
 			t.Fatal(err)
 		}
-		args := map[string]any{"id": c.Id}
-		if reason == "null" {
-			args["reason"] = nil
-		} else if reason != nil {
-			args["reason"] = reason
-		}
-		if res := f.callTool(t, f.token(t, f.user), "delete_collection", args); res.isError() {
-			t.Fatalf("reason %v: %v", reason, res.texts())
+		if res := f.callTool(t, f.token(t, f.user), "delete_collection", tc.reason.args(map[string]any{"id": c.Id})); res.isError() {
+			t.Fatalf("reason %+v: %v", tc.reason, res.texts())
 		}
 		c = f.reload(t, c)
-		want := ""
-		if reason == nil {
-			want = "Archived reason"
-		}
-		if c.GetDateTime("deletedAt").IsZero() || c.GetString("deprecatedReason") != want {
-			t.Fatalf("reason %v: %v", reason, c.FieldsData())
+		if c.GetDateTime("deletedAt").IsZero() || c.GetString("deprecatedReason") != tc.want {
+			t.Fatalf("reason %+v: %v", tc.reason, c.FieldsData())
 		}
 	}
 }
@@ -346,7 +361,7 @@ func TestListTemplates(t *testing.T) {
 
 	list := f.callTool(t, token, "list_templates", nil).list(t)
 	got := ids(list)
-	if !contains(got, workspace["id"].(string)) || !contains(got, inCollection["id"].(string)) {
+	if !slices.Contains(got, workspace["id"].(string)) || !slices.Contains(got, inCollection["id"].(string)) {
 		t.Fatalf("listed %v", got)
 	}
 	for _, tpl := range list {
@@ -370,7 +385,7 @@ func TestListTemplates(t *testing.T) {
 	if res := f.callTool(t, adminToken, "list_templates", map[string]any{"collectionId": private.Id}); !res.isError() {
 		t.Fatalf("admin listed a private collection: %v", res.texts())
 	}
-	if got := ids(f.callTool(t, adminToken, "list_templates", nil).list(t)); contains(got, hidden["id"].(string)) {
+	if got := ids(f.callTool(t, adminToken, "list_templates", nil).list(t)); slices.Contains(got, hidden["id"].(string)) {
 		t.Fatalf("admin listed %v", got)
 	}
 }
@@ -422,7 +437,7 @@ func TestListComments(t *testing.T) {
 
 	list := f.callTool(t, token, "list_comments", map[string]any{"documentId": doc.Id}).list(t)
 	got := ids(list)
-	if !contains(got, plain.Id) || !contains(got, anchored.Id) {
+	if !slices.Contains(got, plain.Id) || !slices.Contains(got, anchored.Id) {
 		t.Fatalf("listed %v", got)
 	}
 	for _, comment := range list {
@@ -442,7 +457,7 @@ func TestListComments(t *testing.T) {
 	}
 
 	got = ids(f.callTool(t, token, "list_comments", map[string]any{"collectionId": c.GetString("urlId")}).list(t))
-	if !contains(got, plain.Id) {
+	if !slices.Contains(got, plain.Id) {
 		t.Fatalf("collection listed %v", got)
 	}
 
@@ -525,6 +540,16 @@ func TestUpdateComment(t *testing.T) {
 		res := f.callTool(t, token, "update_comment", args)
 		if !res.isError() || !strings.Contains(res.texts()[0], "The update resulted in no changes to the comment") {
 			t.Fatalf("%v: %v", args, res.texts())
+		}
+	}
+
+	// Someone who may not read the comment is told so, not that nothing
+	// changed.
+	outsider := testutil.User(t, f.app, f.team, "outsider@acme.test", "member")
+	for _, args := range []map[string]any{{"id": comment.Id}, {"id": comment.Id, "text": "Updated comment text"}} {
+		res := f.callTool(t, f.token(t, outsider), "update_comment", args)
+		if !res.isError() || strings.Contains(res.texts()[0], "no changes") {
+			t.Fatalf("outsider %v: %v", args, res.texts())
 		}
 	}
 

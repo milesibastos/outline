@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,14 +53,9 @@ func (c *call) createAttachment(args Args) (*Result, error) {
 	maxUploadSize, _ := strconv.ParseInt(u.Form["maxUploadSize"], 10, 64)
 	uploadURL := c.absolute(u.UploadURL)
 
-	keys := make([]string, 0, len(u.Form))
-	for k := range u.Form {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	formArgs := make([]string, len(keys))
-	for i, k := range keys {
-		formArgs[i] = "--form-string " + quoteShellArgument(k+"="+u.Form[k])
+	var formArgs []string
+	for _, k := range slices.Sorted(maps.Keys(u.Form)) {
+		formArgs = append(formArgs, "--form-string "+quoteShellArgument(k+"="+u.Form[k]))
 	}
 	return Success(map[string]any{
 		"mode":          "post",

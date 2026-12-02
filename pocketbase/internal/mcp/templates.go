@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 )
 
@@ -36,19 +35,14 @@ func (c *call) presentTemplate(t map[string]any) map[string]any {
 }
 
 func (c *call) listTemplates(args Args) (*Result, error) {
-	offset, limit := page(args)
-	body := map[string]any{"offset": offset, "limit": limit, "sort": "updatedAt", "direction": "DESC"}
+	body := pageBody(args)
+	body["sort"], body["direction"] = "updatedAt", "DESC"
 	if id := args.String("collectionId"); id != "" {
-		// The API takes the collection's uuid, where the tool also takes a
-		// urlId.
-		rec, err := collections.Find(c.E.App, id, false)
+		uuid, err := c.uuidOf(id, collections.Find)
 		if err != nil {
 			return nil, err
 		}
-		if rec == nil {
-			return nil, api.AuthorizationError()
-		}
-		body["collectionId"] = rec.Id
+		body["collectionId"] = uuid
 	}
 	var templates []map[string]any
 	if err := c.api("templates.list", body, &templates); err != nil {

@@ -1,14 +1,24 @@
 package mcp
 
 import (
+	"encoding/json"
+	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // This file ports the URL, share and breadcrumb helpers of
@@ -55,7 +65,7 @@ func (c *call) shareURLs(column string, ids []string) (map[string]string, error)
 	}
 	var shares []*core.Record
 	err := c.E.App.RecordQuery("shares").
-		AndWhere(dbx.HashExp{"teamId": c.team.Id, "published": true, "revokedAt": "", column: anySlice(ids)}).
+		AndWhere(dbx.HashExp{"teamId": c.team.Id, "published": true, "revokedAt": "", column: list.ToInterfaceSlice(ids)}).
 		AndWhere(dbx.NewExp("([[expiresAt]] = '' OR [[expiresAt]] > {:now})", dbx.Params{"now": types.NowDateTime().String()})).
 		OrderBy("createdAt ASC").All(&shares)
 	if err != nil {
@@ -66,52 +76,17 @@ func (c *call) shareURLs(column string, ids []string) (map[string]string, error)
 		if _, ok := out[key]; ok {
 			continue
 		}
-		out[key] = c.shareURL(s)
+		out[key] = auth.ShareURL(c.deps.Auth, c.team, s)
 	}
 	return out, nil
-}
-
-// shareURL is Share.canonicalUrl.
-func (c *call) shareURL(s *core.Record) string {
-	if domain := s.GetString("domain"); domain != "" {
-		return auth.DomainURL(c.deps.Auth, domain)
-	}
-	id := s.GetString("urlId")
-	if id == "" {
-		id = s.Id
-	}
-	return c.teamURL() + "/s/" + id
-}
-
-func anySlice(ids []string) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id
-	}
-	return out
-}
-
-// navigationNode is a node of a collection's documentStructure.
-type navigationNode struct {
-	ID       string           `json:"id"`
-	Title    string           `json:"title"`
-	URL      string           `json:"url"`
-	Children []navigationNode `json:"children"`
-}
-
-// structure is Collection.structureFor: the collection's document tree.
-func structure(collection *core.Record) []navigationNode {
-	var nodes []navigationNode
-	_ = collection.UnmarshalJSONField("documentStructure", &nodes)
-	return nodes
 }
 
 // breadcrumb is buildBreadcrumb: the collection's name and the titles of
 // the document's ancestors, joined with " › ". A document missing from the
 // structure is at the collection's root.
-func breadcrumb(documentID string, nodes []navigationNode, collectionName string) string {
-	var find func(nodes []navigationNode, chain []string) []string
-	find = func(nodes []navigationNode, chain []string) []string {
+func breadcrumb(documentID string, nodes []documents.Node, collectionName string) string {
+	var find func(nodes []documents.Node, chain []string) []string
+	find = func(nodes []documents.Node, chain []string) []string {
 		for _, n := range nodes {
 			if n.ID == documentID {
 				return chain
@@ -125,18 +100,74 @@ func breadcrumb(documentID string, nodes []navigationNode, collectionName string
 	return strings.Join(append([]string{collectionName}, find(nodes, []string{})...), " › ")
 }
 
-// presentNavigationNode is presentNavigationNode: a node with an absolute
-// URL, and its children.
-func (c *call) presentNavigationNode(n navigationNode) map[string]any {
-	children := make([]any, len(n.Children))
-	for i, child := range n.Children {
-		children[i] = c.presentNavigationNode(child)
+// presentNavigationNodes is presentNavigationNode for each node: its id,
+// title, absolute URL and children.
+func (c *call) presentNavigationNodes(nodes []documents.Node) []any {
+	out := make([]any, len(nodes))
+	for i, n := range nodes {
+		out[i] = map[string]any{"id": n.ID, "title": n.Title, "url": c.absolute(n.URL), "children": c.presentNavigationNodes(n.Children)}
 	}
-	return map[string]any{"id": n.ID, "title": n.Title, "url": c.absolute(n.URL), "children": children}
+	return out
 }
 
 // asString is v when it is a string, or "".
 func asString(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+// addShareURL sets m's shareUrl to the public share of the document or
+// collection id, when it has one (see shareURLs).
+func (c *call) addShareURL(m map[string]any, column, id string) error {
+	shares, err := c.shareURLs(column, []string{id})
+	if u, ok := shares[id]; ok {
+		m["shareUrl"] = u
+	}
+	return err
+}
+
+// collection is the collection when the actor may perform action on it, or
+// nil when it is missing or they may not.
+func (c *call) collection(id, action string) (*policy.Collection, error) {
+	col, err := collections.Load(c.Request, c.E.App, id, action, false)
+	if forbidden(err) {
+		return nil, nil
+	}
+	return col, err
+}
+
+// uuidOf is the uuid of the record that id names, an API method taking the
+// uuid where a tool also takes a urlId. find is the model's lookup, and a
+// missing record is the authorization error Outline gives it.
+func (c *call) uuidOf(id string, find func(core.App, string, bool) (*core.Record, error)) (string, error) {
+	if u, ok := urls.CanonicalUUID(id); ok {
+		return u, nil
+	}
+	rec, err := find(c.E.App, id, false)
+	if err != nil {
+		return "", err
+	}
+	if rec == nil {
+		return "", api.AuthorizationError()
+	}
+	return rec.Id, nil
+}
+
+// forbidden tells whether err is an authorization error.
+func forbidden(err error) bool {
+	var apiErr *api.Error
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden
+}
+
+// markdown is ProseMirror data as markdown, through the sidecar, or "" for
+// no data.
+func (c *call) markdown(data any) (string, error) {
+	if data == nil {
+		return "", nil
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return "", err
+	}
+	return c.deps.Content.ProsemirrorToMarkdown(c.Ctx, content.Data(raw), "")
 }

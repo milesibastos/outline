@@ -7,6 +7,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
@@ -17,6 +18,7 @@ import (
 type call struct {
 	*service.Request
 	deps   service.Deps
+	files  files.Config
 	team   *core.Record
 	scopes []string
 
@@ -27,7 +29,7 @@ type call struct {
 	mux func() (http.Handler, error)
 }
 
-func newCall(e *core.RequestEvent, deps service.Deps, mux func() (http.Handler, error)) *call {
+func newCall(e *core.RequestEvent, deps service.Deps, filesConfig files.Config, mux func() (http.Handler, error)) *call {
 	_, team := auth.CurrentUser(e)
 
 	// An API key without a scope reaches everything.
@@ -38,6 +40,7 @@ func newCall(e *core.RequestEvent, deps service.Deps, mux func() (http.Handler, 
 	return &call{
 		Request: service.NewRequest(e, deps),
 		deps:    deps,
+		files:   filesConfig,
 		team:    team,
 		scopes:  scopes,
 		origin:  oauth.Issuer(e, deps.Auth),

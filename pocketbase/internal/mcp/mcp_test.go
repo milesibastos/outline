@@ -62,12 +62,13 @@ func setupWith(t *testing.T, cfg auth.Config) *fixture {
 	// The API routes the tools call, registered as in main.go.
 	repo.RegisterHooks(app, deps.Events)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, comments.Audited)...)
-	files.RegisterWithConfig(app, files.Config{SecretKey: secretKey, URL: cfg.URL, Auth: cfg})
+	filesConfig := files.Config{SecretKey: secretKey, URL: cfg.URL, Auth: cfg}
+	files.RegisterWithConfig(app, filesConfig)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	comments.Register(app, deps)
 	users.Register(app, deps)
-	mcp.Register(app, deps)
+	mcp.Register(app, deps, filesConfig)
 	f := &fixture{app: app, content: stub}
 	f.team = testutil.Team(t, app, "Acme")
 	f.user = testutil.User(t, app, f.team, "user@acme.test", "member")

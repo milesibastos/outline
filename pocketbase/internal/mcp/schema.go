@@ -169,6 +169,16 @@ func (a Args) Has(name string) bool {
 	return ok
 }
 
+// copyTo sets the fields of body named by keys to the arguments given.
+func (a Args) copyTo(body map[string]any, keys ...string) map[string]any {
+	for _, key := range keys {
+		if v, ok := a[key]; ok {
+			body[key] = v
+		}
+	}
+	return body
+}
+
 // String returns a string field, "" when it is missing or null.
 func (a Args) String(name string) string {
 	s, _ := a[name].(string)

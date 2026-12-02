@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 )
 
 // The success and optionalString cases port server/mcp/util.test.ts.
@@ -145,16 +147,16 @@ func TestIconNames(t *testing.T) {
 
 // TestBreadcrumb ports the buildBreadcrumb cases of server/mcp/util.test.ts.
 func TestBreadcrumb(t *testing.T) {
-	node := func(id, title string, children ...navigationNode) navigationNode {
-		return navigationNode{ID: id, Title: title, Children: children}
+	node := func(id, title string, children ...documents.Node) documents.Node {
+		return documents.Node{ID: id, Title: title, Children: children}
 	}
-	structure := []navigationNode{
+	structure := []documents.Node{
 		node("a", "Onboarding", node("b", "Setup guide", node("c", "Database")), node("d", "Glossary")),
 		node("e", "Architecture"),
 	}
 	for _, tc := range []struct {
 		id    string
-		nodes []navigationNode
+		nodes []documents.Node
 		want  string
 	}{
 		{"a", structure, "Engineering"},
@@ -164,7 +166,7 @@ func TestBreadcrumb(t *testing.T) {
 		{"d", structure, "Engineering › Onboarding"},
 		{"missing", structure, "Engineering"},
 		{"a", nil, "Engineering"},
-		{"a", []navigationNode{}, "Engineering"},
+		{"a", []documents.Node{}, "Engineering"},
 	} {
 		if got := breadcrumb(tc.id, tc.nodes, "Engineering"); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.id, got, tc.want)

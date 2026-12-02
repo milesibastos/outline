@@ -1,19 +1,17 @@
 package mcp
 
 import (
-	"encoding/json"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
 	"github.com/pocketbase/dbx"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
-	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
-	"github.com/milesibastos/outline/pocketbase/internal/policy"
 )
 
 // This file ports server/mcp/tools/fetch.ts.
@@ -70,7 +68,7 @@ func paginateText(text string, offset, limit int) textPage {
 	units := utf16.Encode([]rune(text))
 	start := min(offset, len(units))
 	end := min(start+limit*2, len(units))
-	page := []rune(string(utf16.Decode(units[start:end])))
+	page := utf16.Decode(units[start:end])
 	if len(page) > limit {
 		page = page[:limit]
 	}
@@ -165,12 +163,8 @@ func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
 	} else if b != "" {
 		metadata["breadcrumb"] = b
 	}
-	shares, err := c.shareURLs("documentId", []string{docID})
-	if err != nil {
+	if err := c.addShareURL(metadata, "documentId", docID); err != nil {
 		return nil, err
-	}
-	if u, ok := shares[docID]; ok {
-		metadata["shareUrl"] = u
 	}
 	return paged(metadata, paginateText(text, offset, limit)), nil
 }
@@ -188,19 +182,11 @@ func (c *call) breadcrumb(documentID, collectionID string) (string, error) {
 	if collectionID == "" {
 		return "", nil
 	}
-	app := c.E.App
-	rec, err := collections.Find(app, collectionID, false)
-	if err != nil || rec == nil {
+	col, err := c.collection(collectionID, "read")
+	if err != nil || col == nil {
 		return "", err
 	}
-	col, err := policy.LoadCollection(app, c.Actor, rec)
-	if err != nil {
-		return "", err
-	}
-	if !policy.CanCollection(c.Actor, "read", col) {
-		return "", nil
-	}
-	return breadcrumb(documentID, structure(rec), rec.GetString("name")), nil
+	return breadcrumb(documentID, documents.Structure(col.Record), col.GetString("name")), nil
 }
 
 func (c *call) fetchCollection(id string) (*Result, error) {
@@ -210,39 +196,24 @@ func (c *call) fetchCollection(id string) (*Result, error) {
 	}
 	colID := asString(col["id"])
 	metadata := c.pathToURL(presentCollection(col))
-	shares, err := c.shareURLs("outlineCollectionId", []string{colID})
-	if err != nil {
+	if err := c.addShareURL(metadata, "outlineCollectionId", colID); err != nil {
 		return nil, err
-	}
-	if u, ok := shares[colID]; ok {
-		metadata["shareUrl"] = u
 	}
 
 	// Admins can read a private collection's metadata without access to
 	// its documents.
-	app := c.E.App
-	rec, err := collections.Find(app, colID, false)
-	if err != nil || rec == nil {
-		return nil, err
-	}
-	loaded, err := policy.LoadCollection(app, c.Actor, rec)
-	if err != nil {
-		return nil, err
-	}
-	if !policy.CanCollection(c.Actor, "readDocument", loaded) {
+	var tree []documents.Node
+	if err := c.api("collections.documents", map[string]any{"id": colID}, &tree); forbidden(err) {
 		return Success(metadata), nil
+	} else if err != nil {
+		return nil, err
 	}
-	nodes := structure(rec)
-	tree := make([]any, len(nodes))
-	for i, n := range nodes {
-		tree[i] = c.presentNavigationNode(n)
-	}
-	return SuccessList([]any{metadata, tree}), nil
+	return SuccessList([]any{metadata, c.presentNavigationNodes(tree)}), nil
 }
 
 func (c *call) fetchUser(id string) (*Result, error) {
 	body := map[string]any{"id": id}
-	if containsFold(selfTokens, id) {
+	if slices.ContainsFunc(selfTokens, func(t string) bool { return strings.EqualFold(t, id) }) {
 		body = map[string]any{}
 	}
 	var user map[string]any
@@ -250,15 +221,6 @@ func (c *call) fetchUser(id string) (*Result, error) {
 		return nil, err
 	}
 	return Success(user), nil
-}
-
-func containsFold(list []string, s string) bool {
-	for _, v := range list {
-		if strings.EqualFold(v, s) {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *call) fetchAttachment(id string) (*Result, error) {
@@ -272,8 +234,7 @@ func (c *call) fetchAttachment(id string) (*Result, error) {
 	if rec.GetString("teamId") != c.Actor.TeamID() {
 		return nil, api.AuthorizationError()
 	}
-	signed, err := files.Config{SecretKey: c.deps.SecretKey, URL: strings.TrimRight(c.deps.Auth.URL, "/")}.
-		SignedURL(rec.GetString("key"), files.DefaultSignedURLExpires)
+	signed, err := c.files.SignedURL(rec.GetString("key"), files.DefaultSignedURLExpires)
 	if err != nil {
 		return nil, err
 	}
@@ -291,15 +252,9 @@ func (c *call) fetchTemplate(id string, offset, limit int) (*Result, error) {
 	if err := c.api("templates.info", map[string]any{"id": id}, &t); err != nil {
 		return nil, err
 	}
-	var text string
-	if data, ok := t["data"]; ok && data != nil {
-		raw, err := json.Marshal(data)
-		if err != nil {
-			return nil, err
-		}
-		if text, err = c.deps.Content.ProsemirrorToMarkdown(c.Ctx, content.Data(raw), ""); err != nil {
-			return nil, err
-		}
+	text, err := c.markdown(t["data"])
+	if err != nil {
+		return nil, err
 	}
 	return paged(c.presentTemplate(t), paginateText(text, offset, limit)), nil
 }

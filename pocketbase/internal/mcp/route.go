@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -20,9 +21,9 @@ import (
 // This file ports server/routes/mcp: the /mcp endpoint.
 
 // Register binds the /mcp endpoint. deps must already have its defaults
-// applied (service.Deps.WithDefaults).
-func Register(app core.App, deps service.Deps) {
-	h := &handlers{deps: deps}
+// applied (service.Deps.WithDefaults); filesConfig signs attachment URLs.
+func Register(app core.App, deps service.Deps, filesConfig files.Config) {
+	h := &handlers{deps: deps, files: filesConfig}
 	limit := api.RateLimit(1000, time.Hour, rateLimitKey)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		// Tools call API routes through the router, built once every route
@@ -40,8 +41,9 @@ func Register(app core.App, deps service.Deps) {
 }
 
 type handlers struct {
-	deps service.Deps
-	mux  func() (http.Handler, error)
+	deps  service.Deps
+	files files.Config
+	mux   func() (http.Handler, error)
 }
 
 // rateLimitKey keys the rate limit by address and, for a bearer token, by
@@ -85,7 +87,7 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 		return err
 	}
 
-	c := newCall(e, h.deps, h.mux)
+	c := newCall(e, h.deps, h.files, h.mux)
 	s, err := c.server()
 	if err != nil {
 		return err

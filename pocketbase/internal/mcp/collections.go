@@ -1,12 +1,13 @@
 package mcp
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // This file ports server/mcp/tools/collections.ts.
@@ -102,45 +103,27 @@ func presentCollection(collection map[string]any) map[string]any {
 }
 
 func (c *call) listCollections(args Args) (*Result, error) {
-	offset, limit := page(args)
-	query := args.String("query")
-	body := map[string]any{"offset": offset, "limit": limit}
-	if query != "" {
-		body["query"] = query
-	}
 	var listed []map[string]any
-	if err := c.api("collections.list", body, &listed); err != nil {
+	if err := c.api("collections.list", args.copyTo(pageBody(args), "query"), &listed); err != nil {
 		return nil, err
 	}
-
-	// A query that looks like a collection's id or urlId is also looked
-	// up directly, so the exact match comes first.
-	if id, urlID := urls.ParseID(query); id != "" || urlID != "" {
-		match, err := c.exactCollection(query)
-		if err != nil {
+	if query := args.String("query"); query != "" {
+		var err error
+		if listed, err = c.exactFirst(listed, query); err != nil {
 			return nil, err
-		}
-		if match != nil {
-			rest := []map[string]any{match}
-			for _, col := range listed {
-				if col["id"] != match["id"] {
-					rest = append(rest, col)
-				}
-			}
-			listed = rest
 		}
 	}
 
 	ids := make([]string, len(listed))
 	for i, col := range listed {
-		ids[i], _ = col["id"].(string)
+		ids[i] = asString(col["id"])
 	}
 	shareURLs, err := c.shareURLs("outlineCollectionId", ids)
 	if err != nil {
 		return nil, err
 	}
 	for i, col := range listed {
-		col = c.pathToURL(presentCollection(col))
+		c.pathToURL(presentCollection(col))
 		if u, ok := shareURLs[ids[i]]; ok {
 			col["shareUrl"] = u
 		}
@@ -148,22 +131,23 @@ func (c *call) listCollections(args Args) (*Result, error) {
 	return SuccessList(listed), nil
 }
 
-// exactCollection is the collection with the id or urlId when the actor
-// can read its documents, presented, or nil.
-func (c *call) exactCollection(id string) (map[string]any, error) {
-	app := c.E.App
-	rec, err := collections.Find(app, id, false)
-	if err != nil || rec == nil {
-		return nil, err
+// exactFirst puts first the collection that the query names by id or
+// urlId, when the actor can read its documents, so an exact match leads
+// the results.
+func (c *call) exactFirst(listed []map[string]any, query string) ([]map[string]any, error) {
+	col, err := c.collection(query, "readDocument")
+	if err != nil || col == nil {
+		return listed, err
 	}
-	col, err := policy.LoadCollection(app, c.Actor, rec)
+	match := slices.IndexFunc(listed, func(m map[string]any) bool { return m["id"] == col.Id })
+	if match >= 0 {
+		return append(append([]map[string]any{listed[match]}, listed[:match]...), listed[match+1:]...), nil
+	}
+	presented, err := c.Present.Collection(c.Ctx, col.Record, present.CollectionOptions{IncludeText: true, OmitData: true})
 	if err != nil {
 		return nil, err
 	}
-	if !policy.CanCollection(c.Actor, "readDocument", col) {
-		return nil, nil
-	}
-	return c.Present.Collection(c.Ctx, rec, present.CollectionOptions{IncludeText: true, OmitData: true})
+	return append([]map[string]any{presented}, listed...), nil
 }
 
 // written is the answer of the tools that create or update a collection.
@@ -177,12 +161,7 @@ func (c *call) written(collection map[string]any) *Result {
 }
 
 func (c *call) createCollection(args Args) (*Result, error) {
-	body := map[string]any{"name": args.String("name"), "permission": nil}
-	for _, key := range []string{"description", "icon", "color", "ownerIds"} {
-		if args.Has(key) {
-			body[key] = args[key]
-		}
-	}
+	body := args.copyTo(map[string]any{"name": args.String("name"), "permission": nil}, "description", "icon", "color", "ownerIds")
 	var created map[string]any
 	if err := c.api("collections.create", body, &created); err != nil {
 		return nil, err
@@ -199,12 +178,7 @@ func (c *call) updateCollection(args Args) (*Result, error) {
 	if !changed {
 		return ErrorResult("The update resulted in no changes to the collection. Ensure at least one field is provided and differs from the current collection."), nil
 	}
-	body := map[string]any{"id": id}
-	for _, key := range []string{"name", "description", "icon", "color", "ownerIds"} {
-		if args.Has(key) {
-			body[key] = args[key]
-		}
-	}
+	body := args.copyTo(map[string]any{"id": id}, "name", "description", "icon", "color", "ownerIds")
 	var updated map[string]any
 	if err := c.api("collections.update", body, &updated); err != nil {
 		return nil, err
@@ -213,33 +187,25 @@ func (c *call) updateCollection(args Args) (*Result, error) {
 }
 
 // collectionChanges tells whether the arguments change the collection, so
-// a write that changes nothing fails instead of reading as done. When they
-// do not, the actor must still be allowed to update it, so an
-// authorization error comes first, as in the Node tool.
+// a write that changes nothing fails instead of reading as done. The actor
+// is authorized first, as in the Node tool, so the answer tells nothing of
+// a collection they may not update.
 func (c *call) collectionChanges(id string, args Args) (bool, error) {
-	rec, err := collections.Find(c.E.App, id, false)
-	if err != nil || rec == nil {
-		// The API answers a missing collection.
-		return true, err
+	col, err := collections.Load(c.Request, c.E.App, id, "update", true)
+	if err != nil {
+		return false, err
 	}
-	str := func(key string) string { return asString(args[key]) }
-	switch {
-	case args.Has("name") && strings.TrimSpace(str("name")) != rec.GetString("name"),
-		args.Has("description") && str("description") != rec.GetString("description"),
-		args.Has("icon") && str("icon") != rec.GetString("icon"),
-		args.Has("color") && str("color") != rec.GetString("color"),
-		args.Has("ownerIds") && !collections.SameSet(args.Strings("ownerIds"), rec.GetStringSlice("ownerIds")):
-		return true, nil
+	if args.Has("ownerIds") && !policy.CanCollection(c.Actor, "manageOwners", col) {
+		return false, api.AuthorizationError()
 	}
-	_, err = collections.Load(c.Request, c.E.App, id, "update", true)
-	return false, err
+	changed := func(key string) bool { return args.Has(key) && args.String(key) != col.GetString(key) }
+	return args.Has("name") && strings.TrimSpace(args.String("name")) != col.GetString("name") ||
+		changed("description") || changed("icon") || changed("color") ||
+		args.Has("ownerIds") && !collections.SameSet(args.Strings("ownerIds"), col.GetStringSlice("ownerIds")), nil
 }
 
 func (c *call) deleteCollection(args Args) (*Result, error) {
-	body := map[string]any{"id": args.String("id")}
-	if args.Has("reason") {
-		body["reason"] = args["reason"]
-	}
+	body := args.copyTo(map[string]any{"id": args.String("id")}, "reason")
 	method := "collections.delete"
 	if args.Bool("archive") {
 		method = "collections.archive"

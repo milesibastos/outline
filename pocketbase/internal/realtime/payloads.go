@@ -170,19 +170,11 @@ func (p *Processor) presentShare(app core.App, share *core.Record) (map[string]a
 		out["createdBy"] = present.User(u)
 	}
 
-	// Share.canonicalUrl.
 	team, err := app.FindRecordById("teams", share.GetString("teamId"))
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case share.GetString("domain") != "":
-		out["url"] = auth.DomainURL(p.Auth, share.GetString("domain"))
-	case share.GetString("urlId") != "":
-		out["url"] = auth.TeamURL(p.Auth, team) + "/s/" + share.GetString("urlId")
-	default:
-		out["url"] = auth.TeamURL(p.Auth, team) + "/s/" + share.Id
-	}
+	out["url"] = auth.ShareURL(p.Auth, team, share)
 	return out, nil
 }
 

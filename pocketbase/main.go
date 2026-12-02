@@ -65,7 +65,8 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	auth.Register(app, authConfig)
-	storage := files.Register(app)
+	filesConfig := files.ConfigFromEnv()
+	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
 	cleanup.Register(queue, cleanup.Config{Storage: storage, Auth: authConfig, Popularity: cleanup.PopularityConfigFromEnv()})
 	collabConfig := collab.ConfigFromEnv(authConfig)
@@ -107,7 +108,7 @@ func main() {
 	oauthConfig := oauth.ConfigFromEnv()
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
-	mcp.Register(app, deps)
+	mcp.Register(app, deps, filesConfig)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.

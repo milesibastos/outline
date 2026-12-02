@@ -192,7 +192,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return err
 		}
 		indexed = c.Id
-		nodes := structureOf(c.Record)
+		nodes := Structure(c.Record)
 		indexLen = len(nodes)
 		if direction == "DESC" {
 			slices.Reverse(nodes)
@@ -667,7 +667,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 			Direction string `json:"direction"`
 		}
 		_ = d.Collection.UnmarshalJSONField("sort", &sort)
-		if node := findNode(structureOf(d.Collection.Record), d.Id); node != nil {
+		if node := findNode(Structure(d.Collection.Record), d.Id); node != nil {
 			tree = sortTree(node, sort.Field, sort.Direction)
 		}
 	}

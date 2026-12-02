@@ -200,7 +200,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, roots []duplicateRoot,
 				return nil, err
 			}
 			if c != nil {
-				structures[collectionID] = structureOf(c)
+				structures[collectionID] = Structure(c)
 			}
 		}
 		title := d.GetString("title")
