@@ -96,7 +96,7 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 		e.App.Logger().Warn("Failed to upload attachment from URL", "url", loggedURL(*body.URL), "id", rec.Id, "error", err)
 		return api.InvalidRequestError("Failed to upload file from URL")
 	}
-	return api.OK(e, map[string]any{"data": PresentAttachment(rec)})
+	return api.OK(e, map[string]any{"data": Present(rec)})
 }
 
 // CopyToAttachments is the copy of ProsemirrorHelper.replaceImagesWithAttachments:

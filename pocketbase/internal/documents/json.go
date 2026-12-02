@@ -151,7 +151,7 @@ func (j *jsonExport) addAttachments(out collectionJSON, teamID string, data cont
 		}
 
 		// presentAttachment without its url, with its key.
-		presented := files.PresentAttachment(a)
+		presented := files.Present(a)
 		delete(presented, "url")
 		presented["key"] = a.GetString("key")
 		out.Attachments[a.Id] = presented

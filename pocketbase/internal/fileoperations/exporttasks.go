@@ -20,6 +20,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -226,7 +227,7 @@ func (e *exporter) update(app core.App, op *policy.FileOperation, user *core.Rec
 		ModelID:   op.Id,
 		TeamID:    op.GetString("teamId"),
 		ActorID:   op.GetString("userId"),
-		Data:      presentOne(op.Record, displayName(op), user),
+		Data:      present.FileOperation(op.Record, displayName(op), user),
 		CreatedAt: time.Now().UTC(),
 	})
 }
