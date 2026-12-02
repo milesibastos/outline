@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Access tokens of Outline's OAuth provider (internal/oauth), the OAuth
@@ -149,7 +150,9 @@ func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 // IsCustomDomain is parseDomain(host).custom: whether host is neither the
 // base domain of the URL setting nor one of its subdomains. host must be
 // lowercased, without a port or a trailing dot.
-func IsCustomDomain(cfg Config, host string) bool { return isCustomDomain(baseDomain(cfg), host) }
+func IsCustomDomain(cfg Config, host string) bool {
+	return isCustomDomain(urls.BaseDomain(cfg.URL), host)
+}
 
 // RequestTeamURL is TeamURL, falling back to the request's origin when the
 // URL setting is empty.
