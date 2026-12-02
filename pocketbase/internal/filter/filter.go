@@ -47,9 +47,11 @@ type Field struct {
 	Kind      Kind
 	Operators []string
 	Values    []string
+
 	// Column is the column the field compares, when it is not the field's
 	// name (collectionId is outlineCollectionId).
 	Column string
+
 	// Match builds the condition of a field that is not a plain column, such
 	// as an array membership. It gets the values of an eq or in condition,
 	// so its Operators must be limited to those. Bind the values as
@@ -136,6 +138,7 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 		if err := s.validate(&nodes[i], fmt.Sprintf("filters.%d", i)); err != nil {
 			return nil, err
 		}
+		s.canonicalize(&nodes[i])
 		if depth(nodes[i]) > maxDepth {
 			return nil, api.ValidationError("filters.%d: filter nesting depth exceeds maximum of %d", i, maxDepth)
 		}
@@ -149,6 +152,43 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
 	}
 	return nodes, nil
+}
+
+// canonicalize rewrites the values of uuid fields in the lowercase form ids
+// are stored in, as Postgres compares uuids in any letter case. Values,
+// TopLevelEq and Match read the values as sent, so they must be canonical.
+// n must have passed validate.
+func (s Schema) canonicalize(n *Node) {
+	if n.group {
+		for i := range n.Filters {
+			s.canonicalize(&n.Filters[i])
+		}
+		return
+	}
+	if s[n.Field].Kind != UUID || len(n.Value) == 0 {
+		return
+	}
+	var value any
+	if err := json.Unmarshal(n.Value, &value); err != nil || value == nil {
+		return
+	}
+	switch v := value.(type) {
+	case string:
+		if id, ok := urls.CanonicalUUID(v); ok {
+			value = id
+		}
+	case []any:
+		for i, e := range v {
+			if str, ok := e.(string); ok {
+				if id, ok := urls.CanonicalUUID(str); ok {
+					v[i] = id
+				}
+			}
+		}
+	}
+	if raw, err := json.Marshal(value); err == nil {
+		n.Value = raw
+	}
 }
 
 func depth(n Node) int {
