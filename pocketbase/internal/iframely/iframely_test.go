@@ -109,8 +109,7 @@ func TestUnfurlErrors(t *testing.T) {
 		{`{"status": 500, "error": "Server error"}`, 0},
 		{`{"error": "no status"}`, 0},
 	} {
-		cfg := config(&fakeIframely{body: tc.body})
-		unfurl, err := cfg.unfurl(context.Background(), app, "https://example.com", nil)
+		unfurl, err := Provider(config(&fakeIframely{body: tc.body})).Unfurl(context.Background(), app, "https://example.com", nil)
 		var unfurlErr *links.UnfurlError
 		if unfurl != nil || !errors.As(err, &unfurlErr) || unfurlErr.CacheExpiry != tc.expiry {
 			t.Errorf("%s: unfurl %v, error %v, want an UnfurlError cached for %v", tc.body, unfurl, err, tc.expiry)
@@ -118,8 +117,7 @@ func TestUnfurlErrors(t *testing.T) {
 	}
 
 	// A request that fails is an error too.
-	cfg := config(&fakeIframely{body: "not json"})
-	if _, err := cfg.unfurl(context.Background(), app, "https://example.com", nil); err == nil {
+	if _, err := Provider(config(&fakeIframely{body: "not json"})).Unfurl(context.Background(), app, "https://example.com", nil); err == nil {
 		t.Error("a failed request unfurled")
 	}
 }
@@ -143,7 +141,7 @@ func TestConfig(t *testing.T) {
 	// app's Figma icon.
 	fake := &fakeIframely{body: `{"url": "https://figma.com/file/1", "meta": {"title": "Design", "site": "Figma"}, "links": {}}`}
 	cfg := Config{URL: "https://iframely.internal", CDNURL: "https://cdn.test", Client: &http.Client{Transport: fake}}
-	unfurl, err := cfg.unfurl(context.Background(), testutil.App(t), "https://figma.com/file/1", nil)
+	unfurl, err := Provider(cfg).Unfurl(context.Background(), testutil.App(t), "https://figma.com/file/1", nil)
 	if err != nil || unfurl["faviconUrl"] != "https://cdn.test/images/figma.png" || unfurl["thumbnailUrl"] != "" {
 		t.Errorf("unfurl %v, %v", unfurl, err)
 	}

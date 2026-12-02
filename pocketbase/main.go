@@ -66,6 +66,7 @@ func main() {
 	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
+	webConfig := web.ConfigFromEnv(authConfig)
 	auth.Register(app, authConfig)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
@@ -93,9 +94,7 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	// Unfurl providers in the Node plugins' order: alphabetical, then
-	// Iframely for any other URL.
-	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv()))
+	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	users.Register(app, deps)
 	groups.Register(app, deps)
 	integrations.Register(app, deps)
@@ -109,7 +108,7 @@ func main() {
 	batch.Register(app, deps)
 	realtime.Register(app, queue, deps)
 	collab.RegisterProcessor(queue, deps.Collab)
-	web.Register(app, web.ConfigFromEnv(authConfig))
+	web.Register(app, webConfig)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

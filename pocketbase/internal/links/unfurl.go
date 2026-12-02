@@ -203,7 +203,7 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 	if unfurl == nil {
 		return e.NoContent(http.StatusNoContent)
 	}
-	return api.OK(e, presentUnfurl(unfurl))
+	return api.OK(e, unfurl)
 }
 
 func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw, anchor string) error {

@@ -23,15 +23,11 @@ import (
 )
 
 // Register binds the urls.* endpoints. files signs the preview images of
-// public share unfurls, and providers unfurl external URLs, in order. Nil
-// providers, of plugins that are off, are left out.
+// public share unfurls, and providers unfurl external URLs, fallbacks
+// last. Nil providers, of plugins that are off, are left out.
 func Register(app core.App, deps service.Deps, files files.Config, providers ...*UnfurlProvider) {
-	u := &unfurler{cfg: deps.Auth, files: files, content: deps.Content}
-	for _, p := range providers {
-		if p != nil {
-			u.providers = append(u.providers, *p)
-		}
-	}
+	u := &unfurler{cfg: deps.Auth, files: files, content: deps.Content, providers: sortProviders(providers)}
+	clearUnfurlsOnChange(app)
 	hundredPerHour := &service.Limit{Requests: 100, Window: time.Hour}
 	routes := []service.Route{
 		{Name: "urls.checkEmbed", Fn: checkEmbed, Limit: hundredPerHour},

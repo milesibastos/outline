@@ -7,12 +7,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -20,10 +19,14 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // DefaultURL is Iframely's cloud service.
 const DefaultURL = "https://iframe.ly"
+
+// maxResponse bounds the response read from Iframely.
+const maxResponse = 1 << 20
 
 // Config configures the plugin (plugins/iframely/server/env.ts).
 type Config struct {
@@ -42,39 +45,39 @@ type Config struct {
 	Client *http.Client
 }
 
-// ConfigFromEnv reads the Node server's environment variables.
-func ConfigFromEnv() Config {
-	return Config{
-		URL:    os.Getenv("IFRAMELY_URL"),
-		APIKey: os.Getenv("IFRAMELY_API_KEY"),
-		CDNURL: strings.TrimSuffix(os.Getenv("CDN_URL"), "/"),
-	}
+// ConfigFromEnv reads the Node server's environment variables. cdnURL is
+// the web app's CDN_URL.
+func ConfigFromEnv(cdnURL string) Config {
+	return Config{URL: os.Getenv("IFRAMELY_URL"), APIKey: os.Getenv("IFRAMELY_API_KEY"), CDNURL: cdnURL}
 }
 
 // Enabled reports whether the plugin is configured: the cloud service
 // with an API key, or a self-hosted Iframely, which needs none.
 func (c Config) Enabled() bool {
-	if c.URL == "" || c.URL == DefaultURL {
-		return c.APIKey != ""
-	}
-	return true
+	return c.APIKey != "" || cmp.Or(c.URL, DefaultURL) != DefaultURL
 }
 
-// Provider returns the unfurl provider, or nil when the plugin is off. It
-// goes last, after the providers of specific services.
+// provider unfurls URLs with Iframely's API at apiURL.
+type provider struct {
+	cfg    Config
+	apiURL string
+}
+
+// Provider returns the unfurl provider, or nil when the plugin is off.
 func Provider(cfg Config) *links.UnfurlProvider {
 	if !cfg.Enabled() {
 		return nil
 	}
-	cfg.URL = cmp.Or(cfg.URL, DefaultURL)
 	if cfg.Client == nil {
 		cfg.Client = fetch.NewClient(fetch.Options{Timeout: 10 * time.Second})
 	}
-	return &links.UnfurlProvider{
-		Name:        "Iframely",
-		Unfurl:      cfg.unfurl,
-		CacheExpiry: 24 * time.Hour,
+
+	// The cloud service needs the /api path, a self-hosted one does not.
+	p := &provider{cfg: cfg, apiURL: cfg.URL}
+	if cfg.URL == "" || cfg.URL == DefaultURL {
+		p.apiURL = DefaultURL + "/api"
 	}
+	return &links.UnfurlProvider{Name: "Iframely", Unfurl: p.unfurl, CacheExpiry: 24 * time.Hour, Fallback: true}
 }
 
 // resource is the part of Iframely's response that unfurls read.
@@ -95,51 +98,45 @@ type resource struct {
 	} `json:"links"`
 
 	// Error and Status are set when Iframely could not fetch the URL.
-	Error  any `json:"error"`
-	Status any `json:"status"`
+	Error  string `json:"error"`
+	Status int    `json:"status"`
 }
 
-// requestResource is Iframely.requestResource: the cloud service needs
-// the /api path, a self-hosted one does not. A failed request is returned
-// as an error resource.
-func (c Config) requestResource(ctx context.Context, app core.App, raw string) resource {
-	apiURL := c.URL
-	if c.URL == DefaultURL {
-		apiURL += "/api"
-	}
-	endpoint := fmt.Sprintf("%s/iframely?url=%s&api_key=%s", apiURL, url.QueryEscape(raw), c.APIKey)
+// requestResource is Iframely.requestResource.
+func (p *provider) requestResource(ctx context.Context, raw string) (resource, error) {
 	var out resource
-	err := func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return err
-		}
-		res, err := c.Client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		return json.NewDecoder(res.Body).Decode(&out)
-	}()
+	endpoint := p.apiURL + "/iframely?url=" + url.QueryEscape(raw) + "&api_key=" + p.cfg.APIKey
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return out, err
+	}
+	res, err := p.cfg.Client.Do(req)
+	if err != nil {
+		return out, err
+	}
+	defer res.Body.Close()
+	body := io.LimitReader(res.Body, maxResponse)
+	err = json.NewDecoder(body).Decode(&out)
+	_, _ = io.Copy(io.Discard, body)
+	return out, err
+}
+
+func (p *provider) unfurl(ctx context.Context, app core.App, raw string, _ *policy.Actor) (links.Unfurl, error) {
+	data, err := p.requestResource(ctx, raw)
 	if err != nil {
 		// Failures of the external Iframely service are logged, not
 		// reported.
 		app.Logger().Warn("Error fetching data from Iframely", "url", raw, "error", err)
-		return resource{Error: err.Error()}
+		return nil, &links.UnfurlError{Message: err.Error()}
 	}
-	return out
-}
 
-func (c Config) unfurl(ctx context.Context, app core.App, raw string, _ *policy.Actor) (links.Unfurl, error) {
-	data := c.requestResource(ctx, app, raw)
-
-	// Besides failed requests, Iframely reports errors in the body.
-	if data.Error != nil {
+	// Iframely also reports errors in the body.
+	if data.Error != "" {
 		var expiry time.Duration
 		if isPermanentError(data.Status) {
 			expiry = 24 * time.Hour
 		}
-		return nil, &links.UnfurlError{Message: fmt.Sprint(data.Error), CacheExpiry: expiry}
+		return nil, &links.UnfurlError{Message: data.Error, CacheExpiry: expiry}
 	}
 
 	thumbnail, favicon := "", ""
@@ -147,12 +144,12 @@ func (c Config) unfurl(ctx context.Context, app core.App, raw string, _ *policy.
 		thumbnail = data.Links.Thumbnail[0].Href
 	}
 	if data.Meta.Site == "Figma" {
-		favicon = c.CDNURL + "/images/figma.png"
+		favicon = p.cfg.CDNURL + "/images/figma.png"
 	} else if len(data.Links.Icon) > 0 {
 		favicon = data.Links.Icon[0].Href
 	}
 	return links.Unfurl{
-		"type":         links.TypeURL,
+		"type":         present.UnfurlTypeURL,
 		"url":          data.URL,
 		"title":        data.Meta.Title,
 		"description":  data.Meta.Description,
@@ -164,7 +161,6 @@ func (c Config) unfurl(ctx context.Context, app core.App, raw string, _ *policy.
 // isPermanentError is Iframely.isPermanentError: whether an error status
 // in Iframely's response will be the same next time, such as a private or
 // missing page.
-func isPermanentError(status any) bool {
-	s, ok := status.(float64)
-	return ok && s >= 400 && s < 500 && !slices.Contains([]float64{408, 418, 429}, s)
+func isPermanentError(status int) bool {
+	return status >= 400 && status < 500 && !slices.Contains([]int{408, 418, 429}, status)
 }

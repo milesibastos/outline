@@ -12,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -39,17 +40,20 @@ func TestUnfurlProviders(t *testing.T) {
 	deps := service.Deps{Content: &content.Stub{}}.WithDefaults(app)
 	deps.Auth.URL = baseURL
 	first := &fakeProvider{
-		answers: map[string]Unfurl{"https://git.test/acme/issues/1": {"type": TypeIssue, "id": "1", "title": "Bug", "labels": []any{}}},
+		answers: map[string]Unfurl{"https://git.test/acme/issues/1": {"type": present.UnfurlTypeIssue, "id": "1", "title": "Bug", "labels": []any{}}},
 		errs: map[string]error{
 			"https://git.test/private": &UnfurlError{Message: "Not found"},
 			"https://git.test/broken":  errors.New("database is down"),
 		},
 	}
 	last := &fakeProvider{answers: map[string]Unfurl{
-		"https://git.test/acme/issues/1": {"type": TypeURL, "title": "Never used"},
-		"https://example.com":            {"type": TypeURL, "url": "https://example.com", "title": "Example", "secret": "kept out"},
+		"https://git.test/acme/issues/1": {"type": present.UnfurlTypeURL, "title": "Never used"},
+		"https://example.com":            {"type": present.UnfurlTypeURL, "url": "https://example.com", "title": "Example", "secret": "kept out"},
 	}}
-	Register(app, deps, files.Config{SecretKey: "secret"}, first.provider("first"), nil, last.provider("last"))
+	// The fallback goes last, whatever its place; nil providers are off.
+	fallback := last.provider("last")
+	fallback.Fallback = true
+	Register(app, deps, files.Config{SecretKey: "secret"}, fallback, nil, first.provider("first"))
 	handler := testutil.Handler(t, app)
 	team := testutil.Team(t, app, "Acme")
 	member := testutil.User(t, app, team, "user@acme.test", "member")
@@ -61,7 +65,7 @@ func TestUnfurlProviders(t *testing.T) {
 
 	// The first provider that knows a URL unfurls it, as the plugin made it.
 	issue := post("https://git.test/acme/issues/1", http.StatusOK)
-	if issue["type"] != TypeIssue || issue["title"] != "Bug" || issue["labels"] == nil {
+	if issue["type"] != present.UnfurlTypeIssue || issue["title"] != "Bug" || issue["labels"] == nil {
 		t.Errorf("issue unfurl = %v", issue)
 	}
 
@@ -90,11 +94,16 @@ func TestUnfurlProviders(t *testing.T) {
 	// Other errors fail the request.
 	user.Post("/api/urls.unfurl", map[string]any{"url": "https://git.test/broken"}).Expect(t, http.StatusInternalServerError)
 
-	// Clearing the team's unfurls asks the providers again.
-	ClearUnfurls(team.Id)
+	// Connecting or removing an embed integration clears the team's
+	// unfurls, so the providers are asked again.
+	integration := testutil.Save(t, app, "integrations", map[string]any{
+		"teamId": team.Id, "userId": member.Id, "service": "github", "type": "embed",
+	})
 	calls = first.calls
 	post("https://git.test/acme/issues/1", http.StatusOK)
-	if first.calls != calls+1 {
-		t.Errorf("a cleared unfurl was not asked for again")
+	testutil.Set(t, app, integration, "deletedAt", time.Now().UTC().Format(time.RFC3339))
+	post("https://git.test/acme/issues/1", http.StatusOK)
+	if first.calls != calls+2 {
+		t.Errorf("calls = %d, want %d: integration changes did not clear the unfurls", first.calls, calls+2)
 	}
 }

@@ -3,26 +3,23 @@ package links
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/cache"
+	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 )
 
 // Unfurl is what an unfurl provider makes of an external URL: the fields
-// of an issue, a pull request, a project or a URL (UnfurlResourceType).
-type Unfurl map[string]any
-
-// The types of the unfurls of plugins (UnfurlResourceType).
-const (
-	TypeURL     = "url"
-	TypeIssue   = "issue"
-	TypePR      = "pull"
-	TypeProject = "project"
-)
+// of an issue, a pull request, a project or a URL (present.UnfurlType*).
+type Unfurl = map[string]any
 
 // UnfurlError is UnfurlError: a provider recognized the URL but could not
 // unfurl it. It is cached for CacheExpiry, or a minute when that is 0, so
@@ -47,75 +44,87 @@ type UnfurlProvider struct {
 
 	// CacheExpiry is how long an unfurl is cached.
 	CacheExpiry time.Duration
+
+	// Fallback marks a provider that unfurls any URL, so it is asked after
+	// the others (PluginPriority.VeryLow).
+	Fallback bool
+}
+
+// sortProviders leaves out nil providers, of plugins that are off, and
+// puts fallbacks last.
+func sortProviders(providers []*UnfurlProvider) []UnfurlProvider {
+	var out []UnfurlProvider
+	for _, p := range providers {
+		if p != nil {
+			out = append(out, *p)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b UnfurlProvider) int {
+		switch {
+		case a.Fallback == b.Fallback:
+			return 0
+		case a.Fallback:
+			return 1
+		}
+		return -1
+	})
+	return out
 }
 
 // unfurlErrorExpiry is how long an UnfurlError is cached by default.
 const unfurlErrorExpiry = time.Minute
 
-// unfurlPrefix is RedisPrefixHelper.getUnfurlPrefix: the prefix of the
-// cached unfurls of a team, or of every team when teamID is empty.
-func unfurlPrefix(teamID string) string {
-	if teamID == "" {
-		return "unfurl:"
+// unfurlPrefix is RedisPrefixHelper.getUnfurlPrefix: the prefix of a
+// team's cached unfurls.
+func unfurlPrefix(teamID string) string { return "unfurl:" + teamID + ":" }
+
+// clearUnfurlsOnChange drops a team's cached unfurls, which may be stale,
+// when an embed integration is created or deleted, as
+// IntegrationCreatedProcessor and IntegrationDeletedProcessor do.
+func clearUnfurlsOnChange(app core.App) {
+	clear := func(e *core.RecordEvent) error {
+		if e.Record.GetString("type") == policy.IntegrationTypeEmbed {
+			cache.Default.Clear(unfurlPrefix(e.Record.GetString("teamId")))
+		}
+		return e.Next()
 	}
-	return "unfurl:" + teamID + ":"
-}
-
-// ClearUnfurls drops the cached unfurls of a team, which may be stale once
-// it connects or removes an integration.
-func ClearUnfurls(teamID string) {
-	cache.Default.Clear(unfurlPrefix(teamID))
-}
-
-// cachedUnfurl is an unfurl, or a cached error when failed is set.
-type cachedUnfurl struct {
-	unfurl Unfurl
-	failed bool
+	app.OnRecordAfterCreateSuccess(integrations.Collection).BindFunc(clear)
+	app.OnRecordAfterDeleteSuccess(integrations.Collection).BindFunc(clear)
+	app.OnRecordAfterUpdateSuccess(integrations.Collection).BindFunc(func(e *core.RecordEvent) error {
+		// integrations.delete marks the integration deleted.
+		if e.Record.GetString("deletedAt") != "" && e.Record.Original().GetString("deletedAt") == "" {
+			return clear(e)
+		}
+		return e.Next()
+	})
 }
 
 // external unfurls an external URL with the first provider that knows it,
-// cached per user for the provider's expiry. It returns nil when no
-// provider unfurls the URL.
+// presented and cached per user for the provider's expiry. It returns nil
+// when no provider unfurls the URL, or the provider failed to.
 func (u *unfurler) external(ctx context.Context, app core.App, actor *policy.Actor, url string) (Unfurl, error) {
-	key := unfurlPrefix(actor.TeamID()) + actor.User.Id + ":" + url
+	// The key holds a hash of url, so that a long one is not kept in
+	// memory.
+	sum := sha256.Sum256([]byte(url))
+	key := unfurlPrefix(actor.TeamID()) + actor.ID() + ":" + hex.EncodeToString(sum[:])
 
 	// The result is shared and stored, so a provider's request is not
 	// canceled with the request that starts it.
 	ctx = context.WithoutCancel(ctx)
-	result, _, err := cache.GetOrSetTTL(cache.Default, key, func() (cachedUnfurl, time.Duration, bool, error) {
+	unfurl, _, err := cache.GetOrSetTTL(cache.Default, key, func() (Unfurl, time.Duration, bool, error) {
 		for _, p := range u.providers {
 			unfurl, err := p.Unfurl(ctx, app, url, actor)
 			var unfurlErr *UnfurlError
 			switch {
 			case errors.As(err, &unfurlErr):
-				return cachedUnfurl{failed: true}, cmp.Or(unfurlErr.CacheExpiry, unfurlErrorExpiry), true, nil
+				return nil, cmp.Or(unfurlErr.CacheExpiry, unfurlErrorExpiry), true, nil
 			case err != nil:
-				return cachedUnfurl{}, 0, false, err
+				return nil, 0, false, err
 			case unfurl != nil:
-				return cachedUnfurl{unfurl: unfurl}, p.CacheExpiry, true, nil
+				return present.UnfurlExternal(unfurl), p.CacheExpiry, true, nil
 			}
 		}
-		return cachedUnfurl{}, 0, false, nil
+		return nil, 0, false, nil
 	})
-	if err != nil || result.failed {
-		return nil, err
-	}
-	return result.unfurl, nil
-}
-
-// presentUnfurl is presentUnfurl for the unfurls of plugins: issues, pull
-// requests and projects are passed on as the plugin made them, and URLs
-// keep only their own fields, so that no other metadata is exposed.
-func presentUnfurl(u Unfurl) Unfurl {
-	switch u["type"] {
-	case TypeIssue, TypePR, TypeProject:
-		return u
-	}
-	out := Unfurl{"type": TypeURL}
-	for _, k := range []string{"url", "title", "description", "color", "thumbnailUrl", "faviconUrl"} {
-		if v, ok := u[k]; ok {
-			out[k] = v
-		}
-	}
-	return out
+	return unfurl, err
 }
