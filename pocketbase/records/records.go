@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -70,8 +71,15 @@ func IsNull(r *core.Record, field string) bool {
 	return raw == "" || raw == "null"
 }
 
-// JSON returns a JSON field as stored, or nil when it is NULL.
+// JSON returns a JSON field as stored, or nil when it holds NULL. A JSON
+// field's stored bytes are returned without copying them.
 func JSON(r *core.Record, field string) json.RawMessage {
+	if raw, ok := r.GetRaw(field).(types.JSONRaw); ok {
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil
+		}
+		return json.RawMessage(raw)
+	}
 	if IsNull(r, field) {
 		return nil
 	}
