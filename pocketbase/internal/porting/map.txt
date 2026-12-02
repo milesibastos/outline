@@ -43,6 +43,7 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
+ported  server/models/{Import,ImportTask}.ts        pocketbase/internal/imports pocketbase/internal/policy/import.go # checkInProgress, states; ImportTask has no behavior
 partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
@@ -196,6 +197,7 @@ ported  server/policies/{star,pins}.ts              pocketbase/internal/policy/s
 ported  server/policies/comment.ts                  pocketbase/internal/policy/comment.go
 ported  server/policies/reaction.ts                 pocketbase/internal/repo pocketbase/internal/comments # the store checks ownership; reactions.list checks the comment
 ported  server/policies/fileOperation.ts            pocketbase/internal/policy/fileoperation.go
+ported  server/policies/import.ts                   pocketbase/internal/policy/import.go
 ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
@@ -214,6 +216,7 @@ ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/api
 ported  server/presenters/{oauthClient,oauthAuthentication}.ts pocketbase/internal/present/oauth.go
 ported  server/presenters/integration.ts            pocketbase/internal/present/integration.go
 ported  server/presenters/fileOperation.ts          pocketbase/internal/present/fileoperation.go pocketbase/internal/fileoperations
+ported  server/presenters/import.ts                 pocketbase/internal/present/import.go pocketbase/internal/imports
 partial server/presenters/{notification,subscription}.ts pocketbase/internal/present/notification.go # comment and fileOperation are not embedded yet
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
@@ -246,7 +249,7 @@ ported  server/routes/api/urls/**                   pocketbase/internal/links # 
 ported  server/routes/api/relationships/**          pocketbase/internal/relationships
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 ported  server/routes/api/fileOperations/**         pocketbase/internal/fileoperations
-todo    server/routes/api/imports/**                # F3.9
+ported  server/routes/api/imports/**                pocketbase/internal/imports
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations

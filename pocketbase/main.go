@@ -26,6 +26,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/iframely"
+	"github.com/milesibastos/outline/pocketbase/internal/imports"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
@@ -95,6 +96,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	fileoperations.Register(app, deps)
+	imports.Register(app, deps)
 	documents.RegisterTasks(queue)
 	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
