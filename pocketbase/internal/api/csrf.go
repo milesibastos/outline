@@ -96,14 +96,24 @@ func RequireCSRFToken(secret, sessionCookie string) *hook.Handler[*core.RequestE
 
 // VerifyCSRFToken checks the double-submit CSRF token of a request that is
 // authenticated by the sessionCookie cookie, like verifyCSRFToken in
-// server/middlewares/csrf.ts. Requests with an Authorization header or
-// without a session cookie are not exposed to CSRF and pass.
+// server/middlewares/csrf.ts. Safe methods, API routes that a read-only API
+// key may call (they do not change data, and the web client sends no token
+// to them), requests with an Authorization header and requests without a
+// session cookie pass.
 //
 // @param e the request.
 // @param secret the key tokens are signed with (SECRET_KEY).
 // @param sessionCookie the name of the session cookie.
 // @return a CSRFError when the token is missing, invalid or mismatched.
 func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
+	switch e.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return nil
+	}
+	// An API route that a read-only API key may call does not change data.
+	if path := e.Request.URL.Path; strings.HasPrefix(path, "/api/") && CanAccess(path, []string{"read"}) {
+		return nil
+	}
 	if e.Request.Header.Get("Authorization") != "" {
 		return nil
 	}
