@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -232,6 +233,12 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
 			return err
 		}
+		// A saved record keeps the blank original of a new one, so reload
+		// it: the next save then compares to the stored draft, as Sequelize
+		// does after a save, and its event and hooks see only what changed.
+		if d, err = tx.FindRecordById(documentsName, d.Id); err != nil {
+			return err
+		}
 
 		// Publishing and owners are one more save. A document without a
 		// title is published without an event.
@@ -243,6 +250,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			c, err := records.FindByPk(tx, "collections", collectionID, false)
 			if err != nil {
 				return err
+			}
+			// The collection was authorized before the transaction, and may
+			// have been deleted since.
+			if c == nil {
+				return api.AuthorizationError()
 			}
 			if err := publish(r, tx, d, c, &index); err != nil {
 				return err
@@ -336,10 +348,13 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		err := app.RecordQuery("collections").
 			AndWhere(dbx.HashExp{"ownerId": r.Actor.ID(), "teamId": r.Actor.TeamID(), "deletedAt": ""}).
 			Limit(1).One(c)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			// personalCollectionLoader creates the collection, which comes
 			// with personal collections.
 			return "", api.InvalidRequestError("creating a personal collection is not supported yet")
+		}
+		if err != nil {
+			return "", err
 		}
 		return c.Id, authorizeCollection(r, app, c, "createDocument")
 	case collectionID != "":
@@ -590,7 +605,9 @@ func authorizePublish(r *service.Request, app core.App, d *policy.Document, coll
 }
 
 // updateReason changes the deprecation reason of an archived or deleted
-// document.
+// document. Outline saves it silently, so the archive notice keeps showing
+// when the document was archived (its updatedAt); PocketBase's autodate
+// field has no such switch, so updatedAt is written back after the save.
 func updateReason(r *service.Request, tx core.App, d *policy.Document, reason string) error {
 	if d.IsActive() {
 		return api.ValidationError("The document must be archived or deleted")
@@ -598,8 +615,13 @@ func updateReason(r *service.Request, tx core.App, d *policy.Document, reason st
 	if reason == d.GetString("deprecatedReason") {
 		return nil
 	}
+	updatedAt := d.GetString("updatedAt")
 	d.Set("deprecatedReason", reason)
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d.Record)
+	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d.Record); err != nil {
+		return err
+	}
+	_, err := tx.DB().Update(documentsName, dbx.Params{"updatedAt": updatedAt}, dbx.HashExp{"id": d.Id}).Execute()
+	return err
 }
 
 // updateDocument is documentUpdater without the deprecation reason: the

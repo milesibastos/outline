@@ -81,14 +81,18 @@ func authorizeCollection(r *service.Request, tx core.App, rec *core.Record, acti
 	return nil
 }
 
-// readNonNegativeInt reads an optional integer that must be at least 0.
+// readNonNegativeInt reads an optional integer that must be at least 0,
+// with zod's messages for int().nonnegative().
 func readNonNegativeInt(b api.Body, key string) (*int, error) {
 	v, ok, err := api.Get[float64](b, key)
 	if err != nil || !ok {
 		return nil, err
 	}
-	if v < 0 || v != float64(int(v)) {
-		return nil, api.ValidationError("%s: Invalid input: expected a non-negative integer", key)
+	if v < 0 {
+		return nil, api.ValidationError("%s: Too small: expected number to be >=0", key)
+	}
+	if v != float64(int(v)) {
+		return nil, api.ValidationError("%s: Invalid input: expected int, received number", key)
 	}
 	i := int(v)
 	return &i, nil
