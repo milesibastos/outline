@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
@@ -29,6 +30,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
+	"github.com/milesibastos/outline/pocketbase/internal/users"
 	"github.com/milesibastos/outline/pocketbase/internal/views"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
@@ -72,7 +74,7 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
@@ -82,6 +84,8 @@ func main() {
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
 	links.Register(app, deps, filesConfig)
+	users.Register(app, deps)
+	groups.Register(app, deps)
 	stars.Register(app, deps)
 
 	// Copies an existing Outline Postgres database into this one.

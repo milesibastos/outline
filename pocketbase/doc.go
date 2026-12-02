@@ -65,6 +65,10 @@ storage, search and collaboration follow.
     validation, link unfurls).
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
