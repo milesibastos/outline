@@ -102,7 +102,7 @@ func (r *starRepo) Get(ctx context.Context, id string) (*Star, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toStar(rec), nil
+	return ToStar(rec), nil
 }
 
 func (r *starRepo) ListByUser(ctx context.Context, userID string, page Page) ([]*Star, error) {
@@ -115,7 +115,7 @@ func (r *starRepo) ListByUser(ctx context.Context, userID string, page Page) ([]
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	return mapRecords(recs, toStar), nil
+	return mapRecords(recs, ToStar), nil
 }
 
 func (r *starRepo) FindOrCreate(ctx context.Context, s Star, index func() (string, error)) (*Star, error) {
@@ -137,7 +137,7 @@ func (r *starRepo) FindOrCreate(ctx context.Context, s Star, index func() (strin
 	if err != nil {
 		return nil, err
 	}
-	return toStar(rec), nil
+	return ToStar(rec), nil
 }
 
 func (r *starRepo) Update(ctx context.Context, s *Star) error {
@@ -149,7 +149,7 @@ func (r *starRepo) Update(ctx context.Context, s *Star) error {
 	if err := r.app.SaveWithContext(ctx, rec); err != nil {
 		return err
 	}
-	*s = *toStar(rec)
+	*s = *ToStar(rec)
 	return nil
 }
 
@@ -161,7 +161,8 @@ func (r *starRepo) Delete(ctx context.Context, s *Star) error {
 	return r.app.DeleteWithContext(ctx, rec)
 }
 
-func toStar(rec *core.Record) *Star {
+// ToStar reads a star from its record.
+func ToStar(rec *core.Record) *Star {
 	return &Star{
 		ID:           rec.Id,
 		UserID:       rec.GetString("userId"),
