@@ -443,6 +443,31 @@ func setTokens(r *core.Record, p Profile) {
 	}
 }
 
+// signInUser signs an existing workspace user in without a provider
+// identity, as the email link and passkeys do: it checks suspension,
+// records the sign-in and returns the user's account, linking one when the
+// user has none yet. emailVerified tells whether the sign-in proved the
+// user's email.
+func signInUser(tx core.App, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
+	if !team.GetDateTime("suspendedAt").IsZero() {
+		return nil, errTeamSuspended()
+	}
+	if !user.GetDateTime("suspendedAt").IsZero() {
+		return nil, errUserSuspended()
+	}
+	user.Load(signedInFields(ip))
+	if err := tx.Save(user); err != nil {
+		return nil, err
+	}
+	return linkAccount(tx, user, Profile{
+		Provider:      provider,
+		Email:         user.GetString("email"),
+		EmailVerified: emailVerified,
+		Name:          user.GetString("name"),
+		AvatarURL:     user.GetString("avatarUrl"),
+	})
+}
+
 // linkAccount finds or creates the PocketBase account for a workspace user,
 // and links the provider identity to it in _externalAuths.
 func linkAccount(tx core.App, user *core.Record, p Profile) (*core.Record, error) {

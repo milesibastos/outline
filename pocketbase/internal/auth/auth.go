@@ -119,14 +119,21 @@ func Register(app core.App, cfg Config) {
 		api.BindCSRFToken(se.Router, cfg.SecretKey)
 		se.Router.POST("/api/auth.delete", h.signOut).Bind(api.Envelope(), RequireUser(cfg), RequireAppSession(),
 			api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
-		h.registerAPIKeys(se.Router)
+		h.registerPasskeys(se.Router, byIP)
+
+		// RPC routes for signed-in users. Each binds the CSRF check on the
+		// routes that change data.
+		signedIn := se.Router.Group("/api").Bind(api.Envelope(), RequireUser(cfg))
+		h.registerAPIKeys(signedIn)
+		h.registerPasskeyAPI(signedIn)
 
 		return se.Next()
 	})
 }
 
 type handlers struct {
-	cfg Config
+	cfg        Config
+	challenges challenges
 }
 
 func (h *handlers) authRoute(e *core.RequestEvent) error {
@@ -372,6 +379,15 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	if emailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
 	}
+	if team != nil && team.GetBool("passkeysEnabled") {
+		has, err := teamHasPasskeys(e.App, team.Id)
+		if err != nil {
+			return err
+		}
+		if has {
+			list = append(list, providerConfig{ID: "passkeys", Name: "Passkeys", AuthURL: "/auth/passkeys"})
+		}
+	}
 	data["providers"] = list
 	return e.JSON(http.StatusOK, map[string]any{"data": data})
 }
@@ -420,11 +436,7 @@ func (h *handlers) baseURL(e *core.RequestEvent) string {
 	if h.cfg.URL != "" {
 		return h.cfg.URL
 	}
-	scheme := "http"
-	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	return scheme + "://" + e.Request.Host
+	return api.RequestScheme(e) + "://" + e.Request.Host
 }
 
 func (h *handlers) secure(e *core.RequestEvent) bool {

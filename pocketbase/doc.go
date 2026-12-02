@@ -351,6 +351,10 @@ the details.
     accepted by auth.RequireUser too, within their scope. Routes that change
     how someone signs in bind auth.RequireAppSession so a key cannot reach
     them. apiKeys.create, apiKeys.list and apiKeys.delete manage them.
+  - Passkeys (WebAuthn, through go-webauthn) sign in to a workspace with
+    passkeysEnabled. user_passkeys stores the credential ID and the COSE
+    public key base64url encoded without padding. Ceremony challenges are
+    kept in memory for five minutes and consumed before verification.
   - PocketBase's own auth endpoints are closed for accounts, so no sign-in
     skips the workspace rules.
   - auth.info also returns a collaborationToken: the same token with a
@@ -361,6 +365,9 @@ the details.
 The routes keep the Node server's URLs:
 GET /auth/{google,slack,azure,discord,oidc},
 POST /auth/email with GET and POST /auth/email.callback (magic links),
+POST /auth/passkeys.{generateRegistrationOptions,verifyRegistration,
+generateAuthenticationOptions,verifyAuthentication} with GET /auth/passkey,
+POST /api/passkeys.{list,update,delete}, POST /api/apiKeys.{create,list,delete},
 GET /auth/{provider}.callback, POST /api/auth.config, POST /api/auth.info
 (minimal for now) and POST /api/auth.delete.
 

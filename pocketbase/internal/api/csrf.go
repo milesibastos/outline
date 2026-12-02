@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -114,10 +115,16 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 		return CSRFError("CSRF token missing from cookie")
 	}
 	input := e.Request.Header.Get(CSRFHeaderName)
-	if input == "" && (e.Request.MultipartForm != nil || e.Request.PostForm != nil) {
-		// Only a form that is already parsed is read, so the body is not
-		// consumed before the route binds it.
-		input = e.Request.FormValue(CSRFFieldName)
+	if input == "" {
+		// A urlencoded form is parsed here; net/http keeps it for the route.
+		// Other bodies are only read when already parsed, so they are not
+		// consumed before the route binds them.
+		if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
+			_ = e.Request.ParseForm()
+		}
+		if e.Request.MultipartForm != nil || e.Request.PostForm != nil {
+			input = e.Request.FormValue(CSRFFieldName)
+		}
 	}
 	if input == "" {
 		return CSRFError("CSRF token missing from request")
@@ -129,6 +136,17 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 		return CSRFError("CSRF token mismatch")
 	}
 	return nil
+}
+
+// RequestScheme is the scheme the request was made with, behind a proxy too.
+//
+// @param e the request.
+// @return "https" or "http".
+func RequestScheme(e *core.RequestEvent) string {
+	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
 }
 
 // csrfCookieName resolves the cookie name the same way when attaching and
@@ -143,7 +161,7 @@ func csrfCookieName(e *core.RequestEvent) string {
 // IsSecure reports whether the request came over HTTPS, directly or through
 // a proxy that says so in X-Forwarded-Proto.
 func IsSecure(e *core.RequestEvent) bool {
-	return e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https")
+	return RequestScheme(e) == "https"
 }
 
 func signCSRF(raw []byte, secret string) string {

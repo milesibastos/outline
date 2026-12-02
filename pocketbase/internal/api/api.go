@@ -67,41 +67,10 @@ func NotFoundError() error {
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }
 
-// statusIDs maps PocketBase error statuses to Outline error ids.
-var statusIDs = map[int]string{
-	http.StatusBadRequest:            "validation_error",
-	http.StatusUnauthorized:          "authentication_required",
-	http.StatusForbidden:             "authorization_error",
-	http.StatusNotFound:              "not_found",
-	http.StatusRequestEntityTooLarge: "payload_too_large",
-	http.StatusTooManyRequests:       "rate_limit_exceeded",
-}
-
-// toError converts any error returned by a route into an Outline API error.
-func toError(e *core.RequestEvent, err error) *Error {
-	var ae *Error
-	var re *router.ApiError
-	var ve validation.Errors
-	switch {
-	case errors.As(err, &ae):
-		return ae
-	case errors.Is(err, repo.ErrNotFound):
-		return NotFoundError().(*Error)
-	case errors.Is(err, repo.ErrForbidden):
-		return AuthorizationError().(*Error)
-	case errors.As(err, &ve):
-		// Record validation failures from app.Save are the request's fault.
-		return &Error{http.StatusBadRequest, "validation_error", ve.Error()}
-	case errors.As(err, &re):
-		id, ok := statusIDs[re.Status]
-		if !ok {
-			id = "internal_server_error"
-		}
-		return &Error{re.Status, id, re.Message}
-	default:
-		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
-		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
-	}
+// Errorer is an error that carries its own Outline API error, such as a
+// sign-in failure from the auth package.
+type Errorer interface {
+	APIError() *Error
 }
 
 // Envelope returns a middleware that writes errors returned by the route, or
@@ -138,4 +107,44 @@ func OK(e *core.RequestEvent, body map[string]any) error {
 	body["status"] = http.StatusOK
 	body["ok"] = true
 	return e.JSON(http.StatusOK, body)
+}
+
+// statusIDs maps PocketBase error statuses to Outline error ids.
+var statusIDs = map[int]string{
+	http.StatusBadRequest:            "validation_error",
+	http.StatusUnauthorized:          "authentication_required",
+	http.StatusForbidden:             "authorization_error",
+	http.StatusNotFound:              "not_found",
+	http.StatusRequestEntityTooLarge: "payload_too_large",
+	http.StatusTooManyRequests:       "rate_limit_exceeded",
+}
+
+// toError converts any error returned by a route into an Outline API error.
+func toError(e *core.RequestEvent, err error) *Error {
+	var ae *Error
+	var errorer Errorer
+	var re *router.ApiError
+	var ve validation.Errors
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.As(err, &errorer):
+		return errorer.APIError()
+	case errors.Is(err, repo.ErrNotFound):
+		return NotFoundError().(*Error)
+	case errors.Is(err, repo.ErrForbidden):
+		return AuthorizationError().(*Error)
+	case errors.As(err, &ve):
+		// Record validation failures from app.Save are the request's fault.
+		return &Error{http.StatusBadRequest, "validation_error", ve.Error()}
+	case errors.As(err, &re):
+		id, ok := statusIDs[re.Status]
+		if !ok {
+			id = "internal_server_error"
+		}
+		return &Error{re.Status, id, re.Message}
+	default:
+		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
+		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
+	}
 }

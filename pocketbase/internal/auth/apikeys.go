@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -186,9 +185,9 @@ func normalizeScope(scope string) string {
 	}
 }
 
-// registerAPIKeys adds apiKeys.create, apiKeys.list and apiKeys.delete.
-func (h *handlers) registerAPIKeys(r *router.Router[*core.RequestEvent]) {
-	g := r.Group("/api").Bind(api.Envelope(), RequireUser(h.cfg))
+// registerAPIKeys adds apiKeys.create, apiKeys.list and apiKeys.delete to
+// the signed-in /api group.
+func (h *handlers) registerAPIKeys(g *router.RouterGroup[*core.RequestEvent]) {
 	// Changes made with a session cookie need the CSRF token. apiKeys.list
 	// only reads, so the web client sends it without one, as the Node
 	// server's verifyCSRFToken allows.
@@ -267,34 +266,24 @@ func (h *handlers) apiKeysCreate(e *core.RequestEvent) error {
 
 func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 	actor, team := CurrentUser(e)
+	b, err := api.ReadBody(e)
+	if err != nil {
+		return err
+	}
+	page, err := api.Paginate(e, b)
+	if err != nil {
+		return err
+	}
 	var body struct {
 		UserID    string `json:"userId"`
 		Query     string `json:"query"`
 		Sort      string `json:"sort"`
 		Direction string `json:"direction"`
-		Offset    int    `json:"offset"`
-		Limit     int    `json:"limit"`
 	}
-	if err := e.BindBody(&body); err != nil {
-		return api.ValidationError("Invalid request body")
-	}
-
-	// As in the Node server's pagination, limit and offset in the query
-	// string, which nextPath carries, win over the body.
-	if err := queryInt(e, "limit", &body.Limit); err != nil {
-		return err
-	}
-	if err := queryInt(e, "offset", &body.Offset); err != nil {
-		return err
-	}
-	if body.Limit == 0 {
-		body.Limit = 25
-	}
-	if body.Limit < 0 || body.Limit > 100 {
-		return api.InvalidRequestError("Pagination limit must be between 1 and 100")
-	}
-	if body.Offset < 0 {
-		return api.InvalidRequestError("Pagination offset must be greater than or equal to 0")
+	for key, dst := range map[string]*string{"userId": &body.UserID, "query": &body.Query, "sort": &body.Sort, "direction": &body.Direction} {
+		if *dst, err = b.String(key); err != nil {
+			return err
+		}
 	}
 	sort := body.Sort
 	if sort == "" {
@@ -332,8 +321,8 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 
 	var keys []*core.Record
 	// Keys made within the same millisecond keep the order they were made in.
-	err := q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction), "[[apiKeys.rowid]] "+direction).
-		Offset(int64(body.Offset)).Limit(int64(body.Limit)).All(&keys)
+	err = q.OrderBy(fmt.Sprintf("[[apiKeys.%s]] %s", sort, direction), "[[apiKeys.rowid]] "+direction).
+		Offset(int64(page.Offset)).Limit(int64(page.Limit)).All(&keys)
 	if err != nil {
 		return err
 	}
@@ -355,12 +344,8 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		data[i] = presentAPIKey(key, owners[key.GetString("userId")])
 	}
 	return api.OK(e, map[string]any{
-		"pagination": map[string]any{
-			"offset":   body.Offset,
-			"limit":    body.Limit,
-			"nextPath": fmt.Sprintf("/api/apiKeys.list?limit=%d&offset=%d", body.Limit, body.Offset+body.Limit),
-		},
-		"data": data,
+		"pagination": page.Info(),
+		"data":       data,
 	})
 }
 
@@ -445,21 +430,6 @@ func isoDate(d types.DateTime) any {
 
 // likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
-// queryInt reads a pagination parameter from the query string into dst,
-// leaving dst as it is when the parameter is absent.
-func queryInt(e *core.RequestEvent, name string, dst *int) error {
-	raw := e.Request.URL.Query().Get(name)
-	if raw == "" {
-		return nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return api.InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", name))
-	}
-	*dst = n
-	return nil
-}
 
 // membersCanCreateAPIKeys is the team's membersCanCreateApiKey preference,
 // on unless turned off.

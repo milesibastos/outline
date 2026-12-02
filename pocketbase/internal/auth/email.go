@@ -141,27 +141,10 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		if !emailSigninEnabled(tx, team) {
 			return errAuth("Disabled signin method")
 		}
-		if !team.GetDateTime("suspendedAt").IsZero() {
-			return errTeamSuspended()
-		}
-		if !user.GetDateTime("suspendedAt").IsZero() {
-			return errUserSuspended()
-		}
-
-		user.Load(signedInFields(e.RealIP()))
-		if err := tx.Save(user); err != nil {
-			return err
-		}
 
 		// The link proves the email, so the user is linked to an account
 		// as a verified email from a provider would be.
-		account, err = linkAccount(tx, user, Profile{
-			Provider:      "email",
-			Email:         user.GetString("email"),
-			EmailVerified: true,
-			Name:          user.GetString("name"),
-			AvatarURL:     user.GetString("avatarUrl"),
-		})
+		account, err = signInUser(tx, user, team, e.RealIP(), "email", true)
 		return err
 	})
 	if err != nil {
