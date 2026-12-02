@@ -66,8 +66,10 @@ storage, search and collaboration follow.
   - internal/activity/: the events.list endpoint (activity stream and
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
-    validation, link unfurls).
-    validation).
+    validation, link unfurls). Plugins unfurl external URLs through
+    links.UnfurlProvider.
+  - internal/iframely/: the Iframely plugin, which unfurls any other
+    external URL.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
