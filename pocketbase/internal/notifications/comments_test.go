@@ -245,6 +245,26 @@ func TestCommentCreated(t *testing.T) {
 	})
 }
 
+// TestCommentMentionsWithoutIDs checks that mentions of different types
+// without an id do not hide each other, as Node parses one type at a time.
+func TestCommentMentionsWithoutIDs(t *testing.T) {
+	f := setup(t)
+	g := f.group(t, nil, f.member(t, "member@acme.test"))
+	mention := func(mentionType, modelID string) string {
+		return fmt.Sprintf(`{"type":"mention","attrs":{"type":%q,"modelId":%q,"actorId":%q,"label":"Mention"}}`, mentionType, modelID, f.actor.Id)
+	}
+	data := `{"type":"doc","content":[{"type":"paragraph","content":[` + mention("group", g.Id) + `,` + mention("user", f.user.Id) + `]}]}`
+	c := f.comment(t, f.document, f.actor, nil, data)
+	r := newRunner(f)
+	r.run(t, "CommentCreatedNotificationsTask", events.Event{Name: "comments.create", ModelID: c.Id, DocumentID: f.document.Id, ActorID: f.actor.Id})
+	if ns := f.notificationsFor(t, f.user); len(ns) != 1 || ns[0].GetString("event") != "comments.mentioned" {
+		t.Fatalf("unexpected notifications %v", ns)
+	}
+	if got := r.scheduled("GroupMentionedInCommentNotificationsTask"); len(got) != 1 || got[0].Data["groupId"] != g.Id {
+		t.Fatalf("scheduled %+v", got)
+	}
+}
+
 func TestCommentUpdated(t *testing.T) {
 	t.Run("notifies only the new mentions", func(t *testing.T) {
 		f := setup(t)

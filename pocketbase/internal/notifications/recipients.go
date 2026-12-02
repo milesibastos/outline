@@ -278,7 +278,9 @@ type mention struct {
 }
 
 // parseMentions is ProsemirrorHelper.parseMentions: the mentions in the
-// content in document order, each mention node once.
+// content in document order, the first of each mention id within its type.
+// The tasks parse one type at a time in Node, so a mention of another type
+// never hides one, even when both lack an id.
 func parseMentions(content json.RawMessage) []mention {
 	type node struct {
 		Type    string          `json:"type"`
@@ -290,13 +292,16 @@ func parseMentions(content json.RawMessage) []mention {
 		return nil
 	}
 	var out []mention
-	seen := map[string]bool{}
+	seen := map[[2]string]bool{}
 	var walk func(n node)
 	walk = func(n node) {
 		if n.Type == "mention" {
 			var m mention
-			if json.Unmarshal(n.Attrs, &m) == nil && !seen[m.ID] {
-				seen[m.ID] = true
+			if json.Unmarshal(n.Attrs, &m) != nil {
+				return
+			}
+			if key := [2]string{m.Type, m.ID}; !seen[key] {
+				seen[key] = true
 				out = append(out, m)
 			}
 			return
