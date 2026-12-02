@@ -384,35 +384,6 @@ func (h *handlers) config(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{"data": data})
 }
 
-// info is a minimal auth.info: enough for the web app to know who is
-// signed in. The full presenters belong to the API port.
-func (h *handlers) info(e *core.RequestEvent) error {
-	user, team := CurrentUser(e)
-	collaborationToken, err := NewCollaborationToken(e.Auth, team.Id)
-	if err != nil {
-		return err
-	}
-	return e.JSON(http.StatusOK, map[string]any{
-		"data": map[string]any{
-			"user": map[string]any{
-				"id":        user.Id,
-				"name":      user.GetString("name"),
-				"email":     user.GetString("email"),
-				"avatarUrl": user.GetString("avatarUrl"),
-				"role":      user.GetString("role"),
-				"language":  user.GetString("language"),
-			},
-			"team": map[string]any{
-				"id":        team.Id,
-				"name":      team.GetString("name"),
-				"subdomain": team.GetString("subdomain"),
-				"avatarUrl": team.GetString("avatarUrl"),
-			},
-			"collaborationToken": collaborationToken,
-		},
-	})
-}
-
 // signOut is auth.delete. Rotating the account's token key revokes every
 // session of the account, as the Node server rotates the user's jwtSecret.
 func (h *handlers) signOut(e *core.RequestEvent) error {

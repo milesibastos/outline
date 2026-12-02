@@ -21,7 +21,6 @@ package teams
 import (
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -74,15 +73,6 @@ func Register(app core.App, deps service.Deps) {
 type handlers struct {
 	deps service.Deps
 	cfg  auth.Config
-}
-
-// AllowedDomains returns the names of the workspace's allowed domains, oldest
-// first.
-func AllowedDomains(app core.App, teamID string) ([]string, error) {
-	names := []string{}
-	err := app.DB().Select("name").From("team_domains").
-		Where(dbx.HashExp{"teamId": teamID}).OrderBy("createdAt ASC", "id ASC").Column(&names)
-	return names, err
 }
 
 // presentTeam is presentTeam for a response. domains are the workspace's

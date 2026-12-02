@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -140,7 +141,7 @@ func (h *handlers) updateTeam(r *service.Request, tx core.App, team *core.Record
 // returns the workspace's domains unchanged.
 func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Record, b api.Body) ([]string, error) {
 	if !b.Set("allowedDomains") {
-		return AllowedDomains(tx, team.Id)
+		return auth.AllowedDomains(tx, team.Id)
 	}
 	var existing []*core.Record
 	err := tx.RecordQuery("team_domains").Where(dbx.HashExp{"teamId": team.Id}).
