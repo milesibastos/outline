@@ -26,6 +26,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
+	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
@@ -96,6 +97,8 @@ func main() {
 	comments.Register(app, deps)
 	suggestions.Register(app, deps)
 	batch.Register(app, deps)
+	realtime.Register(app, queue, deps)
+	collab.RegisterProcessor(queue, deps.Collab)
 	web.Register(app, web.ConfigFromEnv(authConfig))
 
 	// Copies an existing Outline Postgres database into this one.
