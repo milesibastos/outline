@@ -64,8 +64,15 @@ var subscriptionEvents = []string{
 // tasks runs the notification processors and tasks. Every task's payload
 // is the event, as in Node.
 type tasks struct {
-	jobs service.Enqueuer
+	jobs queue
 	pub  events.Publisher
+}
+
+// queue is the job queue: service.Enqueuer, and EnqueueWith to de-duplicate
+// jobs by key.
+type queue interface {
+	service.Enqueuer
+	EnqueueWith(app core.App, name string, props any, opts jobs.Options) error
 }
 
 type perform = func(ctx context.Context, app core.App, ev events.Event) error
@@ -77,8 +84,9 @@ type task struct {
 
 // RegisterTasks registers NotificationsProcessor and
 // DocumentSubscriptionProcessor, which create notifications and
-// subscriptions as documents, collections and groups change, and their
-// tasks. Notifications are published to the queue for the email processor.
+// subscriptions as documents, collections and groups change,
+// NotificationsRevokeProcessor, which deletes them when access is lost, and
+// their tasks. Notifications are published to the queue for the email processor.
 func RegisterTasks(q *jobs.Queue) {
 	t := &tasks{jobs: q, pub: q}
 	for name, def := range t.all() {
@@ -86,6 +94,8 @@ func RegisterTasks(q *jobs.Queue) {
 	}
 	q.Processor(notificationsProcessor, notificationEvents, t.notifications)
 	q.Processor(documentSubscriptionProcessor, subscriptionEvents, t.subscriptions)
+	jobs.Define(q, revokeTask, jobs.TaskOptions{Priority: jobs.PriorityBackground}, t.revokeUserNotifications)
+	q.Processor(notificationsRevokeProcessor, revokeEvents, t.revoke)
 }
 
 // all are the tasks the processors schedule. Notification tasks run at

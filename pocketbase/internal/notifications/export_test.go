@@ -7,7 +7,6 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
 // Tasks runs the processors and tasks in tests, scheduling on jobs and
@@ -16,7 +15,7 @@ type Tasks = tasks
 
 // NewTasks returns the processors and tasks, scheduling on jobs and
 // publishing to pub.
-func NewTasks(jobs service.Enqueuer, pub events.Publisher) *Tasks {
+func NewTasks(jobs queue, pub events.Publisher) *Tasks {
 	return &tasks{jobs: jobs, pub: pub}
 }
 
@@ -27,10 +26,20 @@ func (t *tasks) Run(ctx context.Context, app core.App, name string, ev events.Ev
 		return t.notifications(ctx, app, ev)
 	case documentSubscriptionProcessor:
 		return t.subscriptions(ctx, app, ev)
+	case notificationsRevokeProcessor:
+		return t.revoke(ctx, app, ev)
 	}
 	def, ok := t.all()[name]
 	if !ok {
 		return fmt.Errorf("no task %s", name)
 	}
 	return def.run(ctx, app, ev)
+}
+
+// RevokeScope is RevokeUserNotificationsTask's payload.
+type RevokeScope = revokeScope
+
+// Revoke performs RevokeUserNotificationsTask.
+func (t *tasks) Revoke(ctx context.Context, app core.App, s RevokeScope) error {
+	return t.revokeUserNotifications(ctx, app, s)
 }

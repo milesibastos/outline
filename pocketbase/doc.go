@@ -68,11 +68,16 @@ storage, search and collaboration follow.
   - internal/links/: the urls.* endpoints (embed checks, custom domain
     validation, link unfurls).
     validation).
+  - internal/revisions/: document revisions: the Revision model queries,
+    the revisions.* endpoints, and the processors that make revisions
+    (DebounceProcessor, RevisionsProcessor).
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
+  - internal/developer/: the development-only developer.* endpoints, which
+    create sample users and notifications when NODE_ENV is development.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
@@ -83,7 +88,8 @@ storage, search and collaboration follow.
     the package doc.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
-    processors that create notifications and subscriptions from events.
+    processors that create notifications and subscriptions from events
+    and revoke notifications when their recipient loses access.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
@@ -484,6 +490,10 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
+  - The proxy counts open collaboration connections per document
+    (collaborationSessionExists). DocumentStateProcessor and
+    FlattenDocumentStateTask replace large state that is mostly edit
+    history once the document is idle and nobody has it open.
   - internal/content calls the sidecar's conversion routes.
 */
 package main

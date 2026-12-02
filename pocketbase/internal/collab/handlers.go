@@ -287,6 +287,24 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			return err
 		}
 
+		// The next revision is attributed to the editors up to this save.
+		// Attribution only credits editors, so failing to record it must not
+		// prevent the document itself from being saved, as in Node. Without a
+		// sequence the revision consumes no pending attribution.
+		sequence, err := TrackCollaborators(tx, doc.Id, req.CollaboratorIDs)
+		if err != nil {
+			tx.Logger().Warn("Unable to track the collaborators of a document", "documentId", doc.Id, "error", err)
+			sequence = 0
+		}
+		data := map[string]any{
+			"multiplayer": true,
+			"title":       doc.GetString("title"),
+			"done":        req.Done,
+		}
+		if sequence > 0 {
+			data["collaborators"] = sequence
+		}
+
 		ctx = reqctx.WithActor(context.WithoutCancel(e.Request.Context()), reqctx.Actor{
 			UserID:   lastModifiedByID,
 			TeamID:   doc.GetString("teamId"),
@@ -294,11 +312,7 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		})
 		ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{
 			Name: "update",
-			Data: map[string]any{
-				"multiplayer": true,
-				"title":       doc.GetString("title"),
-				"done":        req.Done,
-			},
+			Data: data,
 			// Event.schedule publishes without writing the event.
 			SkipPersist: true,
 		})
