@@ -205,6 +205,14 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		ev.CollectionID = rec.Id
 	case "teams":
 		ev.TeamID = rec.Id
+	case "users":
+		// A user's event is about the user.
+		if ev.UserID == "" {
+			ev.UserID = rec.Id
+		}
+	case "group_users":
+		// GroupUser.modelId: a group membership's event is the group's.
+		ev.ModelID = rec.GetString("groupId")
 	}
 	if ev.UserID == "" {
 		ev.UserID = rec.GetString("userId")

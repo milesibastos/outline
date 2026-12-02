@@ -59,6 +59,8 @@ storage, search and collaboration follow.
     authenticationProviders.* endpoints; see the package doc.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
