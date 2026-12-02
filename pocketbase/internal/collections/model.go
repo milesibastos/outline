@@ -30,8 +30,10 @@ const (
 	MaxOwners = 5
 )
 
-// defaultSort is the sort of a new collection, the model's default.
-var defaultSort = map[string]any{"field": "title", "direction": "asc"}
+// defaultSort is the sort of a collection created without one:
+// Collection.DEFAULT_SORT, which collections.create's schema prefaults (the
+// model's column default, by title, applies to other inserts).
+var defaultSort = map[string]any{"field": "index", "direction": "asc"}
 
 // Find is Collection.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {

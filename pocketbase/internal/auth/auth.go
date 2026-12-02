@@ -54,6 +54,11 @@ type Config struct {
 	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
 	// change data through the API routes here must carry.
 	SecretKey string
+
+	// Welcome, when set, creates the onboarding collection of a sign-in
+	// whose Result asks for it, as the signed-in user (sessionToken). A
+	// failure is logged and the sign-in goes on.
+	Welcome func(e *core.RequestEvent, sessionToken string) error
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -283,6 +288,15 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	result, err := Provision(e.App, h.cfg, teamID, profile, e.RealIP())
 	if err != nil {
 		return h.fail(e, err)
+	}
+	if result.Welcome && h.cfg.Welcome != nil {
+		token, err := NewSessionToken(result.Account, result.Team.Id)
+		if err == nil {
+			err = h.cfg.Welcome(e, token)
+		}
+		if err != nil {
+			e.App.Logger().Error("Failed to create the onboarding collection", "teamId", result.Team.Id, "error", err)
+		}
 	}
 
 	return h.startSession(e, result.Account, result.Team, name)

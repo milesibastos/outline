@@ -164,7 +164,7 @@ dropped server/services/index.ts                    # service list of the Node p
 
 # --- Commands ----------------------------------------------------------------
 
-ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go
+ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go pocketbase/internal/onboarding
 partial server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
@@ -288,7 +288,7 @@ dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plu
 partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
 dropped server/{logging,typings,__mocks__,test}/**  # Node logging, types and test setup
 todo    server/converters/**                        # F2.11 imports (DocumentConverter runs in Node)
-todo    server/onboarding/**                        # F3.7 onboarding documents of a new workspace
+kept    server/onboarding/**                        pocketbase/internal/onboarding # read from WEB_ROOT for a new workspace's Welcome collection
 
 # --- Collaboration and the sidecar ------------------------------------------
 

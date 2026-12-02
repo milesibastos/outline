@@ -154,6 +154,14 @@ func Register(app core.App, cfg Config) {
 	})
 }
 
+// RootDir is Root, or the default directory when Root is empty.
+func (c Config) RootDir() string {
+	if c.Root != "" {
+		return c.Root
+	}
+	return defaultRoot()
+}
+
 func (c Config) isProduction() bool { return c.Environment == "production" }
 
 func (c Config) isDevelopment() bool { return c.Environment == "development" }
