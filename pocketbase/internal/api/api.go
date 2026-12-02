@@ -48,6 +48,12 @@ func RoleRequiredError(role string) error {
 	return &Error{http.StatusForbidden, "authorization_error", strings.ToUpper(role[:1]) + role[1:] + " role required"}
 }
 
+// PaymentRequiredError is the error of a resource that needs a paid plan,
+// such as a document imported during a trial.
+func PaymentRequiredError() error {
+	return &Error{http.StatusPaymentRequired, "payment_required", "Payment required"}
+}
+
 func NotFoundError() error {
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }

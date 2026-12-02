@@ -101,6 +101,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// user and collection are the legacy aliases of userId and collectionId.
 	legacyUserID, err := firstUUID(b, "userId", "user")
 	if err != nil {
@@ -199,12 +200,16 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		if direction == "DESC" {
 			slices.Reverse(nodes)
 		}
+
 		// One extra id lets client requests tell there is a next page.
 		for _, n := range nodes[min(page.Offset, len(nodes)):min(page.Offset+page.Limit+1, len(nodes))] {
 			indexIDs = append(indexIDs, n.ID)
 		}
 		q.where = append(q.where, dbx.In("documents.id", list.ToInterfaceSlice(indexIDs)...))
-	} else {
+	} else if sort != "index" {
+		// Documents have no index column: without one collection's structure
+		// to follow, the index sort leaves the order to the database, as
+		// Outline does.
 		q.order = orderBy(documentsName, sort, direction)
 	}
 
@@ -251,9 +256,16 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		if indexed == "" {
 			return q.find(r, offset, limit)
 		}
-		docs, err := q.find(r, 0, limit)
+
+		// The page was cut from the structure, so fetch all of its ids and
+		// keep the first limit of them in structure order: a LIMIT without
+		// that order would drop arbitrary documents.
+		docs, err := q.find(r, 0, len(indexIDs))
+		if err != nil {
+			return nil, err
+		}
 		sortByIDs(docs, indexIDs)
-		return docs, err
+		return docs[:min(limit, len(docs))], nil
 	}, func() (int, error) {
 		if indexed != "" {
 			return indexLen, nil
@@ -468,6 +480,9 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if !policy.CanDocument(r.Actor, action, docs[0]) {
 		return api.AuthorizationError()
 	}
+	if isTrialImport(rec) {
+		return api.PaymentRequiredError()
+	}
 	data, err := r.Present.Document(r.Ctx, docs[0], present.DocumentOptions{})
 	if err != nil {
 		return err
@@ -596,9 +611,12 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	if d.Collection != nil && d.Collection.GetString("permission") != "" {
 		members = dbx.Or(members, dbx.NewExp("[[users.role]] != {:guest}", dbx.Params{"guest": policy.RoleGuest}))
 	}
-	where := dbx.And(dbx.HashExp{"users.teamId": d.GetString("teamId"), "users.suspendedAt": ""}, members)
+	where := dbx.And(dbx.HashExp{"users.teamId": d.GetString("teamId"), "users.suspendedAt": "", "users.deletedAt": ""}, members)
 	if query != "" {
-		where = dbx.And(where, dbx.Like("users.name", query))
+		// instr rather than LIKE: SQLite's LIKE has no escape character
+		// unless one is declared, so a query with % or _ would not match.
+		// lower() folds ASCII, as LIKE does.
+		where = dbx.And(where, dbx.NewExp("instr(lower([[users.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
 	}
 	if userID != "" {
 		where = dbx.And(where, dbx.HashExp{"users.id": userID})
@@ -661,8 +679,10 @@ func sortTree(n map[string]any, field, direction string) map[string]any {
 	walk = func(nodes []any) []any {
 		out := slices.Clone(nodes)
 		slices.SortStableFunc(out, func(a, b any) int {
-			x, _ := a.(map[string]any)[field].(string)
-			y, _ := b.(map[string]any)[field].(string)
+			an, _ := a.(map[string]any)
+			bn, _ := b.(map[string]any)
+			x, _ := an[field].(string)
+			y, _ := bn[field].(string)
 			c := natural.Compare(x, y)
 			if direction == "desc" {
 				c = -c
