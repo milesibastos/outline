@@ -57,6 +57,8 @@ storage, search and collaboration follow.
     documents.* endpoints; see API endpoints below.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
