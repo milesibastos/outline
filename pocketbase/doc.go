@@ -60,6 +60,8 @@ storage, search and collaboration follow.
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/webhooks/: the webhooks plugin; see the package doc.
+  - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,
