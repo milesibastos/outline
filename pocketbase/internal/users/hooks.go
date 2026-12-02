@@ -4,6 +4,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -69,6 +70,10 @@ func updateMembershipPermissions(app core.App, u, orig *core.Record) error {
 	if previous == "" || previous == role || !policy.IsRoleLower(role, policy.RoleMember) || policy.IsRoleLower(previous, policy.RoleViewer) {
 		return nil
 	}
-	_, err := app.DB().Update("user_permissions", dbx.Params{"permission": policy.PermissionRead}, dbx.HashExp{"userId": u.Id}).Execute()
+	// A bulk update, as UserMembership.update, which also bumps updatedAt.
+	_, err := app.DB().Update("user_permissions", dbx.Params{
+		"permission": policy.PermissionRead,
+		"updatedAt":  types.NowDateTime().String(),
+	}, dbx.HashExp{"userId": u.Id}).Execute()
 	return err
 }
