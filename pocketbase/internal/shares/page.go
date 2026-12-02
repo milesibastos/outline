@@ -35,7 +35,7 @@ type Link struct {
 // document of documentSlug, "" for the share's own. It returns the API
 // errors of shares.info, which the page answers with a 404.
 func LoadPage(app core.App, team *core.Record, id, documentSlug string) (*Page, error) {
-	ps, err := loadPublic(app, id, "", documentSlug, team)
+	ps, err := loadPublic(app, id, "", documentSlug, teamID(team))
 	if err != nil {
 		return nil, err
 	}
