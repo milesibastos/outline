@@ -256,7 +256,7 @@ func (t *treeExport) addDocument(z *files.Archive, id, pathInZip string) error {
 
 		// Small images referenced once are inlined in HTML.
 		if t.format == "html" {
-			if uri, size, ok := inlineImage(t.deps.Storage, text, a, inlined); ok {
+			if uri, size, ok := inlineImage(t.ctx, t.deps.Storage, text, a, inlined); ok {
 				replacements = append(replacements, redirect, uri)
 				inlined += size
 				continue

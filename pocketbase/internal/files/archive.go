@@ -2,6 +2,7 @@ package files
 
 import (
 	"archive/zip"
+	"compress/flate"
 	"context"
 	"errors"
 	"io"
@@ -42,13 +43,40 @@ func AttachmentName(rec *core.Record) string {
 }
 
 // commonExtensions are the extensions the mime-types package gives the
-// content types attachments usually have, where Go's mime package knows
-// several.
+// content types attachments usually have. Go's mime package sorts the
+// extensions it knows, and reads more from the host's mime.types, so it
+// would give .xla for an Excel file and nothing on a host without one.
 var commonExtensions = map[string]string{
 	"image/jpeg": ".jpeg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
 	"image/svg+xml": ".svg", "application/pdf": ".pdf", "text/plain": ".txt",
 	"video/mp4": ".mp4", "video/quicktime": ".mov", "application/zip": ".zip",
 	"text/csv": ".csv", "text/html": ".html", "text/markdown": ".md", "application/json": ".json",
+
+	// The first extension of each type in mime-db.
+	"image/bmp": ".bmp", "image/tiff": ".tif", "image/heic": ".heic", "image/heif": ".heif",
+	"image/avif": ".avif", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico",
+	"image/vnd.adobe.photoshop": ".psd", "application/postscript": ".ai",
+	"text/css": ".css", "text/xml": ".xml", "application/xml": ".xml", "text/calendar": ".ics",
+	"text/tab-separated-values": ".tsv", "application/xhtml+xml": ".xhtml",
+	"application/javascript": ".js", "application/x-sh": ".sh",
+	"application/octet-stream": ".bin", "application/gzip": ".gz", "application/x-tar": ".tar",
+	"application/x-bzip2": ".bz2", "application/x-xz": ".xz", "application/x-7z-compressed": ".7z",
+	"application/vnd.rar": ".rar", "application/x-rar-compressed": ".rar",
+	"application/msword": ".doc", "application/vnd.ms-excel": ".xls", "application/vnd.ms-powerpoint": ".ppt",
+	"application/vnd.apple.pages": ".pages", "application/vnd.apple.numbers": ".numbers",
+	"application/vnd.apple.keynote": ".key", "application/rtf": ".rtf", "text/rtf": ".rtf",
+	"application/epub+zip": ".epub", "audio/mpeg": ".mpga", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a",
+	"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/ogg": ".oga",
+	"audio/webm": ".weba", "audio/x-aac": ".aac", "audio/x-flac": ".flac",
+	"video/webm": ".webm", "video/mpeg": ".mpeg", "video/ogg": ".ogv", "video/x-msvideo": ".avi",
+	"video/x-matroska": ".mkv",
+
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/vnd.oasis.opendocument.text":                                   ".odt",
+	"application/vnd.oasis.opendocument.spreadsheet":                            ".ods",
+	"application/vnd.oasis.opendocument.presentation":                           ".odp",
 }
 
 // Extension is mime.extension: the extension of a content type, with its
@@ -86,12 +114,23 @@ type Archive struct {
 	storage *Storage
 	logger  *slog.Logger
 	zip     *zip.Writer
+
+	// level is the deflate level of the entry being added.
+	level int
 }
 
 // NewArchive returns an archive that writes to w and reads attachments
 // from storage until ctx is done.
 func NewArchive(ctx context.Context, w io.Writer, storage *Storage, logger *slog.Logger) *Archive {
-	return &Archive{ctx: ctx, storage: storage, logger: logger, zip: zip.NewWriter(w)}
+	a := &Archive{ctx: ctx, storage: storage, logger: logger, zip: zip.NewWriter(w), level: flate.DefaultCompression}
+
+	// Every entry is deflated, as entries are streamed with a data
+	// descriptor and streaming readers only accept one on deflated entries.
+	// Files that are compressed already are written as stored blocks.
+	a.zip.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(w, a.level)
+	})
+	return a
 }
 
 // File adds a file with the content.
@@ -102,6 +141,7 @@ func (a *Archive) File(name string, data []byte, modified time.Time) error {
 // FileWithComment adds a file with the content and a comment, as yazl's
 // fileComment option does.
 func (a *Archive) FileWithComment(name string, data []byte, modified time.Time, comment string) error {
+	a.level = flate.DefaultCompression
 	w, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified, Comment: comment})
 	if err == nil {
 		_, err = w.Write(data)
@@ -115,15 +155,15 @@ func (a *Archive) Attachment(rec *core.Record, name string) error {
 	if err := a.ctx.Err(); err != nil {
 		return err
 	}
-	method := zip.Deflate
+	a.level = flate.DefaultCompression
 	if compressed(rec.GetString("contentType")) {
-		method = zip.Store
+		a.level = flate.NoCompression
 	}
-	w, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: rec.GetDateTime("updatedAt").Time()})
+	w, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: rec.GetDateTime("updatedAt").Time()})
 	if err != nil {
 		return err
 	}
-	err = a.storage.Copy(rec.GetString("key"), w)
+	err = a.storage.CopyContext(a.ctx, rec.GetString("key"), w)
 	if errors.Is(err, filesystem.ErrNotFound) || errors.Is(err, ErrInvalidKey) {
 		a.logger.Warn("Attachment is missing from storage", "attachmentId", rec.Id, "teamId", rec.GetString("teamId"))
 		return nil
