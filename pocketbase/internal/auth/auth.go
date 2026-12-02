@@ -105,6 +105,7 @@ func Register(app core.App, cfg Config) {
 		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)
+		se.Router.GET("/auth/redirect", h.transferRedirect)
 
 		// Rate limits as in the Node server, per IP address.
 		byIP := func(e *core.RequestEvent) string { return e.RealIP() }

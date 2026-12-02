@@ -19,14 +19,18 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
 
-// Email sign-in with a magic link, a port of plugins/email/server/auth/email.ts:
+// Email sign-in with a magic link or a code, a port of
+// plugins/email/server/auth/email.ts:
 //
-//	POST /auth/email            send a sign-in link to a workspace user
+//	POST /auth/email            send a sign-in link, or a six-digit code when
+//	                            preferOTP is set, to a workspace user
 //	GET  /auth/email.callback   open the link: a page that posts it back
-//	POST /auth/email.callback   sign in with the link's token
+//	POST /auth/email.callback   sign in with the link's token, or with the
+//	                            code and email
 //
 // It is offered when SMTP is configured and the workspace allows guest
 // sign-in (Team.emailSigninEnabled).
@@ -45,8 +49,9 @@ func emailSigninEnabled(app core.App, team *core.Record) bool {
 // email belongs to a user, so it does not tell who has an account.
 func (h *handlers) emailStart(e *core.RequestEvent) error {
 	var body struct {
-		Email  string `json:"email" form:"email"`
-		Client string `json:"client" form:"client"`
+		Email     string `json:"email" form:"email"`
+		Client    string `json:"client" form:"client"`
+		PreferOTP bool   `json:"preferOTP" form:"preferOTP"`
 	}
 	if err := e.BindBody(&body); err != nil {
 		return api.ValidationError("Invalid request body")
@@ -83,15 +88,25 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 		return e.JSON(http.StatusOK, map[string]any{"redirect": base + "/auth/" + provider.GetString("name")})
 	}
 
-	token, err := newEmailSigninToken(user, e.RealIP())
-	if err != nil {
-		return err
+	// The email carries either a link or a code to type on the login page.
+	var content signinContent
+	if body.PreferOTP {
+		codes := kv.VerificationCodes(e.App)
+		content.Code = codes.Generate()
+		if err := codes.Store(team.Id, user.GetString("email"), content.Code); err != nil {
+			return err
+		}
+	} else {
+		token, err := newEmailSigninToken(user, e.RealIP())
+		if err != nil {
+			return err
+		}
+		content.Link = base + "/auth/email.callback?" + url.Values{
+			"token":  {token},
+			"client": {cmp.Or(body.Client, "web")},
+		}.Encode()
 	}
-	link := base + "/auth/email.callback?" + url.Values{
-		"token":  {token},
-		"client": {cmp.Or(body.Client, "web")},
-	}.Encode()
-	message, err := signinEmail(user.GetString("email"), link, base, h.cfg.AppName)
+	message, err := signinEmail(user.GetString("email"), base, h.cfg.AppName, content)
 	if err != nil {
 		return err
 	}
@@ -119,19 +134,55 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		return h.fail(e, errAuth("Invalid request"))
 	}
 	params := e.Request.Form
-	if params.Get("follow") == "" {
+
+	// Only the page's own POST signs in: a GET, even with follow set, gets
+	// the page, so another site cannot sign a browser in with a link to a
+	// code. A signed-in browser's POST needs the CSRF token, as Node's
+	// verifyCSRFToken requires on auth routes.
+	if params.Get("follow") == "" || e.Request.Method != http.MethodPost {
 		params.Set("follow", "true")
+		name := api.CSRFCookieName
+		if api.IsSecure(e) {
+			name = api.CSRFSecureCookieName
+		}
+		if c, err := e.Request.Cookie(name); err == nil && c.Value != "" {
+			params.Set(api.CSRFFieldName, c.Value)
+		}
 		return postOnClient(e, e.Request.URL.Path, params)
 	}
-
-	token := params.Get("token")
-	if token == "" {
-		return h.fail(e, errAuth("Missing token"))
+	if err := api.VerifyCSRFToken(e, h.cfg.SecretKey, SessionCookie); err != nil {
+		return h.fail(e, errAuth("Invalid or missing CSRF token"))
 	}
-	var account, team *core.Record
+
+	// A code is checked outside the sign-in's transaction, so a wrong guess
+	// still counts towards the code's limit when the sign-in fails.
+	token := params.Get("token")
+	var codeUser *core.Record
+	if token == "" {
+		code, email := params.Get("code"), strings.TrimSpace(params.Get("email"))
+		if code == "" && email == "" {
+			return h.fail(e, errAuth("Missing token"))
+		}
+		if code == "" || email == "" {
+			return h.fail(e, errAuth("Both code and email must be provided together"))
+		}
+		var err error
+		if codeUser, err = h.verifyEmailCode(e, email, code); err != nil {
+			return h.fail(e, err)
+		}
+	}
+	var account, team, user *core.Record
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		user, err := verifyEmailSigninToken(tx, token, e.RealIP())
-		if err != nil {
+		var err error
+		if codeUser != nil {
+			// Read again in the transaction, so a change made since the code
+			// was checked, such as a suspension, is seen and kept by the
+			// sign-in's save.
+			user, err = tx.FindRecordById("users", codeUser.Id)
+			if err != nil || !user.GetDateTime("deletedAt").IsZero() {
+				return errInvalidCode()
+			}
+		} else if user, err = verifyEmailSigninToken(tx, token, e.RealIP()); err != nil {
 			return err
 		}
 		team, err = tx.FindRecordById("teams", user.GetString("teamId"))
@@ -150,7 +201,44 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	if err != nil {
 		return h.fail(e, err)
 	}
+	if params.Get("client") == clientDesktop {
+		return h.desktopRedirect(e, user, team, "email")
+	}
 	return h.startSession(e, account, team, "email")
+}
+
+// verifyEmailCode finds the user a sign-in code was sent to, in the
+// request's workspace, and spends the code.
+func (h *handlers) verifyEmailCode(e *core.RequestEvent, email, code string) (*core.Record, error) {
+	team, err := teamForHost(e.App, h.cfg, requestHost(e))
+	if err != nil {
+		return nil, err
+	}
+	if team == nil {
+		return nil, errAuth("Unknown team")
+	}
+	user, err := findUserByEmail(e.App, team.Id, email)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, errInvalidCode()
+	}
+	codes := kv.VerificationCodes(e.App)
+	ok, err := codes.Verify(team.Id, email, code)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errInvalidCode()
+	}
+
+	// Of two requests with the same code, only the one that spends it
+	// signs in.
+	if spent, err := codes.Spend(team.Id, email); err != nil || !spent {
+		return nil, cmp.Or(err, error(errInvalidCode()))
+	}
+	return user, nil
 }
 
 // newEmailSigninToken is User.getEmailSigninToken: a token for the email
@@ -202,23 +290,35 @@ func verifyEmailSigninToken(tx core.App, token, ip string) (*core.Record, error)
 }
 
 var signinEmailHTML = template.Must(template.New("signin").Parse(
-	`<p>Click the link below to sign in to {{.AppName}}.</p>` +
-		`<p><a href="{{.Link}}">Sign In</a></p>` +
-		`<p>If the link expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>`))
+	`{{if .Code}}<p>Enter this verification code to sign in to {{.AppName}}:</p>` +
+		`<p style="font-size:24px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>` +
+		`{{else}}<p>Click the link below to sign in to {{.AppName}}.</p>` +
+		`<p><a href="{{.Link}}">Sign In</a></p>{{end}}` +
+		`<p>If the {{.Kind}} expired, you can request a new one from your workspace’s sign-in page at: <a href="{{.TeamURL}}">{{.TeamURL}}</a></p>`))
+
+// signinContent is what a sign-in email carries: a link, or a code to
+// type on the login page.
+type signinContent struct {
+	Link, Code string
+}
 
 // signinEmail is a minimal SigninEmail template.
-func signinEmail(to, link, teamURL, appName string) (mail.Message, error) {
+func signinEmail(to, teamURL, appName string, c signinContent) (mail.Message, error) {
+	subject, kind, text := "Magic Sign-in Link", "link", "Use the link below to sign in to "+appName+":\n\n"+c.Link
+	if c.Code != "" {
+		subject, kind, text = "Sign-in verification code", "code", "Enter this verification code: "+c.Code
+	}
 	var html strings.Builder
-	data := map[string]string{"AppName": appName, "Link": link, "TeamURL": teamURL}
+	data := map[string]string{"AppName": appName, "Link": c.Link, "Code": c.Code, "Kind": kind, "TeamURL": teamURL}
 	if err := signinEmailHTML.Execute(&html, data); err != nil {
 		return mail.Message{}, err
 	}
 	return mail.Message{
 		To:      to,
-		Subject: "Magic Sign-in Link",
+		Subject: subject,
 		HTML:    html.String(),
-		Text: "Use the link below to sign in to " + appName + ":\n\n" + link + "\n\n" +
-			"If the link expired, you can request a new one from your workspace’s sign-in page at: " + teamURL + "\n",
+		Text: text + "\n\nIf the " + kind + " expired, you can request a new one from your workspace’s sign-in page at: " +
+			teamURL + "\n",
 	}, nil
 }
 

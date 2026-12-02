@@ -177,6 +177,36 @@ func TestVerificationCodes(t *testing.T) {
 	if ok, _ := codes.Verify("team", "ada@acme.com", code); ok {
 		t.Fatal("a deleted code verified")
 	}
+
+	// Guesses at an earlier code do not count against a new one.
+	if err := codes.Store("team", "ada@acme.com", "111111"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if ok, _ := codes.Verify("team", "ada@acme.com", "000000x"); ok {
+			t.Fatal("a wrong code verified")
+		}
+	}
+	if err := codes.Store("team", "ada@acme.com", code); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := codes.Verify("team", "ada@acme.com", code); !ok {
+		t.Fatal("a new code was refused after guesses at the earlier one")
+	}
+
+	// A code is spent once.
+	if err := codes.Store("team", "ada@acme.com", code); err != nil {
+		t.Fatal(err)
+	}
+	if !must[bool](t)(codes.Spend("team", " Ada@acme.com")) {
+		t.Fatal("the stored code was not spent")
+	}
+	if must[bool](t)(codes.Spend("team", "ada@acme.com")) {
+		t.Fatal("a code was spent twice")
+	}
+	if ok, _ := codes.Verify("team", "ada@acme.com", code); ok {
+		t.Fatal("a spent code verified")
+	}
 }
 
 func TestLogoutTokenStore(t *testing.T) {

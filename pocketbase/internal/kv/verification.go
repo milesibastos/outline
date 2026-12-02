@@ -33,9 +33,14 @@ func (v *VerificationCodeStore) Generate() string {
 }
 
 // Store saves code for the email address in the workspace, replacing any
-// earlier one, for 10 minutes.
+// earlier one, for 10 minutes. The guess count starts over, so guesses at an
+// earlier code cannot lock out the new one; codes can be requested 10 times
+// an hour from an address, so that allows 100 guesses an hour of a million.
 func (v *VerificationCodeStore) Store(teamID, email, code string) error {
-	return v.kv.Set(verificationKey(teamID, email), code, verificationTTL)
+	if err := v.kv.Set(verificationKey(teamID, email), code, verificationTTL); err != nil {
+		return err
+	}
+	return v.kv.Delete(attemptsKey(teamID, email))
 }
 
 // Verify reports whether code is the stored code. Each call counts as a
@@ -54,6 +59,17 @@ func (v *VerificationCodeStore) Verify(teamID, email, code string) (bool, error)
 		return false, v.Delete(teamID, email)
 	}
 	return subtle.ConstantTimeCompare([]byte(stored), []byte(code)) == 1, nil
+}
+
+// Spend deletes the code and its guess count once it has been used, and
+// reports whether the code was still stored, like Redis GETDEL: of two
+// concurrent calls only one spends it.
+func (v *VerificationCodeStore) Spend(teamID, email string) (bool, error) {
+	_, ok, err := v.kv.GetDel(verificationKey(teamID, email))
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, v.kv.Delete(attemptsKey(teamID, email))
 }
 
 // Delete deletes the code and its guess count, once it has been used.

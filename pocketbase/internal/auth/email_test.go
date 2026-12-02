@@ -13,6 +13,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
@@ -100,12 +101,7 @@ func TestEmailSignIn(t *testing.T) {
 	team := onlyRecord(t, e.app, "teams", nil)
 
 	// Bob is invited, so he has no provider to sign in with.
-	users, _ := e.app.FindCollectionByNameOrId("users")
-	bob := core.NewRecord(users)
-	bob.Load(map[string]any{"teamId": team.Id, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
-	if err := e.app.Save(bob); err != nil {
-		t.Fatal(err)
-	}
+	e.addInvitedBob(team.Id)
 
 	b := e.browser()
 	if _, data := b.post("/api/auth.config"); !strings.Contains(jsonString(data), `"id":"email"`) {
@@ -156,18 +152,206 @@ func TestEmailSignIn(t *testing.T) {
 	// A forged token is refused. The callback allows five requests a
 	// minute from an address, and opening a link takes two.
 	forged := func() *http.Response {
-		res, err := e.browser().PostForm(e.srv.URL+"/auth/email.callback", url.Values{"token": {"abc"}, "follow": {"true"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		return res
+		return e.browser().postCallback(url.Values{"token": {"abc"}})
 	}
 	if loc := forged().Header.Get("Location"); !strings.HasPrefix(loc, "/?notice=auth-error") {
 		t.Fatalf("expected a forged token to be refused, got %q", loc)
 	}
 	if status := forged().StatusCode; status != http.StatusTooManyRequests {
 		t.Fatalf("expected the rate limit, got %d", status)
+	}
+}
+
+// addInvitedBob adds Bob to the workspace as an invited user, without a
+// provider to sign in with.
+func (e *env) addInvitedBob(teamID string) {
+	e.t.Helper()
+	users, _ := e.app.FindCollectionByNameOrId("users")
+	bob := core.NewRecord(users)
+	bob.Load(map[string]any{"teamId": teamID, "email": "bob@acme.com", "name": "Bob", "role": "member", "jwtSecret": "bob-secret"})
+	if err := e.app.Save(bob); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// postCallback posts form to the email callback, as the page the link
+// opens does, and returns where the app redirects.
+func (b *browser) postCallback(form url.Values) *http.Response {
+	b.env.t.Helper()
+	form.Set("follow", "true")
+	res, err := b.PostForm(b.url("/auth/email.callback"), form)
+	if err != nil {
+		b.env.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res
+}
+
+var codePattern = regexp.MustCompile(`code: (\d{6})`)
+
+func TestEmailSignInCode(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	e.addInvitedBob(team.Id)
+
+	b := e.browser()
+	if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 || data["success"] != true {
+		t.Fatalf("unexpected answer %d %v", status, data)
+	}
+	sent := box.last(t)
+	match := codePattern.FindStringSubmatch(sent.Message.Text)
+	if sent.Message.Subject != "Sign-in verification code" || match == nil || strings.Contains(sent.Message.Text, "callback") {
+		t.Fatalf("expected a code and no link, got %q: %q", sent.Message.Subject, sent.Message.Text)
+	}
+	code := match[1]
+
+	enter := func(b *browser, code string) string {
+		t.Helper()
+		return b.postCallback(url.Values{"email": {" Bob@acme.com"}, "code": {code}}).Header.Get("Location")
+	}
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	if loc := enter(e.browser(), wrong); loc != "/?notice=invalid-code" {
+		t.Fatalf("expected a wrong code to be refused, got %q", loc)
+	}
+	if loc := enter(b, code); loc != "/home" {
+		t.Fatalf("expected /home, got %q", loc)
+	}
+	if _, data := b.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+	if loc := enter(e.browser(), code); loc != "/?notice=invalid-code" {
+		t.Fatalf("expected the code to be spent, got %q", loc)
+	}
+}
+
+// A code signs in only from the page's own POST, with the CSRF token when
+// the browser is signed in, and not for a user suspended since.
+func TestEmailSignInCodeChecks(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	e.addInvitedBob(team.Id)
+
+	requestCode := func() string {
+		t.Helper()
+		if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 {
+			t.Fatalf("unexpected status %d", status)
+		}
+		match := codePattern.FindStringSubmatch(box.last(t).Message.Text)
+		if match == nil {
+			t.Fatal("expected a code")
+		}
+		return match[1]
+	}
+	code := requestCode()
+
+	// A link that would sign in on GET only opens the page that posts it.
+	b := e.browser()
+	res, err := b.Get(b.url("/auth/email.callback?" + url.Values{"follow": {"true"}, "email": {"bob@acme.com"}, "code": {code}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(page), `name="follow" value="true"`) {
+		t.Fatalf("expected the page that posts the code, got %d: %s", res.StatusCode, page)
+	}
+	if status, _ := b.info(); status == http.StatusOK {
+		t.Fatal("a GET signed in")
+	}
+
+	// A signed-in browser needs the CSRF token, so another site cannot
+	// switch it to the code's account.
+	a := e.browser()
+	a.signIn(ada)
+	form := url.Values{"email": {"bob@acme.com"}, "code": {code}}
+	if loc := a.postCallback(form).Header.Get("Location"); !strings.Contains(loc, "notice=auth-error") {
+		t.Fatalf("expected a refusal without the CSRF token, got %q", loc)
+	}
+	u, _ := url.Parse(a.url("/"))
+	for _, c := range a.Jar.Cookies(u) {
+		if c.Name == "csrfToken" {
+			form.Set("_csrf", c.Value)
+		}
+	}
+	if loc := a.postCallback(form).Header.Get("Location"); loc != "/home" {
+		t.Fatalf("expected /home with the CSRF token, got %q", loc)
+	}
+	if _, data := a.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+
+	if loc := e.browser().postCallback(url.Values{"code": {"123456"}}).Header.Get("Location"); !strings.Contains(loc, "Both+code+and+email") {
+		t.Fatalf("expected the missing email to be named, got %q", loc)
+	}
+
+	// A user suspended after the code was sent is refused and stays so.
+	code = requestCode()
+	bob := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"})
+	bob.Set("suspendedAt", types.NowDateTime())
+	if err := e.app.Save(bob); err != nil {
+		t.Fatal(err)
+	}
+	if loc := e.browser().postCallback(url.Values{"email": {"bob@acme.com"}, "code": {code}}).Header.Get("Location"); loc != "/?notice=user-suspended" {
+		t.Fatalf("expected user-suspended, got %q", loc)
+	}
+	if onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"}).GetDateTime("suspendedAt").IsZero() {
+		t.Fatal("the sign-in lifted the suspension")
+	}
+}
+
+// A sign-in from the desktop app goes back to it with a transfer token,
+// which the app exchanges once for its own session.
+func TestEmailSignInDesktop(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	e.addInvitedBob(team.Id)
+
+	b := e.browser()
+	if status, _ := b.postBody("/auth/email", `{"email":"bob@acme.com","client":"desktop"}`); status != 200 {
+		t.Fatalf("unexpected status %d", status)
+	}
+	link := linkPattern.FindString(box.last(t).Message.Text)
+	loc := b.openLink(link)
+	token := strings.TrimPrefix(loc, "/desktop-redirect?token=")
+	if token == loc || token == "" {
+		t.Fatalf("expected the desktop redirect, got %q", loc)
+	}
+	if status, _ := b.info(); status == http.StatusOK {
+		t.Fatal("the browser was signed in instead of the desktop app")
+	}
+
+	app := e.browser()
+	token, _ = url.QueryUnescape(token)
+	redirect := app.url("/auth/redirect?" + url.Values{"token": {token}}.Encode())
+	res, err := app.Get(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := res.Header.Get("Location"); got != "/home" {
+		t.Fatalf("expected /home, got %q", got)
+	}
+	if _, data := app.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+
+	// The token is spent.
+	res, err = e.browser().Get(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := res.Header.Get("Location"); !strings.Contains(got, "notice=auth-error") {
+		t.Fatalf("expected a spent token to be refused, got %q", got)
 	}
 }
 
