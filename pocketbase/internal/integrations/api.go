@@ -3,15 +3,10 @@ package integrations
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // APIClient calls the JSON API of a service a plugin connects, such as a
@@ -67,21 +62,4 @@ func (c APIClient) RequestToken(ctx context.Context, url string, body map[string
 		return nil, err
 	}
 	return &token, nil
-}
-
-// Pending matches the user's IntegrationAuthentications of the service
-// that a connect endpoint left for a self-hosted instance: with the
-// instance's OAuth app and no token yet.
-func Pending(service, userID, teamID string) dbx.HashExp {
-	return dbx.HashExp{"service": service, "userId": userID, "teamId": teamID, "token": ""}
-}
-
-// PendingAuthentication is the first of them, or nil.
-func PendingAuthentication(app core.App, service, userID, teamID string) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(AuthenticationsCollection).AndWhere(Pending(service, userID, teamID)).Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
 }

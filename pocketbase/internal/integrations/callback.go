@@ -52,3 +52,17 @@ func OAuthCallback(deps service.Deps, name, settingsPath, nonceCookie string, in
 func SettingsError(settingsPath, reason string) string {
 	return settingsPath + "?error=" + url.QueryEscape(reason)
 }
+
+// ValidateCallback is the query schema of the GitLab and Gitea callbacks,
+// which unlike the others' (auth.CheckCodeOrError) take a code and an
+// error together.
+func ValidateCallback(e *core.RequestEvent) error {
+	q := e.Request.URL.Query()
+	switch {
+	case !q.Has("state"):
+		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
+	case q.Get("code") == "" && q.Get("error") == "":
+		return api.ValidationError("query: one of code or error is required")
+	}
+	return e.Next()
+}

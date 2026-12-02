@@ -21,7 +21,7 @@ import (
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	service.Bind(se.Router, p.deps, []service.Route{{Name: "gitlab.connect", Fn: p.connect}})
-	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, "Gitlab", settingsPath, nonceCookie, p.install)).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, validateCallback)...)
+	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, "Gitlab", settingsPath, nonceCookie, p.install)).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
 	se.Router.POST("/api/gitlab.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
 		integrations.ValidateWebhook(integrations.WebhookCheck{
@@ -119,19 +119,6 @@ func (p *Plugin) connect(r *service.Request, b api.Body) error {
 	nonce := auth.GenerateOAuthStateNonce(r.E, p.deps.Auth, nonceCookie)
 	redirect := authURL(oauthState{TeamID: teamID, Nonce: nonce}, p.deps.Auth.URL, instance, cmp.Or(in.clientID, p.cfg.ClientID))
 	return api.OK(r.E, map[string]any{"data": map[string]any{"redirectUrl": redirect}})
-}
-
-// validateCallback is GitLabCallbackSchema, which unlike the other
-// callbacks' (auth.CheckCodeOrError) takes a code and an error together.
-func validateCallback(e *core.RequestEvent) error {
-	q := e.Request.URL.Query()
-	switch {
-	case !q.Has("state"):
-		return api.ValidationError("query.state: Invalid input: expected string, received undefined")
-	case q.Get("code") == "" && q.Get("error") == "":
-		return api.ValidationError("query: one of code or error is required")
-	}
-	return e.Next()
 }
 
 // install is the end of gitlab.callback: it stores the token and the

@@ -6,7 +6,6 @@ package gitea
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
@@ -97,29 +96,17 @@ func settingsOf(integration *core.Record) settings {
 // findOne is the first of the team's Gitea integrations that match where,
 // or nil.
 func findOne(app core.App, teamID string, where dbx.Expression) (*core.Record, error) {
-	rec := &core.Record{}
-	err := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "teamId": teamID, "deletedAt": ""}).
-		AndWhere(where).
-		Limit(1).One(rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return rec, err
+	return integrations.FindOne(app, Service, teamID, where)
 }
+
+// installed matches integrations whose OAuth flow completed.
+var installed = dbx.NewExp("json_extract([[settings]], '$.gitea.installation.id') IS NOT NULL")
 
 // token is the integration's access token, refreshed with the stored OAuth
 // app when it is about to expire, or empty when it has no authentication.
 func (p *Plugin) token(ctx context.Context, app core.App, integration *core.Record, instance string) (string, error) {
-	rec, err := app.FindRecordById(integrations.AuthenticationsCollection, integration.GetString("authenticationId"))
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	authn, err := integrations.LoadAuthentication(rec, p.deps.SecretKey)
-	if err != nil {
+	authn, err := integrations.IntegrationAuthentication(app, p.deps.SecretKey, integration)
+	if err != nil || authn == nil {
 		return "", err
 	}
 	return integrations.RefreshTokenIfNeeded(ctx, app, p.deps.SecretKey, authn, func(ctx context.Context, refreshToken string) (*integrations.TokenResponse, error) {
@@ -214,11 +201,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if actor == nil {
 		return nil, nil
 	}
-	var list []*core.Record
-	err := app.RecordQuery(integrations.Collection).
-		AndWhere(dbx.HashExp{"service": Service, "teamId": actor.TeamID(), "deletedAt": ""}).
-		AndWhere(dbx.NewExp("[[authenticationId]] IN (SELECT [[id]] FROM {{" + integrations.AuthenticationsCollection + "}})")).
-		All(&list)
+	list, err := integrations.Find(app, Service, actor.TeamID(), dbx.And(integrations.Authenticated, installed))
 	if err != nil {
 		return nil, err
 	}
@@ -228,15 +211,13 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 		instance    string
 	)
 	for _, rec := range list {
-		// Integrations without an installation have not completed OAuth.
-		if s := settingsOf(rec); s.Installation != nil {
-			if r = parseURL(raw, s.URL); r != nil {
-				integration, instance = rec, s.URL
-				break
-			}
+		instance = settingsOf(rec).URL
+		if r = parseURL(raw, instance); r != nil {
+			integration = rec
+			break
 		}
 	}
-	if r == nil || instance == "" {
+	if r == nil {
 		return nil, nil
 	}
 	token, err := p.token(ctx, app, integration, instance)
@@ -255,19 +236,14 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 func (p *Plugin) read(ctx context.Context, instance, token string, r *resource) (links.Unfurl, error) {
 	repoPath := "/repos/" + url.PathEscape(r.Owner) + "/" + url.PathEscape(r.Repo)
 	switch r.Type {
-	case present.UnfurlTypeIssue, present.UnfurlTypePR:
-		kind := "/issues/"
-		if r.Type == present.UnfurlTypePR {
-			kind = "/pulls/"
-		}
+	case present.UnfurlTypeIssue:
 		var i issue
-		if _, err := p.get(ctx, instance, token, repoPath+kind+strconv.FormatInt(r.ID, 10), &i); err != nil {
-			return nil, err
-		}
-		if r.Type == present.UnfurlTypePR {
-			return pullRequestUnfurl(&i), nil
-		}
-		return issueUnfurl(&i), nil
+		_, err := p.get(ctx, instance, token, repoPath+"/issues/"+strconv.FormatInt(r.ID, 10), &i)
+		return issueUnfurl(&i), err
+	case present.UnfurlTypePR:
+		var pr issue
+		_, err := p.get(ctx, instance, token, repoPath+"/pulls/"+strconv.FormatInt(r.ID, 10), &pr)
+		return pullRequestUnfurl(&pr), err
 	}
 
 	// The repository and its count of closed issues, which is zero when its
