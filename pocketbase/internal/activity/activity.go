@@ -100,11 +100,12 @@ func listEvents(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	// The audit log is unreachable on the Community plan (CanAudit is always
-	// false); the branch is kept for parity with Node.
+	// The audit log is unreachable on the Community plan ("audit" is always
+	// false there, whether cloud hosted or not); the branch is kept for parity
+	// with Node.
 	allowed := events.ActivityNames
 	if q.auditLog {
-		if !policy.CanAudit(r.Actor) {
+		if !r.Actor.CanTeam("audit", false) {
 			return api.AuthorizationError()
 		}
 		allowed = events.AuditNames

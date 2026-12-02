@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -37,29 +36,10 @@ func IsCustomDomain(cfg Config, host string) bool {
 	return host != base && !strings.HasSuffix(host, "."+base)
 }
 
-// TeamURL is Team.url: the workspace's custom domain, its subdomain of the
-// base domain when cloud hosted, or else the URL setting.
-func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		return HostURL(cfg, domain)
-	}
-	if u := teamURL(cfg, team); u != "" {
-		return u
-	}
-	return cfg.URL
-}
-
-// HostURL is the origin of host with the URL setting's scheme and port, as
-// Team.url and Share.canonicalUrl build it for a custom domain.
+// HostURL is the URL setting's scheme and port on another host, as Team.url
+// and Share.canonicalUrl build it for a custom domain.
 func HostURL(cfg Config, host string) string {
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return ""
-	}
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+	return hostURL(cfg, host)
 }
 
 // IsTeamURL is Team.isTeamUrl: whether raw is on the workspace's host.

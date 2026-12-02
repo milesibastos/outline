@@ -76,20 +76,42 @@ func cookieDomain(cfg Config, host string) string {
 	return base
 }
 
-// teamURL is Team.url for a workspace on a subdomain when cloud hosted, eg
-// "https://acme.example.com". It returns "" otherwise, where the workspace is
-// served from the URL setting's host.
+// teamURL is Team.url for a workspace on its custom domain, or on a
+// subdomain when cloud hosted, eg "https://acme.example.com". It returns ""
+// otherwise, where the workspace is served from the URL setting's host.
 func teamURL(cfg Config, team *core.Record) string {
-	subdomain := team.GetString("subdomain")
-	base := baseDomain(cfg)
+	if domain := team.GetString("domain"); domain != "" {
+		return hostURL(cfg, domain)
+	}
+	return subdomainURL(cfg, team)
+}
+
+// subdomainURL is the workspace's URL on its subdomain when cloud hosted,
+// where the session cookie set on the base domain reaches it. It returns ""
+// otherwise.
+func subdomainURL(cfg Config, team *core.Record) string {
+	subdomain, base := team.GetString("subdomain"), baseDomain(cfg)
 	if !cfg.CloudHosted || subdomain == "" || base == "" {
 		return ""
 	}
-	return HostURL(cfg, subdomain+"."+base)
+	return hostURL(cfg, subdomain+"."+base)
 }
 
-// teamBaseURL is Team.url: the workspace's own URL when cloud hosted,
-// otherwise the URL setting.
+// hostURL is the URL setting's scheme and port on another host. It returns
+// "" when the URL setting is not set.
+func hostURL(cfg Config, host string) string {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || cfg.URL == "" {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		host += ":" + port
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+}
+
+// teamBaseURL is Team.url: the workspace's own URL, otherwise the URL
+// setting.
 func (h *handlers) teamBaseURL(e *core.RequestEvent, team *core.Record) string {
 	if u := teamURL(h.cfg, team); u != "" {
 		return u

@@ -159,10 +159,6 @@ func CanCreateCollection(a *Actor) bool {
 // CanImportCollection is "importCollection" on the actor's team.
 func CanImportCollection(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
 
-// CanAudit is "audit" on the actor's team: admins of a plan with the audit
-// log. Self-hosted teams are on the Community plan, so it is always false.
-func CanAudit(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() && a.Entitled(FeatureAuditLog) }
-
 // CanCreatePersonalCollection is "createPersonalCollection" on the actor's
 // team.
 func CanCreatePersonalCollection(a *Actor) bool {
