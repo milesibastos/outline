@@ -161,7 +161,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.export and documents.import are F2.11
+partial server/routes/api/documents/**              pocketbase/internal/documents # documents.import is F2.11
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 todo    server/routes/api/{users,userMemberships}/** # F3.1
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
