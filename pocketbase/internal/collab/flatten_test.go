@@ -177,6 +177,22 @@ func TestFlattenWaitsForClientsToReconnectAfterStart(t *testing.T) {
 	}
 }
 
+func TestServingStartsBeforeEarlierServeHooks(t *testing.T) {
+	app := testutil.App(t)
+
+	// Like the job queue, which is registered first and starts on serve.
+	var reconnecting bool
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		reconnecting = SessionExists(se.App, "abc")
+		return se.Next()
+	})
+	Register(app, Config{})
+	testutil.Handler(t, app)
+	if !reconnecting {
+		t.Error("jobs could run before the server counts documents as open")
+	}
+}
+
 func TestFlattenKeepsStateChangedDuringConversion(t *testing.T) {
 	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
 	changed := buildState("Hello again", 1_100_000)
@@ -184,6 +200,25 @@ func TestFlattenKeepsStateChangedDuringConversion(t *testing.T) {
 		doc := e.reload()
 		doc.Set("state", changed)
 		if err := e.app.SaveNoValidate(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if e.flatten(time.Now().Add(time.Hour)) {
+		t.Fatal("state was replaced")
+	}
+	if got := e.reload().GetString("state"); got != changed {
+		t.Error("the new state was overwritten")
+	}
+}
+
+func TestFlattenKeepsStateChangedSilentlyDuringConversion(t *testing.T) {
+	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
+	changed := buildState("Hello again", 1_100_000)
+	e.conv.converting = func() {
+		// Like anchoring a comment: the state changes, while updatedAt and
+		// the generation stay.
+		if _, err := e.app.DB().Update("documents", dbx.Params{"state": changed}, dbx.HashExp{"id": e.doc.Id}).Execute(); err != nil {
 			t.Fatal(err)
 		}
 	}

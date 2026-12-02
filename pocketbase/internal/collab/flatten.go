@@ -122,8 +122,7 @@ func (f flattener) flatten(ctx context.Context, app core.App, documentID string,
 		return false, err
 	}
 
-	// Every write of the state changes updatedAt or stateGeneration, so the
-	// row matches unchanged only while it has the state read here.
+	// The state read belongs to the document checked above.
 	unchanged := dbx.HashExp{"id": documentID, "stateGeneration": doc.Generation, "updatedAt": doc.UpdatedAt}
 	var old string
 	err = app.DB().Select("state").From("documents").Where(unchanged).Row(&old)
@@ -149,6 +148,11 @@ func (f flattener) flatten(ctx context.Context, app core.App, documentID string,
 	if float64(newLen)+minSaved >= float64(oldLen) || SessionExists(app, documentID) {
 		return false, nil
 	}
+
+	// Silent writes, such as anchoring a comment, change the state but keep
+	// updatedAt and stateGeneration, so the row must also still have the
+	// state read here.
+	unchanged["state"] = old
 
 	// Like document.update with silent and hooks off: updatedAt stays and no
 	// record hooks or events run.

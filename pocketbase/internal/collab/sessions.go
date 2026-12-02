@@ -61,6 +61,7 @@ type sessions struct {
 	// reconnecting is when clients connected to an earlier process are
 	// expected to have connected again.
 	reconnecting time.Time
+
 	// closed holds when the last connection to a document closed, for
 	// closeGrace.
 	closed  map[string]time.Time

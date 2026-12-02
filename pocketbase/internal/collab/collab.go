@@ -120,6 +120,18 @@ func Register(app core.App, cfg Config) {
 		return nil
 	})
 
+	// Ahead of the other serve hooks: the job queue starts in one, and jobs
+	// that fell due while the server was down must not flatten state before
+	// the clients of the previous process had time to connect again.
+	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
+		Id:       "outlineCollaborationServing",
+		Priority: -1,
+		Func: func(se *core.ServeEvent) error {
+			sessionsOf(se.App).serving(time.Now())
+			return se.Next()
+		},
+	})
+
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if cfg.Secret == "" {
 			se.App.Logger().Warn("SIDECAR_SECRET is not set: collaborative editing is unavailable")
@@ -129,7 +141,6 @@ func Register(app core.App, cfg Config) {
 			return err
 		}
 		se.Router.Any("/collaboration/{path...}", proxy)
-		sessionsOf(se.App).serving(time.Now())
 
 		g := se.Router.Group("/internal")
 		g.Bind(requireSecret(cfg.Secret))
