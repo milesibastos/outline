@@ -22,6 +22,8 @@ const (
 	CommentingEveryone = "everyone"
 
 	FeatureDocumentOwners = "documentOwners"
+	// FeatureAuditLog is not on the Community plan.
+	FeatureAuditLog = "auditLog"
 )
 
 // roleRanks orders the roles, as UserRoleHelper.

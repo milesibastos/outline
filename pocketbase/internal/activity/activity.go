@@ -13,41 +13,10 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-)
-
-// ActivityEvents and AuditEvents are EventHelper.ACTIVITY_EVENTS and
-// AUDIT_EVENTS: the events of the activity stream and of the audit log.
-var (
-	ActivityEvents = []string{
-		"collections.create", "collections.delete", "collections.move",
-		"collections.permission_changed", "collections.add_user", "collections.remove_user",
-		"documents.publish", "documents.unpublish", "documents.archive", "documents.unarchive",
-		"documents.move", "documents.delete", "documents.permanent_delete", "documents.restore",
-		"documents.add_user", "documents.remove_user", "revisions.create", "users.create",
-		"users.demote", "userMemberships.update",
-	}
-	AuditEvents = []string{
-		"api_keys.create", "api_keys.delete", "authenticationProviders.update",
-		"collections.create", "collections.update", "collections.permission_changed",
-		"collections.move", "collections.add_user", "collections.remove_user",
-		"collections.add_group", "collections.remove_group", "collections.delete",
-		"documents.create", "documents.publish", "documents.unpublish", "documents.update",
-		"documents.archive", "documents.unarchive", "documents.move", "documents.delete",
-		"documents.permanent_delete", "documents.restore", "documents.add_user",
-		"documents.remove_user", "documents.add_group", "documents.remove_group",
-		"groups.create", "groups.update", "groups.delete", "oauthClients.create",
-		"oauthClients.update", "oauthClients.delete", "passkeys.create", "passkeys.update",
-		"passkeys.delete", "pins.create", "pins.update", "pins.delete", "revisions.create",
-		"revisions.delete", "shares.create", "shares.update", "shares.revoke", "teams.update",
-		"users.create", "users.update", "users.signin", "users.signout", "users.promote",
-		"users.demote", "users.invite", "users.invite_accepted", "users.suspend",
-		"users.activate", "users.delete", "fileOperations.create", "fileOperations.delete",
-		"webhookSubscriptions.create", "webhookSubscriptions.update",
-		"webhookSubscriptions.delete",
-	}
 )
 
 // Register binds events.list.
@@ -68,17 +37,13 @@ type query struct {
 }
 
 func readQuery(b api.Body) (q query, err error) {
-	events, ok, err := api.Get[[]string](b, "events")
-	if err != nil {
+	if q.events, _, err = api.Get[[]string](b, "events"); err != nil {
 		return q, err
 	}
-	for _, name := range events {
-		if !slices.Contains(ActivityEvents, name) && !slices.Contains(AuditEvents, name) {
+	for _, name := range q.events {
+		if !slices.Contains(events.ActivityNames, name) && !slices.Contains(events.AuditNames, name) {
 			return q, api.ValidationError("events: Invalid input")
 		}
-	}
-	if ok {
-		q.events = events
 	}
 	if q.actorID, err = b.OptionalUUID("actorId"); err != nil {
 		return q, err
@@ -95,22 +60,21 @@ func readQuery(b api.Body) (q query, err error) {
 	if q.name, err = b.String("name"); err != nil {
 		return q, err
 	}
-	q.sort = "createdAt"
-	if sort, set, err := api.Get[string](b, "sort"); err != nil {
-		return q, err
-	} else if set {
-		if sort != "name" && sort != "createdAt" {
-			return q, api.ValidationError("sort: Invalid input")
-		}
-		q.sort = sort
-	}
-	direction, err := b.String("direction")
+	sort, set, err := api.Get[string](b, "sort")
 	if err != nil {
 		return q, err
 	}
-	q.direction = "DESC"
-	if direction == "ASC" {
-		q.direction = "ASC"
+	if !set {
+		sort = "createdAt"
+	} else if sort != "name" && sort != "createdAt" {
+		return q, api.ValidationError("sort: Invalid input")
+	}
+	q.sort = sort
+	if q.direction, err = b.String("direction"); err != nil {
+		return q, err
+	}
+	if q.direction != "ASC" {
+		q.direction = "DESC"
 	}
 	return q, nil
 }
@@ -136,12 +100,14 @@ func listEvents(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	allowed := ActivityEvents
+	// The audit log is unreachable on the Community plan (CanAudit is always
+	// false); the branch is kept for parity with Node.
+	allowed := events.ActivityNames
 	if q.auditLog {
 		if !policy.CanAudit(r.Actor) {
 			return api.AuthorizationError()
 		}
-		allowed = AuditEvents
+		allowed = events.AuditNames
 	}
 	names := allowed
 	if q.events != nil {
@@ -150,6 +116,11 @@ func listEvents(r *service.Request, b api.Body) error {
 	if q.name != "" && slices.Contains(names, q.name) {
 		names = []string{q.name}
 	}
+	// Non-admins must name a document or collection, whose read policy
+	// then applies (listAllEvents allows no one).
+	if !r.Actor.IsAdmin() && q.documentID == "" && q.collectionID == "" {
+		return api.AuthorizationError()
+	}
 	where := []dbx.Expression{
 		dbx.HashExp{"teamId": r.Actor.TeamID()},
 		dbx.Not(dbx.HashExp{"actorId": ""}),
@@ -157,16 +128,14 @@ func listEvents(r *service.Request, b api.Body) error {
 	}
 
 	if q.actorID != "" {
-		actor, err := r.E.App.FindRecordById("users", q.actorID)
-		if err != nil || !policy.CanReadUserDetails(r.Actor, actor) {
+		actor := r.Actor.User
+		if q.actorID != actor.Id {
+			actor, _ = r.E.App.FindRecordById("users", q.actorID)
+		}
+		if !policy.CanReadUserDetails(r.Actor, actor) {
 			return api.AuthorizationError()
 		}
 		where = append(where, dbx.HashExp{"actorId": q.actorID})
-	}
-	// Non-admins must name a document or collection, whose read policy
-	// then applies (listAllEvents allows no one).
-	if !r.Actor.IsAdmin() && q.documentID == "" && q.collectionID == "" {
-		return api.AuthorizationError()
 	}
 	if q.documentID != "" {
 		if _, err := service.AuthorizeDocument(r.E.App, r.Actor, q.documentID, "read", false); err != nil {
@@ -181,16 +150,16 @@ func listEvents(r *service.Request, b api.Body) error {
 		where = append(where, dbx.HashExp{"outlineCollectionId": q.collectionID})
 	}
 
-	var events []*core.Record
-	err = r.E.App.RecordQuery("events").AndWhere(dbx.And(where...)).
+	var found []*core.Record
+	err = r.E.App.RecordQuery(events.Collection).AndWhere(dbx.And(where...)).
 		OrderBy(q.sort + " " + q.direction).
 		Offset(int64(p.Offset)).Limit(int64(p.Limit)).
-		All(&events)
+		All(&found)
 	if err != nil {
 		return err
 	}
-	actorIDs := make([]string, len(events))
-	for i, ev := range events {
+	actorIDs := make([]string, len(found))
+	for i, ev := range found {
 		actorIDs[i] = ev.GetString("actorId")
 	}
 	// Deleted actors are included (paranoid: false).
@@ -198,8 +167,8 @@ func listEvents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	data := make([]map[string]any, len(events))
-	for i, ev := range events {
+	data := make([]map[string]any, len(found))
+	for i, ev := range found {
 		data[i] = present.Event(ev, actors[ev.GetString("actorId")], q.auditLog)
 	}
 	return api.OK(r.E, map[string]any{"pagination": p.Info(), "data": data})
