@@ -333,6 +333,14 @@ document outside the batch mentions them. Outline looks for a mention in
 the search vector; here it is the id as an FTS5 phrase. The empty_trash
 event has the workspace as its model, where Outline leaves it empty.
 
+documents.duplicate (internal/documents/duplicate.go) is
+documentDuplicator. It assigns every duplicate its id and urlId first,
+then rewrites the content in Go (content.RemoveMarks drops comments,
+content.ReplaceDocumentReferences points links and mentions of the
+duplicated documents at their copies), and asks the sidecar for the
+markdown text, all before its transaction. The duplicates are created like
+documents.create creates documents (insert in edit.go).
+
 # Sign-in
 
 internal/auth signs people in through PocketBase, while Outline's workspace

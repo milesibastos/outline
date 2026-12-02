@@ -19,8 +19,25 @@ import (
 	"time"
 )
 
-// Data is ProseMirror JSON, kept raw: Go only stores and forwards it.
+// Data is ProseMirror JSON, kept raw: Go stores and forwards it, and only
+// reads it for links (AttachmentIDs) or rewrites them (Apply).
 type Data = json.RawMessage
+
+// SidecarConcurrency bounds the sidecar calls one request makes at once.
+const SidecarConcurrency = 8
+
+// DocumentData is DocumentHelper.toProsemirror: a document's stored
+// content, or for a document without, its Y.js state read by the sidecar,
+// else its markdown text parsed.
+func DocumentData(ctx context.Context, conv Converter, stored Data, state, text string) (Data, error) {
+	if len(stored) > 0 {
+		return stored, nil
+	}
+	if state != "" {
+		return conv.StateToProsemirror(ctx, state)
+	}
+	return conv.MarkdownToProsemirror(ctx, text)
+}
 
 // EditMode is how documents.update applies new text: replace, append,
 // prepend or patch (find and replace findText).
