@@ -250,7 +250,7 @@ todo    server/routes/{shares,embeds}.ts            # F8.2
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 todo    server/mcp/**                               # F7.4
 ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses
-ported  server/mcp/{index,util}.ts                  pocketbase/internal/mcp # createMcpServer, tool results and schemas; breadcrumb and share URL helpers come with the tools that use them
+partial server/mcp/{index,util}.ts                  pocketbase/internal/mcp # createMcpServer (only the users tools are registered), tool results, optionalString and schemas; buildAPIContext, withTracing, breadcrumb and share URL helpers come with the tools that use them
 ported  server/mcp/skills/**                        pocketbase/internal/mcp/skills.go pocketbase/internal/mcp/skills # skills/ is a copy; TestSkillsMatchNode fails when it drifts
 ported  server/mcp/tools/users.ts                   pocketbase/internal/mcp/users.go
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates

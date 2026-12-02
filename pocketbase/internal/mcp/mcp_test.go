@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -363,6 +364,10 @@ func TestProtocol(t *testing.T) {
 
 	t.Run("sets the MCP flag", func(t *testing.T) {
 		user := testutil.User(t, f.app, f.team, "flag@acme.test", "member")
+		user.Set("flags", map[string]int{"inviteSent": 2})
+		if err := f.app.Save(user); err != nil {
+			t.Fatal(err)
+		}
 		tok := f.token(t, user)
 		for range 2 {
 			if res := f.post(headers(tok), request("tools/list", nil)); res.Code != http.StatusOK {
@@ -371,7 +376,7 @@ func TestProtocol(t *testing.T) {
 			fresh, _ := f.app.FindRecordById("users", user.Id)
 			var flags map[string]int
 			_ = fresh.UnmarshalJSONField("flags", &flags)
-			if flags["mcp"] != 1 {
+			if flags["mcp"] != 1 || flags["inviteSent"] != 2 {
 				t.Fatalf("flags %v", flags)
 			}
 		}
@@ -424,6 +429,53 @@ func TestProtocol(t *testing.T) {
 		want := `Input validation error: Invalid arguments for tool list_users: role: Invalid option: expected one of "admin"|"member"|"viewer"|"guest", limit: Too big: expected number to be <=100`
 		if !res.Result.IsError || res.texts()[0] != want {
 			t.Fatalf("result %v", res.texts())
+		}
+	})
+}
+
+// TestRateLimit checks that requests count against their address and their
+// credential, as with the rateLimiter middleware: neither a new token nor a
+// new address starts a fresh allowance.
+func TestRateLimit(t *testing.T) {
+	notification := map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+	t.Run("a new token does not reset the address", func(t *testing.T) {
+		f := setup(t)
+		for i := range 1000 {
+			if res := f.post(headers("ol_api_"+security.RandomString(38)), notification); res.Code != http.StatusUnauthorized {
+				t.Fatalf("request %d: status %d", i, res.Code)
+			}
+		}
+		if res := f.post(headers("ol_api_"+security.RandomString(38)), notification); res.Code != http.StatusTooManyRequests {
+			t.Fatalf("status %d", res.Code)
+		}
+
+		// The answers around the endpoint are not limited.
+		if res := f.send(http.MethodGet, "/mcp/", nil, nil); res.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET: status %d", res.Code)
+		}
+	})
+
+	t.Run("a new address does not reset the credential", func(t *testing.T) {
+		f := setup(t)
+		token := f.token(t, f.user)
+		body, _ := json.Marshal(notification)
+		send := func(i int) int {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+			req.RemoteAddr = fmt.Sprintf("10.0.%d.%d:1234", i/256, i%256)
+			req.Header = headers(token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			return rec.Code
+		}
+		for i := range 1000 {
+			if code := send(i); code != http.StatusAccepted {
+				t.Fatalf("request %d: status %d", i, code)
+			}
+		}
+		if code := send(1000); code != http.StatusTooManyRequests {
+			t.Fatalf("status %d", code)
 		}
 	})
 }
