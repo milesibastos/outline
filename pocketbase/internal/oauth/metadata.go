@@ -19,6 +19,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"golang.org/x/net/idna"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -93,7 +94,7 @@ func (h *handlers) findOrFetchClient(ctx context.Context, app core.App, clientID
 		return nil, err
 	}
 	client, err := h.saveMetadataClient(app, clientID, existing, doc)
-	if err != nil {
+	if err != nil || client == nil {
 		return nil, err
 	}
 	if doc.logoURI != "" {
@@ -151,7 +152,20 @@ var percentDot = regexp.MustCompile(`(?i)%2e`)
 // installation or its file storage, including workspace subdomains, custom
 // workspace domains and custom share domains.
 func (h *handlers) isInstallationHost(app core.App, hostname string) (bool, error) {
-	host := strings.TrimSuffix(strings.ToLower(hostname), ".")
+	host := hostname
+
+	// The HTTP client maps a non-ASCII host as IDNA lookups do, so fullwidth
+	// letters, fullwidth dots or ignored characters can name an ASCII host of
+	// this installation. Check the host it connects to, as the Node server's
+	// URL parser does; one it cannot map is never fetched.
+	if strings.ContainsFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil {
+			return true, nil
+		}
+		host = ascii
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if !auth.IsCustomDomain(h.deps.Auth, host) {
 		return true, nil
 	}
@@ -223,8 +237,10 @@ func (h *handlers) fetchMetadataDocument(ctx context.Context, app core.App, clie
 	}
 
 	contentType := "an unknown type"
+	// Repeated headers are joined, as fetch's Headers.get joins them, so a
+	// second content type is not ignored.
 	if values := res.Header.Values("Content-Type"); len(values) > 0 {
-		mediaType, _, _ := strings.Cut(values[0], ";")
+		mediaType, _, _ := strings.Cut(strings.Join(values, ", "), ";")
 		contentType = strings.TrimSpace(mediaType)
 	}
 	if !jsonContentType.MatchString(contentType) {
@@ -485,8 +501,9 @@ func cacheExpiry(header http.Header, now time.Time) time.Time {
 }
 
 // saveMetadataClient is saveClient: it creates or updates the cached
-// client of a metadata document. The logo is not stored here; a background
-// task copies it to file storage.
+// client of a metadata document, and returns nil when the existing client
+// was deleted meanwhile. The logo is not stored here; a background task
+// copies it to file storage.
 func (h *handlers) saveMetadataClient(app core.App, clientID string, existing *Client, doc metadataDocument) (*Client, error) {
 	data := map[string]any{
 		"name":              doc.clientName,
@@ -501,8 +518,24 @@ func (h *handlers) saveMetadataClient(app core.App, clientID string, existing *C
 	}
 
 	if existing != nil {
-		existing.Load(data)
-		return existing, app.Save(existing.Record)
+		// The document took a while to fetch, and a save writes every field,
+		// so the client is reloaded in the save's transaction rather than
+		// write back what changed meanwhile, such as a copied logo or a
+		// delete. A client deleted meanwhile is not found.
+		var saved *Client
+		err := app.RunInTransaction(func(tx core.App) error {
+			fresh, err := FindClient(tx, existing.Id)
+			if err != nil || fresh == nil {
+				return err
+			}
+			fresh.Load(data)
+			if err := tx.Save(fresh.Record); err != nil {
+				return err
+			}
+			saved = fresh
+			return nil
+		})
+		return saved, err
 	}
 
 	data["clientId"] = clientID

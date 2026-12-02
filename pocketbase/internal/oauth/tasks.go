@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -54,7 +55,7 @@ func (p revokeProps) JobKey() string { return "revoke-dynamic-oauth-clients:" + 
 // logged.
 func (h *handlers) scheduleLogoUpload(app core.App, clientID, logoURL string) {
 	if err := h.deps.Jobs.Enqueue(app, UploadLogoTask, logoProps{OAuthClientID: clientID, LogoURL: logoURL}); err != nil {
-		app.Logger().Warn("Failed to schedule "+UploadLogoTask, "error", err)
+		app.Logger().Warn("Failed to schedule "+UploadLogoTask, "oauthClientId", clientID, "error", err)
 	}
 }
 
@@ -90,10 +91,32 @@ func (h *handlers) uploadLogo(ctx context.Context, app core.App, props logoProps
 	if err := h.cfg.Storage.StoreReader(key, bytes.NewReader(body), contentType); err != nil {
 		return err
 	}
-	// Always the canonical URL, so the client hooks can find the key to
-	// delete.
-	c.Set("avatarUrl", files.URLForKey(key))
-	return app.Save(c.Record)
+
+	// The logo took a while to fetch, and a save writes every field, so the
+	// client is reloaded in the save's transaction rather than write back
+	// what changed meanwhile, such as its redirect URIs or a delete.
+	found := false
+	err = app.RunInTransaction(func(tx core.App) error {
+		fresh, err := FindClient(tx, c.Id)
+		if err != nil || fresh == nil {
+			return err
+		}
+		found = true
+		if strings.Contains(fresh.GetString("avatarUrl"), hash) {
+			return nil
+		}
+		// Always the canonical URL, so the client hooks can find the key to
+		// delete.
+		fresh.Set("avatarUrl", files.URLForKey(key))
+		return tx.Save(fresh.Record)
+	})
+	if err == nil && !found {
+		// The client was deleted meanwhile, so nothing uses the copy.
+		if err := h.cfg.Storage.Delete(key); err != nil {
+			app.Logger().Warn("Failed to delete OAuth client logo from storage", "key", key, "error", err)
+		}
+	}
+	return err
 }
 
 // detectImageType is ImageHelper.detectType: the content type and file
@@ -171,6 +194,11 @@ func (h *handlers) bindLogoHooks(app core.App) {
 // clients of a team, and by metadata document clients for users of the
 // team, and returns how many it revoked.
 func revokeDynamicClients(app core.App, teamID string) (int64, error) {
+	// Metadata document clients have no team either, so an empty team would
+	// match all of them and revoke their grants in every team.
+	if teamID == "" {
+		return 0, errors.New("RevokeDynamicOAuthClientsTask: teamId is required")
+	}
 	// Metadata document clients are shared by all teams, so only the grants
 	// held by users of this team are revoked.
 	where := dbx.NewExp(

@@ -2,6 +2,8 @@ package oauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -502,6 +504,21 @@ func TestFindOrFetchClient(t *testing.T) {
 		expectInvalidMetadata(t, err, "must be JSON")
 	})
 
+	t.Run("rejects a document with a second content type", func(t *testing.T) {
+		id := buildClientID()
+		f.serve(t, id, buildDocument(id, nil), 200, nil)
+		h := *f.h
+		h.cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			res, err := f.web.RoundTrip(req)
+			if err == nil {
+				res.Header.Add("Content-Type", "text/html")
+			}
+			return res, err
+		})}
+		_, err := h.findOrFetchClient(context.Background(), f.app, id, policy.NewActor(nil, f.team))
+		expectInvalidMetadata(t, err, "must be JSON")
+	})
+
 	t.Run("accepts a structured JSON content type", func(t *testing.T) {
 		id := buildClientID()
 		f.serve(t, id, buildDocument(id, nil), 200, map[string]string{"Content-Type": "application/ld+json; charset=utf-8"})
@@ -515,6 +532,42 @@ func TestFindOrFetchClient(t *testing.T) {
 		f.serve(t, id, buildDocument(id, nil), 200, nil)
 		if c, err := f.find(id); c != nil || err != nil || f.web.Requests(id) != 0 {
 			t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(id))
+		}
+	})
+
+	// The HTTP client connects to the IDNA mapping of a host, so a
+	// fullwidth letter, a fullwidth dot or a soft hyphen names this
+	// installation as well.
+	for _, host := range []string{"app.outline.ｄev", "app.outline．dev", "app.outline.d­ev"} {
+		t.Run("not a document hosted by this installation under "+host, func(t *testing.T) {
+			id := "https://" + host + "/client.json"
+			f.serve(t, id, buildDocument(id, nil), 200, nil)
+			if c, err := f.find(id); c != nil || err != nil || f.web.Requests(id) != 0 {
+				t.Fatalf("client = %v, err = %v, requests = %d", c, err, f.web.Requests(id))
+			}
+		})
+	}
+
+	t.Run("keeps changes made while the document is fetched", func(t *testing.T) {
+		cached := f.cached(t, map[string]any{"metadataExpiresAt": time.Now().Add(-time.Second)})
+		id := cached.ClientID()
+		f.serve(t, id, buildDocument(id, nil), 200, nil)
+		avatar := files.URLForKey(logoKeyPrefix(cached.Id) + strings.Repeat("ab", 32) + ".png")
+		h := *f.h
+		h.cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			// The logo task stores a copy meanwhile.
+			if _, err := f.app.NonconcurrentDB().Update(ClientsCollection, dbx.Params{"avatarUrl": avatar},
+				dbx.HashExp{"id": cached.Id}).Execute(); err != nil {
+				return nil, err
+			}
+			return f.web.RoundTrip(req)
+		})}
+		c, err := h.findOrFetchClient(context.Background(), f.app, id, policy.NewActor(nil, f.team))
+		if err != nil || c == nil {
+			t.Fatalf("client = %v, err = %v", c, err)
+		}
+		if reloaded, _ := FindClient(f.app, cached.Id); reloaded.GetString("avatarUrl") != avatar {
+			t.Fatalf("avatarUrl = %q, want the copy stored meanwhile", reloaded.GetString("avatarUrl"))
 		}
 	})
 
@@ -600,6 +653,34 @@ func TestUploadLogo(t *testing.T) {
 		}
 	})
 
+	t.Run("does not restore a client deleted while the logo is fetched", func(t *testing.T) {
+		c := f.cached(t, nil)
+		url := logoURL()
+		serveLogo(url, png, 200, nil)
+		h := *f.h
+		h.cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			reloaded, err := FindClient(f.app, c.Id)
+			if err != nil || reloaded == nil {
+				return nil, errors.Join(err, errors.New("no client"))
+			}
+			reloaded.Set("deletedAt", time.Now())
+			if err := f.app.Save(reloaded.Record); err != nil {
+				return nil, err
+			}
+			return f.web.RoundTrip(req)
+		})}
+		if err := h.uploadLogo(context.Background(), f.app, logoProps{OAuthClientID: c.Id, LogoURL: url}); err != nil {
+			t.Fatal(err)
+		}
+		if found, _ := FindClient(f.app, c.Id); found != nil {
+			t.Fatal("the deleted client was restored")
+		}
+		sum := sha256.Sum256([]byte(png))
+		if exists, _ := f.h.cfg.Storage.Exists(logoKeyPrefix(c.Id) + hex.EncodeToString(sum[:]) + ".png"); exists {
+			t.Fatal("kept the logo of the deleted client")
+		}
+	})
+
 	t.Run("deletes the replaced logo, and the logo of a deleted client", func(t *testing.T) {
 		c := f.cached(t, nil)
 		url := logoURL()
@@ -626,6 +707,18 @@ func TestUploadLogo(t *testing.T) {
 			t.Fatal("the logo of the deleted client was kept")
 		}
 	})
+}
+
+// roundTripFunc is an http.RoundTripper that calls itself.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestRevokeDynamicClientsRequiresTeam(t *testing.T) {
+	app := testutil.App(t)
+	if n, err := revokeDynamicClients(app, ""); err == nil || n != 0 {
+		t.Fatalf("revoked %d grants without a team, err = %v", n, err)
+	}
 }
 
 func TestDetectImageType(t *testing.T) {
