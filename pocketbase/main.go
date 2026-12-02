@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
+	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -70,6 +71,7 @@ func main() {
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
 	teams.Register(app, deps)
+	accessrequests.Register(app, deps)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
