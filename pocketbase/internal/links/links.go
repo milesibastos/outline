@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -141,7 +140,7 @@ func validateCustomDomain(cfg auth.Config) service.Handler {
 		var dnsErr *net.DNSError
 		switch {
 		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-			return &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "No CNAME record found"}
+			return api.NotFoundError("No CNAME record found")
 		case err != nil:
 			return api.ValidationError("Invalid domain")
 		// Go answers the host itself when it has no CNAME, where Node's

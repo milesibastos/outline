@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"database/sql"
 	"errors"
-	"net/url"
 	"regexp"
 	"time"
 
@@ -102,7 +101,7 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 		return nil, api.AuthorizationError()
 	}
 
-	if documentID != "" && documentID != share.GetString("documentId") {
+	if documentID != "" && !isDocument(p.Document, documentID) {
 		doc, err := records.FindByPk(app, "documents", documentID, false)
 		if err != nil {
 			return nil, err
@@ -116,6 +115,15 @@ func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 		p.Document = doc
 	}
 	return p, nil
+}
+
+// isDocument reports whether id (a uuid or urlId slug) names doc.
+func isDocument(doc *core.Record, id string) bool {
+	if doc == nil {
+		return false
+	}
+	uuid, urlID := urls.ParseID(id)
+	return uuid == doc.Id || urlID != "" && urlID == doc.GetString("urlId")
 }
 
 // inSharedTree reports whether a document is shared by p: the shared
@@ -163,15 +171,7 @@ func findNode(nodes []node, id string) *node {
 // path on the team's URL.
 func CanonicalURL(cfg auth.Config, share, team *core.Record) string {
 	if domain := share.GetString("domain"); domain != "" {
-		u, err := url.Parse(cfg.URL)
-		if err != nil {
-			return ""
-		}
-		host := domain
-		if port := u.Port(); port != "" {
-			host += ":" + port
-		}
-		return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+		return auth.HostURL(cfg, domain)
 	}
 	id := cmp.Or(share.GetString("urlId"), share.Id)
 	return auth.TeamURL(cfg, team) + "/s/" + id

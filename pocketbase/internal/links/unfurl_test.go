@@ -77,6 +77,12 @@ func TestUnfurlMention(t *testing.T) {
 	if data["type"] != "mention" || data["name"] != mentioned.GetString("name") || data["lastActive"] != "Never logged in" {
 		t.Fatalf("unexpected mention %v", data)
 	}
+	// A user who never viewed the document reads as such when insights are enabled.
+	testutil.Set(t, f.app, doc, "insightsEnabled", true)
+	if data := unfurl(t, f.user, map[string]any{"url": mention(mentioned.Id), "documentId": doc.Id}, http.StatusOK); data["lastActive"] != "Never logged in • Never viewed" {
+		t.Fatalf("unexpected activity %v", data)
+	}
+	testutil.Set(t, f.app, doc, "insightsEnabled", false)
 	// should not include the mentioned user's viewing activity when insights are disabled
 	testutil.Save(t, f.app, "views", map[string]any{"userId": mentioned.Id, "documentId": doc.Id, "count": 1})
 	if data := unfurl(t, f.user, map[string]any{"url": mention(mentioned.Id), "documentId": doc.Id}, http.StatusOK); strings.Contains(data["lastActive"].(string), "iewed") {

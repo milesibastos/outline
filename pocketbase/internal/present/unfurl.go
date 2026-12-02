@@ -19,7 +19,7 @@ func UnfurlDocument(doc *core.Record, url, summary, thumbnailURL, lastActivity s
 		"url":     url,
 		"type":    "document",
 		"id":      doc.Id,
-		"title":   DisplayTitle(doc),
+		"title":   displayTitle(doc),
 		"summary": summary,
 	}
 	if thumbnailURL != "" {
@@ -31,8 +31,8 @@ func UnfurlDocument(doc *core.Record, url, summary, thumbnailURL, lastActivity s
 	return out
 }
 
-// DisplayTitle is Document.displayTitle.
-func DisplayTitle(doc *core.Record) string {
+// displayTitle is Document.displayTitle.
+func displayTitle(doc *core.Record) string {
 	if title := doc.GetString("title"); title != "" {
 		return title
 	}

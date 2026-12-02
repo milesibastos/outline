@@ -32,20 +32,25 @@ func IsCustomDomain(cfg Config, host string) bool {
 // base domain when cloud hosted, or else the URL setting.
 func TeamURL(cfg Config, team *core.Record) string {
 	if domain := team.GetString("domain"); domain != "" {
-		u, err := url.Parse(cfg.URL)
-		if err != nil {
-			return ""
-		}
-		host := domain
-		if port := u.Port(); port != "" {
-			host += ":" + port
-		}
-		return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+		return HostURL(cfg, domain)
 	}
 	if u := teamURL(cfg, team); u != "" {
 		return u
 	}
 	return cfg.URL
+}
+
+// HostURL is the origin of host with the URL setting's scheme and port, as
+// Team.url and Share.canonicalUrl build it for a custom domain.
+func HostURL(cfg Config, host string) string {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		host += ":" + port
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
 }
 
 // IsTeamURL is Team.isTeamUrl: whether raw is on the workspace's host.

@@ -1,9 +1,7 @@
 package links
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -24,6 +22,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // maxAvatarDisplay is MAX_AVATAR_DISPLAY: the group members an unfurl shows.
@@ -179,8 +178,7 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		docURL := urls.DocumentPath(doc.GetString("title"), doc.GetString("urlId")) + anchor
-		return api.OK(e, present.UnfurlDocument(doc, docURL, summary, thumbnail, activity))
+		return api.OK(e, present.UnfurlDocument(doc, documentPath(doc)+anchor, summary, thumbnail, activity))
 	}
 
 	// External resources are unfurled by plugins, none of which the Go
@@ -189,17 +187,9 @@ func (u *unfurler) serve(e *core.RequestEvent) error {
 }
 
 func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw, anchor string) error {
-	// teamId is only passed for slugs, so shares of other teams can unfurl.
-	teamID := ""
-	if _, ok := urls.CanonicalUUID(shareID); !ok {
-		if actor != nil {
-			teamID = actor.TeamID()
-		} else {
-			var err error
-			if teamID, err = auth.TeamIDForRequest(e, u.cfg); err != nil {
-				return err
-			}
-		}
+	teamID, err := u.shareTeamID(e, actor, shareID)
+	if err != nil {
+		return err
 	}
 	p, err := shares.LoadPublic(e.App, shareID, teamID, pathSegment(raw, "doc"))
 	if err != nil {
@@ -214,53 +204,66 @@ func (u *unfurler) share(e *core.RequestEvent, actor *policy.Actor, shareID, raw
 	if err != nil {
 		return err
 	}
-	path := strings.TrimPrefix(urls.DocumentPath(p.Document.GetString("title"), p.Document.GetString("urlId")), "/doc/")
-	shareURL := shares.CanonicalURL(u.cfg, p.Share, p.Team) + "/doc/" + path + anchor
+	shareURL := shares.CanonicalURL(u.cfg, p.Share, p.Team) + documentPath(p.Document) + anchor
 	return api.OK(e, present.UnfurlDocument(p.Document, shareURL, summary, thumbnail, ""))
+}
+
+// shareTeamID is the team a share id is looked up in: none for a uuid, so
+// shares of other teams can unfurl, and else the actor's or the request's.
+func (u *unfurler) shareTeamID(e *core.RequestEvent, actor *policy.Actor, shareID string) (string, error) {
+	if _, ok := urls.CanonicalUUID(shareID); ok {
+		return "", nil
+	}
+	if actor != nil {
+		return actor.TeamID(), nil
+	}
+	return auth.TeamIDForRequest(e, u.cfg)
+}
+
+func documentPath(doc *core.Record) string {
+	return urls.DocumentPath(doc.GetString("title"), doc.GetString("urlId"))
+}
+
+// mentionables are the mention types that unfurl: their collection and
+// read policy.
+var mentionables = map[string]struct {
+	collection string
+	canRead    func(*policy.Actor, *core.Record) bool
+}{
+	"user":  {"users", policy.CanReadUser},
+	"group": {"groups", policy.CanReadGroup},
 }
 
 func (u *unfurler) mention(e *core.RequestEvent, actor *policy.Actor, raw, documentID string) error {
 	_, mentionType, modelID := parseMention(raw)
-	var model *core.Record
-	var err error
-	switch mentionType {
-	case "user":
-		model, err = findLive(e.App, "users", modelID)
-		if err == nil && model == nil {
-			return &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "Mentioned user does not exist"}
-		}
-	case "group":
-		model, err = findLive(e.App, "groups", modelID)
-		if err == nil && model == nil {
-			return &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "Mentioned group does not exist"}
-		}
-	default:
+	kind, ok := mentionables[mentionType]
+	if !ok {
 		// The Node route sets no body for other mentions.
 		return api.NotFoundError()
 	}
+	model, err := records.FindByPk(e.App, kind.collection, modelID, false)
 	if err != nil {
 		return err
+	}
+	if model == nil {
+		return api.NotFoundError("Mentioned " + mentionType + " does not exist")
 	}
 	d, err := service.FindDocument(e.App, actor, documentID)
 	if err != nil {
 		return err
 	}
 	if d == nil {
-		return &api.Error{Status: http.StatusNotFound, ID: "not_found", Message: "Document does not exist"}
+		return api.NotFoundError("Document does not exist")
 	}
-	readable := policy.CanReadUser(actor, model)
-	if mentionType == "group" {
-		readable = policy.CanReadGroup(actor, model)
-	}
-	if !readable || !policy.CanDocument(actor, "read", d) {
+	if !kind.canRead(actor, model) || !policy.CanDocument(actor, "read", d) {
 		return api.AuthorizationError()
 	}
-
 	if mentionType == "group" {
 		return u.group(e, model)
 	}
+
 	now := time.Now()
-	lastActive := lastOnline(model, now)
+	lastActive := since(model.GetDateTime("lastActiveAt").Time(), now, "Never logged in", "Online now", "Online ")
 	if d.Record.GetBool("insightsEnabled") && policy.CanDocument(actor, "listViews", d) {
 		viewed, err := lastViewed(e.App, model, d.Record, now)
 		if err != nil {
@@ -291,26 +294,17 @@ func (u *unfurler) group(e *core.RequestEvent, group *core.Record) error {
 	return api.OK(e, present.UnfurlGroup(group, int(memberCount), users))
 }
 
-// findLive returns the record with id, or nil when it is missing or
-// deleted (a paranoid findByPk).
-func findLive(app core.App, collection, id string) (*core.Record, error) {
-	rec, err := app.FindRecordById(collection, id)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !rec.GetDateTime("deletedAt").IsZero() {
-		return nil, nil
-	}
-	return rec, err
-}
-
-// lastOnline is presentLastOnlineInfoFor.
-func lastOnline(user *core.Record, now time.Time) string {
-	at := user.GetDateTime("lastActiveAt").Time()
+// since describes a moment as presentLastOnlineInfoFor and
+// presentLastViewedInfoFor do: never, just now (within five minutes), or a
+// prefixed time ago.
+func since(at, now time.Time, never, justNow, prefix string) string {
 	switch {
 	case at.IsZero():
-		return "Never logged in"
+		return never
 	case now.Sub(at) < 5*time.Minute:
-		return "Online now"
+		return justNow
 	}
-	return "Online " + present.TimeAgo(at, now)
+	return prefix + present.TimeAgo(at, now)
 }
 
 // lastViewed is presentLastViewedInfoFor: when the user last viewed the
@@ -320,17 +314,14 @@ func lastViewed(app core.App, user, doc *core.Record, now time.Time) (string, er
 	err := app.RecordQuery("views").
 		AndWhere(dbx.HashExp{"userId": user.Id, "documentId": doc.Id}).
 		OrderBy("updatedAt DESC").Limit(1).One(view)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "Never viewed", nil
-	}
-	if err != nil {
+	var at time.Time
+	switch {
+	case err == nil:
+		at = view.GetDateTime("updatedAt").Time()
+	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
-	at := view.GetDateTime("updatedAt").Time()
-	if now.Sub(at) < 5*time.Minute {
-		return "Viewed just now", nil
-	}
-	return "Viewed " + present.TimeAgo(at, now), nil
+	return since(at, now, "Never viewed", "Viewed just now", "Viewed "), nil
 }
 
 // lastActivity is presentLastActivityInfoFor: who last changed the
@@ -352,180 +343,4 @@ func lastActivity(app core.App, doc, viewer *core.Record) (string, error) {
 		return "", err
 	}
 	return name + " " + verb + " " + ago, nil
-}
-
-// preview returns the summary and thumbnail of a document unfurl: the
-// section under the anchor's heading or the document's summary, and its
-// first large image, signed for readers of a public share.
-func (u *unfurler) preview(ctx context.Context, app core.App, doc *core.Record, anchor string, signed bool) (summary, thumbnail string, err error) {
-	var root pmNode
-	if raw := doc.GetString("content"); raw != "" && raw != "null" {
-		if err := json.Unmarshal([]byte(raw), &root); err != nil {
-			return "", "", err
-		}
-	}
-	if anchor != "" {
-		if summary, err = u.sectionMarkdown(ctx, root, anchor); err != nil {
-			return "", "", err
-		}
-	}
-	if summary == "" {
-		if summary, err = u.summary(ctx, doc); err != nil {
-			return "", "", err
-		}
-	}
-	thumbnail = previewImage(root)
-	if thumbnail != "" && signed {
-		thumbnail, err = u.signAttachments(app, thumbnail, doc.GetString("teamId"))
-	}
-	return summary, thumbnail, err
-}
-
-// summary is Document.getSummary: the stored summary, or a line of the
-// document's plain text.
-func (u *unfurler) summary(ctx context.Context, doc *core.Record) (string, error) {
-	if s := doc.GetString("summary"); s != "" {
-		return s, nil
-	}
-	text, err := u.content.ProsemirrorToPlainText(ctx, content.Data(doc.GetString("content")))
-	if err != nil {
-		return "", err
-	}
-	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(s string) bool { return s == "" })
-	i := 1
-	if doc.GetInt("version") != 0 {
-		i = 0
-	}
-	if i < len(lines) {
-		return lines[i], nil
-	}
-	return "", nil
-}
-
-// pmNode is a ProseMirror node of a document's content.
-type pmNode struct {
-	Type    string          `json:"type"`
-	Text    string          `json:"text,omitempty"`
-	Attrs   map[string]any  `json:"attrs,omitempty"`
-	Content []pmNode        `json:"content,omitempty"`
-	Marks   json.RawMessage `json:"marks,omitempty"`
-}
-
-func (n pmNode) textContent() string {
-	if n.Type == "text" {
-		return n.Text
-	}
-	var b strings.Builder
-	for _, c := range n.Content {
-		b.WriteString(c.textContent())
-	}
-	return b.String()
-}
-
-// sectionMarkdown is DocumentHelper.getAnchorContent: the markdown of the
-// top-level heading the anchor names and what follows it up to the next
-// heading of the same or a higher level, or "" when there is none.
-func (u *unfurler) sectionMarkdown(ctx context.Context, root pmNode, anchor string) (string, error) {
-	id := strings.TrimPrefix(anchor, "#")
-	if decoded, err := url.PathUnescape(id); err == nil {
-		id = decoded
-	}
-	if id == "" {
-		return "", nil
-	}
-	// Nested headings (eg. in tables) affect the numbering of duplicates,
-	// so every heading is visited, but a section can only start at a
-	// top-level one.
-	var slugger urls.HeadingSlugger
-	start := -1
-	var walk func(n pmNode)
-	walk = func(n pmNode) {
-		for _, c := range n.Content {
-			if c.Type == "heading" {
-				slugger.Slug(c.textContent())
-			}
-			walk(c)
-		}
-	}
-	for i, child := range root.Content {
-		if child.Type == "heading" {
-			if slugger.Slug(child.textContent()) == id {
-				start = i
-				break
-			}
-			continue
-		}
-		walk(child)
-	}
-	if start < 0 {
-		return "", nil
-	}
-	level := headingLevel(root.Content[start])
-	section := []pmNode{root.Content[start]}
-	for _, child := range root.Content[start+1:] {
-		if child.Type == "heading" && headingLevel(child) <= level {
-			break
-		}
-		section = append(section, child)
-	}
-	data, err := json.Marshal(pmNode{Type: "doc", Content: section})
-	if err != nil {
-		return "", err
-	}
-	return u.content.ProsemirrorToMarkdown(ctx, data, "")
-}
-
-func headingLevel(n pmNode) float64 {
-	level, _ := n.Attrs["level"].(float64)
-	return level
-}
-
-// previewImage is DocumentHelper.getPreviewImage: the source of the first
-// image larger than previewImageMinSize both ways.
-func previewImage(n pmNode) string {
-	if n.Type == "image" {
-		src, _ := n.Attrs["src"].(string)
-		width, wOK := n.Attrs["width"].(float64)
-		height, hOK := n.Attrs["height"].(float64)
-		if src != "" && wOK && hOK && width > previewImageMinSize && height > previewImageMinSize {
-			return src
-		}
-	}
-	for _, c := range n.Content {
-		if src := previewImage(c); src != "" {
-			return src
-		}
-	}
-	return ""
-}
-
-// attachmentRedirect is attachmentRedirectRegex.
-var attachmentRedirect = regexp.MustCompile(`(?i)/api/attachments\.redirect\?id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
-
-// signAttachments is TextHelper.attachmentsToSignedUrls: the redirect URLs
-// of the team's attachments in text replaced by signed URLs, valid for an
-// hour.
-func (u *unfurler) signAttachments(app core.App, text, teamID string) (string, error) {
-	var ids []any
-	for _, m := range attachmentRedirect.FindAllStringSubmatch(text, -1) {
-		ids = append(ids, strings.ToLower(m[1]))
-	}
-	if len(ids) == 0 {
-		return text, nil
-	}
-	var attachments []*core.Record
-	err := app.RecordQuery("attachments").
-		AndWhere(dbx.In("id", ids...)).AndWhere(dbx.HashExp{"teamId": teamID}).
-		All(&attachments)
-	if err != nil {
-		return "", err
-	}
-	for _, a := range attachments {
-		signed, err := u.files.SignedURL(a.GetString("key"), time.Hour)
-		if err != nil {
-			return "", err
-		}
-		text = strings.ReplaceAll(text, "/api/attachments.redirect?id="+a.Id, signed)
-	}
-	return text, nil
 }
