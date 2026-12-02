@@ -168,11 +168,10 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 // read reads the resource with the integration's token, refreshed when it
 // is about to expire.
 func (p *Plugin) read(ctx context.Context, app core.App, integration *core.Record, r *resource, actor *policy.Actor) (links.Unfurl, error) {
-	authn, err := integrations.IntegrationAuthentication(app, p.deps.SecretKey, integration)
-	if err != nil || authn == nil {
+	token, err := integrations.AccessToken(ctx, app, p.deps.SecretKey, integration, p.refreshToken)
+	if err != nil || token == "" {
 		return nil, err
 	}
-	token := integrations.RefreshTokenIfNeeded(ctx, app, p.deps.SecretKey, authn, p.refreshToken)
 	if r.Type == present.UnfurlTypeIssue {
 		return p.unfurlIssue(ctx, token, r.ID, actor)
 	}

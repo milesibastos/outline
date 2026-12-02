@@ -10,8 +10,7 @@ package figma
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -175,32 +174,24 @@ type file struct {
 	} `json:"creator"`
 }
 
-// fileMetadata reads the file's metadata as the integration's account, or
-// nil when the account cannot open it.
+// fileMetadata reads the file's metadata as the integration's account,
+// with its token refreshed when it is about to expire, or nil when the
+// account cannot open it.
 func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *core.Record, key string) (*file, error) {
-	authn, err := integrations.IntegrationAuthentication(app, p.deps.SecretKey, integration)
-	if err != nil || authn == nil {
+	token, err := integrations.AccessToken(ctx, app, p.deps.SecretKey, integration, p.refreshToken)
+	if err != nil || token == "" {
 		return nil, err
-	}
-	token := integrations.RefreshTokenIfNeeded(ctx, app, p.deps.SecretKey, authn, p.refreshToken)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.APIURL+"/v1/files/"+url.PathEscape(key)+"/meta", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := p.api.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	// Another answer than 200 means the account cannot open the file.
-	if res.StatusCode != http.StatusOK {
-		return nil, nil
 	}
 	var meta struct {
 		File file `json:"file"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&meta); err != nil {
+	_, err = p.api.Get(ctx, p.cfg.APIURL, "/v1/files/"+url.PathEscape(key)+"/meta", token, &meta)
+	// Another answer than a success means the account cannot open the
+	// file, which Node does not log.
+	if statusErr := (*integrations.StatusError)(nil); errors.As(err, &statusErr) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &meta.File, nil

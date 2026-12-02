@@ -20,9 +20,19 @@ type APIClient struct {
 	Service string
 }
 
+// StatusError is the answer of a service that was not a success.
+type StatusError struct {
+	Service, Path string
+	Status        int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("Error while requesting %s from %s; status: %d", e.Path, e.Service, e.Status)
+}
+
 // Get calls base+path as the token and decodes the response into out. It
 // returns the response's headers. A response that is not a success fails
-// without its body, which may hold secrets.
+// with a *StatusError, without its body, which may hold secrets.
 func (c APIClient) Get(ctx context.Context, base, path, token string, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
@@ -36,7 +46,9 @@ func (c APIClient) Get(ctx context.Context, base, path, token string, out any) (
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("Error while requesting %s from %s; status: %d", path, c.Service, res.StatusCode)
+		// Read a little of the body so the connection can be reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		return nil, &StatusError{Service: c.Service, Path: path, Status: res.StatusCode}
 	}
 	return res.Header, json.NewDecoder(io.LimitReader(res.Body, 10<<20)).Decode(out)
 }

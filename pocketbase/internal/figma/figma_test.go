@@ -2,6 +2,7 @@ package figma
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -100,6 +101,17 @@ func (f *fixture) account(t *testing.T, user *core.Record, token string, expires
 	})
 }
 
+// state is the OAuth state the web app makes, with the nonce unless it is
+// empty.
+func (f *fixture) state(nonce string) string {
+	s := map[string]string{"teamId": f.team.Id}
+	if nonce != "" {
+		s["nonce"] = nonce
+	}
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
+
 func (f *fixture) callback(t *testing.T, user *core.Record, query url.Values) testutil.Response {
 	t.Helper()
 	c := testutil.NewClient(t, f.app, f.handler, user)
@@ -112,19 +124,19 @@ func TestCallback(t *testing.T) {
 	f := setup(t)
 
 	// should reject callback when state nonce does not match cookie
-	res := f.callback(t, f.user, url.Values{"state": {`{"teamId":"` + f.team.Id + `","nonce":"attacker-nonce"}`}, "code": {"123"}}).Expect(t, http.StatusBadRequest)
+	res := f.callback(t, f.user, url.Values{"state": {f.state("attacker-nonce")}, "code": {"123"}}).Expect(t, http.StatusBadRequest)
 	if res.JSON["error"] != "state_mismatch" {
 		t.Errorf("nonce mismatch %v", res.JSON)
 	}
 
 	// should reject callback when nonce is missing from state
-	f.callback(t, f.user, url.Values{"state": {`{"teamId":"` + f.team.Id + `"}`}, "code": {"123"}}).Expect(t, http.StatusBadRequest)
+	f.callback(t, f.user, url.Values{"state": {f.state("")}, "code": {"123"}}).Expect(t, http.StatusBadRequest)
 
 	// should fail when state is not valid JSON
 	f.callback(t, f.user, url.Values{"state": {"bad"}, "code": {"123"}}).Expect(t, http.StatusBadRequest)
 
 	// A failed exchange lands on error=unknown.
-	state := `{"teamId":"` + f.team.Id + `","nonce":"nonce"}`
+	state := f.state("nonce")
 	res = f.callback(t, f.user, url.Values{"state": {state}, "code": {"123"}}).Expect(t, http.StatusFound)
 	if loc := res.Header().Get("Location"); loc != settingsPath+"?error=unknown" {
 		t.Errorf("failed exchange %s", loc)
@@ -137,7 +149,7 @@ func TestCallbackLinksAccount(t *testing.T) {
 	f.figma.Set("GET "+apiHost+"/v1/me", 200, `{"id":"42","handle":"ada","email":"ada@acme.test","img_url":"https://s3.figma.test/ada.png"}`)
 
 	// A member links their own account: there is no admin check.
-	res := f.callback(t, f.user, url.Values{"state": {`{"teamId":"` + f.team.Id + `","nonce":"nonce"}`}, "code": {"123"}}).Expect(t, http.StatusFound)
+	res := f.callback(t, f.user, url.Values{"state": {f.state("nonce")}, "code": {"123"}}).Expect(t, http.StatusFound)
 	if loc := res.Header().Get("Location"); loc != settingsPath {
 		t.Fatalf("redirected to %s", loc)
 	}
@@ -185,11 +197,16 @@ func TestIntegrationsInfo(t *testing.T) {
 	f := setup(t)
 	i := f.account(t, f.user, "token", time.Now().Add(time.Hour))
 	res := testutil.NewClient(t, f.app, f.handler, f.user).Post("/api/integrations.info", map[string]any{"id": i.Id}).Expect(t, http.StatusOK)
-	settings, _ := res.Data()["settings"].(map[string]any)
-	figma, _ := settings["figma"].(map[string]any)
-	acct, _ := figma["account"].(map[string]any)
-	if acct["email"] != "owner@example.com" {
-		t.Errorf("settings %v", res.Data()["settings"])
+	var body struct {
+		Data struct {
+			Settings struct {
+				Figma settings `json:"figma"`
+			} `json:"settings"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(res.Body.Bytes(), &body)
+	if body.Data.Settings.Figma.Account.Email != "owner@example.com" {
+		t.Errorf("settings %s", res.Body.String())
 	}
 }
 

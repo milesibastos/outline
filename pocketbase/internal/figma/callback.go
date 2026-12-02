@@ -69,6 +69,9 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), rec); err != nil {
 			return err
 		}
+		if m.ImgURL == "" {
+			return nil
+		}
 		return p.deps.Jobs.Enqueue(tx, integrations.UploadLogoTask, integrations.LogoProps{
 			IntegrationID: rec.Id, LogoURL: m.ImgURL, SettingsPath: []string{"figma", "account", "avatarUrl"},
 		})
