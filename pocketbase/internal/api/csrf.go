@@ -125,6 +125,17 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 	return nil
 }
 
+// RequestScheme is the scheme the request was made with, behind a proxy too.
+//
+// @param e the request.
+// @return "https" or "http".
+func RequestScheme(e *core.RequestEvent) string {
+	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
+}
+
 // csrfCookieName resolves the cookie name the same way when attaching and
 // verifying, so the host-bound cookie cannot be swapped for the weaker one.
 func csrfCookieName(e *core.RequestEvent) string {
@@ -136,14 +147,6 @@ func csrfCookieName(e *core.RequestEvent) string {
 
 func isSecure(e *core.RequestEvent) bool {
 	return RequestScheme(e) == "https"
-}
-
-// RequestScheme is the scheme the request was made with, behind a proxy too.
-func RequestScheme(e *core.RequestEvent) string {
-	if e.IsTLS() || strings.EqualFold(e.Request.Header.Get("X-Forwarded-Proto"), "https") {
-		return "https"
-	}
-	return "http"
 }
 
 func signCSRF(raw []byte, secret string) string {

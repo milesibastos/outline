@@ -23,6 +23,8 @@ func (e *Error) Error() string {
 }
 
 // APIError is the error in the API's format, so api.Envelope writes it.
+//
+// @return the error with its status, id and message.
 func (e *Error) APIError() *api.Error {
 	return &api.Error{Status: e.Status, ID: e.ID, Message: e.Error()}
 }

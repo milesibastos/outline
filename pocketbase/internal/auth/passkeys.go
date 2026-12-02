@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +48,14 @@ const (
 
 var b64 = base64.RawURLEncoding
 
+// errCounterNotIncreased refuses an assertion whose signature counter did
+// not increase, which can mean the authenticator was cloned.
+var errCounterNotIncreased = errors.New("the signature counter did not increase")
+
+// urlLike matches text that looks like a URL, as containsUrl in
+// shared/utils/urls.ts, which the Node server's UserPasskey name refuses.
+var urlLike = regexp.MustCompile(`(www\.|file:|http:|https:)\S+\w`)
+
 // challenges keeps each WebAuthn ceremony between its options and verify
 // requests, as the Node server keeps the challenge in Redis. The server is
 // a single process, so memory is enough.
@@ -68,6 +77,7 @@ func (c *challenges) put(key string, session *webauthn.SessionData) {
 	if c.m == nil {
 		c.m = map[string]challenge{}
 	}
+
 	// take refuses expired entries, so they are only swept once per TTL.
 	if now.Sub(c.lastSweep) >= passkeyChallengeTTL {
 		for k, v := range c.m {
@@ -142,6 +152,7 @@ func (h *handlers) relyingParty(e *core.RequestEvent) (*webauthn.WebAuthn, error
 			ResidentKey:      protocol.ResidentKeyRequirementPreferred,
 			UserVerification: protocol.VerificationPreferred,
 		},
+
 		// As @simplewebauthn/server, which ignores extension outputs.
 		ExtensionsUnsolicitedOutputPolicy: protocol.UnsolicitedOutputPolicyIgnore,
 	})
@@ -337,6 +348,7 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+
 	// Backup eligibility is not stored, so it is taken from the response.
 	credential.Flags.BackupEligible = parsed.Response.AuthenticatorData.Flags.HasBackupEligible()
 
@@ -344,6 +356,8 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+	failed := api.ValidationError("Passkey authentication failed. Please try again.")
+
 	// As in the Node server, the passkey is found by its credential ID and
 	// the user handle is not compared with the user's id, so passkeys keep
 	// working if ids change when data is migrated.
@@ -352,27 +366,54 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 	}, *session, parsed)
 	if err == nil && verified.Authenticator.CloneWarning {
 		// @simplewebauthn/server refuses a counter that did not increase.
-		err = errors.New("the signature counter did not increase")
+		err = errCounterNotIncreased
 	}
 	if err != nil {
 		e.App.Logger().Warn("Passkey authentication failed", "passkeyId", passkey.Id, "error", err)
-		return api.ValidationError("Passkey authentication failed. Please try again.")
+		return failed
 	}
 
 	var account *core.Record
 	err = e.App.RunInTransaction(func(tx core.App) error {
-		// A raw update leaves updatedAt alone, as the Node server's silent save.
-		_, err := tx.NonconcurrentDB().Update(passkeysCollection, dbx.Params{
-			"counter":      verified.Authenticator.SignCount,
+		// Read again in the transaction, so the sign-in neither checks nor
+		// saves a user or workspace changed since they were read above.
+		var err error
+		if user, err = tx.FindRecordById("users", user.Id); err != nil || !user.GetDateTime("deletedAt").IsZero() {
+			return notFound
+		}
+		if team, err = tx.FindRecordById("teams", team.Id); err != nil || !team.GetDateTime("deletedAt").IsZero() {
+			return notFound
+		}
+
+		// The counter must still be below the new one, so of two sign-ins
+		// verified against the same stored counter only the first counts. A
+		// raw update leaves updatedAt alone, as the Node server's silent save.
+		signCount := verified.Authenticator.SignCount
+		res, err := tx.NonconcurrentDB().Update(passkeysCollection, dbx.Params{
+			"counter":      signCount,
 			"lastActiveAt": types.NowDateTime().String(),
-		}, dbx.HashExp{"id": passkey.Id}).Execute()
+		}, dbx.And(
+			dbx.HashExp{"id": passkey.Id},
+			dbx.NewExp("([[counter]] < {:signCount} OR ([[counter]] = 0 AND {:signCount} = 0))",
+				dbx.Params{"signCount": signCount}),
+		)).Execute()
 		if err != nil {
 			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			e.App.Logger().Warn("Passkey authentication failed", "passkeyId", passkey.Id, "error", errCounterNotIncreased)
+			return failed
 		}
 		account, err = signInUser(tx, user, team, e.RealIP(), "passkeys", false)
 		return err
 	})
 	if err != nil {
+		// A sign-in refused for the user, such as a suspended one, returns to
+		// the login page with a notice, as the Node server's signIn redirects.
+		var authErr *Error
+		if errors.As(err, &authErr) {
+			return h.fail(e, authErr)
+		}
 		return err
 	}
 	return h.startSession(e, account, team, "passkeys")
@@ -394,6 +435,7 @@ func passkeyAuthenticationBody(e *core.RequestEvent) (map[string]any, error) {
 	for key, values := range e.Request.PostForm {
 		setFormField(body, key, values[0])
 	}
+
 	// Form posts send booleans as "true" or "false".
 	if ext, ok := body["clientExtensionResults"].(map[string]any); ok {
 		for k, v := range ext {
@@ -484,8 +526,15 @@ func (h *handlers) passkeysList(e *core.RequestEvent) error {
 	if err := body.Check(e); err != nil {
 		return err
 	}
-	passkeys, err := e.App.FindRecordsByFilter(passkeysCollection, "userId = {:user}", "-createdAt",
-		body.Limit, body.Offset, dbx.Params{"user": user.Id})
+	var passkeys []*core.Record
+
+	// Passkeys made within the same millisecond keep the order they were
+	// made in, so pages neither repeat nor skip one.
+	err := e.App.RecordQuery(passkeysCollection).
+		AndWhere(dbx.HashExp{"userId": user.Id}).
+		OrderBy("[[createdAt]] DESC", "[[rowid]] DESC").
+		Offset(int64(body.Offset)).Limit(int64(body.Limit)).
+		All(&passkeys)
 	if err != nil {
 		return err
 	}
@@ -508,6 +557,9 @@ func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
 	body.Name = strings.TrimSpace(body.Name)
 	if n := len([]rune(body.Name)); n < 1 || n > 255 {
 		return api.ValidationError("name: must be between 1 and 255 characters")
+	}
+	if urlLike.MatchString(body.Name) {
+		return api.ValidationError("name: must not contain a URL")
 	}
 	var passkey *core.Record
 	err := e.App.RunInTransaction(func(tx core.App) error {

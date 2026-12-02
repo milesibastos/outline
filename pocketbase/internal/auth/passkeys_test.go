@@ -16,6 +16,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
 
@@ -167,12 +168,33 @@ func providerIDs(data map[string]any) string {
 	return strings.Join(ids, ",")
 }
 
+// setSuspended suspends the user or workspace with the id, or lifts it.
+func setSuspended(t *testing.T, e *env, collection, id string, suspended bool) {
+	t.Helper()
+	record, err := e.app.FindRecordById(collection, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := ""
+	if suspended {
+		at = "2026-12-01 00:00:00.000Z"
+	}
+	record.Set("suspendedAt", at)
+	if err := e.app.Save(record); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const yubikey = "cb69481e-8ff7-4039-93ec-0a2729a154a8"
 
 // setupPasskeys is setup served at localhost, since WebAuthn needs a
 // domain rather than an IP address.
 func setupPasskeys(t *testing.T) *env {
-	e := setup(t, auth.Config{})
+	return setupPasskeysWith(t, auth.Config{})
+}
+
+func setupPasskeysWith(t *testing.T, cfg auth.Config) *env {
+	e := setup(t, cfg)
 	e.srv.URL = strings.Replace(e.srv.URL, "127.0.0.1", "localhost", 1)
 	return e
 }
@@ -209,6 +231,17 @@ func TestPasskeys(t *testing.T) {
 		t.Fatalf("expected a duplicate authenticator to be refused, got %d %v", status, data)
 	}
 
+	// A failed registration spends its challenge as well.
+	_, options := e.call(session, "/auth/passkeys.generateRegistrationOptions", "{}")
+	spare := newAuthenticator(t, uuid.Nil.String())
+	if status, data := e.call(session, "/auth/passkeys.verifyRegistration", spare.register("http://evil.example", optionString(options, "challenge"))); status != http.StatusBadRequest {
+		t.Fatalf("expected a registration from another origin to be refused, got %d %v", status, data)
+	}
+	if status, data := e.call(session, "/auth/passkeys.verifyRegistration", spare.register(e.srv.URL, optionString(options, "challenge"))); status != http.StatusBadRequest ||
+		data["message"] != "No registration challenge found or challenge expired" {
+		t.Fatalf("expected the challenge of a failed registration to be spent, got %d %v", status, data)
+	}
+
 	// An API key cannot add passkeys.
 	key := e.createKey(session, `{"name":"CI key"}`)
 	if status, _ := e.call(key, "/auth/passkeys.generateRegistrationOptions", "{}"); status != http.StatusForbidden {
@@ -242,10 +275,20 @@ func TestPasskeys(t *testing.T) {
 	}
 	other := newAuthenticator(t, yubikey)
 	other.id, other.counter = a.id, 2
-	if res, data := e.browser().signInWithPasskey(other, handle); res.StatusCode != http.StatusBadRequest || data["message"] != failed {
+	fb := e.browser()
+	_, options = fb.post("/auth/passkeys.generateAuthenticationOptions")
+	challenge, challengeID := optionString(options, "challenge"), optionString(options, "challengeId")
+	if res, data := fb.verifyPasskey(other.assert(t, e.srv.URL, challenge, challengeID, handle)); res.StatusCode != http.StatusBadRequest || data["message"] != failed {
 		t.Fatalf("expected a bad signature to be refused, got %d %v", res.StatusCode, data)
 	}
+
+	// The failed attempt spent the challenge, so a valid answer to it is
+	// refused too.
 	a.counter = 3
+	if res, data := fb.verifyPasskey(a.assert(t, e.srv.URL, challenge, challengeID, handle)); res.StatusCode != http.StatusBadRequest ||
+		data["message"] != "No authentication challenge found or challenge expired" {
+		t.Fatalf("expected the challenge of a failed attempt to be spent, got %d %v", res.StatusCode, data)
+	}
 	forged := a.assert(t, e.srv.URL, "Zm9yZ2Vk", "nope", handle)
 	if res, data := e.browser().verifyPasskey(forged); res.StatusCode != http.StatusBadRequest ||
 		data["message"] != "No authentication challenge found or challenge expired" {
@@ -259,11 +302,26 @@ func TestPasskeys(t *testing.T) {
 	if status, data := e.call(session, "/api/passkeys.update", `{"id":"`+passkey.Id+`","name":" Laptop "}`); status != http.StatusOK || field(data, "data", "name") != "Laptop" {
 		t.Fatalf("passkeys.update: %d %v", status, data)
 	}
+	if status, data := e.call(session, "/api/passkeys.update", `{"id":"`+passkey.Id+`","name":"See https://evil.example"}`); status != http.StatusBadRequest {
+		t.Fatalf("expected a name with a URL to be refused, got %d %v", status, data)
+	}
 	bb := e.browser()
 	bb.signIn(identity{Sub: "bob-1", Email: "bob@acme.com", EmailVerified: true, Name: "Bob"})
 	if status, _ := e.call(bb.sessionToken(), "/api/passkeys.delete", `{"id":"`+passkey.Id+`"}`); status != http.StatusForbidden {
 		t.Fatalf("expected Bob to be refused, got %d", status)
 	}
+
+	// A suspended user is sent back to the login page with a notice, and the
+	// refused sign-in leaves the counter alone.
+	setSuspended(t, e, "users", user.Id, true)
+	a.counter = 4
+	if res, _ := e.browser().signInWithPasskey(a, handle); res.StatusCode != http.StatusFound || res.Header.Get("Location") != "/?notice=user-suspended" {
+		t.Fatalf("expected a suspended user to be sent to the login page, got %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	if passkey, _ = e.app.FindRecordById("user_passkeys", passkey.Id); passkey.GetInt("counter") != 1 {
+		t.Fatalf("expected the counter to stay at 1, got %d", passkey.GetInt("counter"))
+	}
+	setSuspended(t, e, "users", user.Id, false)
 
 	// Turning passkeys off for the workspace stops sign-in and new passkeys.
 	team := onlyRecord(t, e.app, "teams", nil)
@@ -271,7 +329,7 @@ func TestPasskeys(t *testing.T) {
 	if err := e.app.Save(team); err != nil {
 		t.Fatal(err)
 	}
-	a.counter = 4
+	a.counter = 5
 	if res, data := e.browser().signInWithPasskey(a, handle); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected sign-in to be refused, got %d %v", res.StatusCode, data)
 	}
@@ -284,6 +342,40 @@ func TestPasskeys(t *testing.T) {
 	}
 	if n := count(t, e.app, "user_passkeys", nil); n != 0 {
 		t.Fatalf("expected the passkey to be deleted, %d left", n)
+	}
+}
+
+// TestPasskeySignInWithSessionCookie signs in from a browser that still has
+// a session cookie, so the form post needs the CSRF token in its _csrf field.
+func TestPasskeySignInWithSessionCookie(t *testing.T) {
+	e := setupPasskeysWith(t, auth.Config{SecretKey: "secret"})
+	b := e.browser()
+	b.signIn(ada)
+	session := b.sessionToken()
+	user := onlyRecord(t, e.app, "users", nil)
+	handle, _ := b64.DecodeString(user.Id)
+	a := newAuthenticator(t, yubikey)
+	if status, data := e.addPasskey(session, a); status != http.StatusOK {
+		t.Fatalf("verifyRegistration: %d %v", status, data)
+	}
+
+	_, options := b.csrfPost("/auth/passkeys.generateAuthenticationOptions", "{}")
+	a.counter = 1
+	form := a.assert(t, e.srv.URL, optionString(options, "challenge"), optionString(options, "challengeId"), handle)
+	if res, data := b.verifyPasskey(form); res.StatusCode != http.StatusForbidden || data["error"] != "csrf_error" {
+		t.Fatalf("expected the form without a token to be refused, got %d %v", res.StatusCode, data)
+	}
+
+	_, options = b.csrfPost("/auth/passkeys.generateAuthenticationOptions", "{}")
+	form = a.assert(t, e.srv.URL, optionString(options, "challenge"), optionString(options, "challengeId"), handle)
+	u, _ := url.Parse(e.srv.URL)
+	for _, c := range b.Jar.Cookies(u) {
+		if c.Name == api.CSRFCookieName {
+			form.Set(api.CSRFFieldName, c.Value)
+		}
+	}
+	if res, _ := b.verifyPasskey(form); res.StatusCode != http.StatusFound || !strings.HasSuffix(res.Header.Get("Location"), "/home") {
+		t.Fatalf("expected a redirect home, got %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 }
 

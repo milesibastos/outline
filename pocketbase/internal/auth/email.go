@@ -141,6 +141,7 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		if !emailSigninEnabled(tx, team) {
 			return errAuth("Disabled signin method")
 		}
+
 		// The link proves the email, so the user is linked to an account
 		// as a verified email from a provider would be.
 		account, err = signInUser(tx, user, team, e.RealIP(), "email", true)

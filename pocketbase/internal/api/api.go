@@ -46,50 +46,10 @@ func NotFoundError() error {
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }
 
-// statusIDs maps PocketBase error statuses to Outline error ids.
-var statusIDs = map[int]string{
-	http.StatusBadRequest:            "validation_error",
-	http.StatusUnauthorized:          "authentication_required",
-	http.StatusForbidden:             "authorization_error",
-	http.StatusNotFound:              "not_found",
-	http.StatusRequestEntityTooLarge: "payload_too_large",
-	http.StatusTooManyRequests:       "rate_limit_exceeded",
-}
-
-// toError converts any error returned by a route into an Outline API error.
 // Errorer is an error that carries its own Outline API error, such as a
 // sign-in failure from the auth package.
 type Errorer interface {
 	APIError() *Error
-}
-
-func toError(e *core.RequestEvent, err error) *Error {
-	var ae *Error
-	var errorer Errorer
-	var re *router.ApiError
-	var ve validation.Errors
-	switch {
-	case errors.As(err, &ae):
-		return ae
-	case errors.As(err, &errorer):
-		return errorer.APIError()
-	case errors.Is(err, repo.ErrNotFound):
-		return NotFoundError().(*Error)
-	case errors.Is(err, repo.ErrForbidden):
-		return AuthorizationError().(*Error)
-	case errors.As(err, &ve):
-		// Record validation failures from app.Save are the request's fault.
-		return &Error{http.StatusBadRequest, "validation_error", ve.Error()}
-	case errors.As(err, &re):
-		id, ok := statusIDs[re.Status]
-		if !ok {
-			id = "internal_server_error"
-		}
-		return &Error{re.Status, id, re.Message}
-	default:
-		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
-		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
-	}
 }
 
 // Envelope returns a middleware that writes errors returned by the route, or
@@ -138,17 +98,24 @@ type Pagination struct {
 // Check reads limit and offset from the query string, where nextPath
 // carries them and where they win over the body as in the Node server,
 // fills in the default limit and refuses values out of range.
+//
+// @param e the request.
+// @return an InvalidRequestError when a value is not a number or out of range.
 func (p *Pagination) Check(e *core.RequestEvent) error {
-	for name, dst := range map[string]*int{"limit": &p.Limit, "offset": &p.Offset} {
-		raw := e.Request.URL.Query().Get(name)
+	params := []struct {
+		name string
+		dst  *int
+	}{{"limit", &p.Limit}, {"offset", &p.Offset}}
+	for _, param := range params {
+		raw := e.Request.URL.Query().Get(param.name)
 		if raw == "" {
 			continue
 		}
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			return InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", name))
+			return InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", param.name))
 		}
-		*dst = n
+		*param.dst = n
 	}
 	if p.Limit == 0 {
 		p.Limit = 25
@@ -164,10 +131,53 @@ func (p *Pagination) Check(e *core.RequestEvent) error {
 
 // Response is the pagination field of a list answer, with the path of the
 // next page.
+//
+// @param path the path of the list route.
+// @return the offset, limit and nextPath of the answer.
 func (p Pagination) Response(path string) map[string]any {
 	return map[string]any{
 		"offset":   p.Offset,
 		"limit":    p.Limit,
 		"nextPath": fmt.Sprintf("%s?limit=%d&offset=%d", path, p.Limit, p.Offset+p.Limit),
+	}
+}
+
+// statusIDs maps PocketBase error statuses to Outline error ids.
+var statusIDs = map[int]string{
+	http.StatusBadRequest:            "validation_error",
+	http.StatusUnauthorized:          "authentication_required",
+	http.StatusForbidden:             "authorization_error",
+	http.StatusNotFound:              "not_found",
+	http.StatusRequestEntityTooLarge: "payload_too_large",
+	http.StatusTooManyRequests:       "rate_limit_exceeded",
+}
+
+// toError converts any error returned by a route into an Outline API error.
+func toError(e *core.RequestEvent, err error) *Error {
+	var ae *Error
+	var errorer Errorer
+	var re *router.ApiError
+	var ve validation.Errors
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.As(err, &errorer):
+		return errorer.APIError()
+	case errors.Is(err, repo.ErrNotFound):
+		return NotFoundError().(*Error)
+	case errors.Is(err, repo.ErrForbidden):
+		return AuthorizationError().(*Error)
+	case errors.As(err, &ve):
+		// Record validation failures from app.Save are the request's fault.
+		return &Error{http.StatusBadRequest, "validation_error", ve.Error()}
+	case errors.As(err, &re):
+		id, ok := statusIDs[re.Status]
+		if !ok {
+			id = "internal_server_error"
+		}
+		return &Error{re.Status, id, re.Message}
+	default:
+		e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
+		return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
 	}
 }

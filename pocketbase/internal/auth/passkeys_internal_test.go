@@ -2,8 +2,30 @@ package auth
 
 import (
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/go-webauthn/webauthn/webauthn"
 )
+
+func TestChallengeTakenOnce(t *testing.T) {
+	var c challenges
+	c.put("authentication:x", &webauthn.SessionData{Challenge: "abc"})
+	var wg sync.WaitGroup
+	var got atomic.Int32
+	for range 50 {
+		wg.Go(func() {
+			if c.take("authentication:x") != nil {
+				got.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := got.Load(); n != 1 {
+		t.Fatalf("expected one caller to get the challenge, got %d", n)
+	}
+}
 
 func TestPasskeyName(t *testing.T) {
 	mac := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
