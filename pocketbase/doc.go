@@ -58,6 +58,11 @@ storage, search and collaboration follow.
   - internal/revisions/: document revisions: the Revision model queries,
     the revisions.* endpoints, and the processors that make revisions
     (DebounceProcessor, RevisionsProcessor).
+  - internal/users/: the users.* and userMemberships.* endpoints and the
+    User model's role change hooks.
+  - internal/groups/: the groups.* and groupMemberships.* endpoints; see
+    the package doc.
+  - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated
     against a field allowlist and turned into a where clause.
   - internal/testutil/: a migrated app, record helpers and an API client
@@ -65,6 +70,9 @@ storage, search and collaboration follow.
   - internal/pgimport/: the import-postgres command, which copies an
     existing Outline Postgres database into PocketBase; see Importing from
     Postgres below.
+  - internal/porting/, cmd/upstream/: map.txt says where each Node file is
+    ported; "go run ./cmd/upstream" lists the upstream changes to reapply in
+    Go. Move a file's rule to ported when you port it.
   - checks/: record validators for Outline's CHECK constraints, which
     collections cannot express.
   - cmd/schemagen/: generates outline_collections.json and
