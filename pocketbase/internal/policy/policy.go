@@ -363,10 +363,8 @@ func (ev *evaluator) documentCondition(action string, d *Document) any {
 		return and(can("read"), or(and(!a.IsGuest(), !a.IsViewer()), truthy(a.Preference("viewersCanExport"))))
 
 	case "comment":
-		commenting := a.Preference("commenting")
-		enabled := commenting != CommentingNone && commenting != false
-		return and(d.IsActive(), can("read"), enabled,
-			or(!a.IsGuest(), commenting == CommentingEveryone),
+		return and(d.IsActive(), can("read"), CommentingEnabled(a),
+			or(!a.IsGuest(), a.Preference("commenting") == CommentingEveryone),
 			!commentingDisabled(c))
 
 	case "star", "unstar", "subscribe", "unsubscribe":

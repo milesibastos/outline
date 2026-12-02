@@ -93,7 +93,7 @@ func (h *handlers) teamURL(e *core.RequestEvent, user *core.Record) (string, err
 	if err != nil {
 		return "", err
 	}
-	return auth.TeamBaseURL(h.deps.Auth, e, team), nil
+	return auth.TeamBaseURL(e, h.deps.Auth, team), nil
 }
 
 // followOnClient answers a link without follow with a page that follows it
