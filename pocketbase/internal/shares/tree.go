@@ -83,7 +83,6 @@ func sortNodes(nodes []*node, c *core.Record) {
 	walk(nodes)
 }
 
-// ids are the ids of every node in the tree (getAllIdsInSharedTree).
 // find is the node with the id among n's descendants, or nil.
 func (n *node) find(id string) *node {
 	for _, c := range n.Children {
@@ -97,6 +96,7 @@ func (n *node) find(id string) *node {
 	return nil
 }
 
+// ids are the ids of every node in the tree (getAllIdsInSharedTree).
 func (n *node) ids() []string {
 	if n == nil {
 		return nil

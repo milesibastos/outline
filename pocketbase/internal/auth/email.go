@@ -283,8 +283,10 @@ func verifyEmailSigninToken(tx core.App, token, ip string) (*core.Record, error)
 }
 
 // botAgent matches the user agents of crawlers, link scanners and
-// previewers, a short form of the isbot package's pattern.
-var botAgent = regexp.MustCompile(`(?i)bot\b|bot[/;_-]|crawl|spider|slurp|scan|archiver|preview|fetch|facebookexternalhit|embedly|whatsapp|vkshare|headless|lighthouse|^curl/|^wget/|python|java/|go-http`)
+// previewers, a short form of the isbot package's pattern. Like isbot it
+// takes an agent that links to a page about itself, and HTTP libraries, for
+// bots.
+var botAgent = regexp.MustCompile(`(?i)bot\b|bot[/;_-]|crawl|spider|slurp|scan|archiver|preview|fetch|facebookexternalhit|embedly|whatsapp|vkshare|headless|lighthouse|https?://|okhttp|^axios/|^postman|^curl/|^wget/|python|java/|go-http`)
 
 // IsBot is isbot in Node: whether the user agent is a crawler, link
 // scanner or previewer rather than a person's browser.

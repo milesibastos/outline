@@ -35,3 +35,14 @@ func (p *Events) All() []events.Event {
 func (p *Events) Has(name string) bool {
 	return slices.ContainsFunc(p.All(), func(e events.Event) bool { return e.Name == name })
 }
+
+// Named returns the events published as name, in order.
+func (p *Events) Named(name string) []events.Event {
+	var out []events.Event
+	for _, e := range p.All() {
+		if e.Name == name {
+			out = append(out, e)
+		}
+	}
+	return out
+}

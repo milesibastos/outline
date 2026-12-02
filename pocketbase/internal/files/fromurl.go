@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -13,12 +14,14 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -85,28 +88,129 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 	}
 	// Saved before the download, as in the Node server, so a taken id fails
 	// without fetching anything.
-	rec, err := h.saveAttachment(actor, newAttachment{
-		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: body.Preset,
-		ContentType: defaultContentType, DocumentID: body.DocumentID,
-	})
-	if err != nil {
+	rec, err := h.saveFromURL(e.Request.Context(), 0, actor, id, name, body.DocumentID, *body.URL, body.Preset)
+	if rec == nil {
 		return err
 	}
-	if err := h.uploadFromURL(rec, *body.URL, h.cfg.MaxUploadSize(body.Preset)); err != nil {
+	if err != nil {
 		e.App.Logger().Warn("Failed to upload attachment from URL", "url", loggedURL(*body.URL), "id", rec.Id, "error", err)
-		// The stored file, if any, goes with the record.
-		if delErr := h.app.Delete(rec); delErr != nil {
-			e.App.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
-		}
 		return api.InvalidRequestError("Failed to upload file from URL")
 	}
 	return api.OK(e, map[string]any{"data": Present(rec)})
 }
 
+// CopyToAttachments is the copy of ProsemirrorHelper.replaceImagesWithAttachments:
+// it stores the files that sources point at as document attachments of
+// actor, in no document, and returns the redirect URL of each copied
+// source URL. URLs that are not absolute, point at this server, or fail to
+// download are left out. Downloads run ten at a time and share
+// cfg.RequestTimeout, at most 10 seconds each.
+func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, sources []content.ImageSource) map[string]string {
+	if len(sources) == 0 {
+		return nil
+	}
+
+	// A copy with the defaults, so a configuration that missed them neither
+	// downloads without a client nor times out at once.
+	h := &handlers{app: app, cfg: *cfg, storage: storage}
+	h.cfg.WithDefaults()
+
+	// Outline divides the time by every source, copied or not.
+	timeout := min(h.cfg.RequestTimeout/time.Duration(len(sources)), 10*time.Second)
+
+	// Each URL is copied once.
+	var pending []content.ImageSource
+	seen := map[string]bool{}
+	for _, s := range sources {
+		if seen[s.URL] || !isAbsoluteURL(s.URL) || urls.IsInternal(h.cfg.URL, escapeStrayPercents(s.URL)) {
+			continue
+		}
+		seen[s.URL] = true
+		pending = append(pending, s)
+	}
+
+	ids := make([]string, len(pending))
+	slots := make(chan struct{}, maxConcurrentCopies)
+	var wg sync.WaitGroup
+	for i, s := range pending {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			rec, err := h.saveFromURL(ctx, timeout, actor, uuid.NewString(), s.Name, "", s.URL, PresetDocumentAttachment)
+			if err != nil {
+				app.Logger().Warn("Failed to download image for attachment", "src", loggedURL(s.URL), "error", err)
+				return
+			}
+			ids[i] = rec.Id
+		})
+	}
+	wg.Wait()
+
+	redirects := map[string]string{}
+	for i, s := range pending {
+		if ids[i] != "" {
+			redirects[s.URL] = RedirectURL(ids[i])
+		}
+	}
+	return redirects
+}
+
+// maxConcurrentCopies is how many files CopyToAttachments downloads at once.
+const maxConcurrentCopies = 10
+
+// isAbsoluteURL approximates URL.canParse without a base: a scheme and,
+// for hierarchical URLs, a host. Like WHATWG URL parsing, it ignores tabs
+// and newlines, such as those of a data: URL wrapped over lines, and
+// accepts stray "%" signs, which url.Parse rejects.
+func isAbsoluteURL(s string) bool {
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, s)
+	u, err := url.Parse(escapeStrayPercents(s))
+	return err == nil && u.Scheme != "" && (u.Opaque != "" || u.Host != "")
+}
+
+// saveFromURL saves a new attachment named name and fills it with the file
+// at rawURL. A timeout over zero limits the download, once the attachment
+// is saved, as Node's fetch timeout does. The record is nil when the save
+// fails, such as for a taken id; a failed download returns the deleted
+// record with fill's error.
+func (h *handlers) saveFromURL(ctx context.Context, timeout time.Duration, actor *Actor, id, name, documentID, rawURL string, preset Preset) (*core.Record, error) {
+	rec, err := h.saveAttachment(actor, newAttachment{
+		ID: id, Key: AttachmentKey(id, name, actor.ID), Preset: preset,
+		ContentType: defaultContentType, DocumentID: documentID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	return rec, h.fill(ctx, rec, rawURL, preset)
+}
+
+// fill uploads the file at rawURL to the new attachment rec. When that
+// fails it deletes rec, and with it the stored file, if any.
+func (h *handlers) fill(ctx context.Context, rec *core.Record, rawURL string, preset Preset) error {
+	err := h.uploadFromURL(ctx, rec, rawURL, h.cfg.MaxUploadSize(preset))
+	if err == nil {
+		return nil
+	}
+	if delErr := h.app.Delete(rec); delErr != nil {
+		h.app.Logger().Warn("Failed to delete attachment after a failed upload", "id", rec.Id, "error", delErr)
+	}
+	return err
+}
+
 // uploadFromURL ports UploadAttachmentFromUrlTask and storeFromUrl: it
 // stores the file at rawURL under the attachment's key and records its size
 // and content type. URLs of this server are not copied.
-func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64) error {
+func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL string, maxSize int64) error {
 	// Check the URL as it is fetched, with stray "%" signs encoded.
 	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
 		return errors.New("the URL points at this server")
@@ -114,7 +218,7 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 
 	// Download in full before storing, as storeFromUrl does: the download
 	// timeout then covers only the download, not a slow write to S3.
-	content, contentType, err := h.download(rawURL, maxSize)
+	content, contentType, err := h.download(ctx, rawURL, maxSize)
 	if err != nil {
 		return err
 	}
@@ -133,7 +237,7 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 // download returns the content and content type at rawURL: a data: URL, or a
 // remote URL fetched with the browser user agent. It fails once the content
 // is over maxSize bytes, without reading the rest.
-func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error) {
+func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
@@ -142,7 +246,7 @@ func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error
 		return content, contentType, nil
 	}
 
-	req, err := http.NewRequest(http.MethodGet, escapeStrayPercents(rawURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, escapeStrayPercents(rawURL), nil)
 	if err != nil {
 		return nil, "", err
 	}

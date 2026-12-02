@@ -2,6 +2,7 @@ package present
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ func (p *Presenter) PublicDocument(ctx context.Context, d *core.Record, opts Pub
 		res["data"] = data
 	}
 	if !p.asData() {
-		if res["text"], err = p.Content.ProsemirrorToMarkdown(ctx, data, ""); err != nil {
+		if res["text"], err = p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{}); err != nil {
 			return nil, err
 		}
 	}
@@ -154,24 +155,28 @@ func (p *Presenter) signAttachments(ids []string, teamID string, sign func(strin
 	return out, nil
 }
 
-// PublicMarkdown is DocumentHelper.toMarkdown with includeTitle and
-// signedUrls for a share page: the document, or else the collection, as
-// markdown under its title, with the team's attachments signed by sign.
+// PublicMarkdown is DocumentHelper.toMarkdown with includeTitle, signedUrls
+// and commonMark for a share page: the document, or else the collection, as
+// CommonMark under its title (after its emoji icon), with the team's
+// attachments signed by sign.
 func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign func(key string) (string, error)) (string, error) {
+	if p.Content == nil {
+		return "", errors.New("present: no content converter")
+	}
 	var data content.Data
-	var title, teamID string
+	var title, icon, teamID string
 	if d != nil {
 		var err error
 		if data, err = content.DocumentData(ctx, p.Content, rawJSON(d, "content"), d.GetString("state"), d.GetString("text")); err != nil {
 			return "", err
 		}
-		title, teamID = d.GetString("title"), d.GetString("teamId")
+		title, icon, teamID = d.GetString("title"), d.GetString("icon"), d.GetString("teamId")
 	} else {
 		raw, err := p.collectionData(ctx, c)
 		if err != nil {
 			return "", err
 		}
-		data, title, teamID = raw.(content.Data), c.GetString("name"), c.GetString("teamId")
+		data, title, icon, teamID = raw.(content.Data), c.GetString("name"), c.GetString("icon"), c.GetString("teamId")
 	}
 	signed, err := p.signAttachments(content.AttachmentIDs(data), teamID, sign)
 	if err != nil {
@@ -180,7 +185,17 @@ func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign 
 	if data, err = content.Public(data, content.PublicOptions{SignedURLs: signed}); err != nil {
 		return "", err
 	}
-	return p.Content.ProsemirrorToMarkdown(ctx, data, title)
+	text, err := p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{CommonMark: true})
+	if err != nil {
+		return "", err
+	}
+
+	// The heading is written here rather than by the converter, which leaves
+	// out an empty title that toMarkdown still heads the markdown with.
+	if isEmojiIcon(icon) {
+		title = icon + " " + title
+	}
+	return "# " + title + "\n\n" + text, nil
 }
 
 // Summary is Document.getSummary: the document's summary, or else the first

@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
@@ -26,9 +28,10 @@ import (
 // form work (signedUrls: 86400).
 const markdownLinkExpiry = 24 * time.Hour
 
-// legacyShare redirects the old /share/... links to /s/....
+// legacyShare redirects the old /share/... links to /s/..., keeping the
+// path's escapes.
 func legacyShare(e *core.RequestEvent) error {
-	to := "/s" + strings.TrimPrefix(e.Request.URL.Path, "/share")
+	to := "/s" + strings.TrimPrefix(e.Request.URL.EscapedPath(), "/share")
 	if q := e.Request.URL.RawQuery; q != "" {
 		to += "?" + q
 	}
@@ -41,8 +44,10 @@ type sharePath struct {
 	shareID, documentSlug, format string
 }
 
+// parseSharePath reads a share page's path. A trailing slash is optional,
+// as in the Koa router.
 func parseSharePath(p string) sharePath {
-	parts := strings.Split(strings.TrimPrefix(p, "/s/"), "/")
+	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(p, "/s/"), "/"), "/")
 	split := func(s string) (string, string) {
 		if i := strings.LastIndex(s, "."); i > 0 {
 			return s[:i], s[i+1:]
@@ -91,7 +96,7 @@ func (s *server) rootSharePage(e *core.RequestEvent) (bool, error) {
 	case p == "/":
 		return true, s.renderShare(e, sharePath{shareID: root.Id}, root)
 	}
-	if slug, ok := strings.CutPrefix(p, "/doc/"); ok && slug != "" && !strings.Contains(slug, "/") {
+	if slug, ok := strings.CutPrefix(strings.TrimSuffix(p, "/"), "/doc/"); ok && slug != "" && !strings.Contains(slug, "/") {
 		return true, s.renderShare(e, sharePath{shareID: root.Id, documentSlug: slug}, root)
 	}
 	return true, notFound(e)
@@ -108,14 +113,32 @@ func (s *server) renderShare(e *core.RequestEvent, sp sharePath, root *core.Reco
 	if err != nil {
 		return internalError(e, "Failed to find the request's workspace", err)
 	}
-	// Any error loading the share is a 404.
-	page, _ := shares.LoadPage(e.App, team, sp.shareID, sp.documentSlug)
+
+	// Any error loading the share is a 404. Errors other than the API's,
+	// such as a failed query, are logged too.
+	page, err := shares.LoadPage(e.App, team, sp.shareID, sp.documentSlug)
+	var apiErr *api.Error
+	if err != nil && !errors.As(err, &apiErr) {
+		e.App.Logger().Error("Failed to load a share page", "path", e.Request.URL.Path, "error", err)
+	}
 	if page != nil {
 		team = page.Team
 
-		// The urlId may change at any time, so the redirect is temporary.
+		// The urlId may change at any time, so the redirect is temporary. It
+		// keeps the document, format and query asked for, so a link into a
+		// shared tree under the share's uuid still opens that document.
 		if _, isUUID := urls.CanonicalUUID(sp.shareID); isUUID && root == nil && page.Share.GetString("urlId") != "" {
-			return e.Redirect(http.StatusTemporaryRedirect, page.URL(s.cfg.Auth))
+			to := page.URL(s.cfg.Auth)
+			if sp.documentSlug != "" {
+				to += "/doc/" + url.PathEscape(sp.documentSlug)
+			}
+			if sp.format != "" {
+				to += "." + url.PathEscape(sp.format)
+			}
+			if q := e.Request.URL.RawQuery; q != "" {
+				to += "?" + q
+			}
+			return e.Redirect(http.StatusTemporaryRedirect, to)
 		}
 		if !auth.IsBot(e.Request.UserAgent()) {
 			if err := shares.RecordView(e.App, page.Share); err != nil {
