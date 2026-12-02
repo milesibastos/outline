@@ -1,0 +1,222 @@
+// Package content is the Go side of the content conversions that stay in
+// Node: Outline's documents are ProseMirror JSON and Y.js state, and the
+// converters (markdown, plain text, HTML, Y.js) only exist in JavaScript.
+// The Node sidecar (server/sidecar) serves them over HTTP; Converter is
+// what the Go API calls, Sidecar is the HTTP client for it and Stub stands
+// in for tests and for running without the sidecar.
+package content
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// Data is ProseMirror JSON, kept raw: Go only stores and forwards it.
+type Data = json.RawMessage
+
+// EditMode is how documents.update applies new text: replace, append,
+// prepend or patch (find and replace findText).
+type EditMode string
+
+const (
+	EditReplace EditMode = "replace"
+	EditAppend  EditMode = "append"
+	EditPrepend EditMode = "prepend"
+	EditPatch   EditMode = "patch"
+)
+
+// Update is a request to apply markdown to a document outside of
+// collaboration, like documentUpdater with text. The current document is
+// given as State (base64 Y.js), Content or Text, whichever it has.
+type Update struct {
+	State    string   `json:"state,omitempty"`
+	Content  Data     `json:"content,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	Markdown string   `json:"markdown"`
+	EditMode EditMode `json:"editMode"`
+	FindText string   `json:"findText,omitempty"`
+	ActorID  string   `json:"actorId,omitempty"`
+}
+
+// Updated is the document after an Update: its content, its markdown text
+// and, when the request had a state, the new state.
+type Updated struct {
+	Content Data   `json:"content"`
+	Text    string `json:"text"`
+	State   string `json:"state,omitempty"`
+}
+
+// Converter converts document content. Every method may fail when the
+// sidecar is unreachable, and callers report that as an internal error.
+type Converter interface {
+	// MarkdownToProsemirror parses markdown, as DocumentHelper's parser.
+	MarkdownToProsemirror(ctx context.Context, markdown string) (Data, error)
+	// ProsemirrorToMarkdown serializes content, with the title as a heading
+	// when title is set.
+	ProsemirrorToMarkdown(ctx context.Context, content Data, title string) (string, error)
+	// ProsemirrorToPlainText returns the text of content, for search.
+	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
+	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
+	StateToProsemirror(ctx context.Context, state string) (Data, error)
+	// ProsemirrorToState encodes content as base64 Y.js state.
+	ProsemirrorToState(ctx context.Context, content Data) (string, error)
+	// ApplyUpdate applies markdown to a document (documents.update with text).
+	ApplyUpdate(ctx context.Context, u Update) (*Updated, error)
+}
+
+// Collaboration notifies the collaboration server of changes made through
+// the API, replacing the Redis pub/sub of Outline's APIUpdateExtension and
+// AuthenticationExtension.
+type Collaboration interface {
+	// Reload makes connected editors load the document's stored state.
+	Reload(ctx context.Context, documentID string) error
+	// Disconnect closes editors whose access may have changed.
+	Disconnect(ctx context.Context, target DisconnectTarget) error
+}
+
+// DisconnectTarget selects the connections to close.
+type DisconnectTarget struct {
+	UserIDs      []string `json:"userIds,omitempty"`
+	GroupID      string   `json:"groupId,omitempty"`
+	CollectionID string   `json:"collectionId,omitempty"`
+	DocumentIDs  []string `json:"documentIds,omitempty"`
+}
+
+// Error is an error the sidecar answered with.
+type Error struct {
+	Status  int    `json:"-"`
+	ID      string `json:"error"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("sidecar: %s: %s", e.ID, e.Message) }
+
+// IsValidation reports whether err is the sidecar rejecting the input, such
+// as a patch whose findText is not in the document.
+func IsValidation(err error) bool {
+	var se *Error
+	return errors.As(err, &se) && se.Status == http.StatusBadRequest
+}
+
+// Sidecar calls the Node sidecar over HTTP.
+type Sidecar struct {
+	URL    string
+	Secret string
+	Client *http.Client
+}
+
+// NewSidecar returns a client for the sidecar at url, authenticated with
+// secret.
+func NewSidecar(url, secret string) *Sidecar {
+	return &Sidecar{
+		URL:    strings.TrimRight(url, "/"),
+		Secret: secret,
+		Client: &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+// SidecarFromEnv returns a client configured by SIDECAR_URL (default
+// http://127.0.0.1:3002) and SIDECAR_SECRET.
+func SidecarFromEnv() *Sidecar {
+	url := os.Getenv("SIDECAR_URL")
+	if url == "" {
+		url = "http://127.0.0.1:3002"
+	}
+	return NewSidecar(url, os.Getenv("SIDECAR_SECRET"))
+}
+
+func (s *Sidecar) call(ctx context.Context, method string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if s.Secret != "" {
+		req.Header.Set("Authorization", "Bearer "+s.Secret)
+	}
+	res, err := s.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("sidecar %s: %w", method, err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		return fmt.Errorf("sidecar %s: %w", method, err)
+	}
+	if res.StatusCode != http.StatusOK {
+		se := &Error{Status: res.StatusCode}
+		if json.Unmarshal(raw, se) != nil || se.ID == "" {
+			se.ID, se.Message = "sidecar_error", strings.TrimSpace(string(raw))
+		}
+		return se
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("sidecar %s: %w", method, err)
+	}
+	return nil
+}
+
+func (s *Sidecar) MarkdownToProsemirror(ctx context.Context, markdown string) (Data, error) {
+	var out struct{ Content Data }
+	err := s.call(ctx, "markdown.toProsemirror", map[string]any{"markdown": markdown}, &out)
+	return out.Content, err
+}
+
+func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, title string) (string, error) {
+	in := map[string]any{"content": content}
+	if title != "" {
+		in["title"] = title
+	}
+	var out struct{ Markdown string }
+	err := s.call(ctx, "prosemirror.toMarkdown", in, &out)
+	return out.Markdown, err
+}
+
+func (s *Sidecar) ProsemirrorToPlainText(ctx context.Context, content Data) (string, error) {
+	var out struct{ Text string }
+	err := s.call(ctx, "prosemirror.toPlainText", map[string]any{"content": content}, &out)
+	return out.Text, err
+}
+
+func (s *Sidecar) StateToProsemirror(ctx context.Context, state string) (Data, error) {
+	var out struct{ Content Data }
+	err := s.call(ctx, "state.toProsemirror", map[string]any{"state": state}, &out)
+	return out.Content, err
+}
+
+func (s *Sidecar) ProsemirrorToState(ctx context.Context, content Data) (string, error) {
+	var out struct{ State string }
+	err := s.call(ctx, "prosemirror.toState", map[string]any{"content": content}, &out)
+	return out.State, err
+}
+
+func (s *Sidecar) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
+	out := &Updated{}
+	if err := s.call(ctx, "documents.applyUpdate", u, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) Reload(ctx context.Context, documentID string) error {
+	return s.call(ctx, "collaboration.reload", map[string]any{"documentId": documentID}, nil)
+}
+
+func (s *Sidecar) Disconnect(ctx context.Context, target DisconnectTarget) error {
+	return s.call(ctx, "collaboration.disconnect", target, nil)
+}

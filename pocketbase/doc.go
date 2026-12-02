@@ -15,7 +15,7 @@ storage, search and collaboration follow.
     1764612100_outline_search.go adds the SQLite FTS5 search indexes,
     1764613000_unique_stars_pins_reactions.go unique indexes for stars, pins
     and reactions, 1764700000_accounts.go the accounts auth collection
-    for sign-in, and 1764710000_attachments_key_index.go an index for file
+    for sign-in, 1764710000_attachments_key_index.go an index for file
     lookups by storage key.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
@@ -28,6 +28,15 @@ storage, search and collaboration follow.
   - internal/repo/, internal/events/, internal/reqctx/,
     internal/fractional/: data access for stars, pins and reactions, with
     their hooks and audit events; see docs/data-access-spike.md.
+  - internal/policy/: Outline's collection and document policies, with the
+    membership ids that grant each ability; see Policies below.
+  - internal/present/: the Node presenters for users, collections,
+    documents, memberships and groups.
+  - internal/content/: the content conversions served by the Node sidecar
+    (markdown, ProseMirror, Y.js), its HTTP client and a test stub.
+  - internal/urls/: slugs, urlIds and frontend paths of documents and
+    collections, matching the Node server's.
+  - internal/testutil/: a migrated app and record helpers for tests.
   - internal/pgimport/: the import-postgres command, which copies an
     existing Outline Postgres database into PocketBase; see Importing from
     Postgres below.
@@ -72,7 +81,9 @@ migrations instead.
   - createdAt / updatedAt: autodate.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
-  - Boolean: bool.
+  - Boolean: bool. A nullable boolean without a default is json instead,
+    so it can hold null: collections.commenting uses null for "the team
+    setting applies".
   - tsvector: dropped. FTS5 tables kept up to date by triggers replace it
     (see Search).
   - Composite primary key (group_users): generated id plus a unique index on
@@ -193,6 +204,23 @@ Constraints this puts on later migrations:
     INSERT INTO _documents_fts(_documents_fts) VALUES ('rebuild'), and check
     it with INSERT INTO _documents_fts(_documents_fts, rank) VALUES
     ('integrity-check', 1).
+
+# Policies
+
+internal/policy ports server/policies/collection.ts and document.ts.
+LoadCollection and LoadDocument fetch the actor's user and group
+memberships, as Outline's withMembership scope does, and CollectionAbility
+or DocumentAbility answer for one action. CollectionPolicy and
+DocumentPolicy serialize every ability for API responses.
+
+Conditions return what Outline's and/or helpers return, not booleans: an
+ability granted by memberships is the list of those membership ids, which
+the web app uses to drop abilities when a membership goes away
+(PoliciesStore.removeForMembership). Every team is on the Community plan,
+as in a self-hosted Outline, so its only entitlement is document owners.
+
+policy.CanReadDocument and CanUpdateDocument take plain records, for the
+file routes and the collaboration server.
 
 # Sign-in
 

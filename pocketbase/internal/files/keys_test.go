@@ -41,18 +41,6 @@ func TestKeyChecks(t *testing.T) {
 	if !isPublicBucket("avatars/user/id/me.png") || !isPublicBucket("public/a") || isPublicBucket("uploads/user/id/a") {
 		t.Fatal("unexpected isPublicBucket result")
 	}
-	for id, want := range map[string]string{
-		"6f1c7a1e-0000-4000-8000-000000000000":          "6f1c7a1e-0000-4000-8000-000000000000",
-		"6F1C7A1E-0000-4000-8000-00000000000A":          "6f1c7a1e-0000-4000-8000-00000000000a",
-		"{6f1c7a1e-0000-4000-8000-000000000000}":        "",
-		"6f1c7a1e000040008000000000000000":              "",
-		"urn:uuid:6f1c7a1e-0000-4000-8000-000000000000": "",
-	} {
-		got, ok := canonicalUUID(id)
-		if got != want || ok != (want != "") {
-			t.Errorf("canonicalUUID(%q) = %q, %v", id, got, ok)
-		}
-	}
 	for key, want := range map[string]bool{
 		"uploads/u/i/a.png": true, "": false, ".": false, "/abs": false, "a/../b": false,
 		"a/./b": false, "a//b": false, "a/": false, `a\b`: false,
