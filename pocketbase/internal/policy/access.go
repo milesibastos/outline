@@ -2,14 +2,6 @@ package policy
 
 import "github.com/pocketbase/dbx"
 
-// inCollections matches documents whose collection matches a condition on
-// the collections table.
-type inCollections struct{ where dbx.Expression }
-
-func (e inCollections) Build(db *dbx.DB, params dbx.Params) string {
-	return "[[documents.outlineCollectionId]] IN (SELECT [[collections.id]] FROM {{collections}} WHERE " + e.where.Build(db, params) + ")"
-}
-
 // AccessibleCollections is the condition of Collection.accessibleIds on the
 // collections table (unaliased): the team's collections whose documents the
 // actor can read, deleted ones included only withDeleted (paranoid: false).
@@ -64,4 +56,13 @@ func AccessibleDocuments(actor *Actor, withDeleted bool) dbx.Expression {
 			dbx.NewExp("[[documents.outlineCollectionId]] = '' AND [[documents.createdById]] = {:accessUser}", dbx.Params{"accessUser": actor.ID()}),
 		),
 	)
+}
+
+// inCollections matches documents whose collection matches a condition on
+// the collections table.
+type inCollections struct{ where dbx.Expression }
+
+// Build is the IN condition with the collections subquery.
+func (e inCollections) Build(db *dbx.DB, params dbx.Params) string {
+	return "[[documents.outlineCollectionId]] IN (SELECT [[collections.id]] FROM {{collections}} WHERE " + e.where.Build(db, params) + ")"
 }

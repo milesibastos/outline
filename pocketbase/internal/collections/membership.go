@@ -15,6 +15,90 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
+// MembershipQuery is a collections.memberships or documents.memberships
+// request (and their group_memberships): the model's id, the member name
+// and permission filters, and the page.
+type MembershipQuery struct {
+	ID, Query, Permission string
+	Page                  api.Pagination
+}
+
+// ReadMembershipQuery reads a memberships request body.
+func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error) {
+	var q MembershipQuery
+	var err error
+	if q.ID, err = b.ID("id"); err != nil {
+		return q, err
+	}
+	if q.Query, err = b.String("query"); err != nil {
+		return q, err
+	}
+	if q.Permission, _, err = b.OneOf("permission", policy.Permissions...); err != nil {
+		return q, err
+	}
+	q.Page, err = api.Paginate(r.E, b)
+	return q, err
+}
+
+// ListUserMemberships responds with a page of the user memberships in
+// scope (an outlineCollectionId or documentId condition) and their users.
+// clientPaging pages like paginateQuery, see api.PageQuery; otherwise the
+// page is counted.
+func ListUserMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
+	pagination, ms, err := pageMemberships(r, q, userMember, scope, clientPaging)
+	if err != nil {
+		return err
+	}
+	userIDs := make([]string, len(ms))
+	for i, m := range ms {
+		userIDs[i] = m.GetString("userId")
+	}
+	users, err := present.ByID(r.E.App, "users", userIDs)
+	if err != nil {
+		return err
+	}
+	memberships := make([]any, len(ms))
+	presentedUsers := make([]any, len(ms))
+	for i, m := range ms {
+		memberships[i] = present.Membership(m)
+		presentedUsers[i] = present.User(users[m.GetString("userId")])
+	}
+	return api.OK(r.E, map[string]any{
+		"pagination": pagination,
+		"data":       map[string]any{"memberships": memberships, "users": presentedUsers},
+	})
+}
+
+// ListGroupMemberships is ListUserMemberships for group memberships.
+func ListGroupMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
+	pagination, ms, err := pageMemberships(r, q, groupMember, scope, clientPaging)
+	if err != nil {
+		return err
+	}
+	groupIDs := make([]string, len(ms))
+	for i, m := range ms {
+		groupIDs[i] = m.GetString("groupId")
+	}
+	byID, err := present.ByID(r.E.App, "groups", groupIDs)
+	if err != nil {
+		return err
+	}
+	memberships := make([]any, len(ms))
+	groupRecs := make([]*core.Record, len(ms))
+	for i, m := range ms {
+		memberships[i] = present.GroupMembership(m)
+		groupRecs[i] = byID[m.GetString("groupId")]
+	}
+	groups, err := present.Groups(r.E.App, groupRecs)
+	if err != nil {
+		return err
+	}
+	return api.OK(r.E, map[string]any{
+		"pagination": pagination,
+		"data":       map[string]any{"groupMemberships": memberships, "groups": groups},
+	})
+}
+
 // memberKind is a kind of membership: a user's or a group's.
 type memberKind struct {
 	table string
@@ -170,90 +254,6 @@ func userDefaultPermission(u *core.Record) string {
 		return policy.PermissionRead
 	}
 	return policy.PermissionReadWrite
-}
-
-// MembershipQuery is a collections.memberships or documents.memberships
-// request (and their group_memberships): the model's id, the member name
-// and permission filters, and the page.
-type MembershipQuery struct {
-	ID, Query, Permission string
-	Page                  api.Pagination
-}
-
-// ReadMembershipQuery reads a memberships request body.
-func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error) {
-	var q MembershipQuery
-	var err error
-	if q.ID, err = b.ID("id"); err != nil {
-		return q, err
-	}
-	if q.Query, err = b.String("query"); err != nil {
-		return q, err
-	}
-	if q.Permission, _, err = b.OneOf("permission", policy.Permissions...); err != nil {
-		return q, err
-	}
-	q.Page, err = api.Paginate(r.E, b)
-	return q, err
-}
-
-// ListUserMemberships responds with a page of the user memberships in
-// scope (an outlineCollectionId or documentId condition) and their users.
-// clientPaging pages like paginateQuery, see api.PageQuery; otherwise the
-// page is counted.
-func ListUserMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
-	pagination, ms, err := pageMemberships(r, q, userMember, scope, clientPaging)
-	if err != nil {
-		return err
-	}
-	userIDs := make([]string, len(ms))
-	for i, m := range ms {
-		userIDs[i] = m.GetString("userId")
-	}
-	users, err := present.ByID(r.E.App, "users", userIDs)
-	if err != nil {
-		return err
-	}
-	memberships := make([]any, len(ms))
-	presentedUsers := make([]any, len(ms))
-	for i, m := range ms {
-		memberships[i] = present.Membership(m)
-		presentedUsers[i] = present.User(users[m.GetString("userId")])
-	}
-	return api.OK(r.E, map[string]any{
-		"pagination": pagination,
-		"data":       map[string]any{"memberships": memberships, "users": presentedUsers},
-	})
-}
-
-// ListGroupMemberships is ListUserMemberships for group memberships.
-func ListGroupMemberships(r *service.Request, q MembershipQuery, scope dbx.HashExp, clientPaging bool) error {
-	pagination, ms, err := pageMemberships(r, q, groupMember, scope, clientPaging)
-	if err != nil {
-		return err
-	}
-	groupIDs := make([]string, len(ms))
-	for i, m := range ms {
-		groupIDs[i] = m.GetString("groupId")
-	}
-	byID, err := present.ByID(r.E.App, "groups", groupIDs)
-	if err != nil {
-		return err
-	}
-	memberships := make([]any, len(ms))
-	groupRecs := make([]*core.Record, len(ms))
-	for i, m := range ms {
-		memberships[i] = present.GroupMembership(m)
-		groupRecs[i] = byID[m.GetString("groupId")]
-	}
-	groups, err := present.Groups(r.E.App, groupRecs)
-	if err != nil {
-		return err
-	}
-	return api.OK(r.E, map[string]any{
-		"pagination": pagination,
-		"data":       map[string]any{"groupMemberships": memberships, "groups": groups},
-	})
 }
 
 // pageMemberships reads a page of memberships of a kind in scope, newest
