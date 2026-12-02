@@ -17,18 +17,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-type jobs struct {
-	mu    sync.Mutex
-	tasks []string
-}
-
-func (j *jobs) Enqueue(_ core.App, task string, _ any) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.tasks = append(j.tasks, task)
-	return nil
-}
-
 type published struct {
 	mu     sync.Mutex
 	events []string
@@ -50,7 +38,7 @@ func (p *published) has(name string) bool {
 type fixture struct {
 	app                          core.App
 	collab                       *content.Stub
-	jobs                         *jobs
+	jobs                         *testutil.Jobs
 	published                    *published
 	team                         *core.Record
 	admin, member, other, viewer *core.Record
@@ -60,7 +48,7 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
-	f := &fixture{app: app, collab: &content.Stub{}, jobs: &jobs{}, published: &published{}}
+	f := &fixture{app: app, collab: &content.Stub{}, jobs: &testutil.Jobs{}, published: &published{}}
 	deps := service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published}
 	events.Register(app, deps.Events, collections.Audited...)
 	collections.Register(app, deps)

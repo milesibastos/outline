@@ -48,8 +48,12 @@ func load(r *service.Request, app core.App, id, action string, withDeleted bool)
 var (
 	isPublished = dbx.NewExp("[[documents.publishedAt]] != ''")
 
+	// notTemplate leaves out templates, which are not Documents in
+	// Outline, even with drafts.
+	notTemplate = dbx.NewExp("[[documents.template]] = 0")
+
 	// listable leaves out templates and trial imports.
-	listable = dbx.NewExp("[[documents.template]] = 0 AND json_extract([[documents.sourceMetadata]], '$.trial') IS NULL")
+	listable = dbx.And(notTemplate, dbx.NewExp("json_extract([[documents.sourceMetadata]], '$.trial') IS NULL"))
 
 	// published is the Document default scope (publishedWhere).
 	published = dbx.And(isPublished, listable)
@@ -81,7 +85,8 @@ func isTrialImport(d *core.Record) bool {
 type query struct {
 	where []dbx.Expression
 
-	// includeDrafts drops the default scope's published condition.
+	// includeDrafts drops the default scope's published and trial
+	// conditions. Templates stay out.
 	includeDrafts bool
 
 	// withDeleted is paranoid: false, for deleted documents and documents
@@ -94,7 +99,9 @@ type query struct {
 
 func (q query) conditions(actor *policy.Actor) dbx.Expression {
 	conds := append([]dbx.Expression{policy.AccessibleDocuments(actor, q.withDeleted)}, q.where...)
-	if !q.includeDrafts {
+	if q.includeDrafts {
+		conds = append(conds, notTemplate)
+	} else {
 		conds = append(conds, published)
 	}
 	if !q.withDeleted {

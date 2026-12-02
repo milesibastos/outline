@@ -322,6 +322,15 @@ commit. Creating from a template or into a personal collection that does
 not exist yet is refused until templates and personal collections are
 ported.
 
+The trash (internal/documents/trash.go): documents.delete with permanent
+and EmptyTrashTask, which documents.empty_trash schedules, both go through
+PermanentlyDelete (documentPermanentDeleter). It detaches the children,
+deletes the documents with the rows that cascade from them, and schedules
+DeleteAttachmentTask (internal/files) for their attachments unless a
+document outside the batch mentions them. Outline looks for a mention in
+the search vector; here it is the id as an FTS5 phrase. The empty_trash
+event has the workspace as its model, where Outline leaves it empty.
+
 # Sign-in
 
 internal/auth signs people in through PocketBase, while Outline's workspace

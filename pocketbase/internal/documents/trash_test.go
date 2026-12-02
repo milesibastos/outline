@@ -37,15 +37,14 @@ func (f *fixture) attachment(t *testing.T, id, documentID string) {
 	testutil.Save(t, f.app, "attachments", map[string]any{"id": id, "teamId": f.team.Id, "userId": f.admin.Id, "documentId": documentID, "key": "uploads/" + id})
 }
 
-func (f *fixture) exists(collection, id string) bool {
-	_, err := f.app.FindRecordById(collection, id)
-	return err == nil
+func (f *fixture) exists(t *testing.T, collection, id string) bool {
+	return f.count(t, collection, dbx.HashExp{"id": id}) > 0
 }
 
 // deletedAttachments returns the attachments scheduled for deletion.
 func (f *fixture) deletedAttachments() []string {
 	var ids []string
-	for _, p := range f.jobs.named(files.DeleteAttachmentTask) {
+	for _, p := range f.jobs.Named(files.DeleteAttachmentTask) {
 		ids = append(ids, p.(files.DeleteAttachmentProps).AttachmentID)
 	}
 	slices.Sort(ids)
@@ -70,7 +69,7 @@ func TestPermanentDelete(t *testing.T) {
 	admin.Post("/api/documents.delete", map[string]any{"id": active.Id, "permanent": true}).Expect(t, http.StatusForbidden)
 
 	admin.Post("/api/documents.delete", map[string]any{"id": trashed.Id, "permanent": true}).Expect(t, http.StatusOK)
-	if f.exists("documents", trashed.Id) || f.exists("pins", pin.Id) {
+	if f.exists(t, "documents", trashed.Id) || f.exists(t, "pins", pin.Id) {
 		t.Fatal("expected the document and its pin deleted")
 	}
 	if got := f.find(t, "documents", child.Id).GetString("parentDocumentId"); got != "" {
@@ -96,11 +95,17 @@ func TestEmptyTrash(t *testing.T) {
 	f.doc(t, f.open, f.admin, "Template", map[string]any{"deletedAt": now, "template": true})
 	active := f.doc(t, f.open, f.admin, "Active", nil)
 
+	// Templates are not in the trash.
+	admin := f.as(t, f.admin)
+	if got := titles(admin.Post("/api/documents.deleted", map[string]any{"sort": "title", "direction": "ASC"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Closed", "Draft", "Open"}) {
+		t.Fatalf("unexpected trash %v", got)
+	}
+
 	f.as(t, f.member).Post("/api/documents.empty_trash", nil).Expect(t, http.StatusForbidden)
-	f.as(t, f.admin).Post("/api/documents.empty_trash", nil).Expect(t, http.StatusOK)
+	admin.Post("/api/documents.empty_trash", nil).Expect(t, http.StatusOK)
 
 	// Other users' drafts and templates are not in the admin's trash.
-	tasks := f.jobs.named("EmptyTrashTask")
+	tasks := f.jobs.Named("EmptyTrashTask")
 	if len(tasks) != 1 {
 		t.Fatalf("expected one EmptyTrashTask, got %v", tasks)
 	}
@@ -120,7 +125,7 @@ func TestEmptyTrash(t *testing.T) {
 	if err != nil || n != 3 {
 		t.Fatalf("expected 3 documents deleted, got %d, %v", n, err)
 	}
-	if f.exists("documents", open.Id) || !f.exists("documents", active.Id) {
+	if f.exists(t, "documents", open.Id) || !f.exists(t, "documents", active.Id) {
 		t.Fatal("expected the trash emptied and the active document kept")
 	}
 }

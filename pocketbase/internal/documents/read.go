@@ -373,16 +373,22 @@ func (h *handlers) archived(r *service.Request, b api.Body) error {
 	return listPage(r, b, q, true)
 }
 
+// trash is the user's trash: the deleted documents they can read, drafts
+// only their own or ones they are a member of.
+func trash(userID string) query {
+	return query{
+		where:         []dbx.Expression{dbx.NewExp("[[documents.deletedAt]] != ''"), readable(userID)},
+		includeDrafts: true,
+		withDeleted:   true,
+	}
+}
+
 func (h *handlers) deleted(r *service.Request, b api.Body) error {
 	filters, err := readFilters(b, deletedFilters)
 	if err != nil {
 		return err
 	}
-	q := query{
-		where:         []dbx.Expression{dbx.NewExp("[[documents.deletedAt]] != ''"), readable(r.Actor.ID())},
-		includeDrafts: true,
-		withDeleted:   true,
-	}
+	q := trash(r.Actor.ID())
 	if filters != nil {
 		q.where = append(q.where, filter.Where(filters, deletedFilters))
 	}

@@ -2,16 +2,13 @@ package documents
 
 import (
 	"context"
-	"encoding/json"
-	"regexp"
-	"slices"
-	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -44,12 +41,7 @@ func RegisterTasks(q *jobs.Queue) {
 func (h *handlers) emptyTrash(r *service.Request, _ api.Body) error {
 	// Read access alone does not allow a permanent delete, and the task
 	// deletes without a policy check.
-	q := query{
-		where:         []dbx.Expression{dbx.NewExp("[[documents.deletedAt]] != ''"), readable(r.Actor.ID()), dbx.HashExp{"documents.template": false}},
-		includeDrafts: true,
-		withDeleted:   true,
-	}
-	docs, err := q.find(r, 0, -1)
+	docs, err := trash(r.Actor.ID()).find(r, 0, -1)
 	if err != nil {
 		return err
 	}
@@ -107,7 +99,7 @@ func PermanentlyDelete(ctx context.Context, app core.App, queue service.Enqueuer
 		if err != nil || len(docs) == 0 {
 			return err
 		}
-		deletedIDs := make([]string, len(docs))
+		deletedIDs := make([]any, len(docs))
 		for i, d := range docs {
 			deletedIDs[i] = d.Id
 		}
@@ -115,7 +107,7 @@ func PermanentlyDelete(ctx context.Context, app core.App, queue service.Enqueuer
 			return err
 		}
 		_, err = tx.DB().Update(documentsName, dbx.Params{"parentDocumentId": ""},
-			dbx.In("parentDocumentId", list.ToInterfaceSlice(deletedIDs)...)).Execute()
+			dbx.In("parentDocumentId", deletedIDs...)).Execute()
 		if err != nil {
 			return err
 		}
@@ -124,41 +116,47 @@ func PermanentlyDelete(ctx context.Context, app core.App, queue service.Enqueuer
 			if err := tx.DeleteWithContext(ctx, d); err != nil {
 				return err
 			}
-			deleted++
 		}
+		deleted = len(docs)
 		return nil
 	})
 	return deleted, err
 }
 
-// attachmentRedirectRe is attachmentRedirectRegex.
-var attachmentRedirectRe = regexp.MustCompile(`(?i)/api/attachments\.redirect\?id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
-
 // deleteUnusedAttachments schedules the deletion of the attachments that
 // were uploaded to the documents or that their content links to, unless a
 // document outside the batch mentions them: content is easily copied
-// between documents.
-func deleteUnusedAttachments(app core.App, queue service.Enqueuer, docs []*core.Record, batch []string) error {
-	checked := map[string]bool{}
+// between documents. Like Outline, a mention is a match in the search
+// index, here the phrase of the id's parts.
+func deleteUnusedAttachments(app core.App, queue service.Enqueuer, docs []*core.Record, batch []any) error {
+	byTeam := map[string][]*core.Record{}
 	for _, d := range docs {
+		byTeam[d.GetString("teamId")] = append(byTeam[d.GetString("teamId")], d)
+	}
+	for teamID, docs := range byTeam {
+		var uploadedTo, linked []any
+		for _, d := range docs {
+			uploadedTo = append(uploadedTo, d.Id)
+			for _, id := range content.AttachmentIDs(content.Data(d.GetString("content"))) {
+				linked = append(linked, id)
+			}
+		}
 		var ids []string
 		err := app.DB().Select("id").From("attachments").
-			Where(dbx.HashExp{"teamId": d.GetString("teamId")}).
-			AndWhere(dbx.Or(dbx.HashExp{"documentId": d.Id}, dbx.In("id", list.ToInterfaceSlice(attachmentIDs(d))...))).
+			Where(dbx.HashExp{"teamId": teamID}).
+			AndWhere(dbx.Or(dbx.In("documentId", uploadedTo...), dbx.In("id", linked...))).
 			Column(&ids)
 		if err != nil {
 			return err
 		}
 		for _, id := range ids {
-			if checked[id] {
-				continue
-			}
-			checked[id] = true
 			var used int
-			err := app.DB().Select("count(*)").From(documentsName).
-				Where(dbx.HashExp{"teamId": d.GetString("teamId")}).
-				AndWhere(dbx.NotIn("id", list.ToInterfaceSlice(batch)...)).
-				AndWhere(dbx.NewExp("instr([[text]], {:attachment}) > 0", dbx.Params{"attachment": id})).
+			err := app.DB().Select("count(*)").From("_documents_fts").
+				InnerJoin("_documents_search_ids m", dbx.NewExp("[[m.rid]] = [[_documents_fts.rowid]]")).
+				InnerJoin(documentsName+" d", dbx.NewExp("[[d.id]] = [[m.id]]")).
+				Where(dbx.NewExp("_documents_fts MATCH {:match}", dbx.Params{"match": `"` + id + `"`})).
+				AndWhere(dbx.HashExp{"d.teamId": teamID}).
+				AndWhere(dbx.NotIn("d.id", batch...)).
 				Row(&used)
 			if err != nil {
 				return err
@@ -166,66 +164,11 @@ func deleteUnusedAttachments(app core.App, queue service.Enqueuer, docs []*core.
 			if used > 0 {
 				continue
 			}
-			props := files.DeleteAttachmentProps{TeamID: d.GetString("teamId"), AttachmentID: id}
+			props := files.DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}
 			if err := queue.Enqueue(app, files.DeleteAttachmentTask, props); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// attachmentIDs is ProsemirrorHelper.parseAttachmentIds: the attachments
-// that the document's links, images, videos and attachment nodes point at.
-func attachmentIDs(d *core.Record) []string {
-	var doc pmNode
-	if err := json.Unmarshal([]byte(d.GetString("content")), &doc); err != nil {
-		return nil
-	}
-	var urls []string
-	var walk func(n pmNode)
-	walk = func(n pmNode) {
-		for _, m := range n.Marks {
-			if m.Type == "link" {
-				urls = append(urls, m.Attrs.Href)
-			}
-		}
-		switch n.Type {
-		case "image", "video":
-			urls = append(urls, n.Attrs.Src)
-		case "attachment":
-			urls = append(urls, n.Attrs.Href)
-		}
-		for _, c := range n.Content {
-			walk(c)
-		}
-	}
-	walk(doc)
-	var ids []string
-	for _, u := range urls {
-		for _, m := range attachmentRedirectRe.FindAllStringSubmatch(u, -1) {
-			if id := strings.ToLower(m[1]); !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-	}
-	return ids
-}
-
-// pmNode is the part of a ProseMirror node that holds links.
-type pmNode struct {
-	Type    string   `json:"type"`
-	Attrs   pmAttrs  `json:"attrs"`
-	Marks   []pmMark `json:"marks"`
-	Content []pmNode `json:"content"`
-}
-
-type pmMark struct {
-	Type  string  `json:"type"`
-	Attrs pmAttrs `json:"attrs"`
-}
-
-type pmAttrs struct {
-	Href string `json:"href"`
-	Src  string `json:"src"`
 }
