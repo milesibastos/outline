@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -110,19 +111,12 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 	if urls.IsInternal(h.cfg.URL, escapeStrayPercents(rawURL)) {
 		return errors.New("the URL points at this server")
 	}
-	body, contentType, err := h.open(rawURL, maxSize)
-	if err != nil {
-		return err
-	}
+
 	// Download in full before storing, as storeFromUrl does: the download
 	// timeout then covers only the download, not a slow write to S3.
-	content, err := io.ReadAll(io.LimitReader(body, maxSize+1))
-	body.Close()
+	content, contentType, err := h.download(rawURL, maxSize)
 	if err != nil {
 		return err
-	}
-	if int64(len(content)) > maxSize {
-		return errTooLarge(maxSize)
 	}
 	if len(content) == 0 {
 		return errors.New("the file is empty")
@@ -136,15 +130,16 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 	return h.app.Save(rec)
 }
 
-// open returns the content and content type at rawURL: a data: URL, or a
-// remote URL fetched with the browser user agent.
-func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, error) {
+// download returns the content and content type at rawURL: a data: URL, or a
+// remote URL fetched with the browser user agent. It fails once the content
+// is over maxSize bytes, without reading the rest.
+func (h *handlers) download(rawURL string, maxSize int64) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
 		content, err := decodeBase64(data, maxSize)
 		if err != nil {
 			return nil, "", err
 		}
-		return io.NopCloser(bytes.NewReader(content)), contentType, nil
+		return content, contentType, nil
 	}
 
 	req, err := http.NewRequest(http.MethodGet, escapeStrayPercents(rawURL), nil)
@@ -156,11 +151,39 @@ func (h *handlers) open(rawURL string, maxSize int64) (io.ReadCloser, string, er
 	if err != nil {
 		return nil, "", err
 	}
+	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		res.Body.Close()
 		return nil, "", fmt.Errorf("error fetching URL to upload: %d", res.StatusCode)
 	}
-	return res.Body, cmp.Or(res.Header.Get("Content-Type"), defaultContentType), nil
+
+	// A declared length over the limit fails without downloading anything.
+	if res.ContentLength > maxSize {
+		return nil, "", errTooLarge(maxSize)
+	}
+	content, err := readAtMost(res.Body, maxSize)
+	if err != nil {
+		return nil, "", err
+	}
+	return content, cmp.Or(res.Header.Get("Content-Type"), defaultContentType), nil
+}
+
+// readAtMost reads r to the end, failing as soon as more than maxSize bytes
+// come instead of reading the rest.
+func readAtMost(r io.Reader, maxSize int64) ([]byte, error) {
+	// One byte past the limit tells a file over it from one that fills it.
+	// There is no byte past math.MaxInt64, and adding one would overflow.
+	limit := maxSize
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	content, err := io.ReadAll(io.LimitReader(r, limit))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(content)) > maxSize {
+		return nil, errTooLarge(maxSize)
+	}
+	return content, nil
 }
 
 // storedContentType returns the content type a downloaded file is stored
