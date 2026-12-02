@@ -60,7 +60,7 @@ func main() {
 	auth.Register(app, authConfig)
 	storage := files.Register(app)
 	files.RegisterTasks(queue)
-	cleanup.Register(queue, storage)
+	cleanup.Register(queue, storage, cleanup.PopularityConfigFromEnv())
 	collabConfig := collab.ConfigFromEnv(authConfig)
 	collabConfig.Publisher = queue
 	collab.Register(app, collabConfig)
