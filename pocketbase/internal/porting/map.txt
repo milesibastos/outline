@@ -115,12 +115,16 @@ ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
 dropped server/queues/processors/DebounceProcessor.ts    # jobs carry a delay and a key (internal/jobs)
 ported  server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/collab # F5.3: event driven, collab.RegisterProcessor
-partial server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/collections # exports enqueue their task; the zip tasks are F2.11
+ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/fileoperations/exporttasks.go
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
-todo    server/queues/tasks/{Export*,DocumentImportTask,*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+todo    server/queues/tasks/{*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+ported  server/queues/tasks/DocumentImportTask.ts   pocketbase/internal/documents/import.go # runs in the documents.import request
+ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go
+ported  server/queues/tasks/{ExportDocumentTreeTask,ExportMarkdownZipTask,ExportHTMLZipTask,ExportTextBundleZipTask,ExportOKFZipTask}.ts pocketbase/internal/documents/exporttasks.go pocketbase/internal/documents/okf.go
+ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/documents/json.go
 todo    server/queues/processors/*ImportsProcessor.ts # F2.11
 todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
@@ -161,7 +165,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go
-ported  server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go
+partial server/commands/{documentCreator,documentUpdater,personalCollectionLoader}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
@@ -170,7 +174,7 @@ ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/coll
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-todo    server/commands/documentImporter.ts         # F2.11
+ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; Go copies the images in between (content.ImageSources, files.CopyToAttachments)
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
@@ -195,7 +199,7 @@ ported  server/policies/integration.ts              pocketbase/internal/policy/i
 ported  server/policies/{star,pins}.ts              pocketbase/internal/policy/star.go pocketbase/internal/repo # the store enforces isOwner on stars.update and stars.delete (ownStar)
 ported  server/policies/comment.ts                  pocketbase/internal/policy/comment.go
 ported  server/policies/reaction.ts                 pocketbase/internal/repo pocketbase/internal/comments # the store checks ownership; reactions.list checks the comment
-partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
+ported  server/policies/fileOperation.ts            pocketbase/internal/policy/fileoperation.go
 ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
@@ -214,7 +218,7 @@ ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
 ported  server/presenters/{oauthClient,oauthAuthentication}.ts pocketbase/internal/present/oauth.go
 ported  server/presenters/integration.ts            pocketbase/internal/present/integration.go
-partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
+ported  server/presenters/fileOperation.ts          pocketbase/internal/present/fileoperation.go pocketbase/internal/fileoperations
 partial server/presenters/{notification,subscription}.ts pocketbase/internal/present/notification.go # comment and fileOperation are not embedded yet
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
@@ -229,7 +233,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.export and documents.import are F2.11
+partial server/routes/api/documents/**              pocketbase/internal/documents # waiting: searching a share (shareId, F3.3), creating from a template and into personal collections
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
@@ -247,7 +251,8 @@ ported  server/routes/api/searches/**               pocketbase/internal/searches
 ported  server/routes/api/urls/**                   pocketbase/internal/links # plugins pass their unfurl providers to links.Register
 ported  server/routes/api/relationships/**          pocketbase/internal/relationships
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
-todo    server/routes/api/{fileOperations,imports}/** # F3.9
+ported  server/routes/api/fileOperations/**         pocketbase/internal/fileoperations
+todo    server/routes/api/imports/**                # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations

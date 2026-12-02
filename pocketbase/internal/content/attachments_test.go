@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -22,5 +23,63 @@ func TestAttachmentIDs(t *testing.T) {
 	}
 	if got := content.AttachmentIDs(content.Data("not json")); got != nil {
 		t.Fatalf("expected no ids for invalid content, got %v", got)
+	}
+
+	// A text that is not a string does not hide the other nodes' links.
+	loose := content.Data(`{"type":"doc","content":[{"type":"text","text":5},{"type":"image","attrs":{"src":"/api/attachments.redirect?id=` + b + `"}}]}`)
+	if got := content.AttachmentIDs(loose); !slices.Equal(got, []string{b}) {
+		t.Fatalf("unexpected attachment ids %v", got)
+	}
+}
+
+func TestImageSources(t *testing.T) {
+	doc := content.Data(`{"type":"doc","content":[
+		{"type":"paragraph","content":[
+			{"type":"text","text":"first","marks":[{"type":"link","attrs":{"href":"https://x.test"}},{"type":"link","attrs":{"href":"data:text/plain;base64,eA=="}}]},
+			{"type":"text","text":"spec","marks":[{"type":"bold"},{"type":"link","attrs":{"href":"data:application/pdf;base64,eA=="}}]}
+		]},
+		{"type":"image","attrs":{"src":"https://x.test/a.png","alt":null}}
+	]}`)
+	want := []content.ImageSource{
+		{URL: "https://x.test/a.png", Name: "image"},
+		{URL: "data:application/pdf;base64,eA==", Name: "spec"},
+	}
+
+	// Only a node's first link mark counts, as in Outline.
+	if got := content.ImageSources(doc); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestSignAttachmentURLs(t *testing.T) {
+	const id = "0b4f1c1e-0000-4000-8000-0000000000a1"
+	const other = "0b4f1c1e-0000-4000-8000-0000000000a2"
+	redirect := "/api/attachments.redirect?id=" + id
+	data := content.Data(`{"type":"doc","content":[` +
+		`{"type":"image","attrs":{"src":"https://outline.test` + redirect + `&size=2","href":"` + redirect + `"}},` +
+		`{"type":"attachment","attrs":{"href":"` + redirect + `"}},` +
+		`{"type":"attachment","attrs":{"href":"/api/attachments.redirect?id=` + other + `"}},` +
+		`{"type":"paragraph","content":[{"type":"text","text":"` + redirect + `","marks":[{"type":"link","attrs":{"href":"` + strings.ToUpper(redirect[:5]) + redirect[5:] + `"}}]}]}]}`)
+	got, err := content.Apply(data, content.SignAttachmentURLs(map[string]string{id: "SIGNED"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The image's src is signed and its href kept, as in Node; text and
+	// attachments that are not in the map are left alone.
+	want := `{"content":[` +
+		`{"attrs":{"href":"` + redirect + `","src":"SIGNED"},"type":"image"},` +
+		`{"attrs":{"href":"SIGNED"},"type":"attachment"},` +
+		`{"attrs":{"href":"/api/attachments.redirect?id=` + other + `"},"type":"attachment"},` +
+		`{"content":[{"marks":[{"attrs":{"href":"SIGNED"},"type":"link"}],"text":"` + redirect + `","type":"text"}],"type":"paragraph"}],"type":"doc"}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestMarkdownTitle(t *testing.T) {
+	for icon, want := range map[string]string{"🗺️": "🗺️ Plan", "": "Plan", "bookmark": "Plan", "face-laugh": "Plan", "0b4f1c1e-0000-4000-8000-0000000000a1": "Plan"} {
+		if got := content.MarkdownTitle("Plan", icon); got != want {
+			t.Errorf("MarkdownTitle(%q) = %q, want %q", icon, got, want)
+		}
 	}
 }

@@ -1,7 +1,9 @@
 package files_test
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -740,6 +742,14 @@ func TestStorage(t *testing.T) {
 	if err != nil || string(data) != "abc" {
 		t.Fatalf("read %q, err %v", data, err)
 	}
+
+	// ReadAtMost stops reading at its limit.
+	if data, err := s.ReadAtMost(context.Background(), "public/a/b/d.txt", 3); err != nil || string(data) != "abc" {
+		t.Fatalf("read %q, err %v", data, err)
+	}
+	if _, err := s.ReadAtMost(context.Background(), "public/a/b/d.txt", 2); !errors.Is(err, files.ErrTooLarge) {
+		t.Fatalf("expected ErrTooLarge, got %v", err)
+	}
 	if err := s.Delete("public/a/b/missing.txt"); err != nil {
 		t.Fatalf("deleting a missing file should succeed: %v", err)
 	}
@@ -800,5 +810,58 @@ func TestStorage(t *testing.T) {
 	expectStatus(t, res, http.StatusInternalServerError, "internal_server_error")
 	if cc, ct := res.Header().Get("Cache-Control"), res.Header().Get("Content-Type"); strings.Contains(cc, "immutable") || ct != "application/json" {
 		t.Fatalf("error served with Cache-Control %q and Content-Type %q", cc, ct)
+	}
+}
+
+func TestArchive(t *testing.T) {
+	e := newEnv(t)
+	attachments, err := e.app.FindCachedCollectionByNameOrId("attachments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	png := core.NewRecord(attachments)
+	png.Set("key", "uploads/u/a/map.png")
+	png.Set("contentType", "image/png")
+	if err := e.storage.Store(png.GetString("key"), []byte("image-data")); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	z := files.NewArchive(context.Background(), &buf, e.storage, e.app.Logger())
+	if err := z.Attachment(png, "map.png"); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.File("doc.md", []byte("text"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Entries are streamed with a data descriptor, which readers that do
+	// not read the central directory only accept on deflated entries.
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.File {
+		if f.Method != zip.Deflate {
+			t.Errorf("entry %s has method %d", f.Name, f.Method)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(rc)
+		if want := map[string]string{"map.png": "image-data", "doc.md": "text"}[f.Name]; string(data) != want {
+			t.Errorf("entry %s is %q", f.Name, data)
+		}
+	}
+
+	// A cancelled export stops before reading another attachment.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := files.NewArchive(ctx, io.Discard, e.storage, e.app.Logger()).Attachment(png, "map.png"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }

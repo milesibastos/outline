@@ -160,7 +160,7 @@ func presentRevision(ctx context.Context, app core.App, conv content.Converter, 
 			return nil, err
 		}
 	}
-	text, err := conv.ProsemirrorToMarkdown(ctx, data, "")
+	text, err := conv.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{})
 	if err != nil {
 		return nil, err
 	}

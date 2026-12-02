@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
@@ -34,6 +35,11 @@ type Config struct {
 	ImportMaxSize          int64
 	WorkspaceImportMaxSize int64
 
+	// ExportMaxSize is the most bytes of attachments a workspace export may
+	// include (MAXIMUM_EXPORT_SIZE). Outline defaults it to the machine's
+	// memory; here 0, the default, means no limit.
+	ExportMaxSize int64
+
 	// DefaultACL is the ACL of non-avatar attachments (AWS_S3_ACL).
 	DefaultACL string
 
@@ -55,6 +61,11 @@ type Config struct {
 	// FetchClient downloads the files of attachments.createFromUrl.
 	// Defaults to NewFetchClient.
 	FetchClient *http.Client
+
+	// RequestTimeout is REQUEST_TIMEOUT, in milliseconds in the environment:
+	// the time an import shares between downloading its images. Defaults to
+	// 10 seconds.
+	RequestTimeout time.Duration
 }
 
 // ConfigFromEnv builds a Config from Outline's environment variables, with
@@ -73,16 +84,18 @@ func ConfigFromEnv() Config {
 		UploadMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE"),
 		ImportMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		WorkspaceImportMaxSize: firstInt(defaultMaxSize, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
+		ExportMaxSize:          firstInt(0, "MAXIMUM_EXPORT_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
+		RequestTimeout:         time.Duration(firstInt(0, "REQUEST_TIMEOUT")) * time.Millisecond,
 		Auth:                   auth.ConfigFromEnv(),
 	}
-	c.withDefaults()
+	c.WithDefaults()
 	return c
 }
 
-// withDefaults fills in unset fields with the Node server's defaults: a
+// WithDefaults fills in unset fields with the Node server's defaults: a
 // 1MB upload limit, which the import limits fall back to, and private ACLs.
-func (c *Config) withDefaults() {
+func (c *Config) WithDefaults() {
 	c.KeyPrefix = strings.Trim(c.KeyPrefix, "/")
 	if c.UploadMaxSize <= 0 {
 		c.UploadMaxSize = defaultMaxSize
@@ -107,6 +120,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.FetchClient == nil {
 		c.FetchClient = NewFetchClient()
+	}
+	if c.RequestTimeout <= 0 {
+		c.RequestTimeout = 10 * time.Second
 	}
 }
 
