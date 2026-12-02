@@ -114,16 +114,21 @@ func (h *handlers) uploadFromURL(rec *core.Record, rawURL string, maxSize int64)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	contentType = storedContentType(contentType)
-	content := &limitedReader{r: body, remaining: maxSize}
-	if err := h.storage.StoreReader(rec.GetString("key"), content, contentType); err != nil {
+	// Download in full before storing, as storeFromUrl does: the download
+	// timeout then covers only the download, not a slow write to S3.
+	content, err := io.ReadAll(&limitedReader{r: body, remaining: maxSize})
+	body.Close()
+	if err != nil {
 		return err
 	}
-	if content.read == 0 {
+	if len(content) == 0 {
 		return errors.New("the file is empty")
 	}
-	rec.Set("size", content.read)
+	contentType = storedContentType(contentType)
+	if err := h.storage.StoreReader(rec.GetString("key"), bytes.NewReader(content), contentType); err != nil {
+		return err
+	}
+	rec.Set("size", len(content))
 	rec.Set("contentType", contentType)
 	return h.app.Save(rec)
 }
@@ -261,7 +266,7 @@ func errTooLarge(maxSize int64) error {
 }
 
 // limitedReader reads r, counting the bytes, and fails once more than
-// remaining bytes come, so the store aborts the write.
+// remaining bytes come.
 type limitedReader struct {
 	r         io.Reader
 	remaining int64
