@@ -448,9 +448,10 @@ func (h *handlers) drafts(r *service.Request, b api.Body) error {
 
 func (h *handlers) info(r *service.Request, b api.Body) error {
 	if b.Set("shareId") {
-		// Public shares are served by the shares endpoints once they are
-		// ported.
-		return api.InvalidRequestError("shareId is not supported yet")
+		return h.shareInfo(r, b)
+	}
+	if r.Actor == nil {
+		return api.AuthenticationError("Authentication required")
 	}
 
 	// A null id fails zodIdType().optional() before the refine runs.

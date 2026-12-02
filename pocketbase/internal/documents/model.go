@@ -124,10 +124,19 @@ type query struct {
 
 	// order is the ORDER BY, see orderBy.
 	order []string
+
+	// teamID, when set, scopes the query to the team in place of the
+	// documents the actor can access, for a search of a public share that
+	// was authorized before (searchForTeam).
+	teamID string
 }
 
 func (q query) conditions(actor *policy.Actor) dbx.Expression {
-	conds := append([]dbx.Expression{policy.AccessibleDocuments(actor, q.withDeleted)}, q.where...)
+	access := policy.AccessibleDocuments(actor, q.withDeleted)
+	if q.teamID != "" {
+		access = dbx.HashExp{"documents.teamId": q.teamID}
+	}
+	conds := append([]dbx.Expression{access}, q.where...)
 	if q.includeDrafts {
 		conds = append(conds, notTemplate)
 	} else {

@@ -23,7 +23,7 @@ import (
 // sent, and otherwise the share of a collection or document, with the
 // share it inherits from a parent, for the share popover.
 func (h *handlers) info(r *service.Request, b api.Body) error {
-	id, err := readShareID(b, "id", true)
+	id, err := ReadID(b, "id", true)
 	if err != nil {
 		return err
 	}
@@ -68,10 +68,10 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	})
 }
 
-// readShareID reads a zodShareIdType key: a uuid, in the lowercase form ids
+// ReadID reads a zodShareIdType key: a uuid, in the lowercase form ids
 // are stored in, or a share slug. It is "" when the key is not set and
 // optional.
-func readShareID(b api.Body, key string, optional bool) (string, error) {
+func ReadID(b api.Body, key string, optional bool) (string, error) {
 	if optional && !b.Set(key) {
 		return "", nil
 	}

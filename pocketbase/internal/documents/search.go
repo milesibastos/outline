@@ -20,6 +20,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -78,14 +79,23 @@ type searchRequest struct {
 	// matches quoted phrases on.
 	schema filter.Schema
 	page   api.Pagination
+
+	// share is the public share searched, nil for a member's search.
+	share *shares.Public
 }
 
-func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
-	if b.Set("shareId") {
-		// Searching a public share is served once shares are ported.
-		return nil, api.InvalidRequestError("shareId is not supported yet")
+// readSearch reads a search of what the actor can read, or of share when
+// set, which a caller who is not signed in may search.
+func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRequest, error) {
+	// search_titles accepts a shareId too, but does not use it.
+	if _, err := shares.ReadID(b, "shareId", true); err != nil {
+		return nil, err
 	}
-	s := &searchRequest{}
+	s := &searchRequest{share: share}
+	teamID := r.Actor.TeamID()
+	if share != nil {
+		teamID = share.Share.GetString("teamId")
+	}
 	var err error
 	if s.query, err = b.String("query"); err != nil {
 		return nil, err
@@ -110,7 +120,7 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 	}
 
 	subtrees := map[string][]string{}
-	s.schema = searchFilters(r.Actor.TeamID(), subtrees)
+	s.schema = searchFilters(teamID, subtrees)
 	filters, err := readFilters(b, s.schema)
 	switch {
 	case err != nil:
@@ -126,6 +136,9 @@ func readSearch(r *service.Request, b api.Body) (*searchRequest, error) {
 		s.filters = []filter.Node{*filters}
 	}
 	s.schema["text"] = filter.Field{Kind: filter.String}
+	if share != nil {
+		return s, s.scopeToShare(r, subtrees)
+	}
 
 	// authorizeFilterFields and expandDocumentIdLeaves: the actor must read
 	// the collections and documents the filters name.
@@ -219,6 +232,9 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 // are a member of, without templates and trial imports.
 func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) query {
 	q := query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
+	if s.share != nil {
+		q = s.shareScope()
+	}
 	if n := filter.Combine(slices.Concat(s.filters, extra)); n != nil {
 		q.where = append(q.where, filter.Where(n, s.schema))
 	}
@@ -233,7 +249,7 @@ func (s *searchRequest) order() []string {
 // --- documents.search_titles -----------------------------------------------
 
 func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
-	s, err := readSearch(r, b)
+	s, err := readSearch(r, b, nil)
 	if err != nil {
 		return err
 	}
@@ -268,7 +284,23 @@ func titleContains(text string) dbx.Expression {
 
 func (h *handlers) search(r *service.Request, b api.Body) error {
 	startedAt := time.Now()
-	s, err := readSearch(r, b)
+	var share *shares.Public
+	var shareID string
+	if b.Set("shareId") {
+		var err error
+		if shareID, err = shares.ReadID(b, "shareId", false); err != nil {
+			return err
+		}
+		if share, err = h.loadShare(r, shareID, ""); err != nil {
+			return err
+		}
+		if share.Share.GetString("documentId") != "" && !share.Share.GetBool("includeChildDocuments") {
+			return api.InvalidRequestError("Child documents cannot be searched")
+		}
+	} else if r.Actor == nil {
+		return api.AuthenticationError("Authentication error")
+	}
+	s, err := readSearch(r, b, share)
 	if err != nil {
 		return err
 	}
@@ -281,8 +313,22 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	for i, res := range results {
 		docs[i] = res.doc
 	}
-	presented, err := r.Present.Documents(r.Ctx, docs, present.DocumentOptions{})
-	if err != nil {
+	isPublic := false
+	if share != nil {
+		if isPublic, err = cannotReadShare(r, share); err != nil {
+			return err
+		}
+	}
+	var presented []map[string]any
+	if isPublic {
+		opts := h.publicOptions(share, shareID)
+		presented = make([]map[string]any, len(docs))
+		for i, d := range docs {
+			if presented[i], err = r.Present.PublicDocument(r.Ctx, d.Record, opts); err != nil {
+				return err
+			}
+		}
+	} else if presented, err = r.Present.Documents(r.Ctx, docs, present.DocumentOptions{}); err != nil {
 		return err
 	}
 	var context *contextMatcher
@@ -301,14 +347,22 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 
 	// Later pages of the same search are not recorded again.
 	if s.query != "" && s.page.Offset == 0 {
-		if err := recordSearchQuery(r, s.query, total, time.Since(startedAt)); err != nil {
+		teamID, recordedShare := r.Actor.TeamID(), ""
+		if share != nil {
+			teamID, recordedShare = share.Share.GetString("teamId"), share.Share.Id
+		}
+		if err := recordSearchQuery(r, teamID, recordedShare, s.query, total, time.Since(startedAt)); err != nil {
 			r.E.App.Logger().Warn("Failed to record search query", "error", err)
 		}
+	}
+	var policies any
+	if r.Actor != nil {
+		policies = policy.DocumentPolicies(r.Actor, docs)
 	}
 	return api.OK(r.E, map[string]any{
 		"pagination": s.page.Page(total),
 		"data":       data,
-		"policies":   policy.DocumentPolicies(r.Actor, docs),
+		"policies":   policies,
 	})
 }
 
@@ -438,9 +492,9 @@ func searchError(err error) error {
 }
 
 // recordSearchQuery is SearchQuery.record: a search that refines the
-// actor's previous one, made from the same source within the recency
-// window, updates it.
-func recordSearchQuery(r *service.Request, query string, results int, took time.Duration) error {
+// actor's previous one in the team, made from the same source on the same
+// share (shareID, "" for none) within the recency window, updates it.
+func recordSearchQuery(r *service.Request, teamID, shareID, query string, results int, took time.Duration) error {
 	app := r.E.App
 	source := "app"
 	if a, ok := reqctx.ActorFrom(r.Ctx); ok && a.AuthType != "" {
@@ -450,7 +504,7 @@ func recordSearchQuery(r *service.Request, query string, results int, took time.
 	since := types.NowDateTime().Add(-searchQueryWindow).String()
 	var existing []*core.Record
 	err := app.RecordQuery("search_queries").
-		AndWhere(dbx.HashExp{"teamId": r.Actor.TeamID(), "userId": r.Actor.ID(), "shareId": "", "source": source}).
+		AndWhere(dbx.HashExp{"teamId": teamID, "userId": r.Actor.ID(), "shareId": shareID, "source": source}).
 		AndWhere(dbx.NewExp("[[createdAt]] >= {:since}", dbx.Params{"since": since})).
 		OrderBy("[[createdAt]] DESC").Limit(1).All(&existing)
 	if err != nil {
@@ -463,8 +517,9 @@ func recordSearchQuery(r *service.Request, query string, results int, took time.
 		if rec, err = records.NewIn(app, "search_queries"); err != nil {
 			return err
 		}
-		rec.Set("teamId", r.Actor.TeamID())
+		rec.Set("teamId", teamID)
 		rec.Set("userId", r.Actor.ID())
+		rec.Set("shareId", shareID)
 		rec.Set("source", source)
 	}
 	rec.Set("query", query)

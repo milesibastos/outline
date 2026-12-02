@@ -29,6 +29,10 @@ type PublicOptions struct {
 	// SignURL signs a storage key for SignedURLExpiry, so attachments load
 	// without a session.
 	SignURL func(key string) (string, error)
+
+	// BacklinkIDs are included as backlinkIds when set: the documents of
+	// the shared tree that link to the document.
+	BacklinkIDs []string
 }
 
 // PublicDocument is presentDocument with isPublic: the fields a share
@@ -67,6 +71,9 @@ func (p *Presenter) PublicDocument(ctx context.Context, d *core.Record, opts Pub
 	}
 	if opts.IncludeUpdatedAt {
 		res["updatedAt"] = Time(d.GetDateTime("updatedAt"))
+	}
+	if opts.BacklinkIDs != nil {
+		res["backlinkIds"] = opts.BacklinkIDs
 	}
 	if p.asData() {
 		res["data"] = data

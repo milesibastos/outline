@@ -343,9 +343,10 @@ and documents they are a member of, and the default scope hides drafts,
 templates and trial imports. Outline's NULL ordering is kept (NULLs last
 ascending, first descending), and when the web app sends x-client-version
 a page fetches one extra row instead of counting, as paginateQuery does.
-documents.info answers for ids and urlId slugs only; shared links wait
-for the shares endpoints, as does searching a share (documents.search with
-shareId).
+documents.info and documents.search also serve a public share's pages
+with a shareId, to callers who are not signed in: the share is loaded as
+shares.info loads it, and a viewer who cannot read its documents as a
+member gets their public form.
 
 The Document model's hooks are record hooks on documents (bindHooks in
 internal/documents): every save fills the urlId and version, limits the

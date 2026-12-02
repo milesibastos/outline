@@ -113,7 +113,7 @@ func checkIPLimit(e *core.RecordEvent) error {
 // --- shares.subscribe ------------------------------------------------------
 
 func (h *handlers) subscribe(r *service.Request, b api.Body) error {
-	shareID, err := readShareID(b, "shareId", false)
+	shareID, err := ReadID(b, "shareId", false)
 	if err != nil {
 		return err
 	}
