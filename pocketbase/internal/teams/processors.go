@@ -14,9 +14,13 @@ import (
 
 // RegisterTasks registers ApiKeyCleanupProcessor on q.
 func RegisterTasks(q *jobs.Queue) {
-	q.ProcessorIf("ApiKeyCleanupProcessor", []string{"teams.update"},
-		apiKeysTurnedOff,
+	// Not ProcessorIf: the published event holds the changed preferences as
+	// raw JSON, and processors get them decoded from the job's payload.
+	q.Processor("ApiKeyCleanupProcessor", []string{"teams.update"},
 		func(_ context.Context, app core.App, ev events.Event) error {
+			if !apiKeysTurnedOff(ev) {
+				return nil
+			}
 			n, err := deleteMemberAPIKeys(app, ev.TeamID)
 			if n > 0 {
 				app.Logger().Info("Deleted API keys for non-admin users", "teamId", ev.TeamID, "count", n)
@@ -27,7 +31,7 @@ func RegisterTasks(q *jobs.Queue) {
 
 // apiKeysTurnedOff reports whether a teams.update event turned off the
 // preference that lets members create API keys.
-func apiKeysTurnedOff(_ core.App, ev events.Event) bool {
+func apiKeysTurnedOff(ev events.Event) bool {
 	if ev.Changes == nil {
 		return false
 	}

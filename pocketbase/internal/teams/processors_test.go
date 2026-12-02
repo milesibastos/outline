@@ -1,6 +1,7 @@
 package teams_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -40,8 +41,9 @@ func TestApiKeyCleanupProcessor(t *testing.T) {
 		}
 		defer q.Stop()
 		err := q.Publish(app, events.Event{Name: "teams.update", TeamID: team.Id, ModelID: team.Id, Changes: &events.Changes{
-			Attributes: map[string]any{"preferences": map[string]any{"membersCanCreateApiKey": allowed}},
-			Previous:   map[string]any{"preferences": map[string]any{"membersCanCreateApiKey": !allowed}},
+			// As events.Register diffs a JSON field: raw JSON.
+			Attributes: map[string]any{"preferences": types.JSONRaw(fmt.Sprintf(`{"membersCanCreateApiKey":%t}`, allowed))},
+			Previous:   map[string]any{"preferences": types.JSONRaw(fmt.Sprintf(`{"membersCanCreateApiKey":%t}`, !allowed))},
 		}})
 		if err != nil {
 			t.Fatal(err)
