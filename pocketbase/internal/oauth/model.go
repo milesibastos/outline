@@ -139,23 +139,6 @@ func NewClient(app core.App, secretKey string, data map[string]any) (Client, str
 	return c, token, nil
 }
 
-// findClient returns the first live client matching where, or nil.
-func findClient(app core.App, where dbx.Expression) (*Client, error) {
-	r := &core.Record{}
-	err := app.RecordQuery(ClientsCollection).
-		AndWhere(where).
-		AndWhere(dbx.HashExp{"deletedAt": ""}).
-		Limit(1).
-		One(r)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &Client{r}, nil
-}
-
 // FindClient finds a live client by its record id, or returns nil.
 func FindClient(app core.App, id string) (*Client, error) {
 	return findClient(app, dbx.HashExp{"id": id})
@@ -174,10 +157,39 @@ func FindClientByRegistrationToken(app core.App, token string) (*Client, error) 
 		dbx.Params{"hash": security.SHA256(token)}))
 }
 
-// validateClient checks a client as OAuthClient's column validators do. An
-// error is an *api.Error, worded as the Node API words a Sequelize
-// validation error: "<message> (<field>)".
-func validateClient(c Client) error {
+// findClient returns the first live client matching where, or nil.
+func findClient(app core.App, where dbx.Expression) (*Client, error) {
+	r := &core.Record{}
+	err := app.RecordQuery(ClientsCollection).
+		AndWhere(where).
+		AndWhere(dbx.HashExp{"deletedAt": ""}).
+		Limit(1).
+		One(r)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Client{r}, nil
+}
+
+// changedFields reports which fields of r a save validates: every field of
+// a new record, and only the changed fields of an existing one, as
+// Sequelize validates only the fields a save writes. Data saved before a
+// validator existed, such as imported records, stays editable and deletable.
+func changedFields(r *core.Record) func(field string) bool {
+	if r.IsNew() {
+		return func(string) bool { return true }
+	}
+	orig := r.Original()
+	return func(field string) bool { return r.GetString(field) != orig.GetString(field) }
+}
+
+// validateClient checks a client as OAuthClient's column validators do,
+// for the fields changed reports. An error is an *api.Error, worded as the
+// Node API words a Sequelize validation error: "<message> (<field>)".
+func validateClient(c Client, changed func(field string) bool) error {
 	invalid := func(field, msg string) error { return api.ValidationError("%s (%s)", msg, field) }
 	tooLong := func(field string, max int) error {
 		return invalid(field, fmt.Sprintf("%s must be %d characters or less", field, max))
@@ -185,8 +197,9 @@ func validateClient(c Client) error {
 	length := func(field string) int { return len([]rune(c.GetString(field))) }
 
 	name := c.GetString("name")
+
 	// MCP clients often include their endpoint in the name.
-	if !c.IsMCP() && ContainsURL(name) {
+	if changed("name") && !c.IsMCP() && ContainsURL(name) {
 		return invalid("name", "Must not contain a URL")
 	}
 	for _, f := range []struct {
@@ -201,6 +214,9 @@ func validateClient(c Client) error {
 		{"developerUrl", MaxDeveloperURLLength, false, true},
 		{"avatarUrl", MaxAvatarURLLength, false, true},
 	} {
+		if !changed(f.name) {
+			continue
+		}
 		value := c.GetString(f.name)
 		if f.noURL && ContainsURL(value) {
 			return invalid(f.name, "Must not contain a URL")
@@ -212,11 +228,14 @@ func validateClient(c Client) error {
 			return tooLong(f.name, f.max)
 		}
 	}
-	if length("clientId") > MaxClientIDLength {
+	if changed("clientId") && length("clientId") > MaxClientIDLength {
 		return tooLong("clientId", MaxClientIDLength)
 	}
-	if t := c.GetString("clientType"); t != ClientConfidential && t != ClientPublic {
+	if t := c.GetString("clientType"); changed("clientType") && t != ClientConfidential && t != ClientPublic {
 		return invalid("clientType", "Validation isIn on clientType failed")
+	}
+	if !changed("redirectUris") {
+		return nil
 	}
 	return validateRedirectURIs(c.RedirectURIs())
 }

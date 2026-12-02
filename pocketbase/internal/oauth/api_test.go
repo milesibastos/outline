@@ -356,6 +356,17 @@ func TestUpdateClient(t *testing.T) {
 	f.as(t, f.otherCreator).Post("/api/oauthClients.update", map[string]any{"id": c.Id, "name": "x"}).Expect(t, http.StatusForbidden)
 	dcr := f.client(t, clientOpts{team: f.team})
 	f.as(t, f.admin).Post("/api/oauthClients.update", map[string]any{"id": dcr.Id, "name": "x"}).Expect(t, http.StatusForbidden)
+
+	// An update that changes nothing records no event, and null is refused
+	// for fields the schema only makes optional.
+	before := f.published.count("oauthClients.update")
+	f.as(t, f.admin).Post("/api/oauthClients.update", map[string]any{"id": c.Id, "name": "Renamed"}).Expect(t, http.StatusOK)
+	if f.published.count("oauthClients.update") != before {
+		t.Fatal("an unchanged update recorded an event")
+	}
+	for _, key := range []string{"clientType", "name", "redirectUris", "published"} {
+		f.as(t, f.admin).Post("/api/oauthClients.update", map[string]any{"id": c.Id, key: nil}).Expect(t, http.StatusBadRequest)
+	}
 }
 
 func TestRotateSecret(t *testing.T) {
@@ -468,6 +479,41 @@ func TestDeleteAuthentications(t *testing.T) {
 
 	// An API key cannot revoke grants.
 	f.withAPIKey(t, f.user, "write").Post("/api/oauthAuthentications.delete", map[string]any{"oauthClientId": c.Id}).Expect(t, http.StatusForbidden)
+
+	// A null scope is refused, not taken as every scope.
+	f.authentication(t, c, f.user, "read")
+	f.as(t, f.user).Post("/api/oauthAuthentications.delete", map[string]any{"oauthClientId": c.Id, "scope": nil}).Expect(t, http.StatusBadRequest)
+	if len(liveGrants(t, f.app, f.user, c)) != 1 {
+		t.Fatal("a null scope revoked grants")
+	}
+}
+
+// Like Sequelize, saves validate only the fields they change, so a grant or
+// client stored before a validator existed can still be revoked or deleted.
+func TestLegacyRecordsStayDeletable(t *testing.T) {
+	f := setup(t)
+	c := f.client(t, clientOpts{team: f.team, creator: f.user})
+	legacy := f.authentication(t, c, f.user, "read")
+	legacy.Set("scope", []string{"documents:read,documents:write"})
+	if err := f.app.SaveNoValidate(legacy); err != nil {
+		t.Fatal(err)
+	}
+	f.as(t, f.user).Post("/api/oauthAuthentications.delete", map[string]any{"oauthClientId": c.Id}).Expect(t, http.StatusOK)
+	if len(liveGrants(t, f.app, f.user, c)) != 0 {
+		t.Fatal("the grant with a legacy scope was not revoked")
+	}
+
+	named := f.client(t, clientOpts{team: f.team, creator: f.admin})
+	named.Set("name", "Visit https://example.com")
+	if err := f.app.SaveNoValidate(named.Record); err != nil {
+		t.Fatal(err)
+	}
+	f.as(t, f.admin).Post("/api/oauthClients.update", map[string]any{"id": named.Id, "published": true}).Expect(t, http.StatusOK)
+	f.as(t, f.admin).Post("/api/oauthClients.delete", map[string]any{"id": named.Id}).Expect(t, http.StatusOK)
+
+	// A change to the field is still validated.
+	other := f.client(t, clientOpts{team: f.team, creator: f.admin})
+	f.as(t, f.admin).Post("/api/oauthClients.update", map[string]any{"id": other.Id, "name": "Visit https://example.com"}).Expect(t, http.StatusBadRequest)
 }
 
 func TestModel(t *testing.T) {

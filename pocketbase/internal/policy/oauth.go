@@ -21,9 +21,6 @@ func CanCreateOAuthClient(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin(
 // CanListOAuthClients is "listOAuthClients" on the actor's team.
 func CanListOAuthClients(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
 
-// mcpEnabled is the team's MCP preference, on unless turned off.
-func (a *Actor) mcpEnabled() bool { return a.Preference("mcp") != false }
-
 // CanOAuthClient reports whether the actor may take the action on an
 // oauth_clients record. Clients no user created (dynamic registration and
 // metadata documents) only serve MCP, so they become unreachable when the
@@ -63,6 +60,9 @@ func OAuthAuthenticationPolicies(a *Actor, auths []*core.Record) []Policy {
 		return CanOAuthAuthentication(a, action, r)
 	})
 }
+
+// mcpEnabled is the team's MCP preference, on unless turned off.
+func (a *Actor) mcpEnabled() bool { return a.Preference("mcp") != false }
 
 func oauthPolicies(records []*core.Record, actions []string, can func(string, *core.Record) bool) []Policy {
 	out := make([]Policy, len(records))
