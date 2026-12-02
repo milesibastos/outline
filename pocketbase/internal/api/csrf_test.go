@@ -1,8 +1,14 @@
 package api
 
 import (
+	"bytes"
+	"encoding/hex"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -39,6 +45,49 @@ func TestVerifyCSRFTokenSkips(t *testing.T) {
 		e := &core.RequestEvent{Event: router.Event{Response: httptest.NewRecorder(), Request: r}}
 		if err := VerifyCSRFToken(e, "secret", "accessToken"); (err != nil) != c.wantErr {
 			t.Errorf("%s: got %v, want error %v", c.name, err, c.wantErr)
+		}
+	}
+}
+
+// The token can come in the _csrf field of a form, as koa-body parses the
+// body before verifyCSRFToken, and the route still reads the form's fields.
+func TestVerifyCSRFTokenFormField(t *testing.T) {
+	raw := []byte("0123456789abcdef")
+	token := hex.EncodeToString(raw) + "." + signCSRF(raw, "secret")
+	multipartBody := func() (io.Reader, string) {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		_ = w.WriteField(CSRFFieldName, token)
+		_ = w.WriteField("publish", "true")
+		f, _ := w.CreateFormFile("file", "a.md")
+		_, _ = f.Write([]byte("# Hello"))
+		_ = w.Close()
+		return &buf, w.FormDataContentType()
+	}
+	for _, c := range []struct {
+		name string
+		body func() (io.Reader, string)
+	}{
+		{"multipart", multipartBody},
+		{"urlencoded", func() (io.Reader, string) {
+			return strings.NewReader(url.Values{CSRFFieldName: {token}, "publish": {"true"}}.Encode()), "application/x-www-form-urlencoded"
+		}},
+	} {
+		body, contentType := c.body()
+		r := httptest.NewRequest(http.MethodPost, "/api/documents.import", body)
+		r.Header.Set("Content-Type", contentType)
+		r.AddCookie(&http.Cookie{Name: "accessToken", Value: "session"})
+		r.AddCookie(&http.Cookie{Name: CSRFCookieName, Value: token})
+		e := &core.RequestEvent{Event: router.Event{Response: httptest.NewRecorder(), Request: r}}
+		if err := VerifyCSRFToken(e, "secret", "accessToken"); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		b, err := ReadBody(e)
+		if err != nil {
+			t.Fatalf("%s: ReadBody: %v", c.name, err)
+		}
+		if got := string(b["publish"]); got != `"true"` {
+			t.Errorf("%s: publish = %s, want \"true\"", c.name, got)
 		}
 	}
 }

@@ -138,11 +138,16 @@ func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
 	}
 	input := e.Request.Header.Get(CSRFHeaderName)
 	if input == "" {
-		// A urlencoded form is parsed here; net/http keeps it for the route.
-		// Other bodies are only read when already parsed, so they are not
-		// consumed before the route binds them.
-		if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "application/x-www-form-urlencoded" {
+		// Forms are parsed here, as koa-body parses the body before this
+		// check; net/http keeps the parsed form for ReadBody. JSON bodies are
+		// left unread for the route.
+		switch t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t {
+		case "application/x-www-form-urlencoded":
 			_ = e.Request.ParseForm()
+		case "multipart/form-data":
+			if err := parseMultipartBody(e); err != nil {
+				return err
+			}
 		}
 		if e.Request.MultipartForm != nil || e.Request.PostForm != nil {
 			input = e.Request.FormValue(CSRFFieldName)
