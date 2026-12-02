@@ -15,6 +15,23 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
+// TeamURL is Team.url: the workspace's custom domain on the URL setting's
+// scheme and port, its subdomain when cloud hosted, or the URL setting.
+func TeamURL(cfg Config, team *core.Record) string {
+	if domain := team.GetString("domain"); domain != "" {
+		if u, err := url.Parse(cfg.URL); err == nil {
+			if port := u.Port(); port != "" {
+				domain += ":" + port
+			}
+			return u.Scheme + "://" + domain
+		}
+	}
+	if u := teamURL(cfg, team); u != "" {
+		return u
+	}
+	return cfg.URL
+}
+
 // teamForHost is getTeamFromContext in server/utils/passport.ts. In a
 // self-hosted deployment it is the newest workspace; when cloud hosted it is
 // the workspace whose custom domain or subdomain the request came from.
@@ -90,14 +107,19 @@ func subdomainURL(cfg Config, team *core.Record) string {
 	return hostURL(cfg, subdomain+"."+base)
 }
 
-// hostURL is the URL setting's scheme and port on another host. It returns
-// "" when the URL setting is not set.
+// hostURL is the URL setting's scheme and port on another host. The
+// scheme's default port is left out, as JavaScript's URL.port is empty for
+// it. It returns "" when the URL setting is not set.
 func hostURL(cfg Config, host string) string {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || cfg.URL == "" {
 		return ""
 	}
-	if port := u.Port(); port != "" {
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
 		host += ":" + port
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String()

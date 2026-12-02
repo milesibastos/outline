@@ -33,7 +33,7 @@ func CanTemplate(a *Actor, action string, t *Document) bool {
 
 // CanCreateTemplate is "createTemplate" (and "updateTemplate") on the
 // actor's team: workspace templates are for admins.
-func CanCreateTemplate(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
+func CanCreateTemplate(a *Actor) bool { return a.isWorkspaceAdmin() }
 
 func (ev *evaluator) template(action string, t *Document) Ability {
 	if t == nil {
