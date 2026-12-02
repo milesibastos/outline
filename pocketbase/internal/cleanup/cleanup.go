@@ -8,7 +8,9 @@
 //   - expiring or failing stuck work: CleanupExpiredFileOperationsTask,
 //     ErrorTimedOutFileOperationsTask and ErrorTimedOutImportsTask;
 //   - CleanupDeletedDocumentsTask, CleanupDynamicOAuthClientsTask and
-//     CleanupDemotedUserTask.
+//     CleanupDemotedUserTask;
+//   - CleanupDeletedTeamsTask with CleanupDeletedTeamTask, which permanently
+//     delete teams 30 days after they were deleted (teamPermanentDeleter).
 //
 // Outline splits some of these runs into partitions spread over a window so
 // that several workers share them. One process owns the SQLite database here,
@@ -139,6 +141,7 @@ func Register(q *jobs.Queue, storage *files.Storage) {
 		})
 	}
 
+	registerTeams(q)
 	jobs.Define(q, CleanupDemotedUserTask, jobs.TaskOptions{Priority: jobs.PriorityBackground},
 		func(ctx context.Context, app core.App, props CleanupDemotedUserProps) error {
 			return CleanupDemotedUser(ctx, app, props.UserID)
