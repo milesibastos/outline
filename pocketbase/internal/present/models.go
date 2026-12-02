@@ -253,9 +253,6 @@ func (p *Presenter) Documents(ctx context.Context, docs []*policy.Document, opts
 	return out, nil
 }
 
-// sidecarConcurrency bounds the sidecar calls one response makes at once.
-const sidecarConcurrency = 8
-
 // convert returns each document's data and, when withText is set, its
 // markdown. Documents whose content is stored need no sidecar call for
 // their data; the others and every markdown conversion run in parallel.
@@ -266,7 +263,7 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 		texts = make([]string, len(docs))
 	}
 	errs := make([]error, len(docs))
-	sem := make(chan struct{}, sidecarConcurrency)
+	sem := make(chan struct{}, content.SidecarConcurrency)
 	var wg sync.WaitGroup
 	for i, d := range docs {
 		if data[i] = rawJSON(d.Record, "content"); data[i] != nil && !withText {
@@ -276,10 +273,8 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			if data[i] == nil {
-				if data[i], errs[i] = DocumentData(ctx, p.Content, d.Record); errs[i] != nil {
-					return
-				}
+			if data[i], errs[i] = content.DocumentData(ctx, p.Content, data[i], d.GetString("state"), d.GetString("text")); errs[i] != nil {
+				return
 			}
 			if withText {
 				texts[i], errs[i] = p.Content.ProsemirrorToMarkdown(ctx, data[i], "")
@@ -288,19 +283,6 @@ func (p *Presenter) convert(ctx context.Context, docs []*policy.Document, withTe
 	}
 	wg.Wait()
 	return data, texts, errors.Join(errs...)
-}
-
-// DocumentData is DocumentHelper.toJSON: the document's stored content, or
-// for a document without, its Y.js state read by the sidecar, else its
-// markdown text parsed.
-func DocumentData(ctx context.Context, conv content.Converter, d *core.Record) (content.Data, error) {
-	if data := rawJSON(d, "content"); data != nil {
-		return data, nil
-	}
-	if state := d.GetString("state"); state != "" {
-		return conv.StateToProsemirror(ctx, state)
-	}
-	return conv.MarkdownToProsemirror(ctx, d.GetString("text"))
 }
 
 // rawJSON returns a JSON field's stored bytes, or nil when it is empty.

@@ -149,6 +149,22 @@ func removeNode(nodes []Node, id string) ([]Node, *Node, int) {
 	return nodes, nil, 0
 }
 
+// sortByStructure is DocumentHelper.sortDocumentsByStructure: docs in the
+// order of nodes, those not in nodes last, in their order.
+func sortByStructure(docs []*core.Record, nodes []Node) {
+	order := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		order[n.ID] = i
+	}
+	position := func(d *core.Record) int {
+		if i, ok := order[d.Id]; ok {
+			return i
+		}
+		return len(nodes)
+	}
+	slices.SortStableFunc(docs, func(a, b *core.Record) int { return position(a) - position(b) })
+}
+
 // insertNode is the placement of Collection.addDocumentToStructure: node
 // goes under parentID, or at the root when parentID is empty, at index, or
 // appended when index is nil. As in Outline, a node whose parent is not in

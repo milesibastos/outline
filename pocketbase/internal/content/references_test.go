@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -13,7 +14,7 @@ func TestRemoveMarks(t *testing.T) {
 		{"type":"text","text":"b","marks":[{"type":"comment"},{"type":"strong"}]},
 		{"type":"image","attrs":{"width":1200,"marks":[{"type":"comment"}]}}
 	]}]}`)
-	got, err := content.RemoveMarks(doc, "comment")
+	got, err := content.Apply(doc, content.RemoveMarks("comment"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +39,10 @@ func TestReplaceDocumentReferences(t *testing.T) {
 		link("/doc/old-title-OLDURLID01#heading", "label"),
 		link("https://wiki.test/doc/"+id+"?x=1", "https://wiki.test/doc/"+id+"?x=1"),
 		link("/doc/other-OTHERURLID", "kept"),
+		link("/doc/"+strings.ToUpper(id), "upper"),
 		link("mailto:a@b.test", "kept"),
 	}})
-	out, err := content.ReplaceDocumentReferences(doc, refs)
+	out, err := content.Apply(doc, content.ReplaceDocumentReferences(refs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestReplaceDocumentReferences(t *testing.T) {
 	if c[0].Attrs["modelId"] != "new-id" || c[1].Attrs["modelId"] != id {
 		t.Fatalf("unexpected mentions %s", out)
 	}
-	for i, want := range []string{"/doc/copy-NEWURLID01#heading", "https://wiki.test/doc/copy-NEWURLID01?x=1", "/doc/other-OTHERURLID", "mailto:a@b.test"} {
+	for i, want := range []string{"/doc/copy-NEWURLID01#heading", "https://wiki.test/doc/copy-NEWURLID01?x=1", "/doc/other-OTHERURLID", "/doc/copy-NEWURLID01", "mailto:a@b.test"} {
 		if href := c[i+2].Marks[0].Attrs["href"]; href != want {
 			t.Fatalf("link %d: got %v, want %s", i, href, want)
 		}
