@@ -216,7 +216,9 @@ func verifyNonce(e *core.RequestEvent, stateNonce string) error {
 	e.SetCookie(&http.Cookie{
 		Name: nonceCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
-	mismatch := func(msg string) error { return &api.Error{Status: http.StatusBadRequest, ID: "state_mismatch", Message: msg} }
+	mismatch := func(msg string) error {
+		return &api.Error{Status: http.StatusBadRequest, ID: "state_mismatch", Message: msg}
+	}
 	switch {
 	case cookie == nil || cookie.Value == "":
 		return mismatch("OAuth state cookie was missing")
