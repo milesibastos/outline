@@ -70,6 +70,27 @@ func FindAt(app core.App, documentID string, at time.Time) (*core.Record, error)
 		dbx.NewExp("[[createdAt]] <= {:at}", dbx.Params{"at": dt.String()}))
 }
 
+// InRange returns the newest revisions of a document created after
+// (unless it is zero) and at or before until, at most limit of them and
+// without their content, and how many there are in all.
+func InRange(app core.App, documentID string, after, until types.DateTime, limit int) ([]*core.Record, int, error) {
+	where := []dbx.Expression{
+		dbx.HashExp{"documentId": documentID, "deletedAt": ""},
+		dbx.NewExp("[[createdAt]] <= {:until}", dbx.Params{"until": until.String()}),
+	}
+	if !after.IsZero() {
+		where = append(where, dbx.NewExp("[[createdAt]] > {:after}", dbx.Params{"after": after.String()}))
+	}
+	var revs []*core.Record
+	err := app.RecordQuery(Collection).Select(listColumns...).AndWhere(dbx.And(where...)).
+		OrderBy("createdAt DESC").Limit(int64(limit)).All(&revs)
+	if err != nil || len(revs) < limit {
+		return revs, len(revs), err
+	}
+	count, err := app.CountRecords(Collection, where...)
+	return revs, int(count), err
+}
+
 // Before is revision.before(): the revision of the same document before
 // this one, or nil when it is the first.
 func Before(app core.App, rev *core.Record) (*core.Record, error) {

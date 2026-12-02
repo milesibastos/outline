@@ -95,6 +95,7 @@ var toolGroups = []func(c *call) []*Tool{
 	commentTools,
 	documentTools,
 	fetchTools,
+	revisionTools,
 	templateTools,
 	userTools,
 }

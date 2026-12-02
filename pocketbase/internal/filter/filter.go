@@ -591,6 +591,15 @@ func (b *builder) scalar(kind Kind, operator string, v any) any {
 	return v
 }
 
+// ParseISODate parses a value that z.iso.date() or
+// z.iso.datetime({ offset: true }) accepts.
+func ParseISODate(s string) (time.Time, bool) {
+	if !dateRe.MatchString(s) && !dateTimeRe.MatchString(s) {
+		return time.Time{}, false
+	}
+	return parseDate(s)
+}
+
 // parseDate parses a date or datetime that matchesKind accepted.
 func parseDate(s string) (time.Time, bool) {
 	for _, layout := range dateLayouts {
