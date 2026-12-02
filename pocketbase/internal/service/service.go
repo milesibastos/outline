@@ -169,14 +169,16 @@ type Route struct {
 //
 // A route whose path PocketBase already serves (POST /api/batch, its record
 // batch API) takes that path's requests in router middleware instead, since
-// PocketBase's route cannot be removed.
+// PocketBase's route cannot be removed. Only the paths in pocketBaseRoutes
+// are taken over: any other path bound twice still panics when the router
+// builds its mux.
 func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
-	shared := []*hook.Handler[*core.RequestEvent]{
-		api.Envelope(),
+	envelope := api.Envelope()
+	session := []*hook.Handler[*core.RequestEvent]{
 		auth.RequireUser(d.Auth),
 		api.RequireCSRFToken(d.SecretKey, auth.SessionCookie),
 	}
-	g := r.Group("/api").Bind(shared...)
+	g := r.Group("/api").Bind(envelope).Bind(session...)
 	for _, rt := range routes {
 		var middleware []*hook.Handler[*core.RequestEvent]
 		if rt.Limit != nil {
@@ -198,21 +200,40 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			return rt.Fn(NewRequest(e, d), b)
 		}
 		path := "/api/" + rt.Name
-		if !r.HasRoute(http.MethodPost, path) {
+		if !slices.Contains(pocketBaseRoutes, path) || !r.HasRoute(http.MethodPost, path) {
 			g.POST("/"+rt.Name, action).Bind(middleware...)
 			continue
 		}
+
 		// PocketBase's route drops the body limit, so add it back.
 		chain := &hook.Hook[*core.RequestEvent]{}
-		for _, h := range slices.Concat(shared, []*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
+		for _, h := range slices.Concat(session, []*hook.Handler[*core.RequestEvent]{apis.BodyLimit(apis.DefaultMaxBodySize)}, middleware) {
 			chain.Bind(h)
 		}
+		matches := func(e *core.RequestEvent) bool {
+			return e.Request.Method == http.MethodPost && e.Request.URL.Path == path
+		}
+
+		// The envelope keeps its own priority, outside PocketBase's panic
+		// recovery and rate limit, so their errors are written in Outline's
+		// format too, as for a route of its own.
+		r.Bind(&hook.Handler[*core.RequestEvent]{
+			Id:       "outlineRouteEnvelope:" + rt.Name,
+			Priority: envelope.Priority,
+			Func: func(e *core.RequestEvent) error {
+				if matches(e) {
+					return envelope.Func(e)
+				}
+				return e.Next()
+			},
+		})
 		r.Bind(&hook.Handler[*core.RequestEvent]{
 			Id: "outlineRoute:" + rt.Name,
+
 			// After every other router middleware, as for a route of its own.
 			Priority: math.MaxInt32,
 			Func: func(e *core.RequestEvent) error {
-				if e.Request.Method == http.MethodPost && e.Request.URL.Path == path {
+				if matches(e) {
 					return chain.Trigger(e, action)
 				}
 				return e.Next()
@@ -220,6 +241,10 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 		})
 	}
 }
+
+// pocketBaseRoutes are the POST routes PocketBase serves itself that a
+// ported route takes over (see Bind).
+var pocketBaseRoutes = []string{"/api/batch"}
 
 func perUser(e *core.RequestEvent) string {
 	user, _ := auth.CurrentUser(e)
