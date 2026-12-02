@@ -71,7 +71,8 @@ ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketba
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
-todo    server/middlewares/{apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
+todo    server/middlewares/{apexRedirect,feature}.ts # F8.1, F8.2, F7.2
+ported  server/middlewares/validateWebhook.ts      pocketbase/internal/integrations/webhook.go # HMAC of the body as sent
 ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
 ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
 partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # verifyOAuthStateNonce; OAuthClient is the sign-in providers
@@ -86,6 +87,7 @@ ported  server/utils/CacheHelper.ts                   pocketbase/internal/cache
 dropped server/utils/{MutexLock,RedisPrefixHelper,ClusterManager,ShutdownHelper,startup,lazyRegistry,args,koa}.ts # one PocketBase process; Redis and Node runtime plumbing
 dropped server/utils/decorators/**                  # Node runtime plumbing
 ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/kv
+ported  server/utils/BaseIssueProvider.ts            pocketbase/internal/integrations/processor.go # integrations.Plugin
 ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
 ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go # isInvalidAppPath is scannerPath in internal/web
@@ -147,10 +149,10 @@ ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscr
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
-todo    server/queues/processors/IntegrationCreatedProcessor.ts # F7.3: issue sources and the unfurl cache of embed integrations
-partial server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass uninstall hooks to RegisterTasks; clearing the unfurl cache of embeds is F7.3
+partial server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # clearing the unfurl cache of embeds is F7.3
+partial server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; clearing the unfurl cache of embeds is F7.3
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
-todo    server/queues/tasks/CacheIssueSourcesTask.ts # F4.6
+ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
 todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
 ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
@@ -331,7 +333,8 @@ ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
-todo    plugins/{github,gitlab,gitea,linear,figma,notion,diagrams,slab}/server/** # F7.3
+todo    plugins/{gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
+partial plugins/github/server/**                    pocketbase/internal/github # GitHub.unfurl and the unfurl provider wait for urls.unfurl providers (#93)
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
