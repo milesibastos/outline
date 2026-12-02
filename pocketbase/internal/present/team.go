@@ -10,8 +10,10 @@ import (
 type TeamInfo struct {
 	// URL is Team.url.
 	URL string
+
 	// EmailSigninEnabled is Team.emailSigninEnabled.
 	EmailSigninEnabled bool
+
 	// AllowedDomains are the names of the team's domains, or nil when they
 	// were not loaded, which leaves allowedDomains out.
 	AllowedDomains []string
@@ -43,23 +45,6 @@ func Team(team *core.Record, info TeamInfo) map[string]any {
 	}
 	if info.AllowedDomains != nil {
 		out["allowedDomains"] = info.AllowedDomains
-	}
-	return out
-}
-
-// teamPreferences are the team's preferences without unrecognized keys, so
-// that clients can send the object back, or null when it has none.
-func teamPreferences(team *core.Record) any {
-	if JSON(team, "preferences") == nil {
-		return nil
-	}
-	var prefs map[string]any
-	_ = team.UnmarshalJSONField("preferences", &prefs)
-	out := map[string]any{}
-	for _, key := range policy.TeamPreferences {
-		if v, ok := prefs[key]; ok {
-			out[key] = v
-		}
 	}
 	return out
 }
@@ -100,6 +85,23 @@ func AuthenticationProvider(p *core.Record) map[string]any {
 	}
 	if settings := JSON(p, "settings"); settings != nil {
 		out["settings"] = settings
+	}
+	return out
+}
+
+// teamPreferences are the team's preferences without unrecognized keys, so
+// that clients can send the object back, or null when it has none.
+func teamPreferences(team *core.Record) any {
+	if JSON(team, "preferences") == nil {
+		return nil
+	}
+	var prefs map[string]any
+	_ = team.UnmarshalJSONField("preferences", &prefs)
+	out := map[string]any{}
+	for _, key := range policy.TeamPreferences {
+		if v, ok := prefs[key]; ok {
+			out[key] = v
+		}
 	}
 	return out
 }

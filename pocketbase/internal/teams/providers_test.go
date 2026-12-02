@@ -61,12 +61,25 @@ func TestAuthenticationProvidersUpdate(t *testing.T) {
 		t.Fatalf("expected merged settings, got %v", s)
 	}
 
+	// An empty list of scopes clears them.
+	admin.Post("/api/authenticationProviders.update", map[string]any{"id": google.Id, "settings": map[string]any{"groupSyncScopes": []string{"groups"}}}).
+		Expect(t, http.StatusOK)
+	res = admin.Post("/api/authenticationProviders.update", map[string]any{"id": google.Id, "settings": map[string]any{"groupSyncScopes": []string{}}}).
+		Expect(t, http.StatusOK)
+	if scopes, ok := res.Data()["settings"].(map[string]any)["groupSyncScopes"].([]any); !ok || len(scopes) != 0 {
+		t.Fatalf("expected the scopes to be cleared, got %v", res.Data()["settings"])
+	}
+
+	// null is not a value of isEnabled or settings.
+	admin.Post("/api/authenticationProviders.update", map[string]any{"id": google.Id, "isEnabled": nil}).Expect(t, http.StatusBadRequest)
+	admin.Post("/api/authenticationProviders.update", map[string]any{"id": google.Id, "settings": nil}).Expect(t, http.StatusBadRequest)
+
 	// should allow admins to disable
 	data := admin.Post("/api/authenticationProviders.update", map[string]any{"id": google.Id, "isEnabled": false}).Expect(t, http.StatusOK).Data()
 	if data["name"] != "google" || data["isEnabled"] != false || data["isConnected"] != true {
 		t.Fatalf("unexpected provider %v", data)
 	}
-	if f.count(t, "events", dbx.HashExp{"name": "authentication_providers.update", "modelId": google.Id}) != 2 {
+	if f.count(t, "events", dbx.HashExp{"name": "authentication_providers.update", "modelId": google.Id}) != 4 {
 		t.Fatal("expected authentication_providers.update events")
 	}
 

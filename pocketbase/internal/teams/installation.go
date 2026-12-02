@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"time"
@@ -69,12 +70,24 @@ func versionInfo(r *service.Request, current string) (latest string, behind int)
 		if i := slices.Index(versions, current); i >= 0 {
 			return versions[0], i
 		}
-		next = page.Next
+
+		// Only pages on the tags URL's own host are followed.
+		next = ""
+		if page.Next != "" && sameOrigin(page.Next, dockerHubTags) {
+			next = page.Next
+		}
 	}
 	if len(versions) == 0 {
 		return current, -1
 	}
 	return versions[0], -1
+}
+
+// sameOrigin reports whether two URLs share their scheme and host.
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && ua.Scheme == ub.Scheme && ua.Host == ub.Host
 }
 
 type tagsPage struct {
@@ -84,8 +97,8 @@ type tagsPage struct {
 	Next string `json:"next"`
 }
 
-func fetchTags(r *service.Request, url string) (*tagsPage, error) {
-	req, err := http.NewRequestWithContext(r.E.Request.Context(), http.MethodGet, url, nil)
+func fetchTags(r *service.Request, tagsURL string) (*tagsPage, error) {
+	req, err := http.NewRequestWithContext(r.E.Request.Context(), http.MethodGet, tagsURL, nil)
 	if err != nil {
 		return nil, err
 	}

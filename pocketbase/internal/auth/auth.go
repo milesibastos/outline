@@ -293,8 +293,14 @@ func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record
 	})
 
 	// When cloud hosted, sign-in finishes on the URL setting's host, so
-	// send the browser on to the workspace.
-	return e.Redirect(http.StatusFound, teamURL(h.cfg, team)+"/home")
+	// send the browser on to the workspace. The cookie only reaches a custom
+	// domain when the sign-in finished on it, so otherwise the browser goes
+	// to the workspace's subdomain, or stays on this host.
+	target := teamURL(h.cfg, team)
+	if domain := team.GetString("domain"); domain != "" && !strings.EqualFold(domain, requestHost(e)) {
+		target = subdomainURL(h.cfg, team)
+	}
+	return e.Redirect(http.StatusFound, target+"/home")
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {

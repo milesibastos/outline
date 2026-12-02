@@ -159,6 +159,16 @@ func TestTeamUpdate(t *testing.T) {
 	if got := f.as(t, f.admin).Post("/api/teams.update", map[string]any{"description": "Ours"}).Expect(t, http.StatusOK).Data()["description"]; got != "Ours" {
 		t.Fatalf("unexpected description %v", got)
 	}
+
+	// A stored value that the validators refuse does not block changes to
+	// other settings, as Sequelize validates only changed attributes.
+	stored := f.find(t, "teams", f.team.Id)
+	stored.Set("name", "www.acme.test")
+	if err := f.app.Save(stored); err != nil {
+		t.Fatal(err)
+	}
+	update(map[string]any{"sharing": false}).Expect(t, http.StatusOK)
+	update(map[string]any{"name": "https://acme.test"}).Expect(t, http.StatusBadRequest)
 }
 
 func TestTeamUpdateAllowedDomains(t *testing.T) {
@@ -196,8 +206,11 @@ func TestTeamUpdateAllowedDomains(t *testing.T) {
 		t.Fatal("expected team_domains events")
 	}
 
-	// Domains must be fully qualified.
+	// Domains must be fully qualified, without a trailing dot, and listed
+	// as strings.
 	update("localhost").Expect(t, http.StatusBadRequest)
+	update("acme.test.").Expect(t, http.StatusBadRequest)
+	f.as(t, f.admin).Post("/api/team.update", map[string]any{"allowedDomains": []any{"two.test", nil}}).Expect(t, http.StatusBadRequest)
 
 	// should remove old allowed domains
 	if got := update().Expect(t, http.StatusOK).Data()["allowedDomains"].([]any); len(got) != 0 || len(names()) != 0 {
