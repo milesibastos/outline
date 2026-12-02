@@ -384,6 +384,17 @@ commit. Creating from a template is refused, as Outline formats its
 creating into a personal collection that does not exist yet, until
 personal collections are ported.
 
+documents.restore with a revisionId on an active document is
+Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
+turns the revision into content with the editor's trailing paragraph, its
+markdown, and, when the document has collaborative state, that state with
+the revision applied, before the transaction. The revision's title, icon
+and color come back too, and editors reload the new state after the commit.
+Outline reads the state under a row lock, so the collaboration server
+cannot create its first state from the old content meanwhile; here a
+document that changed while the sidecar ran is restored again from its new
+state, up to three times, and then refused as a document_conflict.
+
 documents.import (internal/documents/import.go) is DocumentImportTask
 run in the request: Outline schedules it on a worker and waits for it,
 here the conversion already runs in the sidecar. The file is an upload

@@ -145,12 +145,28 @@ type Converter interface {
 	ProsemirrorToState(ctx context.Context, content Data) (string, error)
 	// ApplyUpdate applies markdown to a document (documents.update with text).
 	ApplyUpdate(ctx context.Context, u Update) (*Updated, error)
+	// RestoreRevision restores a document to a revision, as
+	// Document.restoreFromRevision does.
+	RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error)
 	// ConvertImport converts a file to a document, the first half of
 	// documentImporter.
 	ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error)
 	// SerializeImport returns the text and state of imported content, the
 	// second half of documentImporter, once its images are copied.
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+}
+
+// RevisionRestore is a document's state, if it has any, and the revision
+// to restore it to, by its content or, for an old revision, its text.
+type RevisionRestore struct {
+	State    string         `json:"state,omitempty"`
+	Revision RevisionSource `json:"revision"`
+}
+
+// RevisionSource is a revision's stored content or text.
+type RevisionSource struct {
+	Content Data   `json:"content,omitempty"`
+	Text    string `json:"text,omitempty"`
 }
 
 // ImportFile is a file to import as a document.
@@ -345,6 +361,14 @@ func (s *Sidecar) ProsemirrorToState(ctx context.Context, content Data) (string,
 func (s *Sidecar) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 	out := &Updated{}
 	if err := s.call(ctx, "documents.applyUpdate", u, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error) {
+	out := &Updated{}
+	if err := s.call(ctx, "documents.restoreRevision", r, out); err != nil {
 		return nil, err
 	}
 	return out, nil

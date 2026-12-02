@@ -127,6 +127,17 @@ describe("Api", () => {
     });
   });
 
+  it("restores a revision", async () => {
+    const res = await post("documents.restoreRevision", {
+      revision: { text: "Old" },
+    });
+    expect(res.status).toEqual(200);
+    expect(res.body.text).toEqual("Old");
+    expect(
+      (await post("documents.restoreRevision", { revision: "x" })).status
+    ).toBe(400);
+  });
+
   it("imports a file in two steps", async () => {
     const converted = await post("documents.convertImport", {
       data: Buffer.from("# Notes\n\nHello").toString("base64"),

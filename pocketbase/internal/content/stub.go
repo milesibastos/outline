@@ -18,6 +18,13 @@ type Stub struct {
 
 	// ImportError, when set, is what ConvertImport fails with.
 	ImportError error
+
+	// ReloadError, when set, is what Reload fails with, after recording
+	// the reload.
+	ReloadError error
+
+	// OnRestoreRevision, when set, runs first in each RestoreRevision.
+	OnRestoreRevision func(RevisionRestore)
 }
 
 type node struct {
@@ -72,6 +79,36 @@ func (s *Stub) StateToProsemirror(_ context.Context, state string) (Data, error)
 
 func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, error) {
 	return base64.StdEncoding.EncodeToString(content), nil
+}
+
+// RestoreRevision gives the revision's content (or its text as
+// paragraphs) with the trailing paragraph the sidecar adds after a last
+// block that is not a paragraph or heading, and stub state when the
+// document has state.
+func (s *Stub) RestoreRevision(ctx context.Context, r RevisionRestore) (*Updated, error) {
+	if s.OnRestoreRevision != nil {
+		s.OnRestoreRevision(r)
+	}
+	content := r.Revision.Content
+	if len(content) == 0 {
+		var err error
+		if content, err = s.MarkdownToProsemirror(ctx, r.Revision.Text); err != nil {
+			return nil, err
+		}
+	}
+	content, err := withTrailingParagraph(content)
+	if err != nil {
+		return nil, err
+	}
+	text, err := plainText(content)
+	if err != nil {
+		return nil, err
+	}
+	out := &Updated{Content: content, Text: text}
+	if r.State != "" {
+		out.State, _ = s.ProsemirrorToState(ctx, content)
+	}
+	return out, nil
 }
 
 // ConvertImport reads the file as markdown. A first line "# <title>" is the
@@ -139,7 +176,7 @@ func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 
 func (s *Stub) Reload(_ context.Context, documentID string) error {
 	s.Reloaded = append(s.Reloaded, documentID)
-	return nil
+	return s.ReloadError
 }
 
 func (s *Stub) Disconnect(_ context.Context, target DisconnectTarget) error {
@@ -158,6 +195,38 @@ func joinParagraphs(a, b string) string {
 }
 
 // plainText joins the text of each top-level block with blank lines.
+// withTrailingParagraph appends an empty paragraph to content whose last
+// block is not a paragraph or heading, as withTrailingNode does, and keeps
+// the rest of content as it is.
+func withTrailingParagraph(content Data) (Data, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(content, &doc); err != nil {
+		return nil, err
+	}
+	var blocks []json.RawMessage
+	if raw, ok := doc["content"]; ok {
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, err
+		}
+	}
+	if len(blocks) == 0 {
+		return content, nil
+	}
+	var last node
+	if err := json.Unmarshal(blocks[len(blocks)-1], &last); err != nil {
+		return nil, err
+	}
+	if last.Type == "paragraph" || last.Type == "heading" {
+		return content, nil
+	}
+	raw, err := json.Marshal(append(blocks, json.RawMessage(`{"type":"paragraph"}`)))
+	if err != nil {
+		return nil, err
+	}
+	doc["content"] = raw
+	return json.Marshal(doc)
+}
+
 func plainText(content Data) (string, error) {
 	if len(content) == 0 || string(content) == "null" {
 		return "", nil

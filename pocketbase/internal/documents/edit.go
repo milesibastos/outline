@@ -495,11 +495,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if u.lastRevision != nil && d.GetInt("revisionCount") != *u.lastRevision {
 			return api.DocumentConflictError("")
 		}
-		// Every write of a document stamps updatedAt, except silent ones such
-		// as anchoring an inline comment, which changes the content.
-		if base != nil && (d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
-			d.GetString("updatedAt") != base.GetString("updatedAt") ||
-			d.GetString("content") != base.GetString("content")) {
+		if base != nil && changedSince(base, d.Record) {
 			return api.DocumentConflictError("Document was modified during the update")
 		}
 		if u.reasonSet {
@@ -511,6 +507,20 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		return err
 	}
 	return respondDocument(r, docID, u.reasonOnly)
+}
+
+// changedSince reports whether d changed after base was read, as Outline
+// rules out by reading the document under a row lock. Every save stamps
+// updatedAt, except silent ones: the collaboration server's first state
+// changes only the state, and anchoring an inline comment only the content.
+// Every save with hooks and every collaborative save also counts a
+// revision, which tells apart two saves in the same millisecond.
+func changedSince(base, d *core.Record) bool {
+	return d.GetString("updatedAt") != base.GetString("updatedAt") ||
+		d.GetInt("revisionCount") != base.GetInt("revisionCount") ||
+		d.GetInt("stateGeneration") != base.GetInt("stateGeneration") ||
+		d.GetString("state") != base.GetString("state") ||
+		d.GetString("content") != base.GetString("content")
 }
 
 // authorizeUpdate loads the document and authorizes each change of the
