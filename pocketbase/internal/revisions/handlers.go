@@ -199,9 +199,22 @@ func sortable(column string) bool {
 	return column == "content" || column == "text" || slices.Contains(listColumns, column)
 }
 
+// LoadHistory loads the document whose revisions the actor lists. The
+// history of a deleted document is listed only to those who could restore
+// it.
+func LoadHistory(r *service.Request, app core.App, documentID string) (*policy.Document, error) {
+	d, err := documents.Load(r, app, documentID, "listRevisions", true)
+	if err != nil {
+		return nil, err
+	}
+	if d.IsDeleted() && !policy.CanDocument(r.Actor, "restore", d) {
+		return nil, api.AuthorizationError()
+	}
+	return d, nil
+}
+
 // list returns a document's revisions, deleted ones included, without their
-// content. The history of a deleted document is listed only to those who
-// could restore it.
+// content.
 func (h *handlers) list(r *service.Request, b api.Body) error {
 	documentID, err := b.UUID("documentId")
 	if err != nil {
@@ -231,12 +244,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 
 	app := r.E.App
-	d, err := documents.Load(r, app, documentID, "listRevisions", true)
+	d, err := LoadHistory(r, app, documentID)
 	if err != nil {
 		return err
-	}
-	if d.IsDeleted() && !policy.CanDocument(r.Actor, "restore", d) {
-		return api.AuthorizationError()
 	}
 
 	var revs []*core.Record

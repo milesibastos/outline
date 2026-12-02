@@ -1,10 +1,13 @@
 package mcp
 
-import "time"
+import (
+	"testing"
+	"time"
+)
 
 // SetDiffTimeout changes how long get_document_changes may spend on a diff
 // until the test ends.
-func SetDiffTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
+func SetDiffTimeout(t testing.TB, d time.Duration) {
 	before := diffTimeout
 	diffTimeout = d
 	t.Cleanup(func() { diffTimeout = before })

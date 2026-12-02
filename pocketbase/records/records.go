@@ -70,6 +70,14 @@ func IsNull(r *core.Record, field string) bool {
 	return raw == "" || raw == "null"
 }
 
+// JSON returns a JSON field as stored, or nil when it holds NULL.
+func JSON(r *core.Record, field string) json.RawMessage {
+	if IsNull(r, field) {
+		return nil
+	}
+	return json.RawMessage(r.GetString(field))
+}
+
 // FindByPk is Sequelize's findByPk for Outline's models with url slugs
 // (collections and documents): id is a uuid or a "slug-urlId". Deleted
 // records are found only with withDeleted. It returns nil when there is no

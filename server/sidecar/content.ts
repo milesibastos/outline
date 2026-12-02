@@ -91,20 +91,26 @@ export function markdownToProsemirror(markdown: string): ProsemirrorData {
  * @param options.title a title to prepend as a level 1 heading, with any
  * emoji icon already in front of it.
  * @param options.commonMark whether to write portable CommonMark.
- * @param options.raw whether to return the serializer's output without
- * normalizing it, which patch edits match against, as
- * DocumentHelper.toMarkdownDiff does.
  * @returns the Markdown.
  */
 export function prosemirrorToMarkdown(
   content: ProsemirrorData,
-  options: { title?: string; commonMark?: boolean; raw?: boolean } = {}
+  options: { title?: string; commonMark?: boolean } = {}
 ): string {
-  const node = toNode({ content });
-  const text = options.raw
-    ? serializer.serialize(node)
-    : ProsemirrorHelper.toMarkdown(node, options);
+  const text = ProsemirrorHelper.toMarkdown(toNode({ content }), options);
   return options.title !== undefined ? `# ${options.title}\n\n${text}` : text;
+}
+
+/**
+ * Serializes content as Markdown without normalizing the serializer's
+ * output, which patch edits match against, as DocumentHelper.toMarkdownDiff
+ * does.
+ *
+ * @param content the ProseMirror content.
+ * @returns the Markdown.
+ */
+export function serializeProsemirror(content: ProsemirrorData): string {
+  return serializer.serialize(toNode({ content }));
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
+  serializeProsemirror,
   stateToProsemirror,
 } from "./content";
 
@@ -22,12 +23,10 @@ describe("content", () => {
     );
   });
 
-  it("returns the serializer's output unnormalized when raw", () => {
+  it("serializes without normalizing", () => {
     const spaced = markdownToProsemirror("One\n\n\\\n\nTwo");
     expect(prosemirrorToMarkdown(spaced)).toEqual("One\n\n\nTwo");
-    expect(prosemirrorToMarkdown(spaced, { raw: true })).toEqual(
-      "One\n\n\\\nTwo"
-    );
+    expect(serializeProsemirror(spaced)).toEqual("One\n\n\\\nTwo");
   });
 
   it("returns plain text", () => {

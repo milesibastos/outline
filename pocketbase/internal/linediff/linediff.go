@@ -88,10 +88,10 @@ func diff(a, b []string, deadline time.Time) (removed, added []bool, ok bool) {
 		return nil, nil, false
 	}
 	for i, r := range m.removed {
-		removed[start+aShared[i]] = r || removed[start+aShared[i]]
+		removed[start+aShared[i]] = r
 	}
 	for j, r := range m.added {
-		added[start+bShared[j]] = r || added[start+bShared[j]]
+		added[start+bShared[j]] = r
 	}
 	return removed, added, true
 }
@@ -219,11 +219,11 @@ func formatHunks(a, b []string, removed, added []bool, context int) string {
 
 	// An empty range starts at the line before it, as in unified diff output.
 	span := func(counts []int, start, end int) string {
-		lines := counts[end] - counts[start]
-		if lines == 0 {
-			return fmt.Sprintf("%d,%d", counts[start], lines)
+		first, lines := counts[start], counts[end]-counts[start]
+		if lines > 0 {
+			first++
 		}
-		return fmt.Sprintf("%d,%d", counts[start]+1, lines)
+		return fmt.Sprintf("%d,%d", first, lines)
 	}
 	line := func(entry int) string {
 		switch ops[entry] {

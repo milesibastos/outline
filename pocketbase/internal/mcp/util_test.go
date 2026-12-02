@@ -236,3 +236,23 @@ func TestPaginateText(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateUTF16(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		n    int
+		want string
+		cut  bool
+	}{
+		{"abc", 3, "abc", false},
+		{"abcd", 3, "abc", true},
+		{"ééé", 3, "ééé", false},
+		{"éééé", 3, "ééé", true},
+		{"a😀b", 3, "a😀", true},
+		{"a😀b", 2, "a", true},
+	} {
+		if got, cut := truncateUTF16(tc.in, tc.n); got != tc.want || cut != tc.cut {
+			t.Errorf("truncateUTF16(%q, %d) = %q, %v", tc.in, tc.n, got, cut)
+		}
+	}
+}

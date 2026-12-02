@@ -279,6 +279,8 @@ func TestDocumentChangesNone(t *testing.T) {
 
 func TestDocumentChangesTooLarge(t *testing.T) {
 	f := setupChanges(t)
+	// Swapped lines are the case the diff has to search for, which is where
+	// it checks its deadline; Node's test mocks toMarkdownDiff instead.
 	first := f.edit(t, f.user, "One\n\nTwo")
 	f.edit(t, f.user, "Two\n\nOne")
 	mcp.SetDiffTimeout(t, 0)
@@ -298,20 +300,26 @@ func TestDocumentChangesRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	theirs := f.edit(t, f.other(t), "Theirs")
-
-	for _, from := range []string{foreign.Id, "yesterday", "1", "2026-10-20T10:00", "not-a-uuid", "my_last_edit"} {
-		if res := f.callTool(t, token, "get_document_changes", map[string]any{"id": f.doc.Id, "from": from}); !res.isError() {
-			t.Fatalf("accepted from %q: %v", from, res.texts())
+	rejected := func(token string, args map[string]any) toolResult {
+		t.Helper()
+		args["id"] = f.doc.Id
+		res := f.callTool(t, token, "get_document_changes", args)
+		if !res.isError() {
+			t.Fatalf("accepted %v: %v", args, res.texts())
 		}
+		return res
 	}
-	if res := f.callTool(t, token, "get_document_changes", map[string]any{"id": f.doc.Id, "from": theirs.Id, "to": foreign.Id}); !res.isError() {
-		t.Fatalf("accepted a revision of another document: %v", res.texts())
+
+	// A revision of another document, values that are no from, and
+	// my_last_edit for a user without revisions.
+	for _, from := range []string{foreign.Id, "yesterday", "1", "2026-10-20T10:00", "not-a-uuid", "my_last_edit"} {
+		rejected(token, map[string]any{"from": from})
 	}
+	rejected(token, map[string]any{"from": theirs.Id, "to": foreign.Id})
 
 	// A document of another workspace is not shown.
 	secret := f.edit(t, f.user, "Secret")
-	res := f.callTool(t, f.token(t, f.stranger(t)), "get_document_changes", map[string]any{"id": f.doc.Id, "from": secret.Id})
-	if !res.isError() || strings.Contains(strings.Join(res.texts(), ""), "Secret") {
+	if res := rejected(f.token(t, f.stranger(t)), map[string]any{"from": secret.Id}); strings.Contains(strings.Join(res.texts(), ""), "Secret") {
 		t.Fatalf("stranger: %v", res.texts())
 	}
 }

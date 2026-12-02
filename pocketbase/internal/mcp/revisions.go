@@ -1,26 +1,21 @@
 package mcp
 
 import (
-	"encoding/json"
 	"net/http"
-	"reflect"
-	"regexp"
 	"slices"
 	"time"
 	"unicode/utf16"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
-	"github.com/milesibastos/outline/pocketbase/internal/documents"
-	"github.com/milesibastos/outline/pocketbase/internal/linediff"
-	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file ports server/mcp/tools/revisions.ts. The tool only reads, so
@@ -47,28 +42,15 @@ const (
 // shorten it.
 var diffTimeout = 500 * time.Millisecond
 
-var (
-	// isoDateTime is z.iso.datetime({ offset: true }); isoDate is z.iso.date().
-	isoDateTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$`)
-	isoDate     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-)
-
 // parseFrom reads a from value that is a timestamp, and reports whether it
 // is one.
-func parseFrom(from string) (time.Time, bool) {
-	if isoDate.MatchString(from) {
-		t, err := time.Parse(time.DateOnly, from)
-		return t, err == nil
+func parseFrom(from string) (types.DateTime, bool) {
+	t, ok := filter.ParseISODate(from)
+	if !ok {
+		return types.DateTime{}, false
 	}
-	if !isoDateTime.MatchString(from) {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00"} {
-		if t, err := time.Parse(layout, from); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
+	dt, err := types.ParseDateTime(t)
+	return dt, err == nil
 }
 
 // checkFrom is the union of z.uuid(), z.iso.datetime({ offset: true }),
@@ -112,68 +94,35 @@ func revisionTools(c *call) []*Tool {
 
 func (c *call) documentChanges(args Args) (*Result, error) {
 	app := c.E.App
-	doc, err := documents.Load(c.Request, app, args.String("id"), "listRevisions", true)
+	doc, err := revisions.LoadHistory(c.Request, app, args.String("id"))
 	if err != nil {
 		return nil, err
 	}
-
-	// History remains visible for a document in the trash, but only to
-	// those that could restore it.
-	if doc.GetString("deletedAt") != "" && !policy.CanDocument(c.Actor, "restore", doc) {
-		return nil, api.AuthorizationError()
-	}
-
-	from, to := args.String("from"), args.String("to")
 	var end *core.Record
-	if to != "" {
+	if to := args.String("to"); to != "" {
 		if end, err = findRevision(app, doc.Id, to); err != nil {
 			return nil, err
 		}
 	}
-	start, err := c.resolveStart(doc.Record, from, to == "")
+	start, startedAt, err := c.resolveStart(doc.Record, args.String("from"), end == nil)
 	if err != nil {
 		return nil, err
-	}
-	var startedAt time.Time
-	switch {
-	case start == doc.Record:
-		startedAt = doc.GetDateTime("updatedAt").Time()
-	case start != nil:
-		startedAt = start.GetDateTime("createdAt").Time()
-	default:
-		startedAt, _ = parseFrom(from)
 	}
 
 	// History is bounded by the loaded document, so that edits saved during
 	// this request cannot appear in the list but not in the diff.
-	after := doc.Record
-	endedAt := doc.GetDateTime("updatedAt").Time()
+	after, endedAt := doc.Record, doc.GetDateTime("updatedAt")
 	if end != nil {
-		after, endedAt = end, end.GetDateTime("createdAt").Time()
+		after, endedAt = end, end.GetDateTime("createdAt")
 	}
 	if !startedAt.IsZero() && startedAt.After(endedAt) {
 		return nil, api.ValidationError("from must be earlier than to")
 	}
-
-	where := []dbx.Expression{
-		dbx.HashExp{"documentId": doc.Id, "deletedAt": ""},
-		dbx.NewExp("[[createdAt]] <= {:end}", dbx.Params{"end": dateTime(endedAt)}),
-	}
-	if !startedAt.IsZero() {
-		where = append(where, dbx.NewExp("[[createdAt]] > {:start}", dbx.Params{"start": dateTime(startedAt)}))
-	}
-	var listed []*core.Record
-	err = app.RecordQuery(revisions.Collection).AndWhere(dbx.And(where...)).
-		OrderBy("createdAt DESC").Limit(maxRevisions).All(&listed)
+	listed, count, err := revisions.InRange(app, doc.Id, startedAt, endedAt, maxRevisions)
 	if err != nil {
 		return nil, err
 	}
-	count, err := app.CountRecords(revisions.Collection, where...)
-	if err != nil {
-		return nil, err
-	}
-
-	diff, ok, err := c.markdownDiff(start, after)
+	diff, complete, err := c.markdownDiff(start, after)
 	if err != nil {
 		return nil, err
 	}
@@ -182,12 +131,12 @@ func (c *call) documentChanges(args Args) (*Result, error) {
 	// current document can be ahead of the latest revision.
 	unsaved := false
 	if end == nil {
-		latest, err := revisions.FindAt(app, doc.Id, endedAt)
+		latest, err := revisions.FindAt(app, doc.Id, endedAt.Time())
 		if err != nil {
 			return nil, err
 		}
 		unsaved = latest == nil || latest.GetString("title") != doc.GetString("title") ||
-			!jsonEqual(storedData(latest), storedData(doc.Record))
+			!content.Equal(records.JSON(latest, "content"), records.JSON(doc.Record, "content"))
 	}
 
 	slices.Reverse(listed)
@@ -212,25 +161,19 @@ func (c *call) documentChanges(args Args) (*Result, error) {
 		}
 	}
 
-	tooLarge := !ok
-	units := utf16.Encode([]rune(diff))
-	truncated := len(units) > maxDiffLength
-	startTitle := ""
-	if start != nil {
-		startTitle = start.GetString("title")
-	}
-	titleChanged := startTitle != after.GetString("title")
-
-	diffText := diff
+	from := map[string]any{"revisionId": nil, "createdAt": present.Time(startedAt)}
 	switch {
-	case tooLarge:
-		diffText = "The changes are too large to show as a diff, use a shorter range or fetch the document."
-	case truncated:
-		diffText = string(utf16.Decode(units[:maxDiffLength])) + "\n[Diff truncated, use a shorter range to see all changes]"
-	case diff == "":
-		diffText = "No changes to the document content."
+	case start == doc.Record:
+		from["current"] = true
+	case start != nil:
+		from["revisionId"] = start.Id
 	}
-
+	to := map[string]any{"revisionId": nil, "current": true, "updatedAt": present.Time(endedAt)}
+	if end != nil {
+		to = map[string]any{"revisionId": end.Id, "createdAt": present.Time(endedAt)}
+	} else if unsaved {
+		to["unsavedEditsBy"] = presentAuthor(users[doc.GetString("lastModifiedById")])
+	}
 	title := doc.GetString("title")
 	meta := map[string]any{
 		"document": map[string]any{
@@ -238,88 +181,73 @@ func (c *call) documentChanges(args Args) (*Result, error) {
 			"title": title,
 			"url":   c.absolute(urls.DocumentPath(title, doc.GetString("urlId"))),
 		},
-		"from":          c.fromState(start, doc.Record, startedAt),
+		"from":          from,
+		"to":            to,
 		"revisions":     presented,
 		"revisionCount": count,
-		"hasChanges":    tooLarge || diff != "" || titleChanged,
+		"hasChanges":    !complete || diff != "",
 	}
-	if end != nil {
-		meta["to"] = map[string]any{"revisionId": end.Id, "createdAt": present.Time(end.GetDateTime("createdAt"))}
-	} else {
-		state := map[string]any{"revisionId": nil, "current": true, "updatedAt": present.Time(doc.GetDateTime("updatedAt"))}
-		if unsaved {
-			state["unsavedEditsBy"] = presentAuthor(users[doc.GetString("lastModifiedById")])
-		}
-		meta["to"] = state
+	var titleBefore any
+	if start != nil {
+		titleBefore = start.GetString("title")
 	}
-	if titleChanged {
-		var before any
-		if start != nil {
-			before = startTitle
-		}
-		meta["title"] = map[string]any{"before": before, "after": after.GetString("title")}
+	if before, _ := titleBefore.(string); before != after.GetString("title") {
+		meta["title"] = map[string]any{"before": titleBefore, "after": after.GetString("title")}
+		meta["hasChanges"] = true
 	}
-	if truncated {
-		meta["truncated"] = true
-	}
-	if tooLarge {
+
+	text, truncated := truncateUTF16(diff, maxDiffLength)
+	switch {
+	case !complete:
 		meta["tooLarge"] = true
+		text = "The changes are too large to show as a diff, use a shorter range or fetch the document."
+	case truncated:
+		meta["truncated"] = true
+		text += "\n[Diff truncated, use a shorter range to see all changes]"
+	case diff == "":
+		text = "No changes to the document content."
 	}
-	return &Result{Content: []Content{JSONText(meta), Text(diffText)}}, nil
+	return &Result{Content: []Content{JSONText(meta), Text(text)}}, nil
 }
 
-// resolveStart is the state of the document to compare from: a revision,
-// the current document, or nil when the document had no revision at the
-// time. allowCurrent is whether the current document can be the start.
-func (c *call) resolveStart(doc *core.Record, from string, allowCurrent bool) (*core.Record, error) {
+// resolveStart is the state of the document to compare from, a revision
+// or the current document, and when it begins. The start is nil when the
+// document had no revision at the time. allowCurrent is whether the
+// current document can be the start.
+func (c *call) resolveStart(doc *core.Record, from string, allowCurrent bool) (*core.Record, types.DateTime, error) {
 	app := c.E.App
-	if from == myLastEdit {
+	var (
+		start *core.Record
+		err   error
+	)
+	at, isTime := parseFrom(from)
+	switch {
+	case from == myLastEdit:
 		// The latest edit may not be saved as a revision yet, so when it is
 		// the current user's, the current document is the state after it.
 		if allowCurrent && doc.GetString("lastModifiedById") == c.Actor.ID() {
-			return doc, nil
+			return doc, doc.GetDateTime("updatedAt"), nil
 		}
-		rev, err := revisions.FindLatestByUser(app, doc.Id, c.Actor.ID())
-		if err == nil && rev == nil {
+		start, err = revisions.FindLatestByUser(app, doc.Id, c.Actor.ID())
+		if err == nil && start == nil {
 			err = api.ValidationError("The current user has no revisions on this document")
 		}
-		return rev, err
-	}
-	at, ok := parseFrom(from)
-	if !ok {
-		return findRevision(app, doc.Id, from)
-	}
+	case !isTime:
+		start, err = findRevision(app, doc.Id, from)
 
 	// Edits may not be saved as a revision yet, so a time after the latest
 	// edit is the current document.
-	if allowCurrent && !at.Before(doc.GetDateTime("updatedAt").Time()) {
-		return doc, nil
-	}
-	return revisions.FindAt(app, doc.Id, at)
-}
-
-// fromState is the tool's description of where the changes start.
-func (c *call) fromState(start, doc *core.Record, startedAt time.Time) map[string]any {
-	switch {
-	case start == nil:
-		var at any
-		if !startedAt.IsZero() {
-			at = jsTime(startedAt)
+	case allowCurrent && !at.Before(doc.GetDateTime("updatedAt")):
+		return doc, doc.GetDateTime("updatedAt"), nil
+	default:
+		if start, err = revisions.FindAt(app, doc.Id, at.Time()); start == nil {
+			return nil, at, err
 		}
-		return map[string]any{"revisionId": nil, "createdAt": at}
-	case start == doc:
-		return map[string]any{"revisionId": nil, "current": true, "createdAt": jsTime(startedAt)}
 	}
-	return map[string]any{"revisionId": start.Id, "createdAt": present.Time(start.GetDateTime("createdAt"))}
-}
-
-// jsTime is t as JSON.stringify writes a Date.
-func jsTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
-
-// dateTime is t as PocketBase stores and compares dates.
-func dateTime(t time.Time) string {
-	dt, _ := types.ParseDateTime(t)
-	return dt.String()
+	if err != nil {
+		return nil, types.DateTime{}, err
+	}
+	return start, start.GetDateTime("createdAt"), nil
 }
 
 // findRevision is the revision of the document with the id, or the Node
@@ -332,44 +260,37 @@ func findRevision(app core.App, documentID, id string) (*core.Record, error) {
 	return rev, err
 }
 
-// markdownDiff is DocumentHelper.toMarkdownDiff: the unified diff of the
-// raw markdown of the two states, where a nil state is empty. ok is false
-// when the diff did not complete in time.
-func (c *call) markdownDiff(before, after *core.Record) (diff string, ok bool, err error) {
-	texts := make([]string, 2)
+// markdownDiff is DocumentHelper.toMarkdownDiff of two states of the
+// document, where a nil state is empty.
+func (c *call) markdownDiff(before, after *core.Record) (string, bool, error) {
+	data := make([]content.Data, 2)
 	for i, rec := range []*core.Record{before, after} {
 		if rec == nil {
 			continue
 		}
-		data, err := content.DocumentData(c.Ctx, c.deps.Content, storedData(rec), rec.GetString("state"), rec.GetString("text"))
+		var err error
+		data[i], err = content.DocumentData(c.Ctx, c.deps.Content, records.JSON(rec, "content"), rec.GetString("state"), rec.GetString("text"))
 		if err != nil {
 			return "", false, err
 		}
-		if texts[i], err = c.deps.Content.ProsemirrorToRawMarkdown(c.Ctx, data); err != nil {
-			return "", false, err
+	}
+	return content.MarkdownDiff(c.Ctx, c.deps.Content, data[0], data[1], diffContext, diffTimeout)
+}
+
+// truncateUTF16 cuts s to at most n UTF-16 code units, as JavaScript's
+// slice does, and reports whether it was cut.
+func truncateUTF16(s string, n int) (string, bool) {
+	// A string has at least as many bytes as UTF-16 code units.
+	if len(s) <= n {
+		return s, false
+	}
+	units := 0
+	for i, r := range s {
+		if units += utf16.RuneLen(r); units > n {
+			return s[:i], true
 		}
 	}
-	diff, ok = linediff.Unified(texts[0], texts[1], diffContext, time.Now().Add(diffTimeout))
-	return diff, ok, nil
-}
-
-// storedData is a record's stored content JSON, or nil when it has none.
-func storedData(rec *core.Record) content.Data {
-	raw, _ := rec.GetRaw("content").(types.JSONRaw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	return content.Data(raw)
-}
-
-// jsonEqual reports whether two JSON values are deeply equal
-// (fast-deep-equal).
-func jsonEqual(a, b content.Data) bool {
-	var x, y any
-	if a != nil && json.Unmarshal(a, &x) != nil || b != nil && json.Unmarshal(b, &y) != nil {
-		return false
-	}
-	return reflect.DeepEqual(x, y)
+	return s, false
 }
 
 // revisionUsers are the authors and collaborators of the revisions, and

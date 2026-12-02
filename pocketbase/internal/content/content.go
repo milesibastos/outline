@@ -245,7 +245,7 @@ func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, title
 
 func (s *Sidecar) ProsemirrorToRawMarkdown(ctx context.Context, content Data) (string, error) {
 	var out struct{ Markdown string }
-	err := s.call(ctx, "prosemirror.toMarkdown", map[string]any{"content": content, "raw": true}, &out)
+	err := s.call(ctx, "prosemirror.serialize", map[string]any{"content": content}, &out)
 	return out.Markdown, err
 }
 
