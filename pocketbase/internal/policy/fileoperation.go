@@ -15,9 +15,6 @@ import (
 // Outline registers them.
 var FileOperationActions = []string{"read", "delete"}
 
-// terminalStates are the states an export no longer changes from.
-var terminalStates = []string{"complete", "error", "expired"}
-
 // FileOperation is a file operation with its source, what Outline's
 // withSource scope loads: the collection or document it exports, deleted
 // ones included, with the actor's memberships on them. Collection and
@@ -115,6 +112,9 @@ func CanFileOperation(a *Actor, action string, op *FileOperation) bool {
 	return false
 }
 
+// terminalStates are the states an export no longer changes from.
+var terminalStates = []string{"complete", "error", "expired"}
+
 // canAccessSource re-checks access to what an export copied, as an export
 // is a snapshot that outlives the permissions it was created under.
 func (a *Actor) canAccessSource(op *FileOperation) bool {
@@ -126,6 +126,7 @@ func (a *Actor) canAccessSource(op *FileOperation) bool {
 	case op.GetString("outlineCollectionId") != "":
 		return CanCollection(a, "download", op.Collection)
 	}
+
 	// An export without a collection or document covers the workspace.
 	return CanCreateExport(a)
 }
