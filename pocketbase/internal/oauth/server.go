@@ -41,7 +41,8 @@ var (
 	basicAuth    = regexp.MustCompile(`(?i)^\s*basic\b`)
 )
 
-// bindRoutes adds the /oauth routes, the discovery documents and /sse.
+// bindRoutes adds the /oauth routes and the discovery documents. The /sse
+// 404 that MCP clients probe for is internal/web's.
 func (h *handlers) bindRoutes(r *router.Router[*core.RequestEvent]) {
 	byIP := func(e *core.RequestEvent) string { return e.RealIP() }
 	perHour := func(n int) *hook.Handler[*core.RequestEvent] { return api.RateLimit(n, time.Hour, byIP) }
@@ -58,9 +59,6 @@ func (h *handlers) bindRoutes(r *router.Router[*core.RequestEvent]) {
 	r.GET("/.well-known/oauth-authorization-server", h.authorizationServerMetadata)
 	r.GET("/.well-known/oauth-protected-resource", h.protectedResourceMetadata)
 	r.GET("/.well-known/oauth-protected-resource/mcp", h.protectedResourceMetadata)
-	// MCP clients probe for the legacy HTTP+SSE transport, which the
-	// application shell must not answer.
-	r.GET("/sse", func(e *core.RequestEvent) error { return e.NoContent(http.StatusNotFound) })
 }
 
 // readParams reads a urlencoded form or a JSON object as koa-body does,
