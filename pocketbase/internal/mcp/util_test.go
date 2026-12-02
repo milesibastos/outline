@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 )
 
 // The success and optionalString cases port server/mcp/util.test.ts.
@@ -185,5 +187,52 @@ func TestIconNames(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, IconNames) {
 		t.Fatal("IconNames differs from shared/utils/IconNames.ts")
+	}
+}
+
+// TestBreadcrumb ports the buildBreadcrumb cases of server/mcp/util.test.ts.
+func TestBreadcrumb(t *testing.T) {
+	node := func(id, title string, children ...documents.Node) documents.Node {
+		return documents.Node{ID: id, Title: title, Children: children}
+	}
+	structure := []documents.Node{
+		node("a", "Onboarding", node("b", "Setup guide", node("c", "Database")), node("d", "Glossary")),
+		node("e", "Architecture"),
+	}
+	for _, tc := range []struct {
+		id    string
+		nodes []documents.Node
+		want  string
+	}{
+		{"a", structure, "Engineering"},
+		{"e", structure, "Engineering"},
+		{"b", structure, "Engineering › Onboarding"},
+		{"c", structure, "Engineering › Onboarding › Setup guide"},
+		{"d", structure, "Engineering › Onboarding"},
+		{"missing", structure, "Engineering"},
+		{"a", nil, "Engineering"},
+		{"a", []documents.Node{}, "Engineering"},
+	} {
+		if got := breadcrumb(tc.id, tc.nodes, "Engineering"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.id, got, tc.want)
+		}
+	}
+}
+
+func TestPaginateText(t *testing.T) {
+	for _, tc := range []struct {
+		text          string
+		offset, limit int
+		want          textPage
+	}{
+		{"short", 0, 100, textPage{text: "short"}},
+		{"one\ntwo\nthree", 0, 9, textPage{text: "one\ntwo\n", nextOffset: 8, textLength: 13}},
+		{"aaaa", 0, 2, textPage{text: "aa", nextOffset: 2, textLength: 4}},
+		{"ab😀c", 2, 1, textPage{text: "😀", nextOffset: 4, textLength: 5}},
+		{"abc", 10, 5, textPage{}},
+	} {
+		if got := paginateText(tc.text, tc.offset, tc.limit); got != tc.want {
+			t.Errorf("%q from %d: got %+v, want %+v", tc.text, tc.offset, got, tc.want)
+		}
 	}
 }

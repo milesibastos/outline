@@ -14,7 +14,11 @@
 // A Server is built per request (call.server, createMcpServer), with only
 // the tools the credential's scopes reach (AuthenticationHelper.canAccess).
 // Tool inputs are described by Schema, which lists them as JSON Schema and
-// validates arguments with zod's rules and messages. Besides the tools, the
+// validates arguments with zod's rules and messages. Tools that change the
+// workspace, and most that read it, call the route of the API method they
+// stand for through the server's router, as the MCP request (dispatch.go),
+// so they share its policies, validation and side effects; they reshape
+// its answer as the Node tool does. Besides the tools, the
 // server serves the outline://icons resource and the skills of the skills
 // extension (SEP-2640), embedded from skills/, a copy of server/mcp/skills.
 package mcp

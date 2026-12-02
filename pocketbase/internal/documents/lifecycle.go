@@ -432,7 +432,7 @@ func restore(r *service.Request, tx core.App, d *policy.Document, collectionID s
 		if err := authorizeCollection(r, tx, src, "updateDocument"); err != nil {
 			return err
 		}
-		if nodes, removed, _ := removeNode(structureOf(src), d.Id); removed != nil {
+		if nodes, removed, _ := removeNode(Structure(src), d.Id); removed != nil {
 			if err := saveStructure(r.Ctx, tx, src, nodes); err != nil {
 				return err
 			}
@@ -455,7 +455,7 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 		}
 	}
 	if d.GetString("publishedAt") != "" {
-		nodes := structureOf(c)
+		nodes := Structure(c)
 		if findNode(nodes, d.Id) == nil {
 			node, err := navigationNode(tx, d, true)
 			if err != nil {
@@ -609,13 +609,13 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 
 	if d.GetString("publishedAt") != "" {
 		var (
-			nodes   = structureOf(c)
+			nodes   = Structure(c)
 			removed *Node
 			from    int
 		)
 		if current != nil {
 			var currentNodes []Node
-			currentNodes, removed, from = removeNode(structureOf(current), d.Id)
+			currentNodes, removed, from = removeNode(Structure(current), d.Id)
 			if !changed {
 				nodes = currentNodes
 			} else if err := saveStructure(r.Ctx, tx, current, currentNodes); err != nil {
@@ -706,7 +706,7 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 			d.Set("parentDocumentId", "")
 		}
 	}
-	nodes := structureOf(c)
+	nodes := Structure(c)
 	if findNode(nodes, d.Id) == nil {
 		node, err := navigationNode(tx, d, false)
 		if err != nil {

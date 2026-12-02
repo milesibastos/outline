@@ -192,7 +192,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return err
 		}
 		indexed = c.Id
-		nodes := structureOf(c.Record)
+		nodes := Structure(c.Record)
 		indexLen = len(nodes)
 		if direction == "DESC" {
 			slices.Reverse(nodes)
@@ -672,7 +672,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 // collection sorts, or nil when the document is not in it, as a draft is
 // not.
 func documentTree(c *core.Record, id string) *Node {
-	node := findNode(structureOf(c), id)
+	node := findNode(Structure(c), id)
 	if node == nil {
 		return nil
 	}

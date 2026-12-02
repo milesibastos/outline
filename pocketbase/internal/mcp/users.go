@@ -22,6 +22,12 @@ func page(args Args) (offset, limit int) {
 	return args.Int("offset", 0), args.Int("limit", 25)
 }
 
+// pageBody is the body of an API list call with the pagination fields.
+func pageBody(args Args) map[string]any {
+	offset, limit := page(args)
+	return map[string]any{"offset": offset, "limit": limit}
+}
+
 func userTools(c *call) []*Tool {
 	if !c.can("users.list") {
 		return nil

@@ -128,7 +128,7 @@ func main() {
 	oauthConfig := oauth.ConfigFromEnv()
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
-	mcp.Register(app, deps)
+	mcp.Register(app, deps, filesConfig)
 	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,17 +20,27 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/comments"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/users"
 )
 
 // These tests port server/routes/mcp/index.test.ts, with the helpers of
 // server/test/McpHelper.ts.
 
 const appURL = "https://app.outline.test"
+
+// secretKey signs uploads and downloads.
+var secretKey = strings.Repeat("ab", 32)
 
 type fixture struct {
 	app     core.App
@@ -47,13 +58,23 @@ func setupWith(t *testing.T, cfg auth.Config) *fixture {
 	app := testutil.App(t)
 	checks.Register(app)
 	stub := &content.Stub{}
-	deps := service.Deps{Auth: cfg, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: &testutil.Events{}}.WithDefaults(app)
-	mcp.Register(app, deps)
+	deps := service.Deps{Auth: cfg, SecretKey: secretKey, Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: &testutil.Events{}}.WithDefaults(app)
+
+	// The API routes the tools call, registered as in main.go.
+	repo.RegisterHooks(app, deps.Events)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, comments.Audited)...)
+	filesConfig := files.Config{SecretKey: secretKey, URL: cfg.URL, Auth: cfg}
+	files.RegisterWithConfig(app, filesConfig)
+	collections.Register(app, deps)
+	documents.Register(app, deps)
+	comments.Register(app, deps)
+	users.Register(app, deps)
+	mcp.Register(app, deps, filesConfig)
 	f := &fixture{app: app, content: stub}
 	f.team = testutil.Team(t, app, "Acme")
 	f.user = testutil.User(t, app, f.team, "user@acme.test", "member")
 	admin := testutil.User(t, app, f.team, "admin@acme.test", "admin")
-	c, _, err := oauth.NewClient(app, strings.Repeat("ab", 32), map[string]any{
+	c, _, err := oauth.NewClient(app, secretKey, map[string]any{
 		"name": "Test Client", "published": true, "clientType": "confidential",
 		"teamId": f.team.Id, "createdById": admin.Id, "redirectUris": []string{"https://example.com/callback"},
 	})

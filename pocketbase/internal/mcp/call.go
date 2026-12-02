@@ -1,10 +1,13 @@
 package mcp
 
 import (
+	"net/http"
+
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
@@ -15,14 +18,18 @@ import (
 type call struct {
 	*service.Request
 	deps   service.Deps
+	files  files.Config
 	team   *core.Record
 	scopes []string
 
 	// origin is the deployment's origin, for absolute URLs (getIssuer).
 	origin string
+
+	// mux serves API requests (see api).
+	mux func() (http.Handler, error)
 }
 
-func newCall(e *core.RequestEvent, deps service.Deps) *call {
+func newCall(e *core.RequestEvent, deps service.Deps, filesConfig files.Config, mux func() (http.Handler, error)) *call {
 	_, team := auth.CurrentUser(e)
 
 	// An API key without a scope reaches everything.
@@ -33,9 +40,11 @@ func newCall(e *core.RequestEvent, deps service.Deps) *call {
 	return &call{
 		Request: service.NewRequest(e, deps),
 		deps:    deps,
+		files:   filesConfig,
 		team:    team,
 		scopes:  scopes,
 		origin:  oauth.Issuer(e, deps.Auth),
+		mux:     mux,
 	}
 }
 
@@ -81,6 +90,11 @@ func (c *call) server() (*Server, error) {
 // toolGroups register the tools, in the order of createMcpServer. Each
 // returns the tools the call's scopes allow.
 var toolGroups = []func(c *call) []*Tool{
+	attachmentTools,
+	collectionTools,
+	commentTools,
+	fetchTools,
+	templateTools,
 	userTools,
 }
 

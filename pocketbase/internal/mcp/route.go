@@ -3,6 +3,7 @@ package mcp
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -21,9 +23,9 @@ import (
 // This file ports server/routes/mcp: the /mcp endpoint.
 
 // Register binds the /mcp endpoint. deps must already have its defaults
-// applied (service.Deps.WithDefaults).
-func Register(app core.App, deps service.Deps) {
-	h := &handlers{deps: deps}
+// applied (service.Deps.WithDefaults); filesConfig signs attachment URLs.
+func Register(app core.App, deps service.Deps, filesConfig files.Config) {
+	h := &handlers{deps: deps, files: filesConfig}
 
 	// As the rateLimiter middleware, every request counts against its
 	// address, and a request with an API key or OAuth token also against
@@ -37,6 +39,10 @@ func Register(app core.App, deps service.Deps) {
 	limits := []*hook.Handler[*core.RequestEvent]{api.Envelope(), postOnly(byIP), postOnly(byCredential)}
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		// Tools call API routes through the router, built once every route
+		// is bound.
+		h.mux = sync.OnceValues(se.Router.BuildMux)
+
 		// Bound for every method and path below /mcp, so clients probing
 		// for transports that are not served (such as the legacy HTTP+SSE
 		// endpoints) get a 404 instead of the app shell.
@@ -48,7 +54,9 @@ func Register(app core.App, deps service.Deps) {
 }
 
 type handlers struct {
-	deps service.Deps
+	deps  service.Deps
+	files files.Config
+	mux   func() (http.Handler, error)
 }
 
 // postOnly applies a rate limit to POST /mcp only, as the Node server
@@ -109,7 +117,7 @@ func (h *handlers) serve(e *core.RequestEvent) error {
 		return err
 	}
 
-	c := newCall(e, h.deps)
+	c := newCall(e, h.deps, h.files, h.mux)
 	s, err := c.server()
 	if err != nil {
 		// As the route's catch: anything that fails here is unexpected, and
