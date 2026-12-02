@@ -67,6 +67,8 @@ storage, search and collaboration follow.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
+  - internal/developer/: the development-only developer.* endpoints, which
+    create sample users and notifications when NODE_ENV is development.
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/web/: serves the web app (the client build, assets, locales,

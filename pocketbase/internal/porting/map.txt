@@ -234,7 +234,7 @@ todo    server/routes/api/{fileOperations,imports}/** # F3.9
 partial server/routes/api/revisions/**              pocketbase/internal/revisions # revisions.export waits for the export code of documents.export (F2.11)
 ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
-todo    server/routes/api/developer/**            # F3.12
+ported  server/routes/api/developer/**            pocketbase/internal/developer # registered only when NODE_ENV=development
 ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
 ported  server/routes/api/cron/**                   pocketbase/internal/jobs # app.Cron() runs the cron tasks; no HTTP trigger needed
 
