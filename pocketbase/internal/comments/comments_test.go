@@ -518,7 +518,9 @@ func TestUpdate(t *testing.T) {
 	if err != nil || len(data) != 1 {
 		t.Fatalf("expected an event: %v", err)
 	}
-	var got struct{ NewMentionIDs []string `json:"newMentionIds"` }
+	var got struct {
+		NewMentionIDs []string `json:"newMentionIds"`
+	}
 	_ = json.Unmarshal([]byte(data[0]), &got)
 	if !slices.Equal(got.NewMentionIDs, []string{"u2", "g1"}) {
 		t.Fatalf("unexpected newMentionIds %s", data[0])
