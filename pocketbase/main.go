@@ -61,11 +61,7 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	// repo.RegisterHooks already audits stars, pins and reactions.
-	audited := slices.DeleteFunc(slices.Concat(collections.Audited, documents.Audited), func(name string) bool {
-		return slices.Contains(repo.Audited, name)
-	})
-	events.Register(app, deps.Events, audited...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 
