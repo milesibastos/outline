@@ -145,6 +145,11 @@ func TestDeleteAndRestore(t *testing.T) {
 	if f.events(t, "documents.delete", parent.Id) != 1 {
 		t.Fatal("expected a documents.delete event")
 	}
+
+	// Pins are audited once, through repo.RegisterHooks only.
+	if n := f.events(t, "pins.delete", child.Id); n != 1 {
+		t.Fatalf("expected one pins.delete event, got %d", n)
+	}
 	member.Post("/api/documents.info", map[string]any{"id": parent.Id}).Expect(t, http.StatusOK)
 	member.Post("/api/documents.delete", map[string]any{"id": parent.Id, "permanent": true}).Expect(t, http.StatusForbidden)
 

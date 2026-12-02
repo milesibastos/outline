@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -39,6 +40,9 @@ func setup(t *testing.T) *fixture {
 	stub := &content.Stub{}
 	jobs := &testutil.Jobs{}
 	deps := service.Deps{Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
+
+	// Registered as in main.go: repo audits the pins the endpoints delete.
+	repo.RegisterHooks(app, deps.Events)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
