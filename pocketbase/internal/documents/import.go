@@ -20,14 +20,8 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
-// documentImport is a DocumentImportTask: a file to import as a document.
-type documentImport struct {
-	// key is the storage key of an import upload, removed once imported;
-	// otherwise data holds the file.
-	key  string
-	data []byte
-
-	fileName, mimeType     string
+// importTarget is where an imported document goes.
+type importTarget struct {
 	collectionID, parentID string
 	publish                bool
 }
@@ -40,39 +34,35 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	imp := documentImport{}
-	if imp.publish, err = readImportPublish(b); err != nil {
+	var to importTarget
+	if to.publish, err = readImportPublish(b); err != nil {
 		return err
 	}
-	if imp.collectionID, err = b.String("collectionId"); err != nil {
+	if to.collectionID, err = readCollectionID(b); err != nil {
 		return err
 	}
-	if imp.collectionID != personalCollectionID {
-		if imp.collectionID, err = b.OptionalUUID("collectionId"); err != nil {
-			return err
-		}
-	}
-	if imp.parentID, err = b.OptionalUUID("parentDocumentId"); err != nil {
+	if to.parentID, err = b.OptionalUUID("parentDocumentId"); err != nil {
 		return err
 	}
 	attachmentID, err := b.OptionalUUID("attachmentId")
 	if err != nil {
 		return err
 	}
-	if imp.collectionID == "" && imp.parentID == "" {
+	if to.collectionID == "" && to.parentID == "" {
 		return api.ValidationError("body: one of collectionId or parentDocumentId is required")
 	}
 	if attachmentID == "" && upload == nil {
 		return api.ValidationError("one of attachmentId or file is required")
 	}
 
-	if imp.collectionID, err = authorizeCreate(r, imp.collectionID, imp.parentID); err != nil {
+	if to.collectionID, err = authorizeCreate(r, to.collectionID, to.parentID); err != nil {
 		return err
 	}
 
+	var file content.ImportFile
 	if attachmentID != "" {
 		a, err := r.E.App.FindRecordById("attachments", attachmentID)
-		if err != nil || !files.CanManageAttachment(&files.Actor{ID: r.Actor.ID(), TeamID: r.Actor.TeamID(), IsAdmin: r.Actor.IsAdmin()}, a) {
+		if err != nil || !files.CanManageAttachment(files.ActorFor(r.Actor), a) {
 			return api.AuthorizationError()
 		}
 
@@ -80,47 +70,57 @@ func (h *handlers) importDocument(r *service.Request, b api.Body) error {
 		if a.GetDateTime("expiresAt").IsZero() {
 			return api.ValidationError("Attachment is not an import upload")
 		}
-		imp.key, imp.fileName, imp.mimeType = a.GetString("key"), files.AttachmentName(a), a.GetString("contentType")
+
+		// The upload's file is removed once imported, or not.
+		key := a.GetString("key")
+		defer func() {
+			if err := h.deps.Storage.Delete(key); err != nil {
+				r.E.App.Logger().Warn("Failed to delete import upload", "key", key, "error", err)
+			}
+		}()
+		file = content.ImportFile{FileName: files.AttachmentName(a), MimeType: a.GetString("contentType")}
+		if file.Data, err = h.deps.Storage.Read(key); err != nil {
+			return importError(err)
+		}
 	} else {
 		// Outline stores the upload for its worker to read back; here the
 		// import runs in the request, so the file is read directly.
-		if imp.data, err = readUpload(upload); err != nil {
+		file = content.ImportFile{FileName: upload.Filename, MimeType: upload.Header.Get("Content-Type")}
+		if file.Data, err = readUpload(upload); err != nil {
 			return err
 		}
-		imp.fileName, imp.mimeType = upload.Filename, upload.Header.Get("Content-Type")
 	}
 
-	id, err := h.runImport(r, imp)
+	id, err := h.runImport(r, file, to)
 	if err != nil {
 		return importError(err)
 	}
 	return respondDocument(r, id, false)
 }
 
+// readCollectionID reads collectionId: a uuid, or "personal" for the
+// actor's personal collection.
+func readCollectionID(b api.Body) (string, error) {
+	id, err := b.String("collectionId")
+	if err != nil || id == personalCollectionID {
+		return id, err
+	}
+	return b.OptionalUUID("collectionId")
+}
+
 // importUpload is the multipart middleware: the uploaded file of a
 // multipart request, which must fit FILE_STORAGE_IMPORT_MAX_SIZE, or nil
-// for another request.
+// for another request. Outline takes the first file, whatever its field.
 func (h *handlers) importUpload(r *service.Request) (*multipart.FileHeader, error) {
 	form := r.E.Request.MultipartForm
 	if form == nil {
 		return nil, nil
 	}
-
-	// Outline takes the first file, whatever its field.
-	var upload *multipart.FileHeader
-	if uploads := form.File["file"]; len(uploads) > 0 {
-		upload = uploads[0]
-	} else {
-		for _, field := range slices.Sorted(maps.Keys(form.File)) {
-			if len(form.File[field]) > 0 {
-				upload = form.File[field][0]
-				break
-			}
-		}
-	}
-	if upload == nil {
+	fields := slices.Sorted(maps.Keys(form.File))
+	if len(fields) == 0 {
 		return nil, api.InvalidRequestError("Request must include a file parameter")
 	}
+	upload := form.File[fields[0]][0]
 	if maxSize := h.deps.Files.ImportMaxSize; upload.Size > maxSize {
 		return nil, api.InvalidRequestError("The selected file was larger than the " + files.HumanBytes(maxSize) + " maximum size")
 	}
@@ -133,7 +133,9 @@ func readUpload(upload *multipart.FileHeader) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	data := make([]byte, upload.Size)
+	_, err = io.ReadFull(f, data)
+	return data, err
 }
 
 // readImportPublish reads publish, which a multipart form sends as the
@@ -148,24 +150,10 @@ func readImportPublish(b api.Body) (bool, error) {
 
 // runImport is DocumentImportTask.perform with documentImporter and
 // documentCreator: it converts the file and creates the document,
-// returning its id. An import upload is removed afterwards, imported or
-// not.
-func (h *handlers) runImport(r *service.Request, imp documentImport) (string, error) {
-	if imp.key != "" {
-		defer func() {
-			if err := h.deps.Storage.Delete(imp.key); err != nil {
-				r.E.App.Logger().Warn("Failed to delete import upload", "key", imp.key, "error", err)
-			}
-		}()
-		data, err := h.deps.Storage.Read(imp.key)
-		if err != nil {
-			return "", err
-		}
-		imp.data = data
-	}
-
+// returning its id.
+func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (string, error) {
 	// The conversion runs outside the transaction.
-	converted, err := h.deps.Content.ConvertImport(r.Ctx, content.ImportFile{Data: imp.data, FileName: imp.fileName, MimeType: imp.mimeType})
+	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
 	if err != nil {
 		return "", err
 	}
@@ -183,10 +171,13 @@ func (h *handlers) runImport(r *service.Request, imp documentImport) (string, er
 			return "", err
 		}
 	}
-	f := fields{title: &converted.Title}
-	if converted.Icon != "" {
-		f.icon = &converted.Icon
+	title, icon := converted.Title, converted.Icon
+	f := fields{title: &title}
+	if icon != "" {
+		f.icon = &icon
 	}
+	state := serialized.State
+	metadata := types.JSONMap[any]{"fileName": file.FileName, "mimeType": file.MimeType}
 
 	var id string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
@@ -195,12 +186,12 @@ func (h *handlers) runImport(r *service.Request, imp documentImport) (string, er
 			return err
 		}
 		d.Load(map[string]any{
-			"outlineCollectionId": imp.collectionID,
-			"parentDocumentId":    imp.parentID,
-			"state":               serialized.State,
-			"sourceMetadata":      types.JSONMap[any]{"fileName": imp.fileName, "mimeType": imp.mimeType},
+			"outlineCollectionId": to.collectionID,
+			"parentDocumentId":    to.parentID,
+			"state":               state,
+			"sourceMetadata":      metadata,
 		})
-		if d, err = insert(r, tx, d, imp.publish, nil); err != nil {
+		if d, err = insert(r, tx, d, to.publish, nil); err != nil {
 			return err
 		}
 		id = d.Id
@@ -212,13 +203,8 @@ func (h *handlers) runImport(r *service.Request, imp documentImport) (string, er
 // importError is how DocumentImportTask.scheduleAndWait reports a failed
 // import: any error, as an invalid request with its message.
 func importError(err error) error {
-	var se *content.Error
-	var ae *api.Error
-	switch {
-	case errors.As(err, &se):
+	if se, ok := errors.AsType[*content.Error](err); ok {
 		return api.InvalidRequestError(se.Message)
-	case errors.As(err, &ae):
-		return api.InvalidRequestError(ae.Message)
 	}
 	return api.InvalidRequestError(err.Error())
 }

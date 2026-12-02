@@ -8,6 +8,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -43,7 +44,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.restore", Fn: h.restore, Limit: perMinute(100), Role: policy.RoleMember},
 		{Name: "documents.move", Fn: h.move, Limit: perMinute(100)},
 		{Name: "documents.create", Fn: h.create, Limit: perMinute(25)},
-		{Name: "documents.import", Fn: h.importDocument, Limit: perMinute(25), BodyLimit: deps.Files.ImportMaxSize + 1<<20},
+		{Name: "documents.import", Fn: h.importDocument, Limit: perMinute(25), BodyLimit: deps.Files.ImportMaxSize + files.FormOverhead},
 		{Name: "documents.update", Fn: h.update, Limit: perMinute(100)},
 		{Name: "documents.add_user", Fn: h.addUser, Limit: perHour(100)},
 		{Name: "documents.remove_user", Fn: h.removeUser, Limit: perHour(100)},

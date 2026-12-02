@@ -62,7 +62,7 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	// Session uploads check the CSRF token in the handler: signed uploads are
 	// authorized by their signature, not the cookie.
 	g.POST("/files.create", h.upload).Bind(
-		apis.BodyLimit(h.cfg.maxFileSize()+1<<20),
+		apis.BodyLimit(h.cfg.maxFileSize()+FormOverhead),
 		api.RateLimit(25, time.Minute, h.rateLimitKey),
 	)
 }
@@ -422,10 +422,9 @@ func (h *handlers) upload(e *core.RequestEvent) error {
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
 
-	if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
-		// A body without a Content-Length only hits the limit while reading.
+	if err := api.ParseMultipart(e); err != nil {
 		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
-			return apis.ErrRequestEntityTooLarge
+			return err
 		}
 		return api.ValidationError("Request must be multipart/form-data")
 	}
@@ -601,6 +600,10 @@ func isPrivate(rec *core.Record) bool {
 func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
+
+// FormOverhead is the room an upload's body limit leaves for the form's
+// other fields.
+const FormOverhead = 1 << 20
 
 // PresentAttachment mirrors presenters/attachment.ts.
 func PresentAttachment(rec *core.Record) map[string]any {

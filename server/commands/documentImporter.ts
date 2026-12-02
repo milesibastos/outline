@@ -1,5 +1,6 @@
 import mime from "mime-types";
 import { truncate } from "es-toolkit/compat";
+import type { Node } from "prosemirror-model";
 import type { ProsemirrorData } from "@shared/types";
 import { DocumentValidation } from "@shared/validations";
 import { serializer } from "@server/editor";
@@ -45,13 +46,26 @@ function convertToState(content: ProsemirrorData, title: string): Buffer {
   return state;
 }
 
-async function documentImporter({
-  mimeType,
-  fileName,
+/**
+ * Converts a file to a document, the half of the import that runs before
+ * images are copied: its content, and its title, from the file or else its
+ * name without the extension, truncated.
+ *
+ * @param props The file.
+ * @param props.content The content of the file.
+ * @param props.fileName The name of the file, including extension.
+ * @param props.mimeType The mime type of the file.
+ * @returns The document, its title and its icon.
+ */
+export async function convertForImport({
   content,
-  user,
-  ctx,
-}: Props): Promise<ImportResult> {
+  fileName,
+  mimeType,
+}: Pick<Props, "content" | "fileName" | "mimeType">): Promise<{
+  doc: Node;
+  title: string;
+  icon?: string;
+}> {
   // Find valid extensions and remove them from the title
   const extensions = [
     "docx",
@@ -80,8 +94,50 @@ async function documentImporter({
     icon,
   } = await DocumentConverter.convert(content, fileName, mimeType);
 
-  // Use extracted title or fall back to filename
-  let title = extractedTitle || fileTitle;
+  // Use extracted title or fall back to filename, truncated
+  const title = truncate(extractedTitle || fileTitle, {
+    length: DocumentValidation.maxTitleLength,
+  });
+
+  return { doc, title, icon };
+}
+
+/**
+ * Serializes an imported document, the half of the import that runs after
+ * images are copied: its Markdown text, and its state, which must fit
+ * DocumentValidation.maxStateLength.
+ *
+ * @param doc The imported document.
+ * @param title The document title (used in error messages).
+ * @returns The text and the Y.Doc state buffer.
+ */
+export function serializeForImport(
+  doc: Node,
+  title: string
+): { text: string; state: Buffer } {
+  // Serialize final text and handle empty documents
+  let text = serializer.serialize(doc).trim();
+  // Empty paragraphs serialize to escaped newlines/backslashes, treat as empty
+  if (/^[\\\s]*$/.test(text)) {
+    text = "";
+  }
+
+  const state = convertToState(doc.toJSON() as ProsemirrorData, title);
+  return { text, state };
+}
+
+async function documentImporter({
+  mimeType,
+  fileName,
+  content,
+  user,
+  ctx,
+}: Props): Promise<ImportResult> {
+  const { doc, title, icon } = await convertForImport({
+    content,
+    fileName,
+    mimeType,
+  });
 
   // Replace external images with attachments
   const processedDoc = await ProsemirrorHelper.replaceImagesWithAttachments(
@@ -90,17 +146,7 @@ async function documentImporter({
     user
   );
 
-  // Serialize final text and handle empty documents
-  let text = serializer.serialize(processedDoc).trim();
-  // Empty paragraphs serialize to escaped newlines/backslashes, treat as empty
-  if (/^[\\\s]*$/.test(text)) {
-    text = "";
-  }
-
-  // Truncate title and validate size
-  title = truncate(title, { length: DocumentValidation.maxTitleLength });
-  const state = convertToState(processedDoc.toJSON() as ProsemirrorData, title);
-
+  const { text, state } = serializeForImport(processedDoc, title);
   return { text, state, title, icon };
 }
 

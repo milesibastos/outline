@@ -31,12 +31,11 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 	if e.Request.Method == "GET" {
 		return stringValues(e.Request.URL.Query()), nil
 	}
-	if t, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type")); t == "multipart/form-data" {
-		if err := e.Request.ParseMultipartForm(router.DefaultMaxMemory); err != nil {
-			// A body without a Content-Length only hits the limit while
-			// reading.
+	mediaType, _, _ := mime.ParseMediaType(e.Request.Header.Get("Content-Type"))
+	if mediaType == "multipart/form-data" {
+		if err := ParseMultipart(e); err != nil {
 			if errors.Is(err, apis.ErrRequestEntityTooLarge) {
-				return nil, apis.ErrRequestEntityTooLarge
+				return nil, err
 			}
 			return nil, InvalidRequestError("invalid multipart body")
 		}
@@ -49,7 +48,7 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return b, nil
 	}
-	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+	if mediaType == "application/x-www-form-urlencoded" {
 		values, err := url.ParseQuery(string(raw))
 		if err != nil {
 			return nil, InvalidRequestError("invalid form body")
@@ -60,6 +59,18 @@ func ReadBody(e *core.RequestEvent) (Body, error) {
 		return nil, InvalidRequestError("request body must be a JSON object")
 	}
 	return b, nil
+}
+
+// ParseMultipart parses a multipart form, with its files over
+// router.DefaultMaxMemory on disk. A body over the route's limit is
+// apis.ErrRequestEntityTooLarge, which a body without a Content-Length
+// only hits while being read.
+func ParseMultipart(e *core.RequestEvent) error {
+	err := e.Request.ParseMultipartForm(router.DefaultMaxMemory)
+	if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+		return apis.ErrRequestEntityTooLarge
+	}
+	return err
 }
 
 // stringValues is the first value of each key, as a string.

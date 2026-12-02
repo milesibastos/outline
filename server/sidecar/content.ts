@@ -1,15 +1,14 @@
-import mime from "mime-types";
 import { Node } from "prosemirror-model";
 import * as Y from "yjs";
-import { truncate } from "es-toolkit/compat";
 import { ChangesetHelper } from "@shared/editor/lib/ChangesetHelper";
 import textBetween from "@shared/editor/lib/textBetween";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
-import { DocumentValidation } from "@shared/validations";
-import { DocumentConverter } from "@server/converters/DocumentConverter";
-import { parser, schema, serializer } from "@server/editor";
-import { InvalidRequestError } from "@server/errors";
+import {
+  convertForImport,
+  serializeForImport,
+} from "@server/commands/documentImporter";
+import { parser, schema } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
@@ -205,73 +204,34 @@ export function applyMarkdownUpdate(update: MarkdownUpdate): {
   return { content: doc.toJSON() as ProsemirrorData, text, state };
 }
 
-/** A file converted for import, before its images are copied. */
-export interface ConvertedImport {
-  /** The converted content. */
-  content: ProsemirrorData;
-  /** The title: the one the file declares, or else its name. */
-  title: string;
-  /** The emoji the file leads with, if any. */
-  icon?: string;
-}
-
 /**
- * Converts a file to a document, the first half of documentImporter: the
- * file's title, or its name without its extension, truncated, and its
- * content. Copying external images to attachments is left to the Go server,
- * which then calls serializeImport.
+ * Converts a file to a document, the half of documentImporter before images
+ * are copied to attachments, which the Go server does before calling
+ * serializeImport.
  *
  * @param data the file.
  * @param fileName the file's name, with its extension.
  * @param mimeType the file's mime type.
- * @returns the content, title and icon.
+ * @returns the content, and the title and icon.
  */
 export async function convertImport(
   data: Buffer,
   fileName: string,
   mimeType: string
-): Promise<ConvertedImport> {
-  // Find valid extensions and remove them from the title
-  const extensions = [
-    "docx",
-    "md",
-    "markdown",
-    "htm",
-    "html",
-    "csv",
-    "tsv",
-    "mhtml",
-    "mht",
-    "eml",
-    "textpack",
-    "pdf",
-    ...(mime.extensions[mimeType] ?? []),
-  ];
-  const fileTitle = fileName.replace(
-    new RegExp(`\\.(${extensions.join("|")})$`, "i"),
-    ""
-  );
-
-  const { doc, title, icon } = await DocumentConverter.convert(
-    data,
+): Promise<{ content: ProsemirrorData; title: string; icon?: string }> {
+  const { doc, title, icon } = await convertForImport({
+    content: data,
     fileName,
-    mimeType
-  );
-  return {
-    content: doc.toJSON() as ProsemirrorData,
-    title: truncate(title || fileTitle, {
-      length: DocumentValidation.maxTitleLength,
-    }),
-    icon,
-  };
+    mimeType,
+  });
+  return { content: doc.toJSON() as ProsemirrorData, title, icon };
 }
 
 /**
- * Serializes imported content, the second half of documentImporter: its
- * Markdown text, empty for a document of empty paragraphs, and its
- * collaborative state, which must fit DocumentValidation.maxStateLength.
+ * Serializes imported content, the half of documentImporter after images
+ * are copied: its Markdown text, and its collaborative state.
  *
- * @param content the imported content, with its images copied.
+ * @param content the imported content.
  * @param title the document's title, for the error when it is too large.
  * @returns the text, and the state base64 encoded.
  */
@@ -279,18 +239,6 @@ export function serializeImport(
   content: ProsemirrorData,
   title: string
 ): { text: string; state: string } {
-  const doc = toNode({ content });
-  let text = serializer.serialize(doc).trim();
-  // Empty paragraphs serialize to escaped newlines/backslashes, treat as empty
-  if (/^[\\\s]*$/.test(text)) {
-    text = "";
-  }
-
-  const state = ProsemirrorHelper.toState(ProsemirrorHelper.toYDoc(content));
-  if (state.length > DocumentValidation.maxStateLength) {
-    throw InvalidRequestError(
-      `The document "${title}" is too large to import, please reduce the length and try again`
-    );
-  }
-  return { text, state: Buffer.from(state).toString("base64") };
+  const { text, state } = serializeForImport(toNode({ content }), title);
+  return { text, state: state.toString("base64") };
 }

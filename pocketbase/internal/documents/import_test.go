@@ -9,6 +9,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -20,9 +21,9 @@ func markdownFile(name string) testutil.Upload {
 
 // importUpload saves an attachment with its file, as attachments.create
 // with the documentImport preset leaves it: expiring.
-func (f *fixture) importUpload(t *testing.T, id, name string, expires bool, data []byte) string {
+func (f *fixture) importUpload(t *testing.T, id string, expires bool, data []byte) string {
 	t.Helper()
-	f.storedAttachment(t, id, name, "text/markdown", data)
+	f.storedAttachment(t, id, "notes.md", "text/markdown", data)
 	a := f.find(t, "attachments", id)
 	if expires {
 		a.Set("expiresAt", types.NowDateTime().Add(24*time.Hour))
@@ -57,7 +58,7 @@ func TestImportRequiresCollectionOrParent(t *testing.T) {
 func TestImportRejectsAttachmentThatIsNotAnImportUpload(t *testing.T) {
 	f := setup(t)
 	id := "6f1d3c1e-7a51-4c51-9d0a-5f4f3e1c2b10"
-	key := f.importUpload(t, id, "notes.md", false, []byte("Hello"))
+	key := f.importUpload(t, id, false, []byte("Hello"))
 	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)
 	if res.JSON["message"] != "Attachment is not an import upload" {
 		t.Fatalf("unexpected error %v", res.JSON)
@@ -149,7 +150,7 @@ func TestImportRequiresAuthentication(t *testing.T) {
 func TestImportFromImportUpload(t *testing.T) {
 	f := setup(t)
 	id := "0c6b1d0e-2f4a-4b7e-9c3d-8a1e5f6b7c20"
-	key := f.importUpload(t, id, "notes.md", true, []byte("# Notes\nFrom an upload"))
+	key := f.importUpload(t, id, true, []byte("# Notes\nFrom an upload"))
 
 	// Another member cannot import someone else's upload.
 	f.as(t, f.member).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusForbidden)
@@ -167,7 +168,8 @@ func TestImportFromImportUpload(t *testing.T) {
 func TestImportReportsConversionErrors(t *testing.T) {
 	f := setup(t)
 	id := "4d2e9a7b-1c3f-4e5a-8b6c-9d0e1f2a3b40"
-	f.importUpload(t, id, "notes.fail", true, []byte("x"))
+	f.importUpload(t, id, true, []byte("x"))
+	f.stub.ImportError = &content.Error{Status: http.StatusBadRequest, ID: "import_error", Message: "File type text/markdown not supported"}
 
 	// The sidecar refusing the file is an invalid request with its message.
 	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusBadRequest)

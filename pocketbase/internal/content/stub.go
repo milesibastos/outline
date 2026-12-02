@@ -15,6 +15,9 @@ import (
 type Stub struct {
 	Reloaded     []string
 	Disconnected []DisconnectTarget
+
+	// ImportError, when set, is what ConvertImport fails with.
+	ImportError error
 }
 
 type node struct {
@@ -72,11 +75,11 @@ func (s *Stub) ProsemirrorToState(_ context.Context, content Data) (string, erro
 }
 
 // ConvertImport reads the file as markdown. A first line "# <title>" is the
-// title, otherwise the file name without its extension. A file named
-// *.fail fails as an unsupported type, as the sidecar answers.
+// title, otherwise the file name without its extension. It fails with
+// ImportError when set.
 func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
-	if strings.HasSuffix(f.FileName, ".fail") {
-		return nil, &Error{Status: 400, ID: "import_error", Message: "File type " + f.MimeType + " not supported"}
+	if s.ImportError != nil {
+		return nil, s.ImportError
 	}
 	text := string(f.Data)
 	title := strings.TrimSuffix(f.FileName, path.Ext(f.FileName))

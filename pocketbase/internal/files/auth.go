@@ -18,6 +18,11 @@ type Actor struct {
 	User, Team *core.Record
 }
 
+// ActorFor is the policy actor as a files Actor.
+func ActorFor(a *policy.Actor) *Actor {
+	return &Actor{ID: a.ID(), TeamID: a.TeamID(), IsAdmin: a.IsAdmin(), User: a.User, Team: a.Team}
+}
+
 // ActorResolver returns the user making a request, or nil when the request
 // is anonymous.
 type ActorResolver func(e *core.RequestEvent) (*Actor, error)

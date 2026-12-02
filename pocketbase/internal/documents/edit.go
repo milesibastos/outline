@@ -164,14 +164,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	collectionID, err := b.String("collectionId")
+	collectionID, err := readCollectionID(b)
 	if err != nil {
 		return err
-	}
-	if collectionID != personalCollectionID {
-		if collectionID, err = b.OptionalUUID("collectionId"); err != nil {
-			return err
-		}
 	}
 	parentID, err := b.OptionalUUID("parentDocumentId")
 	if err != nil {

@@ -1,12 +1,11 @@
 import path from "node:path";
 import fs from "fs-extra";
-import { errToString } from "@shared/utils/error";
 import { DocumentValidation } from "@shared/validations";
 import { buildZip } from "@server/test/support";
 import { convertImport, serializeImport } from "./content";
 
 // These are the documentImporter tests (server/commands/documentImporter.test.ts)
-// for its two halves in the sidecar. The Go server copies images to
+// for its two halves, as the sidecar routes call them. The Go server copies images to
 // attachments between them, so here images keep their sources.
 
 const fixture = (fileName: string) =>
@@ -25,19 +24,6 @@ async function importFile(
   );
   const { text, state } = serializeImport(converted.content, converted.title);
   return { ...converted, text, state };
-}
-
-async function importError(
-  fileName: string,
-  mimeType: string,
-  content: Buffer | string
-) {
-  try {
-    await importFile(fileName, mimeType, content);
-  } catch (err) {
-    return errToString(err);
-  }
-  return undefined;
 }
 
 const docx =
@@ -107,13 +93,13 @@ describe("import", () => {
   });
 
   it("should error when a file with application/octet-stream mimetype has an unsupported extension", async () => {
-    expect(
-      await importError(
+    await expect(
+      importFile(
         "corrupt.zip",
         "application/octet-stream",
         await fixture("corrupt.zip")
       )
-    ).toEqual("File type application/octet-stream not supported");
+    ).rejects.toThrow("File type application/octet-stream not supported");
   });
 
   it("should convert HTML Document to markdown", async () => {
@@ -198,13 +184,9 @@ describe("import", () => {
   });
 
   it("should error with unknown file type", async () => {
-    expect(
-      await importError(
-        "empty.zip",
-        "executable/zip",
-        await fixture("empty.zip")
-      )
-    ).toEqual("File type executable/zip not supported");
+    await expect(
+      importFile("empty.zip", "executable/zip", await fixture("empty.zip"))
+    ).rejects.toThrow("File type executable/zip not supported");
   });
 
   it("should preserve dollar signs in HTML input", async () => {

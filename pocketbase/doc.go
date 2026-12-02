@@ -336,7 +336,7 @@ run in the request: Outline schedules it on a worker and waits for it,
 here the conversion already runs in the sidecar. The file is an upload
 (the multipart field, within FILE_STORAGE_IMPORT_MAX_SIZE) or an expiring
 import upload named by attachmentId, whose file is removed afterwards. The
-sidecar converts it (content.Converter.ConvertImport, DocumentConverter),
+sidecar converts it (content.Converter.ConvertImport, documentImporter's first half),
 then serializes the content (SerializeImport) to its markdown and Y.js
 state, refusing state over maxStateLength. As in documentCreator, the
 content is rebuilt from that markdown and the imported state is kept. Any
