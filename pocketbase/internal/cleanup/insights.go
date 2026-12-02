@@ -128,12 +128,13 @@ func RollupWeeklyDocumentInsights(ctx context.Context, app core.App, now time.Ti
 	end = end.AddDate(0, 0, (8-int(end.Weekday()))%7)
 	params := dbx.Params{"day": periodDay, "end": dateTime(end)}
 
-	// date(d, '-6 days', 'weekday 1') is the Monday on or before d.
+	// date(d, '-6 days', 'weekday 1') is the Monday on or before d. Rows
+	// without a date have no week (date() is NULL), so they are skipped.
 	var weeks []string
 	err := app.DB().NewQuery(`
 SELECT DISTINCT date(di.[[date]], '-6 days', 'weekday 1') AS [[week]]
 FROM {{document_insights}} di JOIN {{documents}} d ON d.[[id]] = di.[[documentId]] AND d.[[deletedAt]] = ''
-WHERE di.[[period]] = {:day} AND di.[[date]] < {:end}
+WHERE di.[[period]] = {:day} AND di.[[date]] != '' AND di.[[date]] < {:end}
 ORDER BY [[week]]`).Bind(params).Column(&weeks)
 	if err != nil {
 		return 0, err

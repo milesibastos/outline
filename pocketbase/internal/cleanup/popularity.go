@@ -19,21 +19,26 @@ import (
 type PopularityConfig struct {
 	// Gravity is how fast activity decays with age (POPULARITY_GRAVITY).
 	Gravity float64
+
 	// ThresholdWeeks is how far back activity counts
 	// (POPULARITY_ACTIVITY_THRESHOLD_WEEKS).
 	ThresholdWeeks int
+
 	// IntervalHours is how often scores are recomputed: runs scheduled at
-	// other hours do nothing (POPULARITY_UPDATE_INTERVAL_HOURS).
+	// other hours do nothing (POPULARITY_UPDATE_INTERVAL_HOURS). 0 or less
+	// means the default, 12.
 	IntervalHours int
 }
 
 // PopularityConfigFromEnv reads the configuration, with Outline's defaults.
+// Values that are not finite numbers, negative weeks and intervals below one
+// hour are ignored, as Outline's env validation rejects NaN and infinities.
 func PopularityConfigFromEnv() PopularityConfig {
-	cfg := PopularityConfig{Gravity: 0.7, ThresholdWeeks: 2, IntervalHours: 12}
-	if v, err := strconv.ParseFloat(os.Getenv("POPULARITY_GRAVITY"), 64); err == nil {
+	cfg := PopularityConfig{Gravity: 0.7, ThresholdWeeks: 2, IntervalHours: defaultPopularityIntervalHours}
+	if v, err := strconv.ParseFloat(os.Getenv("POPULARITY_GRAVITY"), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		cfg.Gravity = v
 	}
-	if v, err := strconv.Atoi(os.Getenv("POPULARITY_ACTIVITY_THRESHOLD_WEEKS")); err == nil {
+	if v, err := strconv.Atoi(os.Getenv("POPULARITY_ACTIVITY_THRESHOLD_WEEKS")); err == nil && v >= 0 {
 		cfg.ThresholdWeeks = v
 	}
 	if v, err := strconv.Atoi(os.Getenv("POPULARITY_UPDATE_INTERVAL_HOURS")); err == nil && v > 0 {
@@ -43,6 +48,10 @@ func PopularityConfigFromEnv() PopularityConfig {
 }
 
 const (
+	// defaultPopularityIntervalHours is POPULARITY_UPDATE_INTERVAL_HOURS's
+	// default.
+	defaultPopularityIntervalHours = 12
+
 	// popularityTimeOffsetHours is added to the age of activity so that brand
 	// new content does not outscore content a few hours old by far.
 	popularityTimeOffsetHours = 2
@@ -59,10 +68,23 @@ const (
 	viewWeight     = 0.5
 )
 
-// due reports whether a run scheduled at scheduledAt recomputes scores:
-// only runs at hours that are a multiple of IntervalHours do.
-func (c PopularityConfig) due(scheduledAt time.Time) bool {
-	return scheduledAt.Local().Hour()%c.IntervalHours == 0
+// due reports whether a run scheduled at scheduledAt that starts at now
+// recomputes scores: runs scheduled at hours that are a multiple of
+// IntervalHours do. So does a run that starts late, once such an hour has
+// begun, as the queue drops the cron run of that hour while this one is still
+// pending or running (jobs.Cron keys its runs).
+func (c PopularityConfig) due(scheduledAt, now time.Time) bool {
+	interval := c.IntervalHours
+	if interval <= 0 {
+		interval = defaultPopularityIntervalHours
+	}
+	isDue := func(t time.Time) bool { return t.Local().Hour()%interval == 0 }
+	for t := scheduledAt; t.Before(now); t = t.Add(time.Hour) {
+		if isDue(t) {
+			return true
+		}
+	}
+	return isDue(now)
 }
 
 // UpdatePopularityScores is UpdateDocumentsPopularityScoreTask. It recomputes
