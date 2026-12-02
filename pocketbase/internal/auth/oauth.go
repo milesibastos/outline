@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 // Access tokens of Outline's OAuth provider (internal/oauth), the OAuth
@@ -110,7 +112,7 @@ func oauthCanAccess(path string, scope []string) bool {
 	if strings.HasPrefix(path, "/mcp") {
 		return slices.ContainsFunc(scope, func(s string) bool { return IsValidScope(s, true) })
 	}
-	return canAccess(path, scope)
+	return api.CanAccess(path, scope)
 }
 
 // touchOAuth records that an access token and its client were used, at most
@@ -135,15 +137,11 @@ func touchOAuth(e *core.RequestEvent, authn, client *core.Record) {
 // everything ("*" and "/api/*.*") are refused, as OAuth clients may not
 // request them.
 func IsValidScope(scope string, allowRootWildcard bool) bool {
-	if !scopeGrammar.MatchString(scope) {
+	if !api.ValidScope(scope) {
 		return false
 	}
 	return allowRootWildcard || (scope != "*" && scope != "/api/*.*")
 }
-
-// CanAccess is AuthenticationHelper.canAccess: whether one of the scopes
-// covers the route path.
-func CanAccess(path string, scopes []string) bool { return canAccess(path, scopes) }
 
 // CurrentScope is the scope of the request's API key or OAuth access token,
 // nil when the credential may reach every route.

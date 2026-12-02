@@ -73,7 +73,7 @@ func canManageClients(r *service.Request) bool {
 	if scope == nil {
 		scope = []string{"*"}
 	}
-	return auth.CanAccess("/api/oauthClients.update", scope)
+	return api.CanAccess("/api/oauthClients.update", scope)
 }
 
 func (h *handlers) listClients(r *service.Request, b api.Body) error {
