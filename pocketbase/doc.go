@@ -79,6 +79,25 @@ storage, search and collaboration follow.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.
+  - internal/slack/: the Slack plugin (slack.post, the hooks and
+    SlackProcessor); sign-in with Slack is in internal/auth.
+  - internal/github/: the GitHub plugin (installing the GitHub app, its
+    webhooks, the repositories it reaches and unfurling issues, pull
+    requests and projects); plugins give the integration
+    processors their uninstall hook and issue sources as an
+    integrations.Plugin.
+  - internal/gitlab/: the GitLab plugin (connecting gitlab.com or a
+    self-hosted instance, its system hooks, the projects it reaches and
+    unfurling issues, epics, merge requests and projects).
+  - internal/gitea/: the Gitea plugin (connecting an instance, the
+    repositories it reaches and unfurling issues, pull requests and
+    repositories). integrations.OAuthCallback, APIClient and
+    PendingAuthentication are what the self-hosted plugins share.
+  - internal/linear/: the Linear plugin (connecting a workspace, unfurling
+    issues and projects, revoking the token on uninstall). The workspace
+    logo is copied by integrations.RegisterLogoTask (UploadIntegrationLogoTask).
+  - internal/figma/: the Figma plugin (linking a user's Figma account and
+    unfurling the files it can open).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.
@@ -345,9 +364,10 @@ and documents they are a member of, and the default scope hides drafts,
 templates and trial imports. Outline's NULL ordering is kept (NULLs last
 ascending, first descending), and when the web app sends x-client-version
 a page fetches one extra row instead of counting, as paginateQuery does.
-documents.info answers for ids and urlId slugs only; shared links wait
-for the shares endpoints, as does searching a share (documents.search with
-shareId).
+documents.info and documents.search also serve a public share's pages
+with a shareId, to callers who are not signed in: the share is loaded as
+shares.info loads it, and a viewer who cannot read its documents as a
+member gets their public form.
 
 The Document model's hooks are record hooks on documents (bindHooks in
 internal/documents): every save fills the urlId and version, limits the

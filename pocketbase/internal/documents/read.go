@@ -176,7 +176,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 	var q query
 	if !statusSet && !filter.HasField(filters, "archivedAt") {
-		q.where = append(q.where, dbx.HashExp{"documents.archivedAt": ""})
+		q.where = append(q.where, notArchived)
 	}
 
 	// Sorting by index follows the collection's structure, so it is only
@@ -448,9 +448,7 @@ func (h *handlers) drafts(r *service.Request, b api.Body) error {
 
 func (h *handlers) info(r *service.Request, b api.Body) error {
 	if b.Set("shareId") {
-		// Public shares are served by the shares endpoints once they are
-		// ported.
-		return api.InvalidRequestError("shareId is not supported yet")
+		return h.shareInfo(r, b)
 	}
 
 	// A null id fails zodIdType().optional() before the refine runs.
@@ -464,6 +462,12 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	apiVersion, err := infoAPIVersion(r, b)
 	if err != nil {
 		return err
+	}
+
+	// The body is validated before a caller who is not signed in is
+	// refused, as the validate middleware runs before the handler.
+	if r.Actor == nil {
+		return api.AuthenticationError("Authentication required")
 	}
 
 	// documentLoader: a deleted document is only sent to who can restore it.
