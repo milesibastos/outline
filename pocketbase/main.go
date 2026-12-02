@@ -100,7 +100,13 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Unfurl providers, in the plugins' order; Iframely goes last.
+	links.Register(app, deps, filesConfig, githubPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
@@ -110,11 +116,7 @@ func main() {
 	notifications.RegisterTasks(queue)
 	integrations.Register(app, deps)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
-	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
-	if err != nil {
-		log.Fatal(err)
-	}
-	integrations.RegisterTasks(queue, githubPlugin)
+	integrations.RegisterTasks(queue, githubPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))

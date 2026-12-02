@@ -26,7 +26,9 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
+	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -90,7 +92,7 @@ type fixture struct {
 	app     core.App
 	handler http.Handler
 	gh      *fakeGitHub
-	p       *plugin
+	p       *Plugin
 	q       *jobs.Queue
 	events  *testutil.Events
 	team    *core.Record
@@ -127,6 +129,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.p = p
+	links.Register(app, deps, files.Config{SecretKey: "secret"}, p.UnfurlProvider())
 	f.handler = testutil.Handler(t, app)
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
@@ -468,7 +471,7 @@ func TestWebhookTask(t *testing.T) {
 func TestIntegrationProcessors(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	plugin := f.p.integrationsPlugin()
+	plugin := f.p.Integrations()
 
 	// fetchSources reads every page of the installation's repositories.
 	var page []string

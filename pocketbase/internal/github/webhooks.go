@@ -36,7 +36,7 @@ var webhookEvents = []string{"installation", "installation_repositories", "repos
 // receiveWebhook is github.webhooks: a signed delivery is handled by
 // GitHubWebhookTask. Deliveries of other events, which the task ignores,
 // are not queued.
-func (p *plugin) receiveWebhook(e *core.RequestEvent) error {
+func (p *Plugin) receiveWebhook(e *core.RequestEvent) error {
 	h := e.Request.Header
 	if !slices.Contains(webhookEvents, h.Get("X-GitHub-Event")) {
 		return e.NoContent(http.StatusAccepted)
@@ -71,7 +71,7 @@ type webhookPayload struct {
 
 // handleWebhook is GitHubIssueProvider.handleWebhook: it keeps the issue
 // sources and scopes of the installation's integration up to date.
-func (p *plugin) handleWebhook(ctx context.Context, app core.App, props webhookProps) error {
+func (p *Plugin) handleWebhook(ctx context.Context, app core.App, props webhookProps) error {
 	var payload webhookPayload
 	if err := json.Unmarshal(props.Payload, &payload); err != nil {
 		return err
@@ -97,7 +97,7 @@ func (p *plugin) handleWebhook(ctx context.Context, app core.App, props webhookP
 
 // permissionsAccepted refreshes the sources and scopes of an installation
 // whose new permissions were accepted.
-func (p *plugin) permissionsAccepted(ctx context.Context, app core.App, id int64) error {
+func (p *Plugin) permissionsAccepted(ctx context.Context, app core.App, id int64) error {
 	integration, err := findByInstallation(app, id)
 	if err != nil {
 		return err
@@ -132,7 +132,7 @@ func (p *plugin) permissionsAccepted(ctx context.Context, app core.App, id int64
 
 // repositoriesChanged adds or removes the repositories the installation
 // was given or lost.
-func (p *plugin) repositoriesChanged(app core.App, payload webhookPayload) error {
+func (p *Plugin) repositoriesChanged(app core.App, payload webhookPayload) error {
 	if payload.Installation == nil {
 		return nil
 	}
@@ -168,7 +168,7 @@ func (p *plugin) repositoriesChanged(app core.App, payload webhookPayload) error
 }
 
 // repositoryRenamed renames the issue source of a renamed repository.
-func (p *plugin) repositoryRenamed(app core.App, payload webhookPayload, hookID string) error {
+func (p *Plugin) repositoryRenamed(app core.App, payload webhookPayload, hookID string) error {
 	if payload.Installation == nil || payload.Installation.ID == 0 {
 		app.Logger().Warn("GitHub repository renamed event without installation ID", "hookId", hookID)
 		return nil

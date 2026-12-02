@@ -42,7 +42,7 @@ const (
 	setupRequest = "request"
 )
 
-func (p *plugin) bindRoutes(se *core.ServeEvent) {
+func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	se.Router.GET("/api/github.callback", p.callback).Bind(auth.PluginCallback(p.deps.Auth, "/api/github.callback", settingsPath, validateCallback)...)
 	se.Router.POST("/api/github.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
@@ -94,7 +94,7 @@ type installation struct {
 // callback is where GitHub sends the admin back after they installed the
 // app: it saves the installation as an embed integration and returns to the
 // GitHub settings page.
-func (p *plugin) callback(e *core.RequestEvent) error {
+func (p *Plugin) callback(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
 	if errParam := q.Get("error"); errParam != "" {
 		return e.Redirect(http.StatusFound, errorURL(errParam))
@@ -166,7 +166,7 @@ func (p *plugin) callback(e *core.RequestEvent) error {
 
 // findInstallation is the installation with the id among those the user
 // can reach, or nil.
-func (p *plugin) findInstallation(ctx context.Context, token string, id int64) (*installation, error) {
+func (p *Plugin) findInstallation(ctx context.Context, token string, id int64) (*installation, error) {
 	var found *installation
 	err := p.gh.paginate(ctx, "/user/installations", token, func(raw json.RawMessage) (int, error) {
 		var page struct {
@@ -197,7 +197,7 @@ const (
 // canManageInstallation is GitHub.canManageInstallation: the user must own
 // the personal account the app is installed on, or be an active admin of
 // the organization.
-func (p *plugin) canManageInstallation(ctx context.Context, token string, inst *installation) (string, error) {
+func (p *Plugin) canManageInstallation(ctx context.Context, token string, inst *installation) (string, error) {
 	if inst.Account == nil || inst.Account.Login == "" {
 		return accessDenied, nil
 	}

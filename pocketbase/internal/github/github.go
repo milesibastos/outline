@@ -30,6 +30,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -75,8 +76,8 @@ func (c Config) Enabled() bool {
 	return c.ClientID != "" && c.ClientSecret != "" && c.AppName != "" && c.AppID != "" && c.PrivateKey != ""
 }
 
-// plugin holds what the routes and tasks share.
-type plugin struct {
+// Plugin is the GitHub plugin: its routes, webhook task and hooks.
+type Plugin struct {
 	cfg  Config
 	deps service.Deps
 	gh   *client
@@ -86,26 +87,34 @@ type plugin struct {
 }
 
 // Register binds the routes and the webhook task when the plugin is
-// configured, and returns what the integration processors need of it, or
-// nil when it is off. deps must already have its defaults applied.
-func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*integrations.Plugin, error) {
+// configured, and returns the plugin, or nil when it is off. deps must
+// already have its defaults applied.
+func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*Plugin, error) {
 	if !cfg.Enabled() {
 		return nil, nil
 	}
-	p, err := newPlugin(app, deps, q, cfg)
-	if err != nil {
-		return nil, err
-	}
-	return p.integrationsPlugin(), nil
+	return newPlugin(app, deps, q, cfg)
 }
 
-// integrationsPlugin is what the integration processors need of the
-// plugin.
-func (p *plugin) integrationsPlugin() *integrations.Plugin {
+// Integrations is what the integration processors need of the plugin: its
+// uninstall hook and issue sources. It is nil when the plugin is off.
+func (p *Plugin) Integrations() *integrations.Plugin {
+	if p == nil {
+		return nil
+	}
 	return &integrations.Plugin{Service: Service, Uninstall: p.uninstall, FetchSources: p.fetchSources}
 }
 
-func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*plugin, error) {
+// UnfurlProvider unfurls GitHub issues, pull requests and projects. It is
+// nil when the plugin is off.
+func (p *Plugin) UnfurlProvider() *links.UnfurlProvider {
+	if p == nil {
+		return nil
+	}
+	return &links.UnfurlProvider{Name: "GitHub", Unfurl: p.unfurl, CacheExpiry: time.Minute}
+}
+
+func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*Plugin, error) {
 	key, err := parsePrivateKey(cfg.PrivateKey)
 	if err != nil {
 		return nil, err
@@ -114,7 +123,7 @@ func newPlugin(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) (*plu
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	p := &plugin{cfg: cfg, deps: deps, gh: &client{
+	p := &Plugin{cfg: cfg, deps: deps, gh: &client{
 		appID:        cfg.AppID,
 		key:          key,
 		clientID:     cfg.ClientID,
@@ -175,7 +184,7 @@ func findByInstallation(app core.App, id int64) (*core.Record, error) {
 
 // uninstall is the plugin's uninstall hook: it removes the app from the
 // account it was installed on.
-func (p *plugin) uninstall(ctx context.Context, _ core.App, integration *core.Record) error {
+func (p *Plugin) uninstall(ctx context.Context, _ core.App, integration *core.Record) error {
 	id := installationID(integration)
 	if id == 0 {
 		return nil
@@ -209,7 +218,7 @@ func (r repository) source(owner account) integrations.IssueSource {
 
 // fetchSources is GitHubIssueProvider.fetchSources: the repositories the
 // installation can reach.
-func (p *plugin) fetchSources(ctx context.Context, _ core.App, integration *core.Record) ([]integrations.IssueSource, error) {
+func (p *Plugin) fetchSources(ctx context.Context, _ core.App, integration *core.Record) ([]integrations.IssueSource, error) {
 	id := installationID(integration)
 	token, err := p.gh.installationToken(ctx, id)
 	if err != nil {

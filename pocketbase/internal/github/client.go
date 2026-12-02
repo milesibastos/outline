@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -47,8 +48,12 @@ func (e *apiError) Error() string {
 	return fmt.Sprintf("GitHub responded %d: %s", e.Status, e.Message)
 }
 
-// mediaJSON is the media type of GitHub's API.
-const mediaJSON = "application/vnd.github+json"
+// The media types of GitHub's API: JSON, and JSON with the text of
+// Markdown bodies (body_text).
+const (
+	mediaJSON = "application/vnd.github+json"
+	mediaText = "application/vnd.github.text+json"
+)
 
 // appJWT is the app's own token, which /app endpoints take: an RS256 JWT
 // issued a minute ago, to allow for clock drift, and valid for ten minutes.
@@ -101,13 +106,30 @@ func (c *client) asApp(ctx context.Context, method, path string, out any) error 
 // request calls the REST API with the token and decodes the response into
 // out, when not nil.
 func (c *client) request(ctx context.Context, method, path, token string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.apiURL+path, nil)
+	return c.send(ctx, method, path, token, mediaJSON, nil, out)
+}
+
+// send calls the API with the media type to accept and a JSON body, when
+// not nil.
+func (c *client) send(ctx context.Context, method, path, token, accept string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.apiURL+path, reader)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", mediaJSON)
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -128,6 +150,24 @@ func (c *client) request(ctx context.Context, method, path, token string, out an
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// graphql runs a GraphQL query and decodes its data into out. Errors in the
+// response fail it, as octokit.graphql does.
+func (c *client) graphql(ctx context.Context, token, query string, variables map[string]any, out any) error {
+	var res struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.send(ctx, http.MethodPost, "/graphql", token, mediaJSON, map[string]any{"query": query, "variables": variables}, &res); err != nil {
+		return err
+	}
+	if len(res.Errors) > 0 {
+		return fmt.Errorf("GitHub GraphQL: %s", res.Errors[0].Message)
+	}
+	return json.Unmarshal(res.Data, out)
 }
 
 // paginate calls a list endpoint page by page, 100 items at a time, and
