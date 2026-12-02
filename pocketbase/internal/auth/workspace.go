@@ -53,10 +53,10 @@ func NewTransferToken(user *core.Record, service string) (string, error) {
 
 // RecordSignIn is the first half of signIn in server/utils/authentication.ts:
 // in tx, it records a workspace user's sign-in and links the user to an
-// account when it has none. It returns the account to pass to StartSession
-// once tx commits.
-func RecordSignIn(tx core.App, e *core.RequestEvent, user, team *core.Record, service string) (*core.Record, error) {
-	return signInUser(tx, user, team, e.RealIP(), service, false)
+// account when it has none, with its users.signin event when cfg has a
+// Queue. It returns the account to pass to StartSession once tx commits.
+func RecordSignIn(tx core.App, e *core.RequestEvent, cfg Config, user, team *core.Record, service string) (*core.Record, error) {
+	return signInUser(tx, cfg, user, team, e.RealIP(), service, false)
 }
 
 // StartSession is the second half of signIn: it sets the session cookie of

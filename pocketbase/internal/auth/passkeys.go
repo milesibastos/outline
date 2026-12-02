@@ -404,7 +404,7 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 			e.App.Logger().Warn("Passkey authentication failed", "passkeyId", passkey.Id, "error", errCounterNotIncreased)
 			return failed
 		}
-		account, err = signInUser(tx, user, team, e.RealIP(), "passkeys", false)
+		account, err = signInUser(tx, h.cfg, user, team, e.RealIP(), "passkeys", false)
 		return err
 	})
 	if err != nil {

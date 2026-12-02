@@ -54,6 +54,9 @@ type Config struct {
 	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
 	// change data through the API routes here must carry.
 	SecretKey string
+	// Queue records the events of sign-ins and queues the tasks they
+	// schedule. Without it sign-ins record no events.
+	Queue Queue
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.

@@ -115,7 +115,8 @@ func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*
 			return errTeamSuspended()
 		}
 
-		user, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
+		s := signIn{team: team, ip: ip, service: p.Provider, newTeam: isNewTeam}
+		user, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip, &s)
 		if err != nil {
 			return err
 		}
@@ -128,6 +129,10 @@ func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*
 			return err
 		}
 
+		s.user = user
+		if err := cfg.record(tx, s); err != nil {
+			return err
+		}
 		result = &Result{Account: account, User: user, Team: team}
 		return nil
 	})
@@ -212,7 +217,7 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	team.Load(map[string]any{
 		"name":                   name,
 		"subdomain":              subdomain,
-		"avatarUrl":              p.TeamAvatarURL,
+		"avatarUrl":              teamAvatarURL(p.TeamAvatarURL),
 		"defaultUserRole":        "member",
 		"sharing":                true,
 		"documentEmbeds":         true,
@@ -226,6 +231,15 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	}
 	provider, err = createProvider(tx, team.Id, p)
 	return team, provider, true, err
+}
+
+// teamAvatarURL is teamCreator's avatar check: only a remote URL is kept,
+// as AvatarProcessor copies it into file storage.
+func teamAvatarURL(url string) string {
+	if !strings.HasPrefix(url, "http") {
+		return ""
+	}
+	return url
 }
 
 // teamProvider finds a workspace's provider by name alone, preferring an
@@ -292,7 +306,10 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 // provisionUser is userProvisioner.ts. It returns the workspace user with
 // its sign-in recorded. With emailMatchOnly the user is matched by email
 // alone and no authentication is recorded.
-func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (*core.Record, error) {
+//
+// It notes in s what the sign-in did: a new user, an invite accepted, or
+// the provider's avatar to copy for an existing user.
+func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string, s *signIn) (*core.Record, error) {
 	signedIn := signedInFields(ip)
 
 	// Someone has signed in with this identity before. External ids are only
@@ -324,6 +341,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 				user.Set("email", p.Email)
 			}
 			user.Load(signedIn)
+			s.avatarURL = p.AvatarURL
 			return user, tx.Save(user)
 		}
 
@@ -357,8 +375,13 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		return nil, errInvalidAuthentication("No matching user for email or allowed domain")
 	}
 
-	if user == nil {
+	if user != nil {
+		// An invite is a user who never signed in (User.isInvited).
+		s.invite = user.GetDateTime("lastActiveAt").IsZero()
+		s.avatarURL = p.AvatarURL
+	} else {
 		// An entirely new user.
+		s.newUser = true
 		if team.GetBool("inviteRequired") {
 			tx.Logger().Info("Sign in without invitation", "teamId", team.Id, "email", p.Email)
 			return nil, errInviteRequired()
@@ -448,7 +471,7 @@ func setTokens(r *core.Record, p Profile) {
 // records the sign-in and returns the user's account, linking one when the
 // user has none yet. emailVerified tells whether the sign-in proved the
 // user's email.
-func signInUser(tx core.App, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
+func signInUser(tx core.App, cfg Config, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
 	if !team.GetDateTime("suspendedAt").IsZero() {
 		return nil, errTeamSuspended()
 	}
@@ -457,6 +480,9 @@ func signInUser(tx core.App, user, team *core.Record, ip, provider string, email
 	}
 	user.Load(signedInFields(ip))
 	if err := tx.Save(user); err != nil {
+		return nil, err
+	}
+	if err := cfg.record(tx, signIn{user: user, team: team, ip: ip, service: provider}); err != nil {
 		return nil, err
 	}
 	return linkAccount(tx, user, Profile{

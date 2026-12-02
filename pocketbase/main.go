@@ -73,6 +73,7 @@ func main() {
 	mail.Register(app, queue)
 
 	authConfig := auth.ConfigFromEnv()
+	authConfig.Queue = queue
 	webConfig := web.ConfigFromEnv(authConfig)
 	auth.Register(app, authConfig)
 	filesConfig := files.ConfigFromEnv()
