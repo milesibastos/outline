@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -14,7 +15,7 @@ type Creator struct{ h *handlers }
 
 // NewCreator returns a Creator that stores files in storage.
 func NewCreator(app core.App, cfg Config, storage *Storage) *Creator {
-	cfg.withDefaults()
+	cfg.WithDefaults()
 	return &Creator{h: &handlers{app: app, cfg: cfg, storage: storage}}
 }
 
@@ -23,9 +24,9 @@ func NewCreator(app core.App, cfg Config, storage *Storage) *Creator {
 // by actor. It returns nil when the file could not be fetched, is empty or,
 // for an avatar, is not an image, as storeFromUrl does; that is logged.
 // URLs of this server are not copied.
-func (c *Creator) CreateFromURL(actor *Actor, name, rawURL string, preset Preset, header http.Header) (*core.Record, error) {
+func (c *Creator) CreateFromURL(ctx context.Context, actor *Actor, name, rawURL string, preset Preset, header http.Header) (*core.Record, error) {
 	h := c.h
-	content, contentType, err := h.fetchFile(rawURL, h.cfg.MaxUploadSize(preset), header)
+	content, contentType, err := h.fetchFile(ctx, rawURL, h.cfg.MaxUploadSize(preset), header)
 	if err != nil {
 		h.app.Logger().Warn("Error fetching URL to upload", "url", loggedURL(rawURL), "error", err)
 		return nil, nil

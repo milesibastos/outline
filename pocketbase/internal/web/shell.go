@@ -95,6 +95,31 @@ type renderOptions struct {
 
 	// scriptSrc are the analytics script sources the policy must allow.
 	scriptSrc []string
+
+	// status is the response's status, 200 when zero.
+	status int
+
+	// branding is the workspace's publicBranding preference.
+	branding bool
+
+	// shareID is set on a public share page: the share's id or urlId from
+	// the path, or the id of the share on the request's custom domain,
+	// when rootShare.
+	shareID   string
+	rootShare bool
+
+	canonical     string
+	allowIndexing bool
+
+	// markdownURL is the page's markdown form, advertised when set.
+	markdownURL string
+
+	// siteName and image are the workspace's on a share page with public
+	// branding.
+	siteName, image string
+
+	// framable lets other sites embed the page.
+	framable bool
 }
 
 type analytics struct {
@@ -126,6 +151,9 @@ func (s *server) app(e *core.RequestEvent) error {
 	if scannerPath.MatchString(p) {
 		return notFound(e)
 	}
+	if answered, err := s.rootSharePage(e); answered {
+		return err
+	}
 
 	team, err := auth.TeamForRequest(e, s.cfg.Auth)
 	if err != nil {
@@ -156,8 +184,11 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 		return e.InternalServerError("The web app is not built.", nil)
 	}
 
-	if len(opts.scriptSrc) > 0 {
-		s.writeCSP(e, opts.scriptSrc)
+	if len(opts.scriptSrc) > 0 || opts.framable {
+		s.writeCSP(e, opts.scriptSrc, opts.framable)
+	}
+	if opts.framable {
+		e.Response.Header().Del("X-Frame-Options")
 	}
 	nonce := cspNonce(e)
 
@@ -174,39 +205,93 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 	if opts.analytics == nil {
 		env["analytics"] = []analytics{}
 	}
+	if opts.shareID != "" {
+		env["isShare"] = true
+		if opts.rootShare {
+			env["ROOT_SHARE_ID"] = opts.shareID
+		}
+	}
 	envJSON, _ := json.Marshal(env)
 
+	title := cmp.Or(opts.title, s.appName)
+	description := cmp.Or(opts.description, defaultDescription)
 	h := e.Response.Header()
-	h.Set("Cache-Control", "no-cache, must-revalidate")
-	h.Set("Expires", "-1")
+	if opts.markdownURL != "" {
+		h.Set("Link", "<"+opts.markdownURL+`>; rel="alternate"; type="text/markdown"`)
+	}
+	noCache(h)
 
 	body := strings.NewReplacer(
 		"{env}", fmt.Sprintf("\n    <script nonce=\"%s\">\n      window.env = %s;\n    </script>\n  ", nonce, envJSON),
 		"{lang}", s.lang,
-		"{title}", html.EscapeString(cmp.Or(opts.title, s.appName)),
-		"{description}", html.EscapeString(cmp.Or(opts.description, defaultDescription)),
+		"{title}", html.EscapeString(title),
+		"{description}", html.EscapeString(description),
 		"{content}", "",
 		"{cdn-url}", s.cfg.CDNURL,
-		"{head-tags}", s.headTags(cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png")),
+		"{head-tags}", s.headTags(cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png"), title, description, opts),
 		"{slack-app-id}", s.slackAppID,
 		"{script-tags}", s.scriptTags(nonce, entryFile),
 		"{csp-nonce}", nonce,
 	).Replace(string(page))
-	return e.HTML(http.StatusOK, body)
+	return e.HTML(cmp.Or(opts.status, http.StatusOK), body)
 }
 
-// headTags are the head tags renderApp adds outside of shares.
-func (s *server) headTags(shortcutIcon string) string {
-	return fmt.Sprintf(`
-    <meta name="robots" content="noindex, nofollow" />
-    <link rel="canonical" href="" />
+// headTags are the head tags of renderApp: on a share page its indexing,
+// canonical URL, markdown form, social tags and sitemap, elsewhere the
+// prefetch, manifest, icon and search tags.
+func (s *server) headTags(shortcutIcon, title, description string, opts renderOptions) string {
+	robots := "noindex, nofollow"
+	if opts.allowIndexing {
+		robots = "index, follow"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `
+    <meta name="robots" content="%s" />
+    <link rel="canonical" href="%s" />
+    `, robots, html.EscapeString(opts.canonical))
+	if opts.markdownURL != "" {
+		fmt.Fprintf(&b, `<link rel="alternate" type="text/markdown" href="%s" />`, html.EscapeString(opts.markdownURL))
+	}
+	fmt.Fprintf(&b, `
     <link
       rel="shortcut icon"
       type="image/png"
       href="%s"
       sizes="32x32"
     />
-    `, html.EscapeString(shortcutIcon)) + s.headTail
+    `, html.EscapeString(shortcutIcon))
+	if opts.shareID == "" {
+		return b.String() + s.headTail
+	}
+	b.WriteString(socialMetaTags(title, description, opts.canonical, cmp.Or(opts.siteName, s.appName), opts.image))
+	fmt.Fprintf(&b, `
+    <link rel="sitemap" type="application/xml" href="/api/shares.sitemap?id=%s">
+    `, html.EscapeString(url.QueryEscape(opts.shareID)))
+	return b.String()
+}
+
+// socialMetaTags are the Open Graph and Twitter card tags of a share page,
+// without the empty ones (socialMetaTags in server/routes/app.ts).
+func socialMetaTags(title, description, url, siteName, image string) string {
+	tags := [][3]string{
+		{"property", "og:type", "article"},
+		{"property", "og:site_name", siteName},
+		{"property", "og:title", title},
+		{"property", "og:description", description},
+		{"property", "og:url", url},
+		{"property", "og:image", image},
+		{"name", "twitter:card", "summary"},
+		{"name", "twitter:title", title},
+		{"name", "twitter:description", description},
+		{"name", "twitter:image", image},
+	}
+	var lines []string
+	for _, t := range tags {
+		if t[2] != "" {
+			lines = append(lines, fmt.Sprintf(`<meta %s="%s" content="%s" />`, t[0], t[1], html.EscapeString(t[2])))
+		}
+	}
+	return strings.Join(lines, "\n    ")
 }
 
 // staticHeadTags are the manifest, icon and search tags.
@@ -351,6 +436,12 @@ func (m viteManifest) chunkFiles(name string) []string {
 		}
 	}
 	return out
+}
+
+// noCache sets the headers that keep a page from being cached.
+func noCache(h http.Header) {
+	h.Set("Cache-Control", "no-cache, must-revalidate")
+	h.Set("Expires", "-1")
 }
 
 func requestOrigin(e *core.RequestEvent) string {

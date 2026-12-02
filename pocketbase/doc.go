@@ -110,6 +110,8 @@ storage, search and collaboration follow.
     processors that create notifications and subscriptions from events
     and revoke notifications when their recipient loses access.
   - internal/stars/: the stars.* and pins.* endpoints, on internal/repo.
+  - internal/shares/: the shares.* endpoints, public links to documents and
+    collections; see the package doc.
   - internal/teams/: the teams.*, installation.* and
     authenticationProviders.* endpoints; see the package doc.
   - internal/accessrequests/: the accessRequests.* endpoints.
@@ -337,7 +339,8 @@ the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
 main.go builds one service.Deps for every group and registers auditing once
-for the collections the groups write (collections.Audited). Pins, which the
+for the collections the groups write (collections.Audited, documents.Audited
+and fileoperations.Audited). Pins, which the
 groups also delete, are audited by repo.RegisterHooks, so it must be
 registered with them; events.Register panics if a collection is registered
 twice. Writes go through SaveWithContext with event options, so each one is
@@ -376,8 +379,10 @@ Templates share the documents table but are Outline's Template model:
 they only get a urlId from these hooks, and the documents.* endpoints do
 not find them, nor list them with drafts. The templates.* endpoints and
 documents.templatize (internal/documents/templates.go) load them with
-policy.LoadDocuments and authorize them with policy.CanTemplate, and their
-events are named templates.* and carry no documentId (events.Record). Hooks on user_permissions and group_permissions copy a
+policy.LoadTemplates and authorize them with policy.CanTemplate, and their
+events are named templates.* and carry no documentId (events.Record).
+
+Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
 UserMembership and GroupMembership do.
 
@@ -393,9 +398,48 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template or into a personal collection that does
-not exist yet is refused until templates and personal collections are
-ported.
+commit. Creating from a template is refused, as Outline formats its
+{date} and {time} placeholders in the user's locale with Intl, and so is
+creating into a personal collection that does not exist yet, until
+personal collections are ported.
+
+documents.restore with a revisionId on an active document is
+Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
+turns the revision into content with the editor's trailing paragraph, its
+markdown, and, when the document has collaborative state, that state with
+the revision applied, before the transaction. The revision's title, icon
+and color come back too, and editors reload the new state after the commit.
+Outline reads the state under a row lock, so the collaboration server
+cannot create its first state from the old content meanwhile; here a
+document that changed while the sidecar ran is restored again from its new
+state, up to three times, and then refused as a document_conflict.
+
+documents.import (internal/documents/import.go) is DocumentImportTask
+run in the request: Outline schedules it on a worker and waits for it,
+here the conversion already runs in the sidecar. The file is an upload
+(the multipart field, within FILE_STORAGE_IMPORT_MAX_SIZE) or an expiring
+import upload named by attachmentId, whose file is removed afterwards. The
+sidecar converts it (content.Converter.ConvertImport, documentImporter's first half),
+then serializes the content (SerializeImport) to its markdown and Y.js
+state, refusing state over maxStateLength. As in documentCreator, the
+content is rebuilt from that markdown and the imported state is kept. Any
+failure of the import is an invalid_request with its message, as Outline
+reports the task's error, except failures that are not the import's own
+(the sidecar or storage unreachable, a database error), which are logged
+and answered without their details. The request may take 30 minutes, as
+files.create, and the sidecar's import calls five minutes each rather than
+the client's 30 seconds; as on Outline's worker, the import goes on when
+the client goes away. Between the two sidecar calls the Go server copies
+the document's external images and videos, and the files of its data:
+links, to attachments, as ProsemirrorHelper.replaceImagesWithAttachments
+does: content.ImageSources finds them, files.CopyToAttachments downloads
+them on the SSRF-safe client of attachments.createFromUrl, ten at a time and
+sharing REQUEST_TIMEOUT (files.Config.RequestTimeout) at up to 10 seconds
+each, and content.ReplaceImageSources points the document at them. A file
+that fails to download keeps its URL. documents.create and documents.update
+do not copy the images of their text yet. The sidecar takes bodies up to
+50MB, the file base64 encoded, so a file over content.MaxImportSize is
+refused before it is read.
 
 The trash (internal/documents/trash.go): documents.delete with permanent
 and EmptyTrashTask, which documents.empty_trash schedules, both go through
@@ -413,6 +457,38 @@ content.ReplaceDocumentReferences points links and mentions of the
 duplicated documents at their copies), and asks the sidecar for the
 markdown text, all before its transaction. The duplicates are created like
 documents.create creates documents (insert in edit.go).
+
+documents.export (internal/documents/export.go) picks the format from the
+Accept header, as Outline does. Without one it answers the markdown as
+JSON; the sidecar writes the markdown (CommonMark) and the HTML. HTML
+inlines images of up to 100KB referenced once, and a document with other
+attachments is streamed as a zip with them (files.Archive), or as a
+TextBundle. signedUrls signs the attachments' URLs in Go
+(content.SignAttachmentURLs). With includeChildDocuments it saves an export
+file operation (fileoperations.CreateExport) like collections.export.
+
+internal/fileoperations ports fileOperations.info, list, redirect (GET and
+POST) and delete, and FileOperation.createExport. policy.FileOperation
+loads an operation's collection and document, deleted ones included, as
+the withSource scope does. Reading an export re-checks download access to
+its source, and admins cannot read the exports of other users' personal
+collections, also after the document moved (options.personalOwnerId).
+Deleting removes the file and soft-deletes the record.
+
+The export tasks run from fileOperations.create, which
+FileOperationCreatedProcessor turns into the task of the export's format,
+as in Outline. internal/fileoperations/exporttasks.go is ExportTask: it
+writes the export to a temporary zip, stores it at the operation's key and
+notifies the user, publishing fileOperations.update without storing it at
+each state change. The writers come from the packages that own the data:
+documents.ExportWriters ports ExportDocumentTreeTask for the Markdown,
+HTML, TextBundle and OKF zips (internal/documents/exporttasks.go, okf.go)
+and ExportJSONTask (json.go). OKF frontmatter is written as js-yaml writes
+it (internal/jsyaml). JSON files are compact, as in production, but their
+keys are sorted, where Node keeps the order they were set in.
+MAXIMUM_EXPORT_SIZE (files.Config.ExportMaxSize) limits the attachments of
+a workspace export only when it is set: Outline defaults it to the
+machine's memory.
 
 # Sign-in
 

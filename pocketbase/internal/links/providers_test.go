@@ -18,12 +18,10 @@ import (
 )
 
 // fakeProvider unfurls the URLs it has an answer for, and counts calls.
-// during, when set, runs while a URL is unfurled.
 type fakeProvider struct {
 	answers map[string]Unfurl
 	errs    map[string]error
 	calls   int
-	during  func(url string)
 }
 
 func (f *fakeProvider) provider(name string) *UnfurlProvider {
@@ -31,9 +29,6 @@ func (f *fakeProvider) provider(name string) *UnfurlProvider {
 		Name: name,
 		Unfurl: func(_ context.Context, _ core.App, url string, actor *policy.Actor) (Unfurl, error) {
 			f.calls++
-			if f.during != nil {
-				f.during(url)
-			}
 			return f.answers[url], f.errs[url]
 		},
 		CacheExpiry: time.Minute,
@@ -55,7 +50,6 @@ func TestUnfurlProviders(t *testing.T) {
 		"https://git.test/acme/issues/1": {"type": present.UnfurlTypeURL, "title": "Never used"},
 		"https://example.com":            {"type": present.UnfurlTypeURL, "url": "https://example.com", "title": "Example", "secret": "kept out"},
 	}}
-
 	// The fallback goes last, whatever its place; nil providers are off.
 	fallback := last.provider("last")
 	fallback.Fallback = true
@@ -75,6 +69,12 @@ func TestUnfurlProviders(t *testing.T) {
 		t.Errorf("issue unfurl = %v", issue)
 	}
 
+	// The response does not change the unfurl, which is cached and shared
+	// by concurrent requests.
+	if _, ok := first.answers["https://git.test/acme/issues/1"]["ok"]; ok {
+		t.Error("the response changed the cached unfurl")
+	}
+
 	// A URL keeps only the fields of a URL unfurl.
 	page := post("https://example.com", http.StatusOK)
 	if page["title"] != "Example" || page["secret"] != nil {
@@ -88,11 +88,6 @@ func TestUnfurlProviders(t *testing.T) {
 	post("https://git.test/private", http.StatusNoContent)
 	if first.calls != calls {
 		t.Errorf("cached unfurls called the provider again")
-	}
-
-	// Responses do not change the cached unfurl, which requests share.
-	if cached := first.answers["https://git.test/acme/issues/1"]; cached["ok"] != nil || cached["status"] != nil {
-		t.Errorf("the response changed the cached unfurl: %v", cached)
 	}
 
 	// A URL no provider knows is not cached.
@@ -117,21 +112,62 @@ func TestUnfurlProviders(t *testing.T) {
 	if first.calls != calls+2 {
 		t.Errorf("calls = %d, want %d: integration changes did not clear the unfurls", first.calls, calls+2)
 	}
+}
 
-	// An unfurl made while the team's unfurls are cleared is not cached.
-	first.answers["https://git.test/racing"] = Unfurl{"type": present.UnfurlTypeIssue, "title": "Racing"}
-	first.during = func(url string) {
-		if url == "https://git.test/racing" {
-			testutil.Save(t, app, "integrations", map[string]any{
-				"teamId": team.Id, "userId": member.Id, "service": "github", "type": "embed",
-			})
+func TestAskProviders(t *testing.T) {
+	app := testutil.App(t)
+	answer := Unfurl{"type": present.UnfurlTypeURL, "title": "Example"}
+	u := &unfurler{providers: sortProviders([]*UnfurlProvider{{
+		Name: "no expiry",
+		Unfurl: func(_ context.Context, _ core.App, url string, _ *policy.Actor) (Unfurl, error) {
+			if url == "https://nil.test" {
+				// A typed nil is an UnfurlError too.
+				var err *UnfurlError
+				return nil, err
+			}
+			return answer, nil
+		},
+	}})}
+
+	// An unfurl without an expiry is cached for urls.unfurl's default.
+	unfurl, ttl, ok, err := u.ask(context.Background(), app, nil, "https://example.com")
+	if unfurl["title"] != "Example" || ttl != unfurlExpiry || !ok || err != nil {
+		t.Errorf("ask = %v, %v, %v, %v", unfurl, ttl, ok, err)
+	}
+	unfurl, ttl, ok, err = u.ask(context.Background(), app, nil, "https://nil.test")
+	if unfurl != nil || ttl != unfurlErrorExpiry || !ok || err != nil {
+		t.Errorf("ask typed nil = %v, %v, %v, %v", unfurl, ttl, ok, err)
+	}
+}
+
+func TestUnfurlOvertakenByClear(t *testing.T) {
+	app := testutil.App(t)
+	team := testutil.Team(t, app, "Acme")
+	actor := policy.NewActor(testutil.User(t, app, team, "user@acme.test", "member"), team)
+	calls := 0
+	u := &unfurler{providers: sortProviders([]*UnfurlProvider{{
+		Name: "clearing",
+		Unfurl: func(context.Context, core.App, string, *policy.Actor) (Unfurl, error) {
+			calls++
+
+			// An integration changes while the first unfurl runs.
+			if calls == 1 {
+				clearUnfurls(team.Id)
+			}
+			return Unfurl{"type": present.UnfurlTypeURL, "title": "Example"}, nil
+		},
+		CacheExpiry: time.Minute,
+	}})}
+
+	// The unfurl a clear overtook is returned but not cached; the next one
+	// is cached.
+	for range 3 {
+		unfurl, err := u.external(context.Background(), app, actor, "https://example.com")
+		if err != nil || unfurl["title"] != "Example" {
+			t.Fatalf("external = %v, %v", unfurl, err)
 		}
 	}
-	calls = first.calls
-	post("https://git.test/racing", http.StatusOK)
-	first.during = nil
-	post("https://git.test/racing", http.StatusOK)
-	if first.calls != calls+2 {
-		t.Errorf("calls = %d, want %d: an unfurl made during a clear was cached", first.calls, calls+2)
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2", calls)
 	}
 }
