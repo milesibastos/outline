@@ -58,6 +58,8 @@ storage, search and collaboration follow.
   - internal/integrations/: the integrations.* endpoints.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
+  - internal/web/: serves the web app (the client build, assets, locales,
+    robots.txt) with window.env and the Content Security Policy.
   - internal/users/: the users.* and userMemberships.* endpoints and the
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
