@@ -71,7 +71,7 @@ func (h *handlers) presentManaged(c Client, withSecret bool) (map[string]any, er
 // so a restricted credential cannot trade itself for a durable one.
 func canManageClients(r *service.Request) bool {
 	scope := auth.CurrentScope(r.E)
-	return scope == nil || auth.CanAccess("/api/oauthClients.update", scope)
+	return scope == nil || api.CanAccess("/api/oauthClients.update", scope)
 }
 
 func (h *handlers) listClients(r *service.Request, b api.Body) error {

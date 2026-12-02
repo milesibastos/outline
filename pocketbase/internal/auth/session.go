@@ -12,6 +12,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
 	"github.com/pocketbase/pocketbase/tools/security"
+
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 )
 
 // SessionCookie is the cookie the Node server keeps its session in.
@@ -173,7 +175,7 @@ func (s *session) authorize(e *core.RequestEvent) error {
 		}
 		return nil
 	}
-	if s.scope != nil && !canAccess(e.Request.URL.Path, s.scope) {
+	if s.scope != nil && !api.CanAccess(e.Request.URL.Path, s.scope) {
 		return errAuthorization("API key does not have access to this resource")
 	}
 	return nil
