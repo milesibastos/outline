@@ -2,6 +2,8 @@ package links
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"regexp"
@@ -20,6 +22,7 @@ import (
 type embed struct {
 	id      string
 	regexes []*regexp.Regexp
+
 	// accept, when set, further checks a regex's submatches. It stands in for
 	// the lookaheads of the JavaScript regexes, which Go's regexp lacks.
 	accept func(m []string) bool
@@ -64,6 +67,7 @@ var embeds = sync.OnceValue(func() []embed {
 		newEmbed("clickup", `^https?://share\.clickup\.com/[a-z]/[a-z]/(.*)/(.*)$`, `^https?://sharing\.clickup\.com/[0-9]+/[a-z]/[a-z]/(.*)/(.*)$`),
 		newEmbed("codepen", `^https://codepen.io/(.*?)/(pen|embed)/(.*)$`),
 		newEmbed("dbdiagram", `^https://dbdiagram.io/(embed|e|d)/(\w+)(/.*)?$`),
+
 		// (?!proxy)
 		newEmbed("diagrams", `^https://viewer\.diagrams\.net/(.*)`).
 			accepting(func(m []string) bool { return !strings.HasPrefix(m[1], "proxy") }),
@@ -71,6 +75,7 @@ var embeds = sync.OnceValue(func() []embed {
 		newEmbed("dropbox", `^https?://(www.)?dropbox.com/(s|scl)/(.*)$`),
 		newEmbed("figma", `^https://([w.-]+\.)?figma\.com/(file|proto|board|design)/([0-9a-zA-Z]{22,128})(?:/.*)?$`, `^https://([w.-]+\.)?figma\.com/embed(.*)$`),
 		newEmbed("framer", `^https://framer.cloud/(.*)$`),
+
 		// ([a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}): at most 39 characters.
 		newEmbed("github-gist", `^https://gist\.github\.com/([a-zA-Z\d](?:[a-zA-Z\d]|-[a-zA-Z\d])*)/(.*)$`).
 			accepting(func(m []string) bool { return len(m[1]) <= 39 }),
@@ -112,18 +117,21 @@ var embeds = sync.OnceValue(func() []embed {
 		newEmbed("typeform", `^https://([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.typeform\.com/to/(.*)$`),
 		newEmbed("valtown", `^https?://(?:www.)?val\.town/(?:v|embed)/(.*)$`),
 		newEmbed("vimeo", `^(http|https)?://(www\.)?vimeo\.com/(?:channels/(?:\w+/)?|groups/([^/]*)/videos/|)(\d+)(?:/|\?)?([\d\w]+)?`),
+
 		// (?!pin\/): boards and profiles, not pins.
 		newEmbed("pinterest",
 			`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/([^/]+)/?)$`,
 			`^(?:https?://)?(?:(?:www\.|[a-z]{2}\.)?pinterest\.(?:com|[a-z]{2,3}))/(([^/]+)/?)$`).
 			accepting(func(m []string) bool { return !strings.HasPrefix(m[1], "pin/") }),
 		newEmbed("whimsical", `^https?://whimsical\.com/[0-9a-zA-Z_~-]*-([a-zA-Z0-9]+)/?$`),
+
 		// (?=\/).*(?:watch|embed)?(?:.*v=|v\/|\/) after the host, without the
 		// lookahead.
 		newEmbed("youtube", `(?i)^(?:https?://)?(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/(?:.*(?:v=|v/|/))?([a-zA-Z0-9_-]{11})([&?](.*))?$`),
 		newEmbed("plant-uml", `(?i)^(?:https?://)?(?:www\.)?editor\.plantuml\.com/uml/([a-zA-Z0-9_-]+)([&?].*)?$`),
 		newEmbed("embed", `^https?://(.*)$`),
 	}
+
 	// Dropbox is only offered with a Dropbox app.
 	if os.Getenv("DROPBOX_APP_KEY") == "" {
 		list = slices.DeleteFunc(list, func(e embed) bool { return e.id == "dropbox" })
@@ -164,9 +172,14 @@ func checkEmbeddability(ctx context.Context, url string) embedCheck {
 }
 
 // cachedFetchCheck is fetchCheck cached for a day, as urls.checkEmbed's
-// CacheHelper.getDataOrSet: concurrent checks of a URL fetch it once.
+// CacheHelper.getDataOrSet: concurrent checks of a URL fetch it once. The
+// result is shared and stored, so the fetch is not canceled with the request
+// that starts it (fetchCheck bounds it), and the key holds a hash of url so
+// that a long one is not kept in memory.
 func cachedFetchCheck(ctx context.Context, url string) embedCheck {
-	result, _, _ := cache.GetOrSet(cache.Default, "embed:"+url, cache.DefaultTTL, func() (embedCheck, bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	sum := sha256.Sum256([]byte(url))
+	result, _, _ := cache.GetOrSet(cache.Default, "embed:"+hex.EncodeToString(sum[:]), cache.DefaultTTL, func() (embedCheck, bool, error) {
 		return fetchCheck(ctx, url), true, nil
 	})
 	return result
@@ -197,7 +210,7 @@ func fetchCheck(ctx context.Context, url string) embedCheck {
 		return embedCheck{Reason: "x-frame-options"}
 	case blockedByCSP(strings.Join(h.Values("Content-Security-Policy"), ",")):
 		return embedCheck{Reason: "csp-frame-ancestors"}
-	case blockedByCOEP(h.Get("Cross-Origin-Embedder-Policy")):
+	case blockedByCOEP(strings.Join(h.Values("Cross-Origin-Embedder-Policy"), ", ")):
 		return embedCheck{Reason: "coep"}
 	}
 	return embedCheck{Embeddable: true}
@@ -234,6 +247,7 @@ func blockedByCSP(value string) bool {
 		if slices.Contains(sources, "*") {
 			continue
 		}
+
 		// Specific origins, which are unlikely to list this server.
 		if slices.ContainsFunc(sources, func(s string) bool { return s != "'self'" && s != "'none'" }) {
 			return true

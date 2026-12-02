@@ -29,9 +29,11 @@ func BaseDomain(cfg Config) string {
 	return urls.BaseDomain(cfg.URL)
 }
 
-// IsCustomDomain is parseDomain(host).custom in shared/utils/domains.ts:
-// whether host is outside the base domain, which is the URL setting's host
-// without a reserved first label such as "app".
+// IsCustomDomain is parseDomain(host).custom in shared/utils/domains.ts for
+// a bare hostname: whether host is outside the base domain, which is the URL
+// setting's host without a reserved first label such as "app". Unlike
+// parseDomain, it does not strip a scheme, userinfo, port or path, so host
+// must have none; a trailing root dot is ignored.
 func IsCustomDomain(cfg Config, host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	base := urls.BaseDomain(cfg.URL)

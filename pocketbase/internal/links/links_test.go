@@ -11,6 +11,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -24,6 +25,9 @@ type fixture struct {
 	team    *core.Record
 	member  *core.Record
 	user    *testutil.Client
+
+	// lookups are the names the test resolver was asked for.
+	lookups []string
 }
 
 func setup(t *testing.T) *fixture {
@@ -40,10 +44,11 @@ func setup(t *testing.T) *fixture {
 	// server's domain, and other hosts have no CNAME (Go answers the host).
 	lookup := lookupCNAME
 	lookupCNAME = func(_ context.Context, host string) (string, error) {
+		f.lookups = append(f.lookups, host)
 		if strings.Contains(host, "valid.custom.domain") {
 			return "secure.outline.test.", nil
 		}
-		return host + ".", nil
+		return strings.TrimSuffix(host, ".") + ".", nil
 	}
 	t.Cleanup(func() { lookupCNAME = lookup })
 	return f
@@ -52,8 +57,10 @@ func setup(t *testing.T) *fixture {
 func TestCheckEmbed(t *testing.T) {
 	f := setup(t)
 	user := f.user
+
 	// should fail with status 400 bad request when url is missing
 	user.Post("/api/urls.checkEmbed", nil).Expect(t, http.StatusBadRequest)
+
 	// should fail with status 400 bad request when url is not a valid URL
 	user.Post("/api/urls.checkEmbed", map[string]any{"url": "not-a-url"}).Expect(t, http.StatusBadRequest)
 	user.Post("/api/urls.checkEmbed", map[string]any{"url": "javascript:alert(1)"}).Expect(t, http.StatusBadRequest)
@@ -64,6 +71,13 @@ func TestCheckEmbed(t *testing.T) {
 	if res.JSON["embeddable"] != true {
 		t.Fatalf("unexpected result %v", res.JSON)
 	}
+
+	// z.url() trims the url, so surrounding spaces are no error.
+	res = user.Post("/api/urls.checkEmbed", map[string]any{"url": " https://www.youtube.com/watch?v=dQw4w9WgXcQ "}).Expect(t, http.StatusOK)
+	if res.JSON["embeddable"] != true {
+		t.Fatalf("unexpected result %v", res.JSON)
+	}
+
 	// A URL no embed matches.
 	res = user.Post("/api/urls.checkEmbed", map[string]any{"url": "ftp://example.com/file"}).Expect(t, http.StatusOK)
 	if res.JSON["embeddable"] != false || res.JSON["reason"] != "no-match" {
@@ -72,12 +86,21 @@ func TestCheckEmbed(t *testing.T) {
 }
 
 func TestValidateCustomDomain(t *testing.T) {
-	user := setup(t).user
+	f := setup(t)
+	user := f.user
+
 	// should succeed with custom domain pointing at server
 	user.Post("/api/urls.validateCustomDomain", map[string]any{"hostname": "valid.custom.domain"}).Expect(t, http.StatusOK)
+
 	// should fail with another domain
 	user.Post("/api/urls.validateCustomDomain", map[string]any{"hostname": "google.com"}).Expect(t, http.StatusBadRequest)
 	user.Post("/api/urls.validateCustomDomain", nil).Expect(t, http.StatusBadRequest)
+
+	// Names are looked up rooted, so the resolver's search domains are not
+	// tried before them.
+	if !slices.Equal(f.lookups, []string{"valid.custom.domain.", "google.com."}) {
+		t.Fatalf("unexpected lookups %q", f.lookups)
+	}
 }
 
 func TestValidateCustomDomainInUse(t *testing.T) {
@@ -115,6 +138,7 @@ func TestEmbedRegexes(t *testing.T) {
 		{"youtube", "https://youtube.evil.example/watch?v=dQw4w9WgXcQ", false},
 		{"plant-uml", "https://editor.plantuml.com/uml/SoWkIImgAStDuNBAJrBGjLDmpCbCJbMmKiX8pSd9vt98pKi1IW80", true},
 		{"plant-uml", "https://evil.example/editor.plantuml.com/uml/abc", false},
+
 		// The regexes whose lookaheads are checks in Go.
 		{"github-gist", "https://gist.github.com/some-user/abc123", true},
 		{"github-gist", "https://gist.github.com/some--user/abc123", false},
@@ -167,6 +191,17 @@ func TestCheckEmbeddabilityHeaders(t *testing.T) {
 		}
 	}
 
+	// Repeated COEP headers are read together, as Headers.get joins them.
+	coep := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Cross-Origin-Embedder-Policy", "unsafe-none")
+		w.Header().Add("Cross-Origin-Embedder-Policy", "require-corp")
+	}))
+	got := fetchCheck(context.Background(), coep.URL)
+	coep.Close()
+	if got != (embedCheck{Reason: "coep"}) {
+		t.Errorf("repeated COEP headers: got %+v", got)
+	}
+
 	// Without the allowance, a private address is refused, which counts as
 	// a timeout.
 	httpClient = fetch.NewClient(fetch.Options{Timeout: time.Second, AllowIPAddressList: []string{}})
@@ -174,5 +209,34 @@ func TestCheckEmbeddabilityHeaders(t *testing.T) {
 	defer srv.Close()
 	if got := fetchCheck(context.Background(), srv.URL); got != (embedCheck{Embeddable: true, Reason: "timeout"}) {
 		t.Fatalf("expected the loopback address refused, got %+v", got)
+	}
+}
+
+func TestCachedFetchCheck(t *testing.T) {
+	client := httpClient
+	httpClient = fetch.NewClient(fetch.Options{Timeout: time.Second, AllowIPAddressList: []string{"127.0.0.0/8"}})
+	t.Cleanup(func() { httpClient = client })
+	t.Cleanup(func() { cache.Default.Clear("embed:") })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+	}))
+	defer srv.Close()
+
+	// The request that starts the check has gone: the stored result is still
+	// the page's, not a timeout.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	url := srv.URL + "/" + strings.Repeat("a", 1024)
+	want := embedCheck{Reason: "x-frame-options"}
+	if got := cachedFetchCheck(ctx, url); got != want {
+		t.Fatalf("canceled request: got %+v", got)
+	}
+	if got := cachedFetchCheck(context.Background(), url); got != want {
+		t.Fatalf("cached: got %+v", got)
+	}
+
+	// The key holds a hash of the url, not the url.
+	if _, ok := cache.Default.Get("embed:" + url); ok {
+		t.Fatal("the url is the cache key")
 	}
 }
