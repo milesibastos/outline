@@ -127,6 +127,7 @@ func main() {
 	oauthConfig := oauth.ConfigFromEnv()
 	oauthConfig.Storage = storage
 	oauth.Register(app, deps, oauthConfig, queue)
+	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
 
 	// Copies an existing Outline Postgres database into this one.

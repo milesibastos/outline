@@ -72,9 +72,9 @@ ported  server/middlewares/transaction.ts           pocketbase/internal/service 
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
 todo    server/middlewares/{apexAuthRedirect,apexRedirect,feature,validateWebhook}.ts # F8.1, F8.2, F7.2
-partial server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go # shares.RootShare for the shares.* API; the share pages (server/routes/shares.ts) wait for F8.2
+ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
-partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy; allowFraming and allowStyleSrc wait for shares and embeds (F8.2)
+partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy and allowFraming; allowStyleSrc waits for embeds (F8.2)
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
 partial server/routes/api/middlewares/editor.ts     pocketbase/internal/documents pocketbase/internal/collab # editor version checks
 partial server/routes/api/index.ts                  pocketbase/main.go pocketbase/internal/service # each ported group registers in main.go
@@ -264,11 +264,12 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
 todo    server/routes/errors.ts                     # F8.1
-partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: share pages (renderShare), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors, embeds and shares routers in index.ts
+partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: the content renderShare renders for bots (toStaticHTML), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors and embeds routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
 partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
-todo    server/routes/{shares,embeds}.ts            # F8.2
+ported  server/routes/shares.ts                     pocketbase/internal/web/share.go pocketbase/internal/shares/page.go
+todo    server/routes/embeds.ts                     # F8.2
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 todo    server/{routes/,}mcp/**                     # F7.4
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
