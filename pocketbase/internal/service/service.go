@@ -172,6 +172,10 @@ type Route struct {
 	// admins and members in).
 	Role string
 
+	// GET serves the route on GET too, with the body read from the query
+	// string (router.register with ["get", "post"]).
+	GET bool
+
 	// AppOnly refuses API keys, as auth({ type: AuthenticationType.APP })
 	// does on routes that only the web app may call, such as those that
 	// change how people sign in or record a view.
@@ -195,6 +199,8 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	}
 	g := r.Group("/api").Bind(envelope).Bind(session...)
 	for _, rt := range routes {
+		// One limiter per route, so that its methods share the count, as the
+		// Node server's limiters are per path.
 		var middleware []*hook.Handler[*core.RequestEvent]
 		if rt.Limit != nil {
 			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
@@ -213,6 +219,9 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 				return err
 			}
 			return rt.Fn(NewRequest(e, d), b)
+		}
+		if rt.GET {
+			g.GET("/"+rt.Name, action).Bind(middleware...)
 		}
 		path := "/api/" + rt.Name
 		if !slices.Contains(pocketBaseRoutes, path) || !r.HasRoute(http.MethodPost, path) {

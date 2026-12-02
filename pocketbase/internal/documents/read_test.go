@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -47,9 +48,10 @@ func setup(t *testing.T) *fixture {
 
 	// Registered as in main.go: repo audits the pins the endpoints delete.
 	repo.RegisterHooks(app, deps.Events)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
+	fileoperations.Register(app, deps)
 	f := &fixture{app: app, stub: stub, jobs: jobs}
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")

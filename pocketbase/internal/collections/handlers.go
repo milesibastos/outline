@@ -5,7 +5,6 @@ package collections
 
 import (
 	"encoding/json"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -56,8 +55,11 @@ const (
 
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
-// Pins are left out: repo.RegisterHooks audits them.
-var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports", "file_operations"}
+// Pins are left out: repo.RegisterHooks audits them. So are the file
+// operations collections.export and collections.export_all save: pass
+// fileoperations.Audited too, or their fileOperations.create event, which
+// runs the export task, is never published.
+var Audited = []string{collectionsName, documentsName, usersMembers, groupsMembers, "teams", "imports"}
 
 // Register binds the collections.* endpoints and the Collection model's
 // save hook. deps must have its defaults filled (service.Deps.WithDefaults).
@@ -923,74 +925,11 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 // createExport exports a collection, or the workspace when c is nil.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
 	options["includeAttachments"] = includeAttachments
-	source := ExportSource{Name: name, IncludeAttachments: &includeAttachments, Options: options}
+	source := fileoperations.ExportSource{Name: name, IncludeAttachments: &includeAttachments, Options: options}
 	if c != nil {
 		source.CollectionID = c.Id
 	}
-	return CreateExport(r, format, source)
-}
-
-// ExportSource is what an export copies: a collection, a document, or
-// the workspace when it has neither.
-type ExportSource struct {
-	// Name names the export's file, and the export unless it is the
-	// workspace's.
-	Name         string
-	CollectionID string
-	DocumentID   string
-
-	// IncludeAttachments is left to the column's default when nil.
-	IncludeAttachments *bool
-	Options            map[string]any
-}
-
-// CreateExport is FileOperation.createExport: it saves an export of the
-// source and responds with it. The export task runs from the
-// fileOperations.create event, as in FileOperationCreatedProcessor.
-func CreateExport(r *service.Request, format string, source ExportSource) error {
-	app := r.E.App
-	op, err := records.NewIn(app, "file_operations")
-	if err != nil {
-		return err
-	}
-	op.Load(map[string]any{
-		"type":                "export",
-		"state":               "creating",
-		"format":              format,
-		"key":                 exportKey(source.Name, r.Actor.TeamID(), format),
-		"size":                0,
-		"userId":              r.Actor.ID(),
-		"teamId":              r.Actor.TeamID(),
-		"outlineCollectionId": source.CollectionID,
-		"documentId":          source.DocumentID,
-	})
-	if source.Options != nil {
-		op.Set("options", source.Options)
-	}
-	if source.IncludeAttachments != nil {
-		op.Set("includeAttachments", *source.IncludeAttachments)
-	}
-	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
-		return err
-	}
-
-	// presentFileOperation names a workspace export after its file.
-	presented := source.Name
-	if source.CollectionID == "" && source.DocumentID == "" {
-		presented = path.Base(op.GetString("key"))
-	}
-	return api.OK(r.E, map[string]any{
-		"success": true,
-		"data":    map[string]any{"fileOperation": present.FileOperation(op, presented, r.Actor.User)},
-	})
-}
-
-// exportKey is FileOperation.getExportKey.
-func exportKey(name, teamID, format string) string {
-	// The name is one segment of the key, so a "/" in it must not add a
-	// directory. SanitizeKey sanitizes the rest of it as the file name.
-	fileName := strings.ReplaceAll(truncate(name, 100), "/", "") + "-export." + strings.Replace(format, "outline-", "", 1) + ".zip"
-	return files.SanitizeKey("uploads/" + teamID + "/" + uuid.NewString() + "/" + fileName)
+	return fileoperations.CreateExport(r, format, source)
 }
 
 // --- collections.update ----------------------------------------------------

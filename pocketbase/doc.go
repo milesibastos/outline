@@ -320,7 +320,8 @@ the Node shapes: data, policies and pagination, with ProseMirror content
 under data for x-api-version 3 and up and markdown otherwise.
 
 main.go builds one service.Deps for every group and registers auditing once
-for the collections the groups write (collections.Audited). Pins, which the
+for the collections the groups write (collections.Audited, documents.Audited
+and fileoperations.Audited). Pins, which the
 groups also delete, are audited by repo.RegisterHooks, so it must be
 registered with them; events.Register panics if a collection is registered
 twice. Writes go through SaveWithContext with event options, so each one is
@@ -407,7 +408,15 @@ inlines images of up to 100KB referenced once, and a document with other
 attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
-file operation (collections.CreateExport) like collections.export.
+file operation (fileoperations.CreateExport) like collections.export.
+
+internal/fileoperations ports fileOperations.info, list, redirect (GET and
+POST) and delete, and FileOperation.createExport. policy.FileOperation
+loads an operation's collection and document, deleted ones included, as
+the withSource scope does. Reading an export re-checks download access to
+its source, and admins cannot read the exports of other users' personal
+collections, also after the document moved (options.personalOwnerId).
+Deleting removes the file and soft-deletes the record.
 
 # Sign-in
 
