@@ -114,9 +114,10 @@ todo    server/queues/processors/WebsocketsProcessor.ts # F5.2: PocketBase realt
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor,OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts # F3.10, F3.11
-todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,RevokeDynamicOAuthClientsTask,CacheIssueSourcesTask}.ts # F4.6
-todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
-ported  server/queues/tasks/{CleanupOldEventsTask,CleanupOldSearchQueriesTask,CleanupOAuthAuthorizationCodeTask}.ts pocketbase/internal/cleanup
+todo    server/queues/tasks/{RevokeDynamicOAuthClientsTask,CacheIssueSourcesTask}.ts # F4.6
+todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
+ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
+ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
 partial server/services/worker.ts                   pocketbase/internal/jobs
 partial server/services/cron.ts                     pocketbase/internal/jobs # app.Cron() schedules the cron tasks
@@ -256,6 +257,7 @@ ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/tem
 todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
 todo    plugins/webhooks/server/**                  # F3.11, F7.2
+ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
