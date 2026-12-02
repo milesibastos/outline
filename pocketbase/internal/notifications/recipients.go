@@ -332,7 +332,7 @@ func mentionsOf(ms []mention, mentionType string) []mention {
 type notification struct {
 	Event, UserID, ActorID, TeamID                  string
 	DocumentID, CollectionID, GroupID, MembershipID string
-	CommentID, AccessRequestID                      string
+	CommentID, AccessRequestID, RevisionID          string
 	Data                                            map[string]any
 }
 
@@ -353,7 +353,7 @@ func createNotifications(ctx context.Context, app core.App, pub events.Publisher
 				"event": n.Event, "userId": n.UserID, "actorId": n.ActorID, "teamId": n.TeamID,
 				"documentId": n.DocumentID, "outlineCollectionId": n.CollectionID,
 				"groupId": n.GroupID, "membershipId": n.MembershipID,
-				"commentId": n.CommentID, "accessRequestId": n.AccessRequestID,
+				"commentId": n.CommentID, "accessRequestId": n.AccessRequestID, "revisionId": n.RevisionID,
 			})
 			if n.Data != nil {
 				rec.Set("data", n.Data)
