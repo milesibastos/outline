@@ -150,6 +150,9 @@ func (a *Actor) inTeam(rec *core.Record) bool {
 
 func (a *Actor) isTeamAdmin(rec *core.Record) bool { return a.inTeam(rec) && a.IsAdmin() }
 
+// isWorkspaceAdmin is isTeamAdmin on the actor's own team.
+func (a *Actor) isWorkspaceAdmin() bool { return a.isTeam(a.Team) && a.IsAdmin() }
+
 // CanCreateCollection is "createCollection" on the actor's team.
 func CanCreateCollection(a *Actor) bool {
 	return Allowed(and(!a.IsGuest(), !a.IsViewer(), a.isTeam(a.Team),
@@ -157,10 +160,10 @@ func CanCreateCollection(a *Actor) bool {
 }
 
 // CanUpdateTeam is "update" on the actor's team.
-func CanUpdateTeam(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
+func CanUpdateTeam(a *Actor) bool { return a.isWorkspaceAdmin() }
 
 // CanImportCollection is "importCollection" on the actor's team.
-func CanImportCollection(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
+func CanImportCollection(a *Actor) bool { return a.isWorkspaceAdmin() }
 
 // CanCreatePersonalCollection is "createPersonalCollection" on the actor's
 // team.

@@ -4,6 +4,7 @@
 package fileoperations
 
 import (
+	"encoding/json"
 	"net/http"
 	"path"
 	"strings"
@@ -19,7 +20,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -59,14 +59,24 @@ type handlers struct {
 	deps service.Deps
 }
 
-// load finds a file operation that is not deleted, with its source, and
-// authorizes the action on it (FileOperation.findByPk with rejectOnEmpty).
-func load(r *service.Request, app core.App, id, action string) (*policy.FileOperation, error) {
-	rec, err := app.FindFirstRecordByFilter(collectionName, "id = {:id} && deletedAt = ''", dbx.Params{"id": id})
-	if err != nil {
-		return nil, api.NotFoundError()
+// find is FileOperation.findByPk with rejectOnEmpty: a file operation that
+// is not deleted.
+func find(app core.App, id string) (*core.Record, error) {
+	rec, err := records.FindByPk(app, collectionName, id, false)
+	if err == nil && rec == nil {
+		err = api.NotFoundError()
 	}
-	ops, err := policy.LoadFileOperations(app, r.Actor, []*core.Record{rec})
+	return rec, err
+}
+
+// load finds a file operation with its source (the withSource scope) and
+// authorizes the action on it.
+func load(r *service.Request, id, action string) (*policy.FileOperation, error) {
+	rec, err := find(r.E.App, id)
+	if err != nil {
+		return nil, err
+	}
+	ops, err := policy.LoadFileOperations(r.E.App, r.Actor, []*core.Record{rec})
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +93,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	op, err := load(r, r.E.App, id, "read")
+	op, err := load(r, id, "read")
 	if err != nil {
 		return err
 	}
@@ -131,11 +141,8 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 
 	app := r.E.App
-	query := func() *dbx.SelectQuery {
-		return listQuery(app, r.Actor, typ)
-	}
 	var recs []*core.Record
-	err = query().
+	err = listQuery(app, r.Actor, typ).
 		Select(collectionName + ".*").
 		OrderBy(collectionName + "." + column + " " + direction).
 		Offset(int64(page.Offset)).
@@ -144,9 +151,12 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var total int
-	if err := query().Select("COUNT(*)").Row(&total); err != nil {
-		return err
+	// A first page that is not full holds every operation.
+	total := len(recs)
+	if page.Offset > 0 || total == page.Limit {
+		if err := listQuery(app, r.Actor, typ).Select("COUNT(*)").Row(&total); err != nil {
+			return err
+		}
 	}
 
 	ops, err := policy.LoadFileOperations(app, r.Actor, recs)
@@ -189,22 +199,22 @@ func listQuery(app core.App, actor *policy.Actor, typ string) *dbx.SelectQuery {
 // --- fileOperations.redirect -----------------------------------------------
 
 func (h *handlers) redirect(r *service.Request, b api.Body) error {
+	// The body's id, or else the query string's (a GET's body is its
+	// query string already).
+	if !b.Set("id") {
+		if q := r.E.Request.URL.Query().Get("id"); q != "" {
+			raw, _ := json.Marshal(q)
+			b = api.Body{"id": raw}
+		}
+	}
 	id, err := b.OptionalUUID("id")
 	if err != nil {
 		return err
 	}
 	if id == "" {
-		if raw := r.E.Request.URL.Query().Get("id"); raw != "" {
-			var ok bool
-			if id, ok = urls.CanonicalUUID(raw); !ok {
-				return api.ValidationError("id: Invalid UUID")
-			}
-		}
-	}
-	if id == "" {
 		return api.ValidationError("id is required")
 	}
-	op, err := load(r, r.E.App, id, "read")
+	op, err := load(r, id, "read")
 	if err != nil {
 		return err
 	}
@@ -225,20 +235,23 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		op, err := load(r, tx, id, "delete")
-		if err != nil {
-			return err
-		}
-
-		// FileOperation's BeforeDestroy hook removes the file first.
-		if err := h.deps.Storage.Delete(op.GetString("key")); err != nil {
-			return err
-		}
-		op.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), op.Record)
-	})
+	// Deleting needs no source (FileOperation.unscoped()).
+	rec, err := find(r.E.App, id)
 	if err != nil {
+		return err
+	}
+	if !policy.CanFileOperation(r.Actor, "delete", &policy.FileOperation{Record: rec}) {
+		return api.AuthorizationError()
+	}
+
+	// FileOperation's BeforeDestroy hook removes the file first. It is
+	// removed outside a transaction, so storage I/O does not hold SQLite's
+	// write lock.
+	if err := h.deps.Storage.Delete(rec.GetString("key")); err != nil {
+		return err
+	}
+	rec.Set("deletedAt", types.NowDateTime())
+	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec); err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})
@@ -331,14 +344,14 @@ func presentAll(app core.App, ops []*policy.FileOperation) ([]map[string]any, er
 	}
 	out := make([]map[string]any, len(ops))
 	for i, op := range ops {
-		out[i] = presentOne(op.Record, name(op), users[op.GetString("userId")])
+		out[i] = presentOne(op.Record, displayName(op), users[op.GetString("userId")])
 	}
 	return out, nil
 }
 
-// name is the name presentFileOperation gives an operation: its
+// displayName is the name presentFileOperation gives an operation: its
 // collection's name, its document's title, or its file's name.
-func name(op *policy.FileOperation) string {
+func displayName(op *policy.FileOperation) string {
 	if op.Collection != nil && op.Collection.GetString("name") != "" {
 		return op.Collection.GetString("name")
 	}

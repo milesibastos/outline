@@ -191,6 +191,12 @@ func TestList(t *testing.T) {
 		t.Fatalf("unexpected policies %v", policies)
 	}
 
+	// A full page counts the rest.
+	res = f.post(admin, "fileOperations.list", map[string]any{"type": "export", "limit": 1}).Expect(t, http.StatusOK)
+	if len(res.List()) != 1 || res.JSON["pagination"].(map[string]any)["total"] != float64(2) {
+		t.Fatalf("unexpected page %v %v", f.ids(res), res.JSON["pagination"])
+	}
+
 	// The collection and its creator are presented after they are deleted.
 	for _, rec := range []*core.Record{c, creator} {
 		rec.Set("deletedAt", types.NowDateTime())

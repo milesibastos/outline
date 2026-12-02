@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -193,12 +194,13 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			}
 			return rt.Fn(NewRequest(e, d), b)
 		}
-		bound := []*router.Route[*core.RequestEvent]{g.POST("/"+rt.Name, handle)}
+		methods := []string{http.MethodPost}
 		if rt.GET {
-			bound = append(bound, g.GET("/"+rt.Name, handle))
+			methods = append(methods, http.MethodGet)
 		}
-		if rt.Limit != nil {
-			for _, route := range bound {
+		for _, method := range methods {
+			route := g.Route(method, "/"+rt.Name, handle)
+			if rt.Limit != nil {
 				route.Bind(api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
 			}
 		}

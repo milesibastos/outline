@@ -28,18 +28,35 @@ type FileOperation struct {
 	Document   *Document
 }
 
-// LoadFileOperations loads the source of each file operation.
+// LoadFileOperations loads the source of each file operation. The
+// documents come first, so that their collections and the operations' own
+// collections are fetched together.
 func LoadFileOperations(app core.App, actor *Actor, recs []*core.Record) ([]*FileOperation, error) {
+	documentIDs := make([]string, len(recs))
 	collectionIDs := make([]string, 0, len(recs))
-	documentIDs := make([]string, 0, len(recs))
-	for _, r := range recs {
+	for i, r := range recs {
+		documentIDs[i] = r.GetString("documentId")
 		collectionIDs = append(collectionIDs, r.GetString("outlineCollectionId"))
-		documentIDs = append(documentIDs, r.GetString("documentId"))
+	}
+
+	var drecs []*core.Record
+	documentMemberships := map[string][]Membership{}
+	if ids := list.NonzeroUniques(documentIDs); len(ids) > 0 {
+		var err error
+		if drecs, err = findWithout(app, "documents", ids, "text", "content", "state"); err != nil {
+			return nil, err
+		}
+		if documentMemberships, err = memberships(app, actor.ID(), "documentId", ids); err != nil {
+			return nil, err
+		}
+		for _, d := range drecs {
+			collectionIDs = append(collectionIDs, d.GetString("outlineCollectionId"))
+		}
 	}
 
 	collections := map[string]*Collection{}
 	if ids := list.NonzeroUniques(collectionIDs); len(ids) > 0 {
-		crecs, err := app.FindRecordsByIds("collections", ids)
+		crecs, err := findWithout(app, "collections", ids, "documentStructure", "content", "description")
 		if err != nil {
 			return nil, err
 		}
@@ -52,21 +69,10 @@ func LoadFileOperations(app core.App, actor *Actor, recs []*core.Record) ([]*Fil
 		}
 	}
 
-	documents := map[string]*Document{}
-	if ids := list.NonzeroUniques(documentIDs); len(ids) > 0 {
-		drecs, err := findWithoutContent(app, "documents", ids)
-		if err != nil {
-			return nil, err
-		}
-		loaded, err := LoadDocuments(app, actor, drecs, true)
-		if err != nil {
-			return nil, err
-		}
-		for _, d := range loaded {
-			documents[d.Id] = d
-		}
+	documents := make(map[string]*Document, len(drecs))
+	for _, d := range drecs {
+		documents[d.Id] = &Document{Record: d, Memberships: documentMemberships[d.Id], Collection: collections[d.GetString("outlineCollectionId")]}
 	}
-
 	out := make([]*FileOperation, len(recs))
 	for i, r := range recs {
 		out[i] = &FileOperation{
@@ -94,13 +100,10 @@ func FileOperationPolicies(a *Actor, ops []*FileOperation) []Policy {
 // CanCreateExport is "createExport" (and "createFileOperation") on the
 // actor's team. It does not check isTeamMutable, so that a read-only
 // workspace can still be exported.
-func CanCreateExport(a *Actor) bool { return a.isTeam(a.Team) && a.IsAdmin() }
+func CanCreateExport(a *Actor) bool { return a.isWorkspaceAdmin() }
 
 // CanFileOperation reports whether the actor may take the action on op.
 func CanFileOperation(a *Actor, action string, op *FileOperation) bool {
-	if op == nil {
-		return false
-	}
 	switch action {
 	case "read":
 		return a.inTeam(op.Record) && (a.IsAdmin() && a.isOwnerIfPersonalSource(op) ||
@@ -141,23 +144,20 @@ func (a *Actor) isOwnerIfPersonalSource(op *FileOperation) bool {
 	if c == nil && op.Document != nil {
 		c = op.Document.Collection
 	}
-	return c == nil || !c.IsPersonal() || a.isPersonalCollectionOwner(c)
+	return c == nil || a.isOwnerIfPersonal(c)
 }
 
-// contentColumns are the document columns that hold its content, which
-// authorizing or presenting an export does not need.
-var contentColumns = []string{"text", "content", "state"}
-
-// findWithoutContent finds the records with the ids, deleted ones included,
-// without their content columns.
-func findWithoutContent(app core.App, collection string, ids []string) ([]*core.Record, error) {
+// findWithout finds the records with the ids, deleted ones included,
+// without the columns left out, which hold content that authorizing or
+// presenting an export does not need.
+func findWithout(app core.App, collection string, ids []string, leftOut ...string) ([]*core.Record, error) {
 	c, err := app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
 		return nil, err
 	}
 	var columns []string
 	for _, name := range c.Fields.FieldNames() {
-		if !slices.Contains(contentColumns, name) {
+		if !slices.Contains(leftOut, name) {
 			columns = append(columns, c.Name+"."+name)
 		}
 	}

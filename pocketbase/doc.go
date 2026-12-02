@@ -355,7 +355,15 @@ inlines images of up to 100KB referenced once, and a document with other
 attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
-file operation (collections.CreateExport) like collections.export.
+file operation (fileoperations.CreateExport) like collections.export.
+
+internal/fileoperations ports fileOperations.info, list, redirect (GET and
+POST) and delete, and FileOperation.createExport. policy.FileOperation
+loads an operation's collection and document, deleted ones included, as
+the withSource scope does. Reading an export re-checks download access to
+its source, and admins cannot read the exports of other users' personal
+collections, also after the document moved (options.personalOwnerId).
+Deleting removes the file and soft-deletes the record.
 
 # Sign-in
 

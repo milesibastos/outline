@@ -43,9 +43,7 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineAttachCSRFToken",
 		Func: func(e *core.RequestEvent) error {
-			switch e.Request.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
-			default:
+			if !isSafeMethod(e) {
 				return e.Next()
 			}
 			name := csrfCookieName(e)
@@ -94,6 +92,15 @@ func RequireCSRFToken(secret, sessionCookie string) *hook.Handler[*core.RequestE
 	}
 }
 
+// isSafeMethod reports whether the request's method changes nothing.
+func isSafeMethod(e *core.RequestEvent) bool {
+	switch e.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
 // VerifyCSRFToken checks the double-submit CSRF token of a request that is
 // authenticated by the sessionCookie cookie, like verifyCSRFToken in
 // server/middlewares/csrf.ts. Safe methods (GET, HEAD, OPTIONS), and
@@ -105,9 +112,7 @@ func RequireCSRFToken(secret, sessionCookie string) *hook.Handler[*core.RequestE
 // @param sessionCookie the name of the session cookie.
 // @return a CSRFError when the token is missing, invalid or mismatched.
 func VerifyCSRFToken(e *core.RequestEvent, secret, sessionCookie string) error {
-	// Safe methods do not change anything.
-	switch e.Request.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	if isSafeMethod(e) {
 		return nil
 	}
 	if e.Request.Header.Get("Authorization") != "" {
