@@ -17,7 +17,9 @@ import (
 // takes the users up to that sequence and consumes them, so edits made
 // after the save stay pending for the next revision.
 //
-// The set is a JSON value in _kv, written with the app it is given: the
+// The set is a JSON value in _kv, read and written with the app it is
+// given, which must be a transaction so that two writers do not lose each
+// other's edits (the server has one write connection): the
 // collaboration store records it in the save's transaction, and the
 // revisions processor consumes it in the transaction that creates the
 // revision.
@@ -89,25 +91,39 @@ func TrackCollaborators(app core.App, documentID string, userIDs []string) (int6
 // sequence, in edit order (ZRANGEBYSCORE -inf sequence).
 func Collaborators(app core.App, documentID string, sequence int64) ([]string, error) {
 	set, err := readCollaborators(kv.New(app), documentID)
-	ids := []string{}
-	for _, c := range set {
-		if c.Sequence <= sequence {
-			ids = append(ids, c.UserID)
-		}
+	if err != nil {
+		return nil, err
 	}
-	return ids, err
+	taken, _ := split(set, sequence)
+	return taken, nil
 }
 
-// ConsumeCollaborators removes the users up to the sequence, once a
+// TakeCollaborators is Collaborators, and it removes those users once a
 // revision holds their edits (ZREMRANGEBYSCORE -inf sequence). A later edit
 // by the same user has a higher sequence and stays.
-func ConsumeCollaborators(app core.App, documentID string, sequence int64) error {
+func TakeCollaborators(app core.App, documentID string, sequence int64) ([]string, error) {
 	store := kv.New(app)
 	set, err := readCollaborators(store, documentID)
-	if err != nil || len(set) == 0 {
-		return err
+	if err != nil {
+		return nil, err
 	}
-	return writeCollaborators(store, documentID, slices.DeleteFunc(set, func(c collaborator) bool {
-		return c.Sequence <= sequence
-	}))
+	taken, kept := split(set, sequence)
+	if len(taken) == 0 {
+		return taken, nil
+	}
+	return taken, writeCollaborators(store, documentID, kept)
+}
+
+// split returns the users up to the sequence, in order, and the rest of the
+// set.
+func split(set []collaborator, sequence int64) (taken []string, kept []collaborator) {
+	taken = []string{}
+	for _, c := range set {
+		if c.Sequence <= sequence {
+			taken = append(taken, c.UserID)
+		} else {
+			kept = append(kept, c)
+		}
+	}
+	return taken, kept
 }

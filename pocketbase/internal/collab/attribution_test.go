@@ -47,13 +47,13 @@ func TestCollaboratorAttribution(t *testing.T) {
 		t.Fatalf("pending up to the first save %v", got)
 	}
 
-	if err := collab.ConsumeCollaborators(app, doc, first); err != nil {
-		t.Fatal(err)
+	if taken, err := collab.TakeCollaborators(app, doc, first); err != nil || !slices.Equal(taken, []string{"b"}) {
+		t.Fatalf("taken %v %v", taken, err)
 	}
 	if got := pending(math.MaxInt64); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after consuming %v", got)
 	}
-	if err := collab.ConsumeCollaborators(app, doc, second); err != nil {
+	if _, err := collab.TakeCollaborators(app, doc, second); err != nil {
 		t.Fatal(err)
 	}
 	if got := pending(math.MaxInt64); len(got) != 0 {

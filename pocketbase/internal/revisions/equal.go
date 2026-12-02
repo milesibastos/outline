@@ -1,9 +1,8 @@
 package revisions
 
 import (
-	"encoding/json"
+	"bytes"
 	"reflect"
-	"slices"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
@@ -14,60 +13,48 @@ import (
 // joins when it builds the node (Fragment.fromArray), so they are joined
 // here before comparing.
 func contentEqual(a, b content.Data, ignoreMarks ...string) (bool, error) {
-	var x, y any
-	if err := json.Unmarshal(a, &x); err != nil {
+	if bytes.Equal(a, b) {
+		return true, nil
+	}
+	x, err := canonical(a, ignoreMarks)
+	if err != nil {
 		return false, err
 	}
-	if err := json.Unmarshal(b, &y); err != nil {
-		return false, err
-	}
-	if reflect.DeepEqual(x, y) || len(ignoreMarks) == 0 {
-		return reflect.DeepEqual(x, y), nil
-	}
-	return reflect.DeepEqual(normalize(x, ignoreMarks), normalize(y, ignoreMarks)), nil
+	y, err := canonical(b, ignoreMarks)
+	return bytes.Equal(x, y), err
 }
 
-// normalize returns the node without the ignored marks, with adjacent text
-// nodes of the same marks joined.
-func normalize(v any, ignoreMarks []string) any {
-	node, ok := v.(map[string]any)
+// canonical re-encodes content with sorted keys, without the ignored marks.
+func canonical(data content.Data, ignoreMarks []string) (content.Data, error) {
+	if len(ignoreMarks) == 0 {
+		return content.Apply(data)
+	}
+	// Apply rewrites parents before their children, so the marks go first.
+	data, err := content.Apply(data, content.RemoveMarks(ignoreMarks...))
+	if err != nil {
+		return nil, err
+	}
+	return content.Apply(data, joinText)
+}
+
+// joinText joins a node's adjacent text children that have the same marks.
+func joinText(n map[string]any) {
+	children, ok := n["content"].([]any)
 	if !ok {
-		return v
-	}
-	out := make(map[string]any, len(node))
-	for k, val := range node {
-		out[k] = val
-	}
-	if marks, ok := node["marks"].([]any); ok {
-		kept := slices.DeleteFunc(slices.Clone(marks), func(m any) bool {
-			mark, _ := m.(map[string]any)
-			t, _ := mark["type"].(string)
-			return slices.Contains(ignoreMarks, t)
-		})
-		if len(kept) == 0 {
-			delete(out, "marks")
-		} else {
-			out["marks"] = kept
-		}
-	}
-	children, ok := node["content"].([]any)
-	if !ok {
-		return out
+		return
 	}
 	var joined []any
 	for _, c := range children {
-		nc := normalize(c, ignoreMarks)
-		child, _ := nc.(map[string]any)
-		if n := len(joined); n > 0 && child["type"] == "text" {
-			if prev, _ := joined[n-1].(map[string]any); prev["type"] == "text" && reflect.DeepEqual(prev["marks"], child["marks"]) {
+		child, _ := c.(map[string]any)
+		if last := len(joined) - 1; last >= 0 && child["type"] == "text" {
+			if prev, _ := joined[last].(map[string]any); prev["type"] == "text" && reflect.DeepEqual(prev["marks"], child["marks"]) {
 				a, _ := prev["text"].(string)
 				b, _ := child["text"].(string)
 				prev["text"] = a + b
 				continue
 			}
 		}
-		joined = append(joined, nc)
+		joined = append(joined, c)
 	}
-	out["content"] = joined
-	return out
+	n["content"] = joined
 }

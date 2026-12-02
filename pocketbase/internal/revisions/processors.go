@@ -2,10 +2,13 @@ package revisions
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
+	"errors"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -14,6 +17,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Event names of document edits.
@@ -64,13 +68,15 @@ func (p Processors) Debounce(_ context.Context, app core.App, ev events.Event) e
 		return p.Queue.EnqueueWith(app, debounceName, ev, jobs.Options{Delay: p.DebounceDelay})
 
 	case eventDelayed:
-		doc, err := documents.Find(app, ev.DocumentID, false)
-		if err != nil || doc == nil {
-			return err
+		var updatedAt types.DateTime
+		err := app.DB().Select("updatedAt").From("documents").
+			Where(dbx.HashExp{"id": ev.DocumentID, "deletedAt": ""}).Row(&updatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
 		// A later edit queued its own delayed event.
-		if doc.GetDateTime("updatedAt").Time().After(ev.CreatedAt) {
-			return nil
+		if err != nil || updatedAt.Time().After(ev.CreatedAt) {
+			return err
 		}
 		ev.Name = eventDebounced
 		return p.Queue.Publish(app, ev)
@@ -98,31 +104,24 @@ func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event
 	sequence, attributed := eventSequence(ev)
 
 	same, err := p.sameAsLatest(ctx, app, doc)
-	if err != nil {
+	if err != nil || same && !attributed {
 		return err
 	}
 	return app.RunInTransaction(func(tx core.App) error {
-		if same {
-			// The edits are already in a revision.
-			if attributed {
-				return collab.ConsumeCollaborators(tx, doc.Id, sequence)
-			}
-			return nil
-		}
 		collaboratorIDs := []string{}
 		if attributed {
-			if collaboratorIDs, err = collab.Collaborators(tx, doc.Id, sequence); err != nil {
+			// Taken even when the content is unchanged: the edits are
+			// already in a revision.
+			if collaboratorIDs, err = collab.TakeCollaborators(tx, doc.Id, sequence); err != nil {
 				return err
 			}
 		}
+		if same {
+			return nil
+		}
 		ctx := reqctx.WithActor(ctx, reqctx.Actor{UserID: ev.ActorID, TeamID: ev.TeamID, AuthType: ev.AuthType, IP: ev.IP})
-		if _, err := CreateFromDocument(ctx, tx, p.Deps.Events, doc, collaboratorIDs); err != nil {
-			return err
-		}
-		if attributed {
-			return collab.ConsumeCollaborators(tx, doc.Id, sequence)
-		}
-		return nil
+		_, err := CreateFromDocument(ctx, tx, p.Deps.Events, doc, collaboratorIDs)
+		return err
 	})
 }
 
@@ -144,12 +143,12 @@ func (p Processors) sameAsLatest(ctx context.Context, app core.App, doc *core.Re
 	return contentEqual(a, b, "comment")
 }
 
-// storedJSON returns a JSON field as stored, or nil when it is empty.
+// storedJSON returns a JSON field as stored, or nil when it is NULL.
 func storedJSON(rec *core.Record, field string) content.Data {
-	if raw := rec.GetString(field); raw != "" && raw != "null" {
-		return content.Data(raw)
+	if records.IsNull(rec, field) {
+		return nil
 	}
-	return nil
+	return content.Data(rec.GetString(field))
 }
 
 // eventSequence reads data.collaborators, the attribution cutoff of a
@@ -160,9 +159,6 @@ func eventSequence(ev events.Event) (int64, bool) {
 		return v, true
 	case float64:
 		return int64(v), true
-	case json.Number:
-		n, err := v.Int64()
-		return n, err == nil
 	}
 	return 0, false
 }
