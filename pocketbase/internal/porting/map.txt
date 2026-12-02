@@ -28,6 +28,7 @@ partial server/models/**                            pocketbase/migrations pocket
 dropped server/models/decorators/**                 # Sequelize decorators
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
+ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
@@ -164,7 +165,8 @@ ported  server/routes/api/templates/**              pocketbase/internal/document
 todo    server/routes/api/{users,userMemberships}/** # F3.1
 todo    server/routes/api/{groups,groupMemberships}/** # F3.2
 todo    server/routes/api/shares/**                 # F3.3
-todo    server/routes/api/{comments,reactions,suggestions}/** # F3.4
+todo    server/routes/api/{comments,reactions}/**   # F3.4
+ported  server/routes/api/suggestions/**            pocketbase/internal/suggestions pocketbase/internal/documents/suggest.go # F3.4
 todo    server/routes/api/{stars,pins}/**           # F3.5; the store is in internal/repo
 todo    server/routes/api/{notifications,subscriptions}/** # F3.6
 todo    server/routes/api/{teams,installation,accessRequests}/** # F3.7
