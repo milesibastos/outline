@@ -18,6 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/comments"
+	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -29,10 +30,13 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
+	"github.com/milesibastos/outline/pocketbase/internal/notifications"
+	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
+	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
@@ -71,7 +75,7 @@ func main() {
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
-	cleanup.Register(queue, storage, cleanup.PopularityConfigFromEnv())
+	cleanup.Register(queue, cleanup.Config{Storage: storage, Auth: authConfig, Popularity: cleanup.PopularityConfigFromEnv()})
 	collabConfig := collab.ConfigFromEnv(authConfig)
 	collabConfig.Publisher = queue
 	collab.Register(app, collabConfig)
@@ -85,7 +89,7 @@ func main() {
 	deps := service.Deps{
 		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
 	}.WithDefaults(app)
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited)...)
+	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited)...)
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	documents.RegisterTasks(queue)
@@ -95,11 +99,17 @@ func main() {
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
 	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	revisions.Register(app, deps)
+	revisions.RegisterTasks(app, queue, deps)
+	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
 	groups.Register(app, deps)
+	notifications.Register(app, deps)
+	notifications.RegisterTasks(queue)
 	integrations.Register(app, deps)
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
+	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
@@ -108,6 +118,9 @@ func main() {
 	batch.Register(app, deps)
 	realtime.Register(app, queue, deps)
 	collab.RegisterProcessor(queue, deps.Collab)
+	oauthConfig := oauth.ConfigFromEnv()
+	oauthConfig.Storage = storage
+	oauth.Register(app, deps, oauthConfig, queue)
 	web.Register(app, webConfig)
 
 	// Copies an existing Outline Postgres database into this one.

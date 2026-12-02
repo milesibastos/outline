@@ -29,17 +29,6 @@ func BaseDomain(cfg Config) string {
 	return urls.BaseDomain(cfg.URL)
 }
 
-// IsCustomDomain is parseDomain(host).custom in shared/utils/domains.ts for
-// a bare hostname: whether host is outside the base domain, which is the URL
-// setting's host without a reserved first label such as "app". Unlike
-// parseDomain, it does not strip a scheme, userinfo, port or path, so host
-// must have none; a trailing root dot is ignored.
-func IsCustomDomain(cfg Config, host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	base := urls.BaseDomain(cfg.URL)
-	return host != base && !strings.HasSuffix(host, "."+base)
-}
-
 // HostURL is the URL setting's scheme and port on another host, as Team.url
 // and Share.canonicalUrl build it for a custom domain.
 func HostURL(cfg Config, host string) string {

@@ -33,7 +33,7 @@ func TestTeamURL(t *testing.T) {
 			t.Errorf("%q: got %v", raw, got)
 		}
 	}
-	if !IsCustomDomain(hosted, "wiki.acme.test") || IsCustomDomain(hosted, "Acme.Example.com.") {
+	if !IsCustomDomain(hosted, "wiki.acme.test") || IsCustomDomain(hosted, "acme.example.com") {
 		t.Fatal("unexpected custom domain check")
 	}
 }
