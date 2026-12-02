@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -22,5 +23,38 @@ func TestAttachmentIDs(t *testing.T) {
 	}
 	if got := content.AttachmentIDs(content.Data("not json")); got != nil {
 		t.Fatalf("expected no ids for invalid content, got %v", got)
+	}
+}
+
+func TestSignAttachmentURLs(t *testing.T) {
+	const id = "0b4f1c1e-0000-4000-8000-0000000000a1"
+	const other = "0b4f1c1e-0000-4000-8000-0000000000a2"
+	redirect := "/api/attachments.redirect?id=" + id
+	data := content.Data(`{"type":"doc","content":[` +
+		`{"type":"image","attrs":{"src":"https://outline.test` + redirect + `&size=2","href":"` + redirect + `"}},` +
+		`{"type":"attachment","attrs":{"href":"` + redirect + `"}},` +
+		`{"type":"attachment","attrs":{"href":"/api/attachments.redirect?id=` + other + `"}},` +
+		`{"type":"paragraph","content":[{"type":"text","text":"` + redirect + `","marks":[{"type":"link","attrs":{"href":"` + strings.ToUpper(redirect[:5]) + redirect[5:] + `"}}]}]}]}`)
+	got, err := content.Apply(data, content.SignAttachmentURLs(map[string]string{id: "SIGNED"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The image's src is signed and its href kept, as in Node; text and
+	// attachments that are not in the map are left alone.
+	want := `{"content":[` +
+		`{"attrs":{"href":"` + redirect + `","src":"SIGNED"},"type":"image"},` +
+		`{"attrs":{"href":"SIGNED"},"type":"attachment"},` +
+		`{"attrs":{"href":"/api/attachments.redirect?id=` + other + `"},"type":"attachment"},` +
+		`{"content":[{"marks":[{"attrs":{"href":"SIGNED"},"type":"link"}],"text":"` + redirect + `","type":"text"}],"type":"paragraph"}],"type":"doc"}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestIsEmojiIcon(t *testing.T) {
+	for icon, want := range map[string]bool{"🗺️": true, "": false, "bookmark": false, "face-laugh": false, "0b4f1c1e-0000-4000-8000-0000000000a1": false} {
+		if got := content.IsEmojiIcon(icon); got != want {
+			t.Errorf("IsEmojiIcon(%q) = %v, want %v", icon, got, want)
+		}
 	}
 }

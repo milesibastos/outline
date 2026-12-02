@@ -297,7 +297,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 	}
 
 	attachment := present(rec)
-	attachment["url"] = redirectURL(id)
+	attachment["url"] = RedirectURL(id)
 
 	return api.OK(e, map[string]any{
 		"data": map[string]any{
@@ -596,14 +596,16 @@ func isPrivate(rec *core.Record) bool {
 	return true
 }
 
-func redirectURL(id string) string {
+// RedirectURL is Attachment.redirectUrl: the URL documents use for the
+// attachment with the id.
+func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
 
 // present mirrors presenters/attachment.ts.
 func present(rec *core.Record) map[string]any {
 	key := rec.GetString("key")
-	url := redirectURL(rec.Id)
+	url := RedirectURL(rec.Id)
 	if !isPrivate(rec) {
 		url = URLForKey(key)
 	}

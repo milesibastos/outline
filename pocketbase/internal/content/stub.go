@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"strings"
 )
 
@@ -33,12 +34,28 @@ func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, 
 	return json.Marshal(doc)
 }
 
-func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, title string) (string, error) {
+func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts MarkdownOptions) (string, error) {
 	text, err := plainText(content)
-	if title != "" {
-		text = "# " + title + "\n\n" + text
+	if opts.Title != "" {
+		text = "# " + opts.Title + "\n\n" + text
 	}
 	return text, err
+}
+
+// ProsemirrorToHTML renders the text of content as paragraphs, with the
+// title as a heading.
+func (s *Stub) ProsemirrorToHTML(_ context.Context, content Data, opts HTMLOptions) (string, error) {
+	text, err := plainText(content)
+	var b strings.Builder
+	b.WriteString("<html><body>")
+	if opts.Title != "" {
+		b.WriteString("<h1>" + html.EscapeString(opts.Title) + "</h1>")
+	}
+	for _, p := range strings.Split(text, "\n\n") {
+		b.WriteString("<p>" + html.EscapeString(p) + "</p>")
+	}
+	b.WriteString("</body></html>")
+	return b.String(), err
 }
 
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {

@@ -920,36 +920,44 @@ func (h *handlers) exportAll(r *service.Request, b api.Body) error {
 	return h.createExport(r, nil, r.Actor.Team.GetString("name"), format, includeAttachments, map[string]any{"includePrivate": includePrivate})
 }
 
-// createExport is FileOperation.createExport. The export task runs from the
-// fileOperations.create event, as in FileOperationCreatedProcessor.
+// createExport exports a collection, or the workspace when c is nil.
 func (h *handlers) createExport(r *service.Request, c *core.Record, name, format string, includeAttachments bool, options map[string]any) error {
+	options["includeAttachments"] = includeAttachments
+	source := map[string]any{"includeAttachments": includeAttachments, "options": options}
+	if c != nil {
+		source["outlineCollectionId"] = c.Id
+	}
+	return CreateExport(r, name, format, source)
+}
+
+// CreateExport is FileOperation.createExport: it saves an export of the
+// source named name, and responds with it. source holds the file
+// operation's source attributes: its collection or document and options.
+// The export task runs from the fileOperations.create event, as in
+// FileOperationCreatedProcessor.
+func CreateExport(r *service.Request, name, format string, source map[string]any) error {
 	app := r.E.App
 	op, err := records.NewIn(app, "file_operations")
 	if err != nil {
 		return err
 	}
-	options["includeAttachments"] = includeAttachments
 	op.Load(map[string]any{
-		"type":               "export",
-		"state":              "creating",
-		"format":             format,
-		"key":                exportKey(name, r.Actor.TeamID(), format),
-		"size":               0,
-		"userId":             r.Actor.ID(),
-		"teamId":             r.Actor.TeamID(),
-		"includeAttachments": includeAttachments,
-		"options":            options,
+		"type":   "export",
+		"state":  "creating",
+		"format": format,
+		"key":    exportKey(name, r.Actor.TeamID(), format),
+		"size":   0,
+		"userId": r.Actor.ID(),
+		"teamId": r.Actor.TeamID(),
 	})
-	if c != nil {
-		op.Set("outlineCollectionId", c.Id)
-	}
+	op.Load(source)
 	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), op); err != nil {
 		return err
 	}
 
 	// presentFileOperation names a workspace export after its file.
 	presented := name
-	if c == nil {
+	if op.GetString("outlineCollectionId") == "" && op.GetString("documentId") == "" {
 		presented = path.Base(op.GetString("key"))
 	}
 	return api.OK(r.E, map[string]any{

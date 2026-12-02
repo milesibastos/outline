@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -96,17 +97,25 @@ func (s *Storage) StoreMultipart(key string, fh *multipart.FileHeader) error {
 
 // Read returns the whole file at key.
 func (s *Storage) Read(key string) ([]byte, error) {
-	var data []byte
-	err := s.withFS(key, func(fs *filesystem.System, path string) error {
+	var b bytes.Buffer
+	if err := s.Copy(key, &b); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// Copy streams the file at key to w. A missing file is
+// filesystem.ErrNotFound.
+func (s *Storage) Copy(key string, w io.Writer) error {
+	return s.withFS(key, func(fs *filesystem.System, path string) error {
 		r, err := fs.GetReader(path)
 		if err != nil {
 			return err
 		}
 		defer r.Close()
-		data, err = io.ReadAll(r)
+		_, err = io.Copy(w, r)
 		return err
 	})
-	return data, err
 }
 
 // Exists reports whether a file is stored at key.

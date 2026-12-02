@@ -48,6 +48,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "documents.remove_user", Fn: h.removeUser, Limit: perHour(100)},
 		{Name: "documents.add_group", Fn: h.addGroup, Limit: perHour(100)},
 		{Name: "documents.remove_group", Fn: h.removeGroup, Limit: perHour(100)},
+		{Name: "documents.export", Fn: h.export, Limit: perMinute(25)},
 		{Name: "documents.duplicate", Fn: h.duplicate, Limit: perMinute(25)},
 		{Name: "documents.templatize", Fn: h.templatize, Limit: perMinute(25), Role: policy.RoleMember},
 		{Name: "templates.create", Fn: h.createTemplateHandler, Limit: perMinute(25)},

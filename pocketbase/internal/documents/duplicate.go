@@ -309,7 +309,7 @@ func (h *handlers) duplicateContent(ctx context.Context, items []*duplicateItem,
 				item.content, err = content.Apply(data, rewrites...)
 			}
 			if err == nil {
-				item.text, err = h.deps.Content.ProsemirrorToMarkdown(ctx, item.content, "")
+				item.text, err = h.deps.Content.ProsemirrorToMarkdown(ctx, item.content, content.MarkdownOptions{})
 			}
 			errs[i] = err
 		}()

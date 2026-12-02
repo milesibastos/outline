@@ -96,6 +96,24 @@ type Update struct {
 	ActorID  string   `json:"actorId,omitempty"`
 }
 
+// MarkdownOptions are the options of ProsemirrorToMarkdown.
+type MarkdownOptions struct {
+	// Title is written as a level 1 heading first, when set.
+	Title string
+	// CommonMark writes portable CommonMark in place of Outline's own
+	// markdown, for markdown that leaves Outline.
+	CommonMark bool
+}
+
+// HTMLOptions are the options of ProsemirrorToHTML that the API uses.
+type HTMLOptions struct {
+	Title          string `json:"title,omitempty"`
+	Centered       bool   `json:"centered,omitempty"`
+	IncludeMermaid bool   `json:"includeMermaid,omitempty"`
+	// HeadingPrefix is the document's headingPrefix preference.
+	HeadingPrefix string `json:"headingPrefix,omitempty"`
+}
+
 // Updated is the document after an Update: its content, its markdown text
 // and, when the request had a state, the new state.
 type Updated struct {
@@ -109,9 +127,10 @@ type Updated struct {
 type Converter interface {
 	// MarkdownToProsemirror parses markdown, as DocumentHelper's parser.
 	MarkdownToProsemirror(ctx context.Context, markdown string) (Data, error)
-	// ProsemirrorToMarkdown serializes content, with the title as a heading
-	// when title is set.
-	ProsemirrorToMarkdown(ctx context.Context, content Data, title string) (string, error)
+	// ProsemirrorToMarkdown serializes content as markdown.
+	ProsemirrorToMarkdown(ctx context.Context, content Data, opts MarkdownOptions) (string, error)
+	// ProsemirrorToHTML renders content as an HTML page, for export.
+	ProsemirrorToHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error)
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
@@ -230,14 +249,24 @@ func (s *Sidecar) MarkdownToProsemirror(ctx context.Context, markdown string) (D
 	return out.Content, err
 }
 
-func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, title string) (string, error) {
-	in := map[string]any{"content": content}
-	if title != "" {
-		in["title"] = title
+func (s *Sidecar) ProsemirrorToMarkdown(ctx context.Context, content Data, opts MarkdownOptions) (string, error) {
+	in := map[string]any{"content": content, "commonMark": opts.CommonMark}
+	if opts.Title != "" {
+		in["title"] = opts.Title
 	}
 	var out struct{ Markdown string }
 	err := s.call(ctx, "prosemirror.toMarkdown", in, &out)
 	return out.Markdown, err
+}
+
+func (s *Sidecar) ProsemirrorToHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error) {
+	in := struct {
+		Content Data `json:"content"`
+		HTMLOptions
+	}{content, opts}
+	var out struct{ HTML string }
+	err := s.call(ctx, "prosemirror.toHTML", in, &out)
+	return out.HTML, err
 }
 
 func (s *Sidecar) ProsemirrorToPlainText(ctx context.Context, content Data) (string, error) {

@@ -102,3 +102,17 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestSerializeFilename(t *testing.T) {
+	for in, want := range map[string]string{
+		"notes.pdf":    "notes.pdf",
+		"a/b:c*d?.png": "a%2Fb%3Ac%2Ad%3F.png",
+		"100% done":    "100%25 done",
+		"trailing. . ": "trailing%2E%20%2E%20",
+		`q"<>|\.txt`:   "q%22%3C%3E%7C%5C.txt",
+	} {
+		if got := SerializeFilename(in); got != want {
+			t.Errorf("SerializeFilename(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
