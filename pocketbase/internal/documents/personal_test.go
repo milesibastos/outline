@@ -17,6 +17,17 @@ func TestCreateInPersonalCollection(t *testing.T) {
 	}
 	member := f.as(t, f.member)
 
+	// A create that fails leaves no personal collection behind, as Node
+	// creates it in the request's transaction.
+	taken := f.doc(t, f.open, f.member, "Taken", nil)
+	res := member.Post("/api/documents.create", map[string]any{"id": taken.Id, "collectionId": "personal", "title": "Clash", "publish": true})
+	if res.Code == http.StatusOK {
+		t.Fatal("created a document with a taken id")
+	}
+	if n, _ := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.member.Id}); n != 0 {
+		t.Fatalf("%d personal collections after a failed create", n)
+	}
+
 	data := member.Post("/api/documents.create", map[string]any{"collectionId": "personal", "title": "First", "publish": true}).Expect(t, http.StatusOK).Data()
 	personal, err := f.app.FindFirstRecordByFilter("collections", "teamId = {:team} && ownerId = {:user}", dbx.Params{"team": f.team.Id, "user": f.member.Id})
 	if err != nil {

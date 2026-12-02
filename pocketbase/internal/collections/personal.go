@@ -1,7 +1,6 @@
 package collections
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 
@@ -9,11 +8,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
-	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
-	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
-	"github.com/milesibastos/outline/pocketbase/internal/urls"
-	"github.com/milesibastos/outline/pocketbase/records"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
 // FindPersonal is Collection.findPersonal: the actor's personal collection,
@@ -30,51 +26,30 @@ func FindPersonal(app core.App, actor *policy.Actor) (*core.Record, error) {
 }
 
 // LoadPersonal is personalCollectionLoader: the actor's personal
-// collection, created when the actor has none yet and may create one
-// (createPersonalCollection). The creation is audited as
-// collections.create, with ctx's actor.
-func LoadPersonal(ctx context.Context, app core.App, actor *policy.Actor) (*core.Record, error) {
-	if c, err := FindPersonal(app, actor); c != nil || err != nil {
+// collection, created in app (which may be the request's transaction) when
+// the actor has none yet and may create one (createPersonalCollection).
+func LoadPersonal(r *service.Request, app core.App) (*core.Record, error) {
+	if c, err := FindPersonal(app, r.Actor); c != nil || err != nil {
 		return c, err
 	}
-	if !policy.CanCreatePersonalCollection(actor) {
+	if !policy.CanCreatePersonalCollection(r.Actor) {
 		return nil, api.AuthorizationError()
 	}
 	var personal *core.Record
 	err := app.RunInTransaction(func(tx core.App) error {
 		// Write transactions run one at a time on SQLite, which does the
-		// work of Outline's advisory lock: look again inside it.
-		c, err := FindPersonal(tx, actor)
-		if c != nil || err != nil {
-			personal = c
-			return err
-		}
-		if c, err = records.NewIn(tx, collectionsName); err != nil {
-			return err
-		}
-		first, err := firstIndex(tx, actor.TeamID())
-		if err != nil {
-			return err
-		}
-		index, err := fractional.Between("", first)
-		if err != nil {
-			return err
-		}
-		c.Load(map[string]any{
-			"name":        "Personal",
-			"teamId":      actor.TeamID(),
-			"createdById": actor.ID(),
-			"ownerId":     actor.ID(),
-			"permission":  "",
-			"sort":        defaultSort,
-			"urlId":       urls.NewURLID(),
-			"index":       index,
-		})
-		if err := tx.SaveWithContext(reqctx.WithEvent(ctx, reqctx.EventOptions{}), c); err != nil {
-			return err
+		// work of Outline's advisory lock: look again inside one.
+		c, err := FindPersonal(tx, r.Actor)
+		if c == nil && err == nil {
+			c, err = insert(r, tx, map[string]any{
+				"name":       "Personal",
+				"ownerId":    r.Actor.ID(),
+				"permission": "",
+				"sort":       defaultSort,
+			})
 		}
 		personal = c
-		return ensureManager(ctx, tx, c.Id, actor.ID())
+		return err
 	})
 	return personal, err
 }

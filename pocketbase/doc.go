@@ -386,9 +386,10 @@ a stale lastRevision; editors are told to reload new state after the
 commit. Creating from a template is refused, as Outline formats its
 {date} and {time} placeholders in the user's locale with Intl. The
 collectionId "personal" names the actor's personal collection, which
-collections.LoadPersonal (personalCollectionLoader) creates on first use
-when the workspace allows personal documents, audited as
-collections.create, with its owner managing it.
+collections.LoadPersonal (personalCollectionLoader) creates on first use,
+inside the new document's transaction, when the workspace allows personal
+documents. It is audited as collections.create and managed by its owner,
+like every collection that collections.insert saves.
 
 documents.restore with a revisionId on an active document is
 Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)

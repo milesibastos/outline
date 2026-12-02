@@ -118,8 +118,8 @@ func (f *fixture) findPersonal(t *testing.T, user *core.Record) *core.Record {
 	return c
 }
 
-// personal is a personal collection of user, which Outline creates on
-// first use.
+// personal seeds a personal collection of user directly, where Outline
+// creates one on first use.
 func (f *fixture) personal(t *testing.T, user *core.Record) *core.Record {
 	t.Helper()
 	c := f.collection(t, user, map[string]any{"name": "Personal"})

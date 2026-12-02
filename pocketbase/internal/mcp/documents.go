@@ -326,7 +326,7 @@ func withSourceMetadata(meta map[string]any) apiOption {
 // personal collection for "personal".
 func (c *call) collectionUUID(id string) (string, error) {
 	if id == documents.PersonalCollectionID {
-		col, err := documents.PersonalCollection(c.Request)
+		col, err := collections.LoadPersonal(c.Request, c.E.App)
 		if err != nil {
 			return "", err
 		}
@@ -356,7 +356,11 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		if body["parentDocumentId"], err = c.uuidOf(id, documents.Find); err != nil {
 			return nil, err
 		}
-	} else if id := args.String("collectionId"); id != "" {
+	} else if id := args.String("collectionId"); id == documents.PersonalCollectionID {
+		// documents.create creates the personal collection in its own
+		// transaction.
+		body["collectionId"] = id
+	} else if id != "" {
 		if body["collectionId"], err = c.collectionUUID(id); err != nil {
 			return nil, err
 		}
