@@ -218,10 +218,10 @@ func (h *handlers) saveRegistered(e *core.RequestEvent, c Client, logoURL string
 		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
 			return err
 		}
-		if logoURL == "" {
-			return nil
+		if logoURL != "" {
+			h.scheduleLogoUpload(tx, c.Id, logoURL)
 		}
-		return h.deps.Jobs.Enqueue(tx, UploadLogoTask, map[string]any{"oauthClientId": c.Id, "logoUrl": logoURL})
+		return nil
 	})
 }
 

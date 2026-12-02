@@ -148,6 +148,14 @@ func TeamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	return teamForHost(app, cfg, host)
 }
 
+// IsCustomDomain is parseDomain(host).custom: whether host is neither the
+// base domain of the URL setting nor one of its subdomains. host must be
+// lowercased, without a port or a trailing dot.
+func IsCustomDomain(cfg Config, host string) bool {
+	base := baseDomain(cfg)
+	return host != base && !strings.HasSuffix(host, "."+base)
+}
+
 // TeamURL is Team.url: the workspace's subdomain URL when cloud hosted,
 // otherwise the URL setting, or else the request's origin.
 func TeamURL(e *core.RequestEvent, cfg Config, team *core.Record) string {

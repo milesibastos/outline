@@ -166,7 +166,7 @@ func (h *handlers) authorize(e *core.RequestEvent) error {
 	}
 	// A metadata document client is fetched again when its cached copy has
 	// expired, so that the redirect URI check uses fresh data.
-	client, err := FindOrFetchClient(e.App, clientID, actor)
+	client, err := h.findOrFetchClient(e.Request.Context(), e.App, clientID, team)
 	if err != nil {
 		return err
 	}

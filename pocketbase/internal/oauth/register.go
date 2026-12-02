@@ -10,6 +10,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -17,11 +18,12 @@ import (
 // Audited are the collections the endpoints here write with audit events.
 var Audited = []string{ClientsCollection, AuthenticationsCollection}
 
-// Register binds the client validators, the oauthClients.* and
-// oauthAuthentications.* endpoints, the /oauth routes with the discovery
-// documents and, when q is not nil, the event processors that revoke
-// grants. deps must already have its defaults applied
-// (service.Deps.WithDefaults); cfg gets its defaults here.
+// Register binds the client validators, the hooks that delete copied
+// logos, the oauthClients.* and oauthAuthentications.* endpoints, the
+// /oauth routes with the discovery documents and, when q is not nil, the
+// logo upload task and the event processors that revoke grants. deps must
+// already have its defaults applied (service.Deps.WithDefaults); cfg gets
+// its defaults here.
 func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 	app.OnRecordValidate(ClientsCollection).BindFunc(func(e *core.RecordEvent) error {
 		if err := validateClient(Client{e.Record}); err != nil {
@@ -43,21 +45,30 @@ func Register(app core.App, deps service.Deps, cfg Config, q *jobs.Queue) {
 		return e.Next()
 	})
 
+	if cfg.Storage == nil {
+		cfg.Storage = files.NewStorage(app, files.ConfigFromEnv().KeyPrefix)
+	}
 	h := &handlers{deps: deps, cfg: cfg.withDefaults()}
+	h.bindLogoHooks(app)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, h.routes())
 		h.bindRoutes(se.Router)
 		return se.Next()
 	})
 	if q != nil {
+		h.registerLogoTask(q)
 		RegisterProcessors(q)
 	}
 }
 
 // RegisterProcessors registers OAuthClientDeletedProcessor and
 // OAuthClientUnpublishedProcessor, which revoke the grants of a deleted
-// client, and of an unpublished one outside its workspace.
+// client, and of an unpublished one outside its workspace, and
+// TeamUpdatedProcessor with RevokeDynamicOAuthClientsTask, which revoke the
+// grants of MCP clients when a workspace turns MCP off.
 func RegisterProcessors(q *jobs.Queue) {
+	registerMCPRevocation(q)
+
 	q.Processor("OAuthClientDeletedProcessor", []string{"oauthClients.delete"},
 		func(_ context.Context, app core.App, ev events.Event) error {
 			_, err := revokeGrants(app, dbx.HashExp{"oauthClientId": ev.ModelID})

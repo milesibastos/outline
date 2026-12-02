@@ -1,10 +1,14 @@
 package oauth
 
 import (
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
 // Config holds the OAuth provider settings of the Node server's
@@ -24,6 +28,21 @@ type Config struct {
 	// DisableCIMD turns off client ID metadata documents
 	// (OAUTH_DISABLE_CIMD).
 	DisableCIMD bool
+
+	// StorageURLs are the origins file storage serves from (CDN_URL,
+	// AWS_S3_UPLOAD_BUCKET_URL and AWS_S3_ACCELERATE_URL). A metadata
+	// document hosted there could have been uploaded by a user, so it is
+	// never fetched.
+	StorageURLs []string
+
+	// Storage keeps the copies of client logos (default: PocketBase's
+	// filesystem with FILE_STORAGE_PREFIX).
+	Storage *files.Storage
+
+	// HTTPClient fetches metadata documents and client logos. Redirects are
+	// never followed. The default refuses every private address, even
+	// those ALLOWED_PRIVATE_IP_ADDRESSES allows elsewhere.
+	HTTPClient *http.Client
 }
 
 // ConfigFromEnv reads Config from the environment.
@@ -43,6 +62,9 @@ func ConfigFromEnv() Config {
 		CodeLifetime:         seconds("OAUTH_PROVIDER_AUTHORIZATION_CODE_LIFETIME"),
 		DisableDCR:           flag("OAUTH_DISABLE_DCR"),
 		DisableCIMD:          flag("OAUTH_DISABLE_CIMD"),
+		StorageURLs: []string{
+			os.Getenv("CDN_URL"), os.Getenv("AWS_S3_UPLOAD_BUCKET_URL"), os.Getenv("AWS_S3_ACCELERATE_URL"),
+		},
 	}.withDefaults()
 }
 
@@ -56,5 +78,12 @@ func (c Config) withDefaults() Config {
 	if c.CodeLifetime <= 0 {
 		c.CodeLifetime = 300 * time.Second
 	}
+	client := c.HTTPClient
+	if client == nil {
+		client = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{}})
+	}
+	noRedirects := *client
+	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.HTTPClient = &noRedirects
 	return c
 }
