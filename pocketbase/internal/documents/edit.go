@@ -195,12 +195,6 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var template *core.Record
-	if templateID != "" {
-		if template, err = h.readTemplate(r, templateID); err != nil {
-			return err
-		}
-	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
 		u := content.Update{Content: content.EmptyDoc, Markdown: *f.text, EditMode: content.EditReplace}
@@ -208,18 +202,24 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 	}
-	if template != nil {
-		// Sent text wins over the template's content, and a sent title
-		// over its title.
-		t, err := h.applyTemplate(r, template)
-		if err != nil {
+	var template *core.Record
+	if templateID != "" {
+		if template, err = readTemplate(r, r.E.App, templateID); err != nil {
 			return err
 		}
-		if applied == nil {
-			applied = &content.Updated{Content: t.Content, Text: t.Text}
-		}
-		if f.title == nil {
-			f.title = &t.Title
+		// Sent text wins over the template's content, and a sent title
+		// over its title.
+		if applied == nil || f.title == nil {
+			t, err := h.applyTemplate(r, template)
+			if err != nil {
+				return err
+			}
+			if applied == nil {
+				applied = &t.Updated
+			}
+			if f.title == nil {
+				f.title = &t.Title
+			}
 		}
 		f.fromTemplate(b, template)
 	}
@@ -286,29 +286,16 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	return respondDocument(r, docID, false)
 }
 
-// readTemplate is the template of documents.create's templateId, which the
-// actor must be able to read. A missing template is refused as unreadable,
-// as authorize does with null.
-func (h *handlers) readTemplate(r *service.Request, id string) (*core.Record, error) {
-	t, err := findTemplate(r.E.App, id, false)
-	if err != nil {
-		return nil, err
-	}
-	if t == nil {
-		return nil, api.AuthorizationError()
-	}
-	if _, err := authorizeTemplate(r, r.E.App, t, "read", false); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
-
 // applyTemplate fills in the template's variables for the actor in the
-// sidecar, as documentCreator does with replaceTemplateVariables.
+// sidecar, as documentCreator does with replaceTemplateVariables. The
+// template is sent in the one form the sidecar reads: content, else state,
+// else text.
 func (h *handlers) applyTemplate(r *service.Request, t *core.Record) (*content.AppliedTemplate, error) {
-	source := content.DocumentSource{State: t.GetString("state"), Text: t.GetString("text")}
-	if !records.IsNull(t, "content") {
-		source.Content = content.Data(t.GetString("content"))
+	var source content.DocumentSource
+	if source.Content = storedContent(t); source.Content == nil {
+		if source.State = t.GetString("state"); source.State == "" {
+			source.Text = t.GetString("text")
+		}
 	}
 	return h.deps.Content.ApplyTemplate(r.Ctx, content.TemplateApplication{
 		Template: source,
@@ -318,13 +305,16 @@ func (h *handlers) applyTemplate(r *service.Request, t *core.Record) (*content.A
 }
 
 // fromTemplate takes the icon, color and fullWidth that the request does
-// not set from the template, as documentCreator does (icon ?? template.icon).
+// not set, or sets to null, from the template, as documentCreator does
+// (icon ?? template.icon).
 func (f *fields) fromTemplate(b api.Body, t *core.Record) {
-	for key, v := range map[string]**string{"icon": &f.icon, "color": &f.color} {
-		if !b.Set(key) {
-			value := t.GetString(key)
-			*v = &value
-		}
+	if !b.Set("icon") {
+		icon := t.GetString("icon")
+		f.icon = &icon
+	}
+	if !b.Set("color") {
+		color := t.GetString("color")
+		f.color = &color
 	}
 	if f.fullWidth == nil {
 		fullWidth := t.GetBool("fullWidth")
@@ -639,15 +629,7 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 		}
 	}
 	if u.templateID != "" && u.templateID != d.GetString("templateId") {
-		// Template.findByPk with read on it.
-		t, err := findTemplate(app, u.templateID, false)
-		if err != nil {
-			return nil, nil, err
-		}
-		if t == nil {
-			return nil, nil, api.AuthorizationError()
-		}
-		if _, err := authorizeTemplate(r, app, t, "read", false); err != nil {
+		if _, err := readTemplate(r, app, u.templateID); err != nil {
 			return nil, nil, err
 		}
 	}

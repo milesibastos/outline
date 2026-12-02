@@ -143,7 +143,7 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 // ApplyTemplate replaces {author} with the user's name and {date},
 // {time} and {datetime} with "<language> date", "<language> time" and
 // "<language> datetime" in the title and in the text of the template's
-// content (or text), which it returns as paragraphs.
+// content (or state, or text), which it returns as paragraphs.
 func (s *Stub) ApplyTemplate(ctx context.Context, t TemplateApplication) (*AppliedTemplate, error) {
 	replace := strings.NewReplacer(
 		"{author}", t.User.Name,
@@ -152,9 +152,16 @@ func (s *Stub) ApplyTemplate(ctx context.Context, t TemplateApplication) (*Appli
 		"{datetime}", t.User.Language+" datetime",
 	).Replace
 	text := t.Template.Text
-	if len(t.Template.Content) > 0 {
+	data := t.Template.Content
+	if len(data) == 0 && t.Template.State != "" {
 		var err error
-		if text, err = plainText(t.Template.Content); err != nil {
+		if data, err = s.StateToProsemirror(ctx, t.Template.State); err != nil {
+			return nil, err
+		}
+	}
+	if len(data) > 0 {
+		var err error
+		if text, err = plainText(data); err != nil {
 			return nil, err
 		}
 	}
@@ -163,7 +170,7 @@ func (s *Stub) ApplyTemplate(ctx context.Context, t TemplateApplication) (*Appli
 	if err != nil {
 		return nil, err
 	}
-	return &AppliedTemplate{Title: replace(t.Title), Content: content, Text: text}, nil
+	return &AppliedTemplate{Title: replace(t.Title), Updated: Updated{Content: content, Text: text}}, nil
 }
 
 // SerializeImport returns the text of content and its stub state.

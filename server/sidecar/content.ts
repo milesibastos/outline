@@ -264,6 +264,7 @@ export interface TemplateApplication {
  * TextHelper.replaceTemplateVariables and
  * ProsemirrorHelper.replaceTemplateVariables. Dates and times are formatted
  * in the user's language, in this process's time zone.
+ * The template's content, when given, is changed in place.
  *
  * @param application the template and the user.
  * @returns the document's title, content and Markdown text.
@@ -275,10 +276,10 @@ export function applyTemplate(application: TemplateApplication): {
 } {
   const { template, user } = application;
 
-  // DocumentHelper.toJSON returns stored content as it is.
-  const data = template.content
-    ? (structuredClone(template.content) as ProsemirrorData)
-    : (toNode(template).toJSON() as ProsemirrorData);
+  // DocumentHelper.toJSON returns stored content as it is. It is filled in
+  // where it is, as it was parsed from this request alone.
+  const data =
+    template.content ?? (toNode(template).toJSON() as ProsemirrorData);
   const content = SharedProsemirrorHelper.replaceTemplateVariables(data, user);
   return {
     title: TextHelper.replaceTemplateVariables(application.title, user),

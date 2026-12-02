@@ -153,14 +153,4 @@ describe("content", () => {
     expect(applied.title).toEqual("template title");
     expect(applied.text).toEqual("By Ana");
   });
-
-  it("leaves the template's content unchanged", () => {
-    const template = markdownToProsemirror("By {author}");
-    applyTemplate({
-      template: { content: template },
-      title: "",
-      user: { name: "Ana", language: null },
-    });
-    expect(prosemirrorToMarkdown(template)).toEqual("By {author}");
-  });
 });

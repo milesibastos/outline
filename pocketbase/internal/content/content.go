@@ -193,9 +193,8 @@ type TemplateUser struct {
 // AppliedTemplate is a template with its variables filled in: the new
 // document's title, content and markdown text.
 type AppliedTemplate struct {
-	Title   string `json:"title"`
-	Content Data   `json:"content"`
-	Text    string `json:"text"`
+	Updated
+	Title string `json:"title"`
 }
 
 // ImportFile is a file to import as a document.
