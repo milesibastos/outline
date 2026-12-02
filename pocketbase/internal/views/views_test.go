@@ -118,6 +118,7 @@ func TestViewsReadOnlyCollection(t *testing.T) {
 	if v := f.view(t, f.user, doc); v["count"] != float64(1) {
 		t.Fatalf("unexpected view %v", v)
 	}
+
 	// should return views for a document in read-only collection
 	data := f.as(t, f.user).Post("/api/views.list", map[string]any{"documentId": doc.Id}).Expect(t, http.StatusOK).List()
 	if len(data) != 1 || data[0]["user"].(map[string]any)["name"] != f.user.GetString("name") {
@@ -149,6 +150,21 @@ func TestViewsCreate(t *testing.T) {
 	if n := testutil.Count(t, f.app, "events", where); n != 2 {
 		t.Fatalf("expected 2 views.create events, got %d", n)
 	}
+
+	// The count is @SkipChangeset, so the first view's changes leave it out.
+	var changes []*core.Record
+	if err := f.app.RecordQuery("events").AndWhere(where).AndWhere(dbx.NewExp("[[changes]] != '' AND [[changes]] != 'null'")).All(&changes); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range changes {
+		var c events.Changes
+		if err := ev.UnmarshalJSONField("changes", &c); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := c.Attributes["count"]; ok {
+			t.Fatalf("expected count left out of the changes, got %v", c.Attributes)
+		}
+	}
 }
 
 func TestViewsAuth(t *testing.T) {
@@ -158,6 +174,7 @@ func TestViewsAuth(t *testing.T) {
 	for _, path := range []string{"/api/views.list", "/api/views.create"} {
 		// should require authentication
 		anon.Post(path, map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusUnauthorized)
+
 		// should require authorization
 		outsider.Post(path, map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusForbidden)
 		f.as(t, f.user).Post(path, map[string]any{"documentId": "nope"}).Expect(t, http.StatusBadRequest)
