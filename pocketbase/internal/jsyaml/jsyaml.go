@@ -96,7 +96,7 @@ func scalar(s string, level int) string {
 	default:
 		header += "-"
 	}
-	pad := strings.Repeat(" ", indent*max(1, level))
+	pad := strings.Repeat(" ", indent*level)
 	var body strings.Builder
 	for line := range strings.SplitAfterSeq(s, "\n") {
 		if line != "" && line != "\n" {
@@ -164,15 +164,17 @@ var escapes = map[rune]string{
 func escape(s string) string {
 	var b strings.Builder
 	for _, c := range s {
-		if seq, ok := escapes[c]; ok {
+		seq, ok := escapes[c]
+		switch {
+		case ok:
 			b.WriteString(seq)
-		} else if printable(c) {
+		case printable(c):
 			b.WriteRune(c)
-		} else if c <= 0xFF {
+		case c <= 0xFF:
 			fmt.Fprintf(&b, `\x%02X`, c)
-		} else if c <= 0xFFFF {
+		case c <= 0xFFFF:
 			fmt.Fprintf(&b, `\u%04X`, c)
-		} else {
+		default:
 			fmt.Fprintf(&b, `\U%08X`, c)
 		}
 	}

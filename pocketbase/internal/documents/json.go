@@ -10,18 +10,14 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
-
-// outlineVersion is the Outline release this server ports (package.json),
-// which JSON exports record.
-const outlineVersion = "1.13.0"
 
 // exportJSON is ExportJSONTask: one JSON file per collection, with its
 // documents and attachments, and metadata.json.
@@ -41,27 +37,27 @@ func exportJSON(ctx context.Context, app core.App, deps service.Deps, op, user *
 	}
 	j := &jsonExport{
 		ctx: ctx, app: app, deps: deps,
-		includeAttachments: opts.IncludeAttachments == nil || *opts.IncludeAttachments,
+		includeAttachments: opts.includeAttachments(),
 		includeEmails:      policy.CanReadEmails(policy.NewActor(user, team)),
+		users:              newExportUsers(app),
 		zip:                files.NewArchive(ctx, w, deps.Storage, app.Logger()),
 	}
 
 	// One at a time, as Outline does.
 	used := map[string]bool{}
 	for _, c := range collections {
-		name := files.SerializeFilename(c.GetString("name"))
-		name = uniqueName(name, name, "", func(s string) bool { return used[s] })
-		used[name] = true
-		if err := j.addCollection(c, name); err != nil {
+		if err := j.addCollection(c, collectionFileName(used, c)); err != nil {
 			return err
 		}
 	}
 
 	// The operation's user, deleted ones included.
-	var email any
-	if u, err := records.FindByPk(app, "users", op.GetString("userId"), true); err != nil {
+	u, err := j.users.find(op.GetString("userId"))
+	if err != nil {
 		return err
-	} else if u != nil {
+	}
+	var email any
+	if u != nil {
 		email = u.GetString("email")
 	}
 	metadata, err := json.Marshal(struct {
@@ -70,7 +66,7 @@ func exportJSON(ctx context.Context, app core.App, deps service.Deps, op, user *
 		CreatedAt      string `json:"createdAt"`
 		CreatedByID    string `json:"createdById"`
 		CreatedByEmail any    `json:"createdByEmail"`
-	}{1, outlineVersion, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), op.GetString("userId"), email})
+	}{1, service.Version, present.Time(types.NowDateTime()).(string), op.GetString("userId"), email})
 	if err != nil {
 		return err
 	}
@@ -87,6 +83,7 @@ type jsonExport struct {
 	deps               service.Deps
 	includeAttachments bool
 	includeEmails      bool
+	users              *exportUsers
 	zip                *files.Archive
 }
 
@@ -139,11 +136,7 @@ func (j *jsonExport) addAttachments(out collectionJSON, teamID string, data cont
 	if !j.includeAttachments {
 		return nil
 	}
-	ids := content.AttachmentIDs(data)
-	if len(ids) == 0 {
-		return nil
-	}
-	attachments, err := files.FindAttachments(j.app, teamID, ids)
+	attachments, err := files.FindAttachments(j.app, teamID, content.AttachmentIDs(data))
 	if err != nil {
 		return err
 	}
@@ -153,15 +146,10 @@ func (j *jsonExport) addAttachments(out collectionJSON, teamID string, data cont
 		}
 
 		// presentAttachment without its url, with its key.
-		out.Attachments[a.Id] = map[string]any{
-			"id":          a.Id,
-			"userId":      a.GetString("userId"),
-			"documentId":  present.Nullable(a.GetString("documentId")),
-			"contentType": a.GetString("contentType"),
-			"name":        files.AttachmentName(a),
-			"size":        a.GetInt("size"),
-			"key":         a.GetString("key"),
-		}
+		presented := files.PresentAttachment(a)
+		delete(presented, "url")
+		presented["key"] = a.GetString("key")
+		out.Attachments[a.Id] = presented
 	}
 	return nil
 }
@@ -183,7 +171,7 @@ func (j *jsonExport) addTree(out collectionJSON, nodes []Node) error {
 		if err := j.addAttachments(out, d.GetString("teamId"), data); err != nil {
 			return err
 		}
-		createdBy, err := records.FindByPk(j.app, "users", d.GetString("createdById"), true)
+		createdBy, err := j.users.find(d.GetString("createdById"))
 		if err != nil {
 			return err
 		}

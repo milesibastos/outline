@@ -181,7 +181,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	data := make([]map[string]any, len(found))
 	policies := make([]map[string]any, len(found))
 	for i, r := range found {
-		data[i] = present(r)
+		data[i] = PresentAttachment(r)
 		can := canManageAttachment(actor, r)
 		policies[i] = map[string]any{
 			"id":        r.Id,
@@ -296,7 +296,7 @@ func (h *handlers) create(e *core.RequestEvent) error {
 		return err
 	}
 
-	attachment := present(rec)
+	attachment := PresentAttachment(rec)
 	attachment["url"] = RedirectURL(id)
 
 	return api.OK(e, map[string]any{
@@ -602,8 +602,8 @@ func RedirectURL(id string) string {
 	return "/api/attachments.redirect?id=" + id
 }
 
-// present mirrors presenters/attachment.ts.
-func present(rec *core.Record) map[string]any {
+// PresentAttachment mirrors presenters/attachment.ts.
+func PresentAttachment(rec *core.Record) map[string]any {
 	key := rec.GetString("key")
 	url := RedirectURL(rec.Id)
 	if !isPrivate(rec) {
@@ -618,7 +618,7 @@ func present(rec *core.Record) map[string]any {
 		"userId":      rec.GetString("userId"),
 		"documentId":  documentID,
 		"contentType": rec.GetString("contentType"),
-		"name":        path.Base(key),
+		"name":        AttachmentName(rec),
 		"url":         url,
 		"size":        rec.GetInt("size"),
 	}

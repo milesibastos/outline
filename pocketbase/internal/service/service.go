@@ -21,6 +21,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
 
+// Version is the Outline release this server ports (package.json's
+// version). Builds can set it with -ldflags "-X .../internal/service.Version=…".
+var Version = "1.13.0"
+
 // Enqueuer schedules a background task, like Outline's BaseTask.schedule.
 // task is the Node task class name (for example "ExportJSONTask") and props
 // the JSON it is scheduled with. Pass the transaction's app, so the job is

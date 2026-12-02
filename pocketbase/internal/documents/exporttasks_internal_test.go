@@ -50,6 +50,7 @@ func newExportFixture(t *testing.T) *exportFixture {
 	cfg := files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
 	f := &exportFixture{app: app}
 	f.deps = service.Deps{Content: stub, Collab: stub, Jobs: &testutil.Jobs{}, Events: &testutil.Events{}, Files: &cfg}.WithDefaults(app)
+	f.deps.Auth.URL = cfg.URL
 	f.team = testutil.Team(t, app, "Acme")
 	f.user = testutil.User(t, app, f.team, "ana@acme.test", "admin")
 	return f
@@ -146,8 +147,14 @@ func (f *exportFixture) collectionOp(t *testing.T, c *core.Record, format string
 // archive's entries and their comments.
 func (f *exportFixture) export(t *testing.T, op *core.Record) (map[string]string, map[string]string, error) {
 	t.Helper()
+	return f.exportAs(t, op, f.user)
+}
+
+// exportAs runs the writer of the operation's format as user.
+func (f *exportFixture) exportAs(t *testing.T, op, user *core.Record) (map[string]string, map[string]string, error) {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := exportTree(context.Background(), f.app, f.deps, op, f.user, op.GetString("format"), &buf); err != nil {
+	if err := ExportWriters(f.deps)[op.GetString("format")](context.Background(), f.app, op, user, &buf); err != nil {
 		return nil, nil, err
 	}
 	entries, comments := unzip(t, buf.Bytes())
@@ -403,16 +410,11 @@ func TestExportCollectionsOptions(t *testing.T) {
 	f := newExportFixture(t)
 	open := f.collection(t, "Docs")
 	private := f.collection(t, "Docs")
-	private.Set("permission", "")
+	f.set(t, private, "permission", "")
 	archived := f.collection(t, "Archived")
-	archived.Set("archivedAt", types.NowDateTime())
+	f.set(t, archived, "archivedAt", types.NowDateTime())
 	personal := f.collection(t, "Mine")
-	personal.Set("ownerId", f.user.Id)
-	for _, c := range []*core.Record{private, archived, personal} {
-		if err := f.app.Save(c); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.set(t, personal, "ownerId", f.user.Id)
 	for _, c := range []*core.Record{open, private, archived, personal} {
 		f.structure(t, c, node(f.doc(t, c, "Page")))
 	}
@@ -593,11 +595,10 @@ func TestExportOKFZipDocumentTree(t *testing.T) {
 // collection files, decoded, and metadata.json.
 func (f *exportFixture) exportJSONOf(t *testing.T, op, user *core.Record) (map[string]collectionJSON, map[string]any, map[string]string) {
 	t.Helper()
-	var buf bytes.Buffer
-	if err := exportJSON(context.Background(), f.app, f.deps, op, user, &buf); err != nil {
+	entries, _, err := f.exportAs(t, op, user)
+	if err != nil {
 		t.Fatal(err)
 	}
-	entries, _ := unzip(t, buf.Bytes())
 	collections := map[string]collectionJSON{}
 	var metadata map[string]any
 	for name, data := range entries {
@@ -725,7 +726,7 @@ func TestExportJSONContents(t *testing.T) {
 	if att := out.Attachments[a.Id]; att["key"] != a.GetString("key") || att["name"] != "image.png" || att["url"] != nil {
 		t.Fatalf("unexpected attachment %v", att)
 	}
-	if metadata["exportVersion"] != float64(1) || metadata["version"] != outlineVersion || metadata["createdById"] != f.user.Id || metadata["createdByEmail"] != "ana@acme.test" {
+	if metadata["exportVersion"] != float64(1) || metadata["version"] != service.Version || metadata["createdById"] != f.user.Id || metadata["createdByEmail"] != "ana@acme.test" {
 		t.Fatalf("unexpected metadata %v", metadata)
 	}
 
