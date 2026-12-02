@@ -26,12 +26,15 @@ dropped server/scripts/{bootstrap,checkMigrations,install-local-ssl,release,rese
 dropped server/config/**                            # Sequelize config; PocketBase owns the database
 partial server/models/**                            pocketbase/migrations pocketbase/records pocketbase/checks # columns come from server/migrations; hooks, scopes and validations live with the Go package that ports the model
 dropped server/models/decorators/**                 # Sequelize decorators
-ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook secrets; other encrypted columns still store plain values
+ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook and OAuth client secrets; other encrypted columns still store plain values
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
+ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/internal/oauth/tasks.go pocketbase/migrations # validators, credential generation, token lookups and copied logo cleanup
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
 kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditHelper}.{ts,tsx} server/sidecar # used by the sidecar's conversions
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content # conversions the sidecar serves to Go
+partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
+partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the ported tasks; getDocumentNotificationRecipients for revisions comes with them
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
@@ -90,6 +93,9 @@ ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/document
 dropped server/utils/SearchProviderManager.ts       # one search implementation (FTS5)
 partial server/utils/permissions.ts                 pocketbase/internal/policy
 ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # files.Archive
+ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
+ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
+ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
 todo    server/utils/sitemap.ts                     # F8.1
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
@@ -115,17 +121,27 @@ todo    server/queues/processors/{RevisionsProcessor,DocumentStateProcessor}.ts 
 todo    server/queues/tasks/{FlattenDocumentStateTask,DocumentUpdateTextTask}.ts # F4.2
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
-todo    server/queues/processors/{User*Processor,TeamUpdatedProcessor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/processors/{NotificationsProcessor,NotificationsRevokeProcessor,DocumentSubscriptionProcessor}.ts # F4.5
-todo    server/queues/tasks/{*NotificationsTask,*NotificationTask,*SubscriptionAddOwnerTask,*SubscriptionRemoveUserTask}.ts # F4.5
+todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
+todo    server/queues/processors/NotificationsRevokeProcessor.ts # F4.5
+todo    server/queues/tasks/*NotificationsTask.ts     # F4.5: revisions and shares
+partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # revisions and shares come with their ports
+ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
+ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go
+ported  server/queues/tasks/{CommentCreated,CommentUpdated,GroupMentionedInComment,ReactionCreated,ReactionRemoved}NotificationsTask.ts pocketbase/internal/notifications/comments.go
+ported  server/queues/tasks/DocumentAccessRequestNotification{s,}Task.ts pocketbase/internal/notifications/access.go # its Node test is named DocumentAccessRequestNotificationTask.test.ts
+ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscriptionRemoveUserTask,DocumentSubscriptionAddOwnerTask,DocumentSubscriptionRemoveUserTask}.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
-todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor,OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts # F3.10, F3.11
-todo    server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask,UpdateTeam*AttachmentsSizeTask,RevokeDynamicOAuthClientsTask,CacheIssueSourcesTask}.ts # F4.6
-todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask,CleanupDemotedUserTask}.ts # F4.4
-ported  server/queues/tasks/{CleanupOldEventsTask,CleanupOldSearchQueriesTask,CleanupOAuthAuthorizationCodeTask}.ts pocketbase/internal/cleanup
+todo    server/queues/processors/{IntegrationCreatedProcessor,IntegrationDeletedProcessor}.ts # F3.11
+ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
+todo    server/queues/tasks/CacheIssueSourcesTask.ts # F4.6
+todo    server/queues/tasks/{Upload*AvatarTask,SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
+ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
+ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
+ported  server/queues/processors/TeamUpdatedProcessor.ts pocketbase/internal/oauth/tasks.go # only revokes MCP grants; add further teams.update work here
+ported  server/queues/tasks/{RevokeDynamicOAuthClientsTask,UploadOAuthClientLogoTask}.ts pocketbase/internal/oauth/tasks.go
 partial server/services/worker.ts                   pocketbase/internal/jobs
 partial server/services/cron.ts                     pocketbase/internal/jobs # app.Cron() schedules the cron tasks
 ported  server/services/websockets.ts               pocketbase/internal/realtime # F5.1: PocketBase realtime (SSE)
@@ -152,7 +168,7 @@ ported  server/commands/userInviter.ts              pocketbase/internal/users # 
 todo    server/commands/{teamPermanentDeleter,groupsSyncer}.ts # F4.4
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
 partial server/commands/shareLoader.ts              pocketbase/internal/shares # LoadPublic for emojis.redirect and urls.unfurl; the rest is F3.3, F8.2
-todo    server/commands/subscriptionCreator.ts      # F3.6
+ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
 
 # --- Policies and presenters -------------------------------------------------
 
@@ -164,12 +180,14 @@ ported  server/policies/group.ts                    pocketbase/internal/policy/g
 ported  server/policies/webhookSubscription.ts      pocketbase/internal/policy/webhooksubscription.go
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
+ported  server/policies/{oauthClient,oauthAuthentication}.ts pocketbase/internal/policy/oauth.go
 ported  server/policies/userPasskey.ts              pocketbase/internal/auth/passkeys.go
 ported  server/policies/integration.ts              pocketbase/internal/policy/integration.go
 ported  server/policies/{star,pins}.ts              pocketbase/internal/policy/star.go pocketbase/internal/repo # the store enforces isOwner on stars.update and stars.delete (ownStar)
 ported  server/policies/comment.ts                  pocketbase/internal/policy/comment.go
 ported  server/policies/reaction.ts                 pocketbase/internal/repo pocketbase/internal/comments # the store checks ownership; reactions.list checks the comment
 partial server/policies/fileOperation.ts            pocketbase/internal/collections # exports; the rest is F3.9
+ported  server/policies/{notification,subscription}.ts pocketbase/internal/policy/notification.go
 ported  server/policies/{team,authenticationProvider}.ts pocketbase/internal/policy/team.go pocketbase/internal/policy/users.go # CanUpdateTeam in users.go repeats the team update ability for users.invite
 ported  server/policies/accessRequest.ts             pocketbase/internal/policy/accessrequest.go
 ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
@@ -183,8 +201,10 @@ ported  server/presenters/policy.ts                 pocketbase/internal/policy
 ported  server/presenters/{star,pin}.ts             pocketbase/internal/present/star.go
 ported  server/presenters/attachment.ts             pocketbase/internal/files
 ported  server/presenters/apiKey.ts                 pocketbase/internal/auth/apikeys.go
+ported  server/presenters/{oauthClient,oauthAuthentication}.ts pocketbase/internal/present/oauth.go
 ported  server/presenters/integration.ts            pocketbase/internal/present/integration.go
 partial server/presenters/fileOperation.ts          pocketbase/internal/collections # exports; the rest is F3.9
+partial server/presenters/{notification,subscription}.ts pocketbase/internal/present/notification.go # comment and fileOperation are not embedded yet
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
 partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
@@ -205,7 +225,7 @@ todo    server/routes/api/shares/**                 # F3.3
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
 ported  server/routes/api/suggestions/**            pocketbase/internal/suggestions pocketbase/internal/documents/suggest.go # F3.4
 ported  server/routes/api/{stars,pins}/**           pocketbase/internal/stars pocketbase/internal/repo # the store reads and writes stars and pins
-todo    server/routes/api/{notifications,subscriptions}/** # F3.6
+ported  server/routes/api/{notifications,subscriptions}/** pocketbase/internal/notifications
 ported  server/routes/api/{teams,installation}/**   pocketbase/internal/teams
 ported  server/routes/api/accessRequests/**         pocketbase/internal/accessrequests
 ported  server/routes/api/authenticationProviders/** pocketbase/internal/teams/providers.go
@@ -217,7 +237,7 @@ ported  server/routes/api/relationships/**          pocketbase/internal/relation
 ported  server/routes/api/emojis/**                 pocketbase/internal/emojis
 todo    server/routes/api/{fileOperations,imports}/** # F3.9
 todo    server/routes/api/revisions/**              # F2.13
-todo    server/routes/api/{oauthClients,oauthAuthentications}/** # F3.10
+ported  server/routes/api/{oauthClients,oauthAuthentications}/** pocketbase/internal/oauth
 ported  server/routes/api/integrations/**           pocketbase/internal/integrations
 todo    server/routes/api/developer/**            # F3.12
 ported  server/routes/api/batch/**                pocketbase/internal/batch # calls run one at a time through the router
@@ -229,10 +249,10 @@ partial server/routes/auth/**                       pocketbase/internal/auth # /
 todo    server/routes/errors.ts                     # F8.1
 partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: share pages (renderShare), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors, embeds and shares routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
-partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are F8.3
+partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
 todo    server/routes/{shares,embeds}.ts            # F8.2
-todo    server/routes/oauth/**                      # F8.3
+ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 todo    server/{routes/,}mcp/**                     # F7.4
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
 todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails
