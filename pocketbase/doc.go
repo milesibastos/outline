@@ -62,7 +62,7 @@ storage, search and collaboration follow.
   - internal/activity/: the events.list endpoint (activity stream and
     audit log).
   - internal/links/: the urls.* endpoints (embed checks, custom domain
-    validation).
+    validation, link unfurls).
   - internal/fetch/: HTTP client for user supplied URLs that blocks private
     addresses (server/utils/fetch.ts), honouring ALLOWED_PRIVATE_IP_ADDRESSES.
   - internal/filter/: Outline's "filters" DSL for list endpoints, validated

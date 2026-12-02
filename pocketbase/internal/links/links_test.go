@@ -11,7 +11,9 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -20,17 +22,19 @@ type fixture struct {
 	app     core.App
 	handler http.Handler
 	team    *core.Record
+	member  *core.Record
 	user    *testutil.Client
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	app := testutil.App(t)
-	deps := service.Deps{}.WithDefaults(app)
+	deps := service.Deps{Content: &content.Stub{}}.WithDefaults(app)
 	deps.Auth.URL = "https://app.outline.test"
-	Register(app, deps)
+	Register(app, deps, files.Config{SecretKey: "secret", URL: "http://localhost"})
 	f := &fixture{app: app, handler: testutil.Handler(t, app), team: testutil.Team(t, app, "Acme")}
-	f.user = testutil.NewClient(t, app, f.handler, testutil.User(t, app, f.team, "user@acme.test", "member"))
+	f.member = testutil.User(t, app, f.team, "user@acme.test", "member")
+	f.user = testutil.NewClient(t, app, f.handler, f.member)
 
 	// The resolver of urls.test.ts: valid.custom.domain is a CNAME of the
 	// server's domain, and other hosts have no CNAME (Go answers the host).

@@ -4,8 +4,10 @@
 package shares
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -13,7 +15,9 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // slug is UrlHelper.SHARE_URL_SLUG_REGEX, a share's custom urlId.
@@ -28,18 +32,22 @@ func ValidID(id string) bool {
 // Public is a published share with the records it is loaded with.
 type Public struct {
 	Share *core.Record
-	// Document is the shared document, nil for a shared collection.
+	Team  *core.Record
+	// Document is the shared document, or the one of its tree that was asked
+	// for; nil for a shared collection.
 	Document *core.Record
 	// Collection is the shared collection, or the shared document's.
 	Collection *core.Record
 }
 
-// LoadPublic is loadPublicShare without a documentId or collectionId: the
-// published, unrevoked share by id, or by urlId within teamID. A share that
-// is missing, expired, of another team, of a suspended team or of archived
-// content is not found; one whose team or collection disallows sharing is
-// an authorization error.
-func LoadPublic(app core.App, id, teamID string) (*Public, error) {
+// LoadPublic is loadPublicShare without a collectionId: the published,
+// unrevoked share by id, or by urlId within teamID. A share that is missing,
+// expired, of another team, of a suspended team or of archived content is
+// not found; one whose team or collection disallows sharing is an
+// authorization error. With documentID (a uuid or urlId slug), Document is
+// that document, which must be the shared one or, when the share includes
+// child documents, in the shared tree.
+func LoadPublic(app core.App, id, teamID, documentID string) (*Public, error) {
 	// A share of another team is not found either.
 	where := dbx.HashExp{"revokedAt": "", "published": true}
 	if teamID != "" {
@@ -72,6 +80,7 @@ func LoadPublic(app core.App, id, teamID string) (*Public, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.Team = team
 	if p.Document, err = find(app, "documents", share.GetString("documentId")); err != nil {
 		return nil, err
 	}
@@ -92,7 +101,80 @@ func LoadPublic(app core.App, id, teamID string) (*Public, error) {
 	if !team.GetBool("sharing") || (!draftWithoutCollection && (p.Collection == nil || !p.Collection.GetBool("sharing"))) {
 		return nil, api.AuthorizationError()
 	}
+
+	if documentID != "" && documentID != share.GetString("documentId") {
+		doc, err := records.FindByPk(app, "documents", documentID, false)
+		if err != nil {
+			return nil, err
+		}
+		if doc == nil {
+			return nil, api.NotFoundError()
+		}
+		if !inSharedTree(p, doc.Id) {
+			return nil, api.AuthorizationError()
+		}
+		p.Document = doc
+	}
 	return p, nil
+}
+
+// inSharedTree reports whether a document is shared by p: the shared
+// document itself or, when the share includes child documents, a document
+// of the shared tree (the collection's structure, or the shared document's
+// node of it).
+func inSharedTree(p *Public, id string) bool {
+	if !p.Share.GetBool("includeChildDocuments") {
+		return p.Share.GetString("documentId") == id
+	}
+	if p.Collection == nil {
+		return false
+	}
+	var tree []node
+	_ = p.Collection.UnmarshalJSONField("documentStructure", &tree)
+	if p.Share.GetString("outlineCollectionId") == "" {
+		root := findNode(tree, p.Share.GetString("documentId"))
+		if root == nil {
+			return false
+		}
+		tree = []node{*root}
+	}
+	return findNode(tree, id) != nil
+}
+
+// node is the part of a NavigationNode the shared tree is searched by.
+type node struct {
+	ID       string `json:"id"`
+	Children []node `json:"children"`
+}
+
+func findNode(nodes []node, id string) *node {
+	for i := range nodes {
+		if nodes[i].ID == id {
+			return &nodes[i]
+		}
+		if found := findNode(nodes[i].Children, id); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// CanonicalURL is Share.canonicalUrl: the share's custom domain, or its
+// path on the team's URL.
+func CanonicalURL(cfg auth.Config, share, team *core.Record) string {
+	if domain := share.GetString("domain"); domain != "" {
+		u, err := url.Parse(cfg.URL)
+		if err != nil {
+			return ""
+		}
+		host := domain
+		if port := u.Port(); port != "" {
+			host += ":" + port
+		}
+		return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+	}
+	id := cmp.Or(share.GetString("urlId"), share.Id)
+	return auth.TeamURL(cfg, team) + "/s/" + id
 }
 
 func archived(r *core.Record) bool { return r != nil && !r.GetDateTime("archivedAt").IsZero() }

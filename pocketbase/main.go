@@ -80,7 +80,7 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps)
+	links.Register(app, deps, filesConfig)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

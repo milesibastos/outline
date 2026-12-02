@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -28,8 +29,10 @@ var httpClient = fetch.NewClient(fetch.Options{Timeout: 3 * time.Second})
 // lookupCNAME resolves a custom domain's CNAME record. Tests replace it.
 var lookupCNAME = net.DefaultResolver.LookupCNAME
 
-// Register binds the urls.* endpoints.
-func Register(app core.App, deps service.Deps) {
+// Register binds the urls.* endpoints. files signs the preview images of
+// public share unfurls.
+func Register(app core.App, deps service.Deps, files files.Config) {
+	u := &unfurler{cfg: deps.Auth, files: files, content: deps.Content}
 	hundredPerHour := &service.Limit{Requests: 100, Window: time.Hour}
 	routes := []service.Route{
 		{Name: "urls.checkEmbed", Fn: checkEmbed, Limit: hundredPerHour},
@@ -37,8 +40,24 @@ func Register(app core.App, deps service.Deps) {
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
+		// urls.unfurl also serves anonymous requests, for public shares.
+		se.Router.POST("/api/urls.unfurl", u.serve).Bind(
+			api.Envelope(),
+			auth.OptionalUser(deps.Auth),
+			api.RequireCSRFToken(deps.SecretKey, auth.SessionCookie),
+			api.RateLimit(1000, time.Hour, userOrIP),
+		)
 		return se.Next()
 	})
+}
+
+// userOrIP keys urls.unfurl's rate limit: the user, or the address of an
+// anonymous request.
+func userOrIP(e *core.RequestEvent) string {
+	if user, _ := auth.CurrentUser(e); user != nil {
+		return "user:" + user.Id
+	}
+	return "ip:" + e.RealIP()
 }
 
 // isURL is isUrl in shared/utils/urls.ts with its default options: an
