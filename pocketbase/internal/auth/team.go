@@ -57,10 +57,16 @@ func cookieDomain(cfg Config, host string) string {
 		return ""
 	}
 	base := urls.BaseDomain(cfg.URL)
-	if base == "" || (host != base && !strings.HasSuffix(host, "."+base)) {
+	if base == "" || isCustomDomain(base, host) {
 		return ""
 	}
 	return base
+}
+
+// isCustomDomain is parseDomain(host).custom: whether host is neither the
+// base domain nor one of its subdomains.
+func isCustomDomain(base, host string) bool {
+	return host != base && !strings.HasSuffix(host, "."+base)
 }
 
 // teamURL is Team.url for a workspace on its custom domain, or on a

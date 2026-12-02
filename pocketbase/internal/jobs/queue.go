@@ -271,8 +271,19 @@ func (q *Queue) Enqueue(app core.App, name string, props any) error {
 	return q.EnqueueWith(app, name, props, Options{})
 }
 
+// Keyed is implemented by the props of a task whose jobs de-duplicate by a
+// key of their own, like BaseTask.jobId. That key wins over Options.Key.
+type Keyed interface {
+	JobKey() string
+}
+
 // EnqueueWith is Enqueue with options.
 func (q *Queue) EnqueueWith(app core.App, name string, props any, opts Options) error {
+	if k, ok := props.(Keyed); ok {
+		if key := k.JobKey(); key != "" {
+			opts.Key = key
+		}
+	}
 	payload, err := json.Marshal(props)
 	if err != nil {
 		return fmt.Errorf("jobs: encode %s: %w", name, err)
