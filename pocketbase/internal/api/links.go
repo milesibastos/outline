@@ -7,6 +7,8 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // ByIP keys a rate limit by the client's IP, for routes served without a
@@ -18,6 +20,24 @@ func ByIP(e *core.RequestEvent) string { return "ip:" + e.RealIP() }
 // carries the user's cookies.
 func RedirectOnClient(e *core.RequestEvent, url string) error {
 	return e.HTML(http.StatusOK, `<html lang="en"><head><meta http-equiv="refresh" content="0;URL='`+html.EscapeString(url)+`'" /></head></html>`)
+}
+
+// QueryUUID reads a required uuid from the query string (z.uuid()).
+func QueryUUID(e *core.RequestEvent, key string) (string, error) {
+	id, ok := urls.CanonicalUUID(e.Request.URL.Query().Get(key))
+	if !ok {
+		return "", ValidationError("%s: Invalid UUID", key)
+	}
+	return id, nil
+}
+
+// QueryString reads a required string from the query string (z.string()).
+func QueryString(e *core.RequestEvent, key string) (string, error) {
+	v := e.Request.URL.Query().Get(key)
+	if v == "" {
+		return "", ValidationError("%s: Invalid input: expected string, received undefined", key)
+	}
+	return v, nil
 }
 
 // Date reads a z.coerce.date() key: an ISO date string or a timestamp in
