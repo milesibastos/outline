@@ -123,13 +123,13 @@ ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/coll
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/processors/NotificationsRevokeProcessor.ts # F4.5
 todo    server/queues/tasks/*NotificationsTask.ts     # F4.5: revisions and shares
 partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # revisions and shares come with their ports
 ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{CommentCreated,CommentUpdated,GroupMentionedInComment,ReactionCreated,ReactionRemoved}NotificationsTask.ts pocketbase/internal/notifications/comments.go
 ported  server/queues/tasks/DocumentAccessRequestNotification{s,}Task.ts pocketbase/internal/notifications/access.go # its Node test is named DocumentAccessRequestNotificationTask.test.ts
+ported  server/queues/{processors/NotificationsRevokeProcessor,tasks/RevokeUserNotificationsTask}.ts pocketbase/internal/notifications/revoke.go
 ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscriptionRemoveUserTask,DocumentSubscriptionAddOwnerTask,DocumentSubscriptionRemoveUserTask}.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 todo    server/queues/processors/EmailsProcessor.ts # F6.2

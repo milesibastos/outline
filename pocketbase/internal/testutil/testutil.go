@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -185,13 +186,25 @@ type Jobs struct {
 type job struct {
 	task  string
 	props any
+	key   string
 }
 
 // Enqueue records the task and its props.
-func (j *Jobs) Enqueue(_ core.App, task string, props any) error {
+func (j *Jobs) Enqueue(app core.App, task string, props any) error {
+	return j.EnqueueWith(app, task, props, jobs.Options{})
+}
+
+// EnqueueWith records the task, its props and its key. Like the queue, it
+// drops a job whose key is already recorded for the task.
+func (j *Jobs) EnqueueWith(_ core.App, task string, props any, opts jobs.Options) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.jobs = append(j.jobs, job{task, props})
+	for _, other := range j.jobs {
+		if opts.Key != "" && other.task == task && other.key == opts.Key {
+			return nil
+		}
+	}
+	j.jobs = append(j.jobs, job{task, props, opts.Key})
 	return nil
 }
 
