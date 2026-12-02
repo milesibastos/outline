@@ -26,6 +26,7 @@ dropped server/scripts/{bootstrap,checkMigrations,install-local-ssl,release,rese
 dropped server/config/**                            # Sequelize config; PocketBase owns the database
 partial server/models/**                            pocketbase/migrations pocketbase/records pocketbase/checks # columns come from server/migrations; hooks, scopes and validations live with the Go package that ports the model
 dropped server/models/decorators/**                 # Sequelize decorators
+ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook secrets; other encrypted columns still store plain values
 partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions
@@ -39,13 +40,16 @@ partial server/models/Comment.ts                    pocketbase/internal/comments
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
 partial server/models/Attachment.ts                 pocketbase/internal/files # keys, ACL, expiry
 partial server/models/Event.ts                      pocketbase/internal/events # audited names and fields
-partial server/models/{User,TeamDomain,AuthenticationProvider,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/{User,TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
+partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
 partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/web/workspace.go # sign-in, provisioning and session rules; url and publicAvatarUrl for the app shell
 partial server/models/Integration.ts                pocketbase/internal/web/workspace.go # findAnalyticsIntegrationsForTeam; the rest is F3.11
 ported  server/models/helpers/IntegrationHelper.ts  pocketbase/internal/web/workspace.go
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents # memberships that grant access
+partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events pocketbase/internal/present # validation, filterByMember (groups.list userId), memberCount (present.Groups), touching updatedAt, namespace and modelId of member events
 
-dropped server/storage/{database,redis,LockHelper,QueryHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
+dropped server/storage/{database,redis,LockHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
+partial server/storage/QueryHelper.ts               pocketbase/internal/groups # likeContains (containsText); the rest is Sequelize plumbing
 ported  server/storage/files/**                     pocketbase/internal/files # PocketBase's filesystem replaces Local and S3 storage
 ported  plugins/storage/server/**                   pocketbase/internal/files # files.create and files.get
 ported  plugins/search-postgres/server/**           pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector
@@ -96,7 +100,7 @@ ported  server/queues/tasks/base/**                 pocketbase/internal/jobs # B
 ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
 dropped server/queues/processors/DebounceProcessor.ts    # jobs carry a delay and a key (internal/jobs)
-partial server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/service pocketbase/internal/collab # disconnects on access changes; F5.3 makes it event driven
+partial server/queues/processors/CollaborationAuthorizationProcessor.ts pocketbase/internal/service pocketbase/internal/collab pocketbase/internal/groups # disconnects on access changes (groups.add_user, remove_user and delete in internal/groups); F5.3 makes it event driven
 partial server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/internal/collections # exports enqueue their task; the zip tasks are F2.11
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
@@ -151,6 +155,8 @@ ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifica
 todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
+ported  server/policies/group.ts                    pocketbase/internal/policy/group.go
+ported  server/policies/webhookSubscription.ts      pocketbase/internal/policy/webhooksubscription.go
 partial server/policies/user.ts                     pocketbase/internal/policy/user.go # users.list visibility; the rest is F3.1
 ported  server/policies/attachment.ts               pocketbase/internal/files
 ported  server/policies/apiKey.ts                   pocketbase/internal/auth/apikeys.go
@@ -166,6 +172,7 @@ ported  server/policies/accessRequest.ts             pocketbase/internal/policy/
 
 todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
+ported  server/presenters/externalGroup.ts          pocketbase/internal/present/group.go
 ported  server/presenters/{comment,reaction}.ts     pocketbase/internal/present/comment.go
 ported  server/presenters/policy.ts                 pocketbase/internal/policy
 ported  server/presenters/{star,pin}.ts             pocketbase/internal/present/star.go
@@ -188,7 +195,7 @@ ported  server/routes/api/collections/**            pocketbase/internal/collecti
 partial server/routes/api/documents/**              pocketbase/internal/documents # documents.export and documents.import are F2.11
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 todo    server/routes/api/{users,userMemberships}/** # F3.1
-todo    server/routes/api/{groups,groupMemberships}/** # F3.2
+ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
 todo    server/routes/api/shares/**                 # F3.3
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
 ported  server/routes/api/suggestions/**            pocketbase/internal/suggestions pocketbase/internal/documents/suggest.go # F3.4
@@ -244,8 +251,8 @@ ported  shared/utils/color.ts                       pocketbase/internal/present
 ported  shared/utils/naturalSort.ts                 pocketbase/internal/natural
 ported  shared/helpers/FilterHelper.ts              pocketbase/internal/filter
 partial shared/helpers/AuthenticationHelper.ts      pocketbase/internal/auth/apikeys.go # API key scopes
-partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/repo pocketbase/internal/users pocketbase/internal/files pocketbase/internal/filter # limits and cookie names copied to Go
-partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth # URL and file type checks
+partial shared/{validations,constants}.ts           pocketbase/internal/api pocketbase/internal/documents pocketbase/internal/collections pocketbase/internal/repo pocketbase/internal/users pocketbase/internal/files pocketbase/internal/filter pocketbase/internal/groups # limits and cookie names copied to Go (GroupValidation, MAX_AVATAR_DISPLAY in internal/groups)
+partial shared/utils/{urls,files}.ts                pocketbase/internal/files pocketbase/internal/auth pocketbase/internal/groups # URL and file type checks; containsUrl in group names
 partial shared/i18n/index.ts                        pocketbase/internal/web/assets.go # the languages served under /locales
 partial shared/types/**                             pocketbase/internal/policy pocketbase/internal/present # enums such as roles and permissions
 
@@ -258,7 +265,8 @@ ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/aut
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
 todo    plugins/passkeys/server/processors/**       # F6.2
 todo    plugins/slack/server/{api,processors,presenters}/** # F7.1
-todo    plugins/webhooks/server/**                  # F3.11, F7.2
+ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
+ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 todo    plugins/{github,gitlab,gitea,linear,figma,notion,iframely,diagrams,slab}/server/** # F7.3
 partial plugins/{github,gitlab,linear,figma,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build
