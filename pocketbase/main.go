@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
+	"github.com/milesibastos/outline/pocketbase/internal/activity"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -77,6 +78,7 @@ func main() {
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
+	activity.Register(app, deps)
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))
