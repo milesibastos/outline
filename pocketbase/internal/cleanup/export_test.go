@@ -30,4 +30,8 @@ func DeleteOlderThan(ctx context.Context, app core.App, table, column string, cu
 var (
 	OAuthClientLogoKey = oauthClientLogoKey
 	DateTime           = dateTime
+
+	// Destroying is held while a team is destroyed.
+	Destroying = &destroying
+	TeamBatch  = teamBatch
 )
