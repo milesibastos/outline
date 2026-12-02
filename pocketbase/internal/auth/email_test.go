@@ -13,6 +13,7 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 )
@@ -225,6 +226,83 @@ func TestEmailSignInCode(t *testing.T) {
 	}
 	if loc := enter(e.browser(), code); loc != "/?notice=invalid-code" {
 		t.Fatalf("expected the code to be spent, got %q", loc)
+	}
+}
+
+// A code signs in only from the page's own POST, with the CSRF token when
+// the browser is signed in, and not for a user suspended since.
+func TestEmailSignInCodeChecks(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	e.addInvitedBob(team.Id)
+
+	requestCode := func() string {
+		t.Helper()
+		if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com","preferOTP":true}`); status != 200 {
+			t.Fatalf("unexpected status %d", status)
+		}
+		match := codePattern.FindStringSubmatch(box.last(t).Message.Text)
+		if match == nil {
+			t.Fatal("expected a code")
+		}
+		return match[1]
+	}
+	code := requestCode()
+
+	// A link that would sign in on GET only opens the page that posts it.
+	b := e.browser()
+	res, err := b.Get(b.url("/auth/email.callback?" + url.Values{"follow": {"true"}, "email": {"bob@acme.com"}, "code": {code}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(page), `name="follow" value="true"`) {
+		t.Fatalf("expected the page that posts the code, got %d: %s", res.StatusCode, page)
+	}
+	if status, _ := b.info(); status == http.StatusOK {
+		t.Fatal("a GET signed in")
+	}
+
+	// A signed-in browser needs the CSRF token, so another site cannot
+	// switch it to the code's account.
+	a := e.browser()
+	a.signIn(ada)
+	form := url.Values{"email": {"bob@acme.com"}, "code": {code}}
+	if loc := a.postCallback(form).Header.Get("Location"); !strings.Contains(loc, "notice=auth-error") {
+		t.Fatalf("expected a refusal without the CSRF token, got %q", loc)
+	}
+	u, _ := url.Parse(a.url("/"))
+	for _, c := range a.Jar.Cookies(u) {
+		if c.Name == "csrfToken" {
+			form.Set("_csrf", c.Value)
+		}
+	}
+	if loc := a.postCallback(form).Header.Get("Location"); loc != "/home" {
+		t.Fatalf("expected /home with the CSRF token, got %q", loc)
+	}
+	if _, data := a.info(); field(data, "user", "email") != "bob@acme.com" {
+		t.Fatalf("unexpected user: %v", data["user"])
+	}
+
+	if loc := e.browser().postCallback(url.Values{"code": {"123456"}}).Header.Get("Location"); !strings.Contains(loc, "Both+code+and+email") {
+		t.Fatalf("expected the missing email to be named, got %q", loc)
+	}
+
+	// A user suspended after the code was sent is refused and stays so.
+	code = requestCode()
+	bob := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"})
+	bob.Set("suspendedAt", types.NowDateTime())
+	if err := e.app.Save(bob); err != nil {
+		t.Fatal(err)
+	}
+	if loc := e.browser().postCallback(url.Values{"email": {"bob@acme.com"}, "code": {code}}).Header.Get("Location"); loc != "/?notice=user-suspended" {
+		t.Fatalf("expected user-suspended, got %q", loc)
+	}
+	if onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"}).GetDateTime("suspendedAt").IsZero() {
+		t.Fatal("the sign-in lifted the suspension")
 	}
 }
 

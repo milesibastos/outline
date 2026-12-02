@@ -56,6 +56,17 @@ func (v *VerificationCodeStore) Verify(teamID, email, code string) (bool, error)
 	return subtle.ConstantTimeCompare([]byte(stored), []byte(code)) == 1, nil
 }
 
+// Spend deletes the code and its guess count once it has been used, and
+// reports whether the code was still stored, like Redis GETDEL: of two
+// concurrent calls only one spends it.
+func (v *VerificationCodeStore) Spend(teamID, email string) (bool, error) {
+	_, ok, err := v.kv.GetDel(verificationKey(teamID, email))
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, v.kv.Delete(attemptsKey(teamID, email))
+}
+
 // Delete deletes the code and its guess count, once it has been used.
 func (v *VerificationCodeStore) Delete(teamID, email string) error {
 	return v.kv.Delete(verificationKey(teamID, email), attemptsKey(teamID, email))

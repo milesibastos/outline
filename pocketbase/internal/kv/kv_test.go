@@ -177,6 +177,20 @@ func TestVerificationCodes(t *testing.T) {
 	if ok, _ := codes.Verify("team", "ada@acme.com", code); ok {
 		t.Fatal("a deleted code verified")
 	}
+
+	// A code is spent once.
+	if err := codes.Store("team", "ada@acme.com", code); err != nil {
+		t.Fatal(err)
+	}
+	if !must[bool](t)(codes.Spend("team", " Ada@acme.com")) {
+		t.Fatal("the stored code was not spent")
+	}
+	if must[bool](t)(codes.Spend("team", "ada@acme.com")) {
+		t.Fatal("a code was spent twice")
+	}
+	if ok, _ := codes.Verify("team", "ada@acme.com", code); ok {
+		t.Fatal("a spent code verified")
+	}
 }
 
 func TestLogoutTokenStore(t *testing.T) {

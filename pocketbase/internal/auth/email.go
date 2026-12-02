@@ -134,9 +134,24 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		return h.fail(e, errAuth("Invalid request"))
 	}
 	params := e.Request.Form
-	if params.Get("follow") == "" {
+
+	// Only the page's own POST signs in: a GET, even with follow set, gets
+	// the page, so another site cannot sign a browser in with a link to a
+	// code. A signed-in browser's POST needs the CSRF token, as Node's
+	// verifyCSRFToken requires on auth routes.
+	if params.Get("follow") == "" || e.Request.Method != http.MethodPost {
 		params.Set("follow", "true")
+		name := api.CSRFCookieName
+		if api.IsSecure(e) {
+			name = api.CSRFSecureCookieName
+		}
+		if c, err := e.Request.Cookie(name); err == nil && c.Value != "" {
+			params.Set(api.CSRFFieldName, c.Value)
+		}
 		return postOnClient(e, e.Request.URL.Path, params)
+	}
+	if err := api.VerifyCSRFToken(e, h.cfg.SecretKey, SessionCookie); err != nil {
+		return h.fail(e, errAuth("Invalid or missing CSRF token"))
 	}
 
 	// A code is checked outside the sign-in's transaction, so a wrong guess
@@ -145,8 +160,11 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	var codeUser *core.Record
 	if token == "" {
 		code, email := params.Get("code"), strings.TrimSpace(params.Get("email"))
-		if code == "" || email == "" {
+		if code == "" && email == "" {
 			return h.fail(e, errAuth("Missing token"))
+		}
+		if code == "" || email == "" {
+			return h.fail(e, errAuth("Both code and email must be provided together"))
 		}
 		var err error
 		if codeUser, err = h.verifyEmailCode(e, email, code); err != nil {
@@ -155,12 +173,18 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	}
 	var account, team *core.Record
 	err := e.App.RunInTransaction(func(tx core.App) error {
-		user := codeUser
+		var user *core.Record
 		var err error
-		if user == nil {
-			if user, err = verifyEmailSigninToken(tx, token, e.RealIP()); err != nil {
-				return err
+		if codeUser != nil {
+			// Read again in the transaction, so a change made since the code
+			// was checked, such as a suspension, is seen and kept by the
+			// sign-in's save.
+			user, err = tx.FindRecordById("users", codeUser.Id)
+			if err != nil || !user.GetDateTime("deletedAt").IsZero() {
+				return errInvalidCode()
 			}
+		} else if user, err = verifyEmailSigninToken(tx, token, e.RealIP()); err != nil {
+			return err
 		}
 		team, err = tx.FindRecordById("teams", user.GetString("teamId"))
 		if err != nil || !team.GetDateTime("deletedAt").IsZero() {
@@ -206,7 +230,13 @@ func (h *handlers) verifyEmailCode(e *core.RequestEvent, email, code string) (*c
 	if !ok {
 		return nil, errInvalidCode()
 	}
-	return user, codes.Delete(team.Id, email)
+
+	// Of two requests with the same code, only the one that spends it
+	// signs in.
+	if spent, err := codes.Spend(team.Id, email); err != nil || !spent {
+		return nil, cmp.Or(err, error(errInvalidCode()))
+	}
+	return user, nil
 }
 
 // newEmailSigninToken is User.getEmailSigninToken: a token for the email
