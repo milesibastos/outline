@@ -2,7 +2,9 @@ package gitea
 
 import (
 	"encoding/json"
+	"net"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +54,7 @@ func authURL(state oauthState, appURL, instance, clientID string) string {
 type resource struct {
 	Type        string // present.UnfurlTypeIssue, UnfurlTypePR or UnfurlTypeProject
 	Owner, Repo string
+
 	// ID is the number of an issue or pull request.
 	ID int64
 }
@@ -59,20 +62,50 @@ type resource struct {
 // systemPaths are top-level paths of Gitea that are not owners.
 var systemPaths = []string{"-", ".well-known", "admin", "api", "assets", "attachments", "avatars", "explore", "issues", "login", "milestones", "notifications", "org", "pulls", "repo", "user"}
 
+// hostOf is the URL's host as URL.host has it in Node: in lower case and
+// without the scheme's default port.
+func hostOf(u *url.URL) string {
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	switch {
+	case port != "":
+		return net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		return "[" + host + "]"
+	}
+	return host
+}
+
+// cleanPath is the URL's escaped path with its dot segments resolved, as
+// URL.pathname has it in Node.
+func cleanPath(u *url.URL) string {
+	p := u.EscapedPath()
+	if p == "" {
+		return "/"
+	}
+	clean := path.Clean(p)
+	if strings.HasSuffix(p, "/") && clean != "/" {
+		clean += "/"
+	}
+	return clean
+}
+
 // pathParts is GiteaUtils.pathParts: the segments of the URL's path below
 // the instance's, which may be served from a sub-path, or nil when the URL
 // is not on the instance.
 func pathParts(u *url.URL, instance string) []string {
 	base, err := url.Parse(instance)
-	if err != nil || u.Host != base.Host {
+	if err != nil || hostOf(u) != hostOf(base) {
 		return nil
 	}
-	path := u.EscapedPath()
-	basePath := strings.TrimRight(base.EscapedPath(), "/")
-	if basePath != "" && !strings.HasPrefix(path, basePath+"/") {
+	p := cleanPath(u)
+	basePath := strings.TrimRight(cleanPath(base), "/")
+	if basePath != "" && !strings.HasPrefix(p, basePath+"/") {
 		return nil
 	}
-	return slices.DeleteFunc(strings.Split(path[len(basePath):], "/"), func(s string) bool { return s == "" })
+	return slices.DeleteFunc(strings.Split(p[len(basePath):], "/"), func(s string) bool { return s == "" })
 }
 
 // parseURL is GiteaUtils.parseUrl: the resource a URL of the instance is,
@@ -133,7 +166,10 @@ func colorForStatus(status string, draft bool) string {
 var repositoryColors = []string{"#e05842", "#a972cc", "#5b6abf", "#3e8fda", "#42a68c", "#e67e3c", "#7e7e7e"}
 
 // colorForRepository is GiteaUtils.getColorForRepository.
-func colorForRepository(id int64) string { return repositoryColors[id%int64(len(repositoryColors))] }
+func colorForRepository(id int64) string {
+	n := int64(len(repositoryColors))
+	return repositoryColors[(id%n+n)%n]
+}
 
 // colorForVisibility is GiteaUtils.getColorForVisibility.
 func colorForVisibility(visibility string) string {
