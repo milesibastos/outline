@@ -207,11 +207,15 @@ func (b Body) Enum(key string, nullish bool, values ...string) (v string, ok boo
 	return v, ok, nil
 }
 
-// EnumMessage is zod's message for a value outside values.
+// EnumMessage is zod's message for a value outside values. zod quotes each
+// value as is, without escaping, and words a one-value enum differently.
 func EnumMessage(values []string) string {
 	quoted := make([]string, len(values))
 	for i, v := range values {
-		quoted[i] = strconv.Quote(v)
+		quoted[i] = `"` + v + `"`
+	}
+	if len(quoted) == 1 {
+		return "Invalid input: expected " + quoted[0]
 	}
 	return "Invalid option: expected one of " + strings.Join(quoted, "|")
 }

@@ -369,7 +369,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	templateManagement, ok, err := b.OneOf("templateManagement", templateManagements...)
+	templateManagement, ok, err := b.Enum("templateManagement", false, templateManagements...)
 	if err != nil {
 		return err
 	}
@@ -973,7 +973,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	templateManagement, _, err := b.OneOf("templateManagement", templateManagements...)
+	templateManagement, _, err := b.Enum("templateManagement", false, templateManagements...)
 	if err != nil {
 		return err
 	}

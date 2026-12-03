@@ -67,16 +67,20 @@ func Changed(r *core.Record) bool {
 
 // SaveSilent saves the record with ctx and keeps its updatedAt, as
 // Sequelize's save({ silent: true }): PocketBase's autodate field has no
-// such switch, so updatedAt is written back after the save.
+// such switch, so updatedAt is written back after the save. Both writes run
+// in one transaction, the caller's when app is one, so a failed write-back
+// does not leave the save committed with a new updatedAt.
 func SaveSilent(app core.App, ctx context.Context, r *core.Record) error {
 	updatedAt := r.GetDateTime("updatedAt")
-	if err := app.SaveWithContext(ctx, r); err != nil {
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := tx.SaveWithContext(ctx, r); err != nil {
+			return err
+		}
+		_, err := tx.NonconcurrentDB().Update(r.Collection().Name,
+			dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": r.Id}).Execute()
+		r.SetRaw("updatedAt", updatedAt)
 		return err
-	}
-	_, err := app.NonconcurrentDB().Update(r.Collection().Name,
-		dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": r.Id}).Execute()
-	r.SetRaw("updatedAt", updatedAt)
-	return err
+	})
 }
 
 // IsNull reports whether a field holds Outline's NULL: PocketBase stores

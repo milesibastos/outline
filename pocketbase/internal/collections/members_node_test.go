@@ -51,6 +51,19 @@ func TestNodeAddUser(t *testing.T) {
 		}
 	})
 
+	// Not a Node case: the schema's permission is .optional(), so null is
+	// refused as for collections.add_group.
+	t.Run("should fail with status 400 bad request when permission is null", func(t *testing.T) {
+		admin := e.user(t, nil, "admin")
+		c := e.collection(t, nil, admin, map[string]any{"permission": ""})
+		another := e.user(t, e.teamOf(t, admin), "member")
+		e.as(t, admin).Post("/api/collections.add_user", map[string]any{"id": c.Id, "userId": another.Id, "permission": nil}).
+			ExpectError(t, http.StatusBadRequest, invalidPermission)
+		if e.membership(t, c.Id, another) != nil {
+			t.Fatal("expected no membership")
+		}
+	})
+
 	t.Run("should not allow add self", func(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, e.teamOf(t, user), nil, map[string]any{"permission": ""})
@@ -107,7 +120,7 @@ func TestNodeAddGroup(t *testing.T) {
 		c := e.collection(t, nil, admin, map[string]any{"permission": ""})
 		g := e.group(t, e.teamOf(t, admin), "")
 		e.as(t, admin).Post("/api/collections.add_group", map[string]any{"id": c.Id, "groupId": g.Id, "permission": nil}).
-			ExpectError(t, http.StatusBadRequest, `permission: Invalid option: expected one of "read"|"read_write"|"admin"`)
+			ExpectError(t, http.StatusBadRequest, invalidPermission)
 	})
 
 	t.Run("should require group in team", func(t *testing.T) {
@@ -311,6 +324,17 @@ func TestNodeMemberships(t *testing.T) {
 		data := e.as(t, user).Post("/api/collections.memberships", map[string]any{"id": c.Id, "permission": "read"}).Expect(t, http.StatusOK).Data()
 		if users := testutil.List(data["users"]); len(users) != 1 || users[0]["id"] != user2.Id {
 			t.Fatalf("users %v", users)
+		}
+	})
+
+	// Not a Node case: both memberships lists read permission as
+	// .optional(), which refuses null.
+	t.Run("should refuse a null permission filter", func(t *testing.T) {
+		user := e.user(t, nil, "member")
+		c := e.collection(t, nil, user, nil)
+		client := e.as(t, user)
+		for _, route := range []string{"collections.memberships", "collections.group_memberships"} {
+			client.Post("/api/"+route, map[string]any{"id": c.Id, "permission": nil}).ExpectError(t, http.StatusBadRequest, invalidPermission)
 		}
 	})
 

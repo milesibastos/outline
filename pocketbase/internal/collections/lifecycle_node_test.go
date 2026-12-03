@@ -102,6 +102,13 @@ func TestNodeCreate(t *testing.T) {
 		}).Expect(t, http.StatusBadRequest)
 	})
 
+	// Not a Node case: templateManagement's prefault only replaces a missing
+	// value, so null is refused.
+	t.Run("should not allow a null templateManagement", func(t *testing.T) {
+		e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test", "templateManagement": nil}).
+			ExpectError(t, http.StatusBadRequest, `templateManagement: Invalid option: expected one of "admin"|"read_write"`)
+	})
+
 	t.Run("should allow setting sharing to false", func(t *testing.T) {
 		data := e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test", "sharing": false}).Expect(t, http.StatusOK).Data()
 		if !truthy(data["id"]) || data["sharing"] != false {
@@ -180,7 +187,8 @@ func TestNodeDuplicate(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, nil, user, nil)
 		data := e.as(t, user).Post("/api/collections.duplicate", map[string]any{"id": c.Id}).Expect(t, http.StatusOK).Data()
-		want := collections.DuplicateDocumentsProps{CollectionID: data["id"].(string), OriginalCollectionID: c.Id, ActorID: user.Id}
+		id, _ := data["id"].(string)
+		want := collections.DuplicateDocumentsProps{CollectionID: id, OriginalCollectionID: c.Id, ActorID: user.Id}
 		if !slices.ContainsFunc(e.jobs.Named(collections.DuplicateDocumentsTask), func(p any) bool {
 			got, _ := p.(collections.DuplicateDocumentsProps)
 			got.IP = ""

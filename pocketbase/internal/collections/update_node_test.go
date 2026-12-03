@@ -263,6 +263,14 @@ func TestNodeUpdate(t *testing.T) {
 		e.as(t, user).Post("/api/collections.update", map[string]any{"id": c.Id, "name": "Test"}).Expect(t, http.StatusForbidden)
 	})
 
+	// Not a Node case: templateManagement is .optional(), which refuses null.
+	t.Run("does not allow a null templateManagement", func(t *testing.T) {
+		admin := e.user(t, nil, "admin")
+		c := e.collection(t, e.teamOf(t, admin), nil, nil)
+		e.as(t, admin).Post("/api/collections.update", map[string]any{"id": c.Id, "templateManagement": nil}).
+			ExpectError(t, http.StatusBadRequest, `templateManagement: Invalid option: expected one of "admin"|"read_write"`)
+	})
+
 	for name, sort := range map[string]map[string]any{
 		"does not allow setting unknown sort fields":     {"field": "blah", "direction": "desc"},
 		"does not allow setting unknown sort directions": {"field": "title", "direction": "blah"},
@@ -285,10 +293,15 @@ func TestNodeCollectionOwners(t *testing.T) {
 		t.Helper()
 		return e.as(t, admin).Post("/api/collections.add_user", body).Expect(t, http.StatusOK).Data()
 	}
-	ownerIDs := func(data map[string]any) []string {
-		var out []string
-		for _, id := range data["ownerIds"].([]any) {
-			out = append(out, id.(string))
+	ownerIDs := func(t *testing.T, data map[string]any) []string {
+		t.Helper()
+		raw, ok := data["ownerIds"].([]any)
+		if !ok {
+			t.Fatalf("ownerIds %v", data["ownerIds"])
+		}
+		out := make([]string, len(raw))
+		for i, id := range raw {
+			out[i], _ = id.(string)
 		}
 		return out
 	}
@@ -297,10 +310,10 @@ func TestNodeCollectionOwners(t *testing.T) {
 		admin := e.user(t, nil, "admin")
 		owner := e.user(t, e.teamOf(t, admin), "member")
 		data := e.as(t, admin).Post("/api/collections.create", map[string]any{"name": "Owned", "ownerIds": []string{owner.Id, owner.Id}}).Expect(t, http.StatusOK).Data()
-		if got := ownerIDs(data); !slices.Equal(got, []string{owner.Id}) {
+		if got := ownerIDs(t, data); !slices.Equal(got, []string{owner.Id}) {
 			t.Fatalf("ownerIds = %v", got)
 		}
-		id := data["id"].(string)
+		id, _ := data["id"].(string)
 		if m := e.membership(t, id, owner); m == nil || m.GetString("permission") != "admin" {
 			t.Fatalf("owner membership %v", m)
 		}
@@ -315,7 +328,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		other := e.user(t, e.teamOf(t, admin), "member")
 		c := e.collection(t, nil, admin, map[string]any{"ownerIds": []string{owner.Id}})
 		res := e.as(t, admin).Post("/api/collections.update", map[string]any{"id": c.Id, "ownerIds": []string{other.Id}}).Expect(t, http.StatusOK)
-		if got := ownerIDs(res.Data()); !slices.Equal(got, []string{other.Id}) || abilities(t, res, 0)["manageOwners"] != true {
+		if got := ownerIDs(t, res.Data()); !slices.Equal(got, []string{other.Id}) || abilities(t, res, 0)["manageOwners"] != true {
 			t.Fatalf("ownerIds %v with %v", got, res.JSON["policies"])
 		}
 		if got := e.reload(t, c).GetStringSlice("ownerIds"); !slices.Equal(got, []string{other.Id}) {
@@ -348,7 +361,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		owner := e.user(t, e.teamOf(t, admin), "member")
 		c := e.collection(t, nil, admin, nil)
 		data := addUser(t, admin, map[string]any{"id": c.Id, "userId": owner.Id, "owner": true})
-		if testutil.List(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(testutil.List(data["collections"])[0]), []string{owner.Id}) {
+		if first(t, data["memberships"])["permission"] != "admin" || !slices.Equal(ownerIDs(t, first(t, data["collections"])), []string{owner.Id}) {
 			t.Fatalf("added %v", data)
 		}
 	})
@@ -357,7 +370,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		admin := e.user(t, nil, "admin")
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		data := addUser(t, admin, map[string]any{"id": c.Id, "userId": admin.Id, "owner": true})
-		if testutil.List(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(testutil.List(data["collections"])[0]), []string{admin.Id}) {
+		if first(t, data["memberships"])["permission"] != "admin" || !slices.Equal(ownerIDs(t, first(t, data["collections"])), []string{admin.Id}) {
 			t.Fatalf("added %v", data)
 		}
 	})
@@ -373,7 +386,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 			e.addUser(t, c, owner, "admin")
 			body := with(map[string]any{"id": c.Id, "userId": owner.Id}, params)
 			data := addUser(t, admin, body)
-			if got := ownerIDs(testutil.List(data["collections"])[0]); len(got) != 0 {
+			if got := ownerIDs(t, first(t, data["collections"])); len(got) != 0 {
 				t.Fatalf("presented ownerIds %v", got)
 			}
 			if got := e.reload(t, c).GetStringSlice("ownerIds"); len(got) != 0 {
@@ -476,6 +489,14 @@ func TestNodePersonalCollections(t *testing.T) {
 			"admin":        e.user(t, team, "admin"),
 		}
 		personal := e.personal(t, owner)
+
+		// The collaborator reads a document of the personal collection, and
+		// its nested document, through a membership on the root document.
+		root := testutil.Document(t, e.app, personal, owner, "Root", nil)
+		testutil.Document(t, e.app, personal, owner, "Nested", map[string]any{"parentDocumentId": root.Id})
+		testutil.Save(t, e.app, "user_permissions", map[string]any{
+			"documentId": root.Id, "userId": users["collaborator"].Id, "permission": "read", "createdById": owner.Id,
+		})
 		e.collection(t, team, owner, nil)
 		for key, user := range users {
 			for _, body := range []map[string]any{{}, {"includeListOnly": true}} {

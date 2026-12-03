@@ -40,10 +40,20 @@ func (f *exportFixture) child(t *testing.T, c *core.Record, parent, title string
 // addToStructure is Collection.addDocumentToStructure as publish, move and
 // restoreTo run it: a document already in the structure stays where it is;
 // otherwise its node (json when it is given) goes under its parent at index,
-// or last when index is nil.
+// or last when index is nil. A plain append runs AppendToStructure, so the
+// cases without options test the server's code rather than this helper.
 func (f *exportFixture) addToStructure(t *testing.T, c, d *core.Record, index *int, includeArchived bool, json *Node) *core.Record {
 	t.Helper()
 	c = f.reload(t, c)
+	if index == nil && !includeArchived && json == nil {
+		if err := AppendToStructure(f.app, c, []*core.Record{d}); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveStructure(context.Background(), f.app, c, Structure(c)); err != nil {
+			t.Fatal(err)
+		}
+		return f.reload(t, c)
+	}
 	nodes := Structure(c)
 	if findNode(nodes, d.Id) == nil {
 		var node Node
@@ -186,7 +196,7 @@ func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
 		id := uuid.NewString()
 		json := Node{ID: id, Title: "Parent", URL: "parent", Children: []Node{{ID: id, Title: "Totally fake", URL: "totally-fake", Children: []Node{}}}}
 		nodes := Structure(f.addToStructure(t, c, d, nil, false, &json))
-		if len(nodes[0].Children) != 1 || nodes[0].Children[0].ID != id {
+		if len(nodes) != 1 || len(nodes[0].Children) != 1 || nodes[0].Children[0].ID != id {
 			t.Fatalf("structure %+v", nodes)
 		}
 	})
@@ -202,7 +212,7 @@ func TestNodeCollectionUpdateDocument(t *testing.T) {
 		c := f.collection(t, "Root")
 		d := f.child(t, c, "", "Doc", nil)
 		f.set(t, d, "title", "Updated title")
-		if nodes := Structure(f.reload(t, c)); nodes[0].Title != "Updated title" {
+		if nodes := Structure(f.reload(t, c)); len(nodes) != 1 || nodes[0].Title != "Updated title" {
 			t.Fatalf("structure %+v", nodes)
 		}
 	})
@@ -212,7 +222,7 @@ func TestNodeCollectionUpdateDocument(t *testing.T) {
 		parent := f.child(t, c, "", "Doc", nil)
 		d := f.child(t, c, parent.Id, "Child document", nil)
 		f.set(t, d, "title", "Updated title")
-		if nodes := Structure(f.reload(t, c)); nodes[0].Children[0].Title != "Updated title" {
+		if nodes := Structure(f.reload(t, c)); len(nodes) != 1 || len(nodes[0].Children) != 1 || nodes[0].Children[0].Title != "Updated title" {
 			t.Fatalf("structure %+v", nodes)
 		}
 	})
@@ -245,7 +255,7 @@ func TestNodeCollectionRemoveDocument(t *testing.T) {
 		c := f.collection(t, "Children")
 		d := f.child(t, c, "", "Doc", nil)
 		f.child(t, c, d.Id, "Child document", nil)
-		if nodes := Structure(f.reload(t, c)); len(nodes[0].Children) != 1 {
+		if nodes := Structure(f.reload(t, c)); len(nodes) != 1 || len(nodes[0].Children) != 1 {
 			t.Fatalf("structure %+v", nodes)
 		}
 		f.deleteDocument(t, d)

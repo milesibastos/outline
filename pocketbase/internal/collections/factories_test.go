@@ -56,6 +56,10 @@ var (
 	tooLongReason = strings.Repeat("x", collections.MaxReasonLength+1)
 )
 
+// invalidPermission is zod's error for a permission key outside
+// CollectionPermission, null included when the key is .optional().
+const invalidPermission = `permission: Invalid option: expected one of "read"|"read_write"|"admin"`
+
 // with returns a copy of base with extra's keys set.
 func with(base, extra map[string]any) map[string]any {
 	out := maps.Clone(base)
@@ -182,7 +186,7 @@ func (e *env) group(t *testing.T, team *core.Record, name string, members ...*co
 		e.n++
 		name = fmt.Sprintf("Group %d", e.n)
 	}
-	creator := e.user(t, team, "admin")
+	creator := e.user(t, team, "member")
 	g := testutil.Save(t, e.app, "groups", map[string]any{"name": name, "teamId": team.Id, "createdById": creator.Id})
 	for _, u := range members {
 		testutil.Save(t, e.app, "group_users", map[string]any{"groupId": g.Id, "userId": u.Id, "createdById": u.Id})
@@ -270,6 +274,17 @@ func expectPolicies(t *testing.T, res testutil.Response, n int, allowed ...strin
 			t.Fatalf("expected %s, got %v", ability, res.JSON["policies"])
 		}
 	}
+}
+
+// first returns the first object of a decoded JSON array, and fails the
+// test when there is none.
+func first(t *testing.T, v any) map[string]any {
+	t.Helper()
+	items := testutil.List(v)
+	if len(items) == 0 {
+		t.Fatalf("expected an item, got %v", v)
+	}
+	return items[0]
 }
 
 func ids(items []map[string]any) []string {
