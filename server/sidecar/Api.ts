@@ -344,7 +344,8 @@ function source(body: Body): DocumentSource {
 }
 
 function transform(body: Body): string | undefined {
-  const value = optionalString(body, "transform");
+  // An empty string, the Go client's zero value, is no transform.
+  const value = optionalString(body, "transform") || undefined;
   if (value !== undefined && !Object.hasOwn(documentTransforms, value)) {
     throw ValidationError(
       `transform must be one of ${Object.keys(documentTransforms).join(", ")}`

@@ -19,7 +19,10 @@ describe("Slab transform copy", () => {
     `- [Sheet.xlsx](${signedFileUrl})\n- plain item`,
     `[Site](https://example.com) and [Post](https://walkers.slab.com/posts/foo-abc12345)\n\n![](https://slabstatic.com/prod/uploads/x/posts/images/a.png)`,
   ])("converts %s as the plugin does", (markdown) => {
-    const doc = parser.parse(markdown)!;
+    const doc = parser.parse(markdown);
+    if (!doc) {
+      throw new Error(`The markdown did not parse: ${markdown}`);
+    }
     expect(convertSlabFileLinks(doc).toJSON()).toEqual(
       original.convertSlabFileLinks(doc).toJSON()
     );

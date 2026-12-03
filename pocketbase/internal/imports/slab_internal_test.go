@@ -2,7 +2,7 @@ package imports
 
 // Mirrors plugins/slab/server/tasks/SlabAPIImportTask.test.ts. The
 // convertSlabFileLinks and isSlabFileUrl cases run in the sidecar, see
-// server/sidecar/import.test.ts.
+// server/sidecar/slab.test.ts.
 
 import (
 	"slices"
@@ -67,6 +67,11 @@ func TestSlugFromPostURL(t *testing.T) {
 		{"returns nothing for a topic link", "https://team.slab.com/topics/eng-abc12345", "", ""},
 		{"returns nothing for a non-Slab URL", "https://example.com/posts/foo-abc12345", "", ""},
 		{"returns nothing for a relative path", "./other.md", "", ""},
+
+		// Beyond the Node tests: Go's URL keeps what URL normalizes, and
+		// decodes what decodeURIComponent refuses.
+		{"resolves the dot segments of the path", "https://team.slab.com/posts/./how-to-release-w7rkjimy", "", "how-to-release"},
+		{"returns nothing for a slug that is not UTF-8", "https://team.slab.com/posts/foo%C3-w7rkjimy", "", ""},
 	} {
 		got, ok := slugFromPostURL(c.href, c.label)
 		if got != c.want || ok != (c.want != "") {
@@ -108,6 +113,20 @@ func TestSlabLinkResolver(t *testing.T) {
 		}
 	}
 
+	// Beyond the Node tests: a folder keeps the dots of its name in its
+	// title, so its slug does not take a post's.
+	t.Run("slugs a folder by its whole name", func(t *testing.T) {
+		docMap := map[string]string{"Engineering/Release v1.2": "doc-folder", "Product/Release v1.md": "doc-post"}
+		for href, want := range map[string]string{
+			"https://walkers.slab.com/posts/release-v-1-abc12345":   "doc-post",
+			"https://walkers.slab.com/posts/release-v-1-2-abc12345": "doc-folder",
+		} {
+			if got := resolve(docMap, href, ""); got != want {
+				t.Errorf("%s: got %q, want %q", href, got, want)
+			}
+		}
+	})
+
 	t.Run("rewrites the markdown link through the base resolver", func(t *testing.T) {
 		got := rewriteInternalLinks("see [Overview](https://walkers.slab.com/posts/project-overview-template-w7rkjimy)",
 			"Company/What We Stand For.md", docMap, slabLinkResolver(docMap))
@@ -139,7 +158,9 @@ func TestSlabImportsAnExport(t *testing.T) {
 	if !strings.Contains(text, "# Company handbook") || strings.Count(text, "/doc/"+laptop.Id) != 2 {
 		t.Fatalf("handbook text = %q", text)
 	}
-	// The file name is the title, and Slab's file links become attachments.
+
+	// Each page keeps its heading and asks the sidecar for the slab
+	// transform, which the stub does not apply.
 	stub := f.deps.Content.(*content.Stub)
 	if len(stub.Converted) == 0 {
 		t.Fatal("nothing converted")

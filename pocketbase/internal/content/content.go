@@ -173,6 +173,7 @@ type Converter interface {
 type ConvertOptions struct {
 	// ExtractTitle lifts a leading heading out as the title.
 	ExtractTitle bool `json:"extractTitle"`
+
 	// Transform is the name of an importer's transformDocument, which
 	// the sidecar applies, or "" for none.
 	Transform string `json:"transform,omitempty"`

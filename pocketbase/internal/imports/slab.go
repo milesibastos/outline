@@ -9,7 +9,9 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -51,12 +53,15 @@ func slugFromPostURL(href, label string) (string, bool) {
 	if err != nil || !u.IsAbs() || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".slab.com") {
 		return "", false
 	}
-	m := slabPostPath.FindStringSubmatch(u.EscapedPath())
+
+	// The path's dot segments are resolved, and a segment that does not
+	// decode to UTF-8 is refused, as URL and decodeURIComponent do.
+	m := slabPostPath.FindStringSubmatch(path.Clean(u.EscapedPath()))
 	if m == nil {
 		return "", false
 	}
 	segment, err := url.PathUnescape(m[1])
-	if err != nil {
+	if err != nil || !utf8.ValidString(segment) {
 		return "", false
 	}
 
@@ -112,8 +117,15 @@ func documentsBySlug(docMap map[string]string) (exact, unhyphenated map[string]s
 		m[slug] = id
 	}
 	for pathInZip, id := range docMap {
-		// The slug of the title the document is imported with.
-		if slug := urls.Slugify(nodeTitle(path.Base(pathInZip))); slug != "" {
+		// The slug of the title the document is imported with. A document
+		// with no markdown file is a folder, whose name keeps its dots as
+		// zipTree titles it: "v1.2/" is "v1.2", not "v1".
+		name := path.Base(pathInZip)
+		title := files.DeserializeFilename(name)
+		if isMarkdownName(name) {
+			title = nodeTitle(name)
+		}
+		if slug := urls.Slugify(title); slug != "" {
 			add(exact, slug, id)
 			add(unhyphenated, unhyphenate(slug), id)
 		}

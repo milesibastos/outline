@@ -14,7 +14,7 @@ import { Fragment } from "prosemirror-model";
  * from Slab's static hosts, or from the team's own subdomain with a signed
  * `jwt` query parameter.
  *
- * @param href The link destination.
+ * @param href the link destination.
  * @returns true when the URL is a Slab-hosted file.
  */
 export function isSlabFileUrl(href: string): boolean {
@@ -47,8 +47,8 @@ export function isSlabFileUrl(href: string): boolean {
  * heading are added as attachment blocks after it, and the link text stays in
  * it as plain text. A paragraph that holds only file links is removed.
  *
- * @param doc The converted ProseMirror document.
- * @returns The document with Slab file links replaced by attachments.
+ * @param doc the converted ProseMirror document.
+ * @returns the document with Slab file links replaced by attachments.
  */
 export function convertSlabFileLinks(doc: Node): Node {
   const { schema } = doc.type;
