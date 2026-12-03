@@ -13,7 +13,6 @@ package documents_test
 // webSearchQuery in search_internal_test.go.
 
 import (
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/filter"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -32,16 +32,13 @@ type searchTeam struct {
 	team, user, other *core.Record
 }
 
-var searchTeams = 0
-
 func (f *fixture) searchTeam(t *testing.T) *searchTeam {
 	t.Helper()
-	searchTeams++
 	team := testutil.Team(t, f.app, "Team")
 	return &searchTeam{
 		f: f, team: team,
-		user:  testutil.User(t, f.app, team, fmt.Sprintf("user%d@search.test", searchTeams), "member"),
-		other: testutil.User(t, f.app, team, fmt.Sprintf("other%d@search.test", searchTeams), "member"),
+		user:  testutil.User(t, f.app, team, "user-"+team.Id+"@search.test", "member"),
+		other: testutil.User(t, f.app, team, "other-"+team.Id+"@search.test", "member"),
 	}
 }
 
@@ -60,11 +57,7 @@ func (s *searchTeam) collection(t *testing.T, creator *core.Record, private bool
 // columns.
 func (s *searchTeam) doc(t *testing.T, c, user *core.Record, title string, extra map[string]any) *core.Record {
 	t.Helper()
-	data := map[string]any{"teamId": s.team.Id}
-	for k, v := range extra {
-		data[k] = v
-	}
-	return s.f.doc(t, c, user, title, data)
+	return testutil.Document(t, s.f.app, c, user, title, extra)
 }
 
 var (
@@ -72,27 +65,27 @@ var (
 	archived = map[string]any{"archivedAt": types.NowDateTime()}
 )
 
-// statuses builds the user's own documents of the status cases: a draft
-// and a published and an archived document in a collection of theirs,
-// with a draft in another team that must never be found.
-func (s *searchTeam) statuses(t *testing.T, titles ...string) {
+// foreignDraft is buildDraftDocument({ title: "test" }): a draft of
+// another team, which the searches of the status cases must not find.
+func (f *fixture) foreignDraft(t *testing.T) {
 	t.Helper()
-	elsewhere := s.f.searchTeam(t)
-	elsewhere.doc(t, elsewhere.collection(t, elsewhere.user, false), elsewhere.user, "test", draft)
+	f.doc(t, nil, f.member, "test", draft)
+}
+
+// statuses builds the user's own documents of the status cases: a draft
+// and a published and an archived document in a collection of theirs.
+func (s *searchTeam) statuses(t *testing.T, draftTitle, publishedTitle, archivedTitle string) {
+	t.Helper()
 	c := s.collection(t, s.user, false)
-	s.doc(t, c, s.user, titles[0], draft)
-	s.doc(t, c, s.user, titles[1], nil)
-	s.doc(t, c, s.user, titles[2], archived)
+	s.doc(t, c, s.user, draftTitle, draft)
+	s.doc(t, c, s.user, publishedTitle, nil)
+	s.doc(t, c, s.user, archivedTitle, archived)
 }
 
 // retitle is document.title = title; document.save().
 func (s *searchTeam) retitle(t *testing.T, d *core.Record, title string) {
 	t.Helper()
-	d = s.f.find(t, "documents", d.Id)
-	d.Set("title", title)
-	if err := s.f.app.Save(d); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Set(t, s.f.app, s.f.find(t, "documents", d.Id), "title", title)
 }
 
 // setDates writes timestamps PocketBase sets itself on save.
@@ -171,27 +164,43 @@ func (s *searchTeam) searchTitlesForUser(t *testing.T, body map[string]any) []st
 }
 
 // The filters of the status cases.
-func condition(field, operator string) map[string]any {
-	return map[string]any{"field": field, "operator": operator}
-}
-
-func group(operator string, filters ...map[string]any) map[string]any {
-	return map[string]any{"operator": operator, "filters": filters}
-}
-
 var (
-	draftsFilter    = group("AND", condition("archivedAt", "isNull"), condition("publishedAt", "isNull"))
-	publishedFilter = group("AND", condition("archivedAt", "isNull"), condition("publishedAt", "isNotNull"))
-	archivedFilter  = condition("archivedAt", "isNotNull")
+	draftsFilter    = filter.Group("AND", filter.Condition("archivedAt", "isNull", nil), filter.Condition("publishedAt", "isNull", nil))
+	publishedFilter = filter.Group("AND", filter.Condition("archivedAt", "isNull", nil), filter.Condition("publishedAt", "isNotNull", nil))
+	archivedFilter  = filter.Condition("archivedAt", "isNotNull", nil)
 )
 
-func withFilter(body map[string]any, node map[string]any) map[string]any {
-	body["filters"] = []any{node}
+func withFilter(body map[string]any, node filter.Node) map[string]any {
+	body["filters"] = []filter.Node{node}
 	return body
 }
 
-func collectionFilter(c *core.Record) map[string]any {
-	return map[string]any{"field": "collectionId", "operator": "eq", "value": c.Id}
+func collectionFilter(c *core.Record) filter.Node {
+	return filter.Condition("collectionId", "eq", c.Id)
+}
+
+// statusCases are the status cases of searchForUser and
+// searchTitlesForUser: the titles of the user's draft, published and
+// archived documents, the query, the filter and how many it finds.
+var statusCases = []struct {
+	name, query string
+	titles      [3]string
+	filter      filter.Node
+	want        int
+}{
+	{"should search only drafts created by user", "test", [3]string{"test", "test", "test"}, draftsFilter, 1},
+	{"should search only published created by user", "test", [3]string{"test", "test", "test"}, publishedFilter, 1},
+	{"should search only archived documents created by user", "test", [3]string{"test", "test", "test"}, archivedFilter, 1},
+	{"should return results from archived and published", "test", [3]string{"test", "test", "test"}, filter.Group("OR", archivedFilter, publishedFilter), 2},
+	{"should return results from drafts and published", "draft", [3]string{"draft", "not draft", "archived not draft"}, filter.Group("OR", publishedFilter, draftsFilter), 2},
+	{"should include results from drafts and archived", "draft", [3]string{"draft", "not draft", "archived not draft"}, filter.Group("OR", draftsFilter, archivedFilter), 2},
+}
+
+// expectResultIDsAnyOrder is expectResultIDs for results in no set order.
+func expectResultIDsAnyOrder(t *testing.T, got []string, want ...*core.Record) {
+	t.Helper()
+	slices.SortFunc(want, func(a, b *core.Record) int { return strings.Compare(a.Id, b.Id) })
+	expectResultIDs(t, sorted(got), want...)
 }
 
 func expectResultIDs(t *testing.T, got []string, want ...*core.Record) {
@@ -221,9 +230,7 @@ func TestNodeSearchForTeam(t *testing.T) {
 		d1 := s.doc(t, c, s.user, "document 1", nil)
 		d2 := s.doc(t, c, s.user, "document 2", nil)
 		got := s.searchForTeam(t, s.share(t, "outlineCollectionId", c.Id), map[string]any{}).ids
-		if !slices.Equal(sorted(got), sorted([]string{d1.Id, d2.Id})) {
-			t.Fatalf("results = %v", got)
-		}
+		expectResultIDsAnyOrder(t, got, d1, d2)
 	})
 
 	t.Run("should return results from private collections when collectionId is provided", func(t *testing.T) {
@@ -288,6 +295,7 @@ func TestNodeSearchForTeam(t *testing.T) {
 
 func TestNodeSearchForUser(t *testing.T) {
 	f := setup(t)
+	f.foreignDraft(t)
 
 	t.Run("should return search results from collections", func(t *testing.T) {
 		s := f.searchTeam(t)
@@ -306,9 +314,7 @@ func TestNodeSearchForUser(t *testing.T) {
 		c := s.collection(t, s.user, false)
 		d1 := s.doc(t, c, s.user, "document 1", nil)
 		d2 := s.doc(t, c, s.user, "document 2", nil)
-		if got := s.searchForUser(t, map[string]any{}).ids; !slices.Equal(sorted(got), sorted([]string{d1.Id, d2.Id})) {
-			t.Fatalf("results = %v", got)
-		}
+		expectResultIDsAnyOrder(t, s.searchForUser(t, map[string]any{}).ids, d1, d2)
 	})
 
 	t.Run("should return search results from a collection without search term", func(t *testing.T) {
@@ -316,9 +322,7 @@ func TestNodeSearchForUser(t *testing.T) {
 		c := s.collection(t, s.user, false)
 		d1 := s.doc(t, c, s.user, "document 1", nil)
 		d2 := s.doc(t, c, s.user, "document 2", nil)
-		if got := s.searchForUser(t, withFilter(map[string]any{}, collectionFilter(c))).ids; !slices.Equal(sorted(got), sorted([]string{d1.Id, d2.Id})) {
-			t.Fatalf("results = %v", got)
-		}
+		expectResultIDsAnyOrder(t, s.searchForUser(t, withFilter(map[string]any{}, collectionFilter(c))).ids, d1, d2)
 	})
 
 	t.Run("should not return documents from other collections when filtering by specific collection without search term", func(t *testing.T) {
@@ -329,22 +333,12 @@ func TestNodeSearchForUser(t *testing.T) {
 		d2 := s.doc(t, c1, s.user, "document 2 in collection 1", nil)
 		s.doc(t, c2, s.user, "document 1 in collection 2", nil)
 		s.doc(t, c2, s.user, "document 2 in collection 2", nil)
-		if got := s.searchForUser(t, withFilter(map[string]any{}, collectionFilter(c1))).ids; !slices.Equal(sorted(got), sorted([]string{d1.Id, d2.Id})) {
-			t.Fatalf("results = %v", got)
-		}
+		expectResultIDsAnyOrder(t, s.searchForUser(t, withFilter(map[string]any{}, collectionFilter(c1))).ids, d1, d2)
 	})
 
 	t.Run("should handle no collections", func(t *testing.T) {
 		s := f.searchTeam(t)
 		if got := s.searchForUser(t, map[string]any{"query": "test"}).ids; len(got) != 0 {
-			t.Fatalf("results = %v", got)
-		}
-	})
-
-	t.Run("should search only drafts created by user", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "test", "test", "test")
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, draftsFilter)).ids; len(got) != 1 {
 			t.Fatalf("results = %v", got)
 		}
 	})
@@ -366,60 +360,24 @@ func TestNodeSearchForUser(t *testing.T) {
 
 	t.Run("should not include drafts with user read permission", func(t *testing.T) {
 		s := f.searchTeam(t)
-		elsewhere := f.searchTeam(t)
-		elsewhere.doc(t, elsewhere.collection(t, elsewhere.user, false), elsewhere.user, "test", draft)
 		d := s.doc(t, s.collection(t, s.user, false), s.user, "test", draft)
 		testutil.Save(t, f.app, "user_permissions", map[string]any{
 			"createdById": s.user.Id, "documentId": d.Id, "userId": s.user.Id, "permission": "read",
 		})
-		filter := group("OR", publishedFilter, archivedFilter)
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, filter)).ids; len(got) != 0 {
+		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, filter.Group("OR", publishedFilter, archivedFilter))).ids; len(got) != 0 {
 			t.Fatalf("results = %v", got)
 		}
 	})
 
-	t.Run("should search only published created by user", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "test", "test", "test")
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, publishedFilter)).ids; len(got) != 1 {
-			t.Fatalf("results = %v", got)
-		}
-	})
-
-	t.Run("should search only archived documents created by user", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "test", "test", "test")
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, archivedFilter)).ids; len(got) != 1 {
-			t.Fatalf("results = %v", got)
-		}
-	})
-
-	t.Run("should return results from archived and published", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "test", "test", "test")
-		filter := group("OR", archivedFilter, publishedFilter)
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "test"}, filter)).ids; len(got) != 2 {
-			t.Fatalf("results = %v", got)
-		}
-	})
-
-	t.Run("should return results from drafts and published", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "draft", "not draft", "archived not draft")
-		filter := group("OR", publishedFilter, draftsFilter)
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "draft"}, filter)).ids; len(got) != 2 {
-			t.Fatalf("results = %v", got)
-		}
-	})
-
-	t.Run("should include results from drafts and archived", func(t *testing.T) {
-		s := f.searchTeam(t)
-		s.statuses(t, "draft", "not draft", "archived not draft")
-		filter := group("OR", draftsFilter, archivedFilter)
-		if got := s.searchForUser(t, withFilter(map[string]any{"query": "draft"}, filter)).ids; len(got) != 2 {
-			t.Fatalf("results = %v", got)
-		}
-	})
+	for _, c := range statusCases {
+		t.Run(c.name, func(t *testing.T) {
+			s := f.searchTeam(t)
+			s.statuses(t, c.titles[0], c.titles[1], c.titles[2])
+			if got := s.searchForUser(t, withFilter(map[string]any{"query": c.query}, c.filter)).ids; len(got) != c.want {
+				t.Fatalf("results = %v", got)
+			}
+		})
+	}
 
 	t.Run("should return the total count of search results", func(t *testing.T) {
 		s := f.searchTeam(t)
@@ -597,6 +555,7 @@ func TestNodeSearchForUser(t *testing.T) {
 
 func TestNodeSearchTitlesForUser(t *testing.T) {
 	f := setup(t)
+	f.foreignDraft(t)
 
 	t.Run("should return search results from collections", func(t *testing.T) {
 		s := f.searchTeam(t)
@@ -621,22 +580,10 @@ func TestNodeSearchTitlesForUser(t *testing.T) {
 		}
 	})
 
-	for _, c := range []struct {
-		name, query string
-		titles      []string
-		filter      map[string]any
-		want        int
-	}{
-		{"should search only drafts created by user", "test", []string{"test", "test", "test"}, draftsFilter, 1},
-		{"should search only published created by user", "test", []string{"test", "test", "test"}, publishedFilter, 1},
-		{"should search only archived documents created by user", "test", []string{"test", "test", "test"}, archivedFilter, 1},
-		{"should return results from archived and published", "test", []string{"test", "test", "test"}, group("OR", archivedFilter, publishedFilter), 2},
-		{"should return results from drafts and published", "draft", []string{"draft", "not draft", "archived not draft"}, group("OR", publishedFilter, draftsFilter), 2},
-		{"should include results from drafts and archived", "draft", []string{"draft", "not draft", "archived not draft"}, group("OR", draftsFilter, archivedFilter), 2},
-	} {
+	for _, c := range statusCases {
 		t.Run(c.name, func(t *testing.T) {
 			s := f.searchTeam(t)
-			s.statuses(t, c.titles...)
+			s.statuses(t, c.titles[0], c.titles[1], c.titles[2])
 			if got := s.searchTitlesForUser(t, withFilter(map[string]any{"query": c.query}, c.filter)); len(got) != c.want {
 				t.Fatalf("results = %v", got)
 			}

@@ -2,6 +2,7 @@ package documents
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -712,17 +713,16 @@ func wordSet(words string) map[string]bool {
 
 // --- Result context --------------------------------------------------------
 
-// stopWords are the words buildResultContext does not highlight, a part of
-// postgresStopWords.
-var stopWords = wordSet(`i me my myself we our ours ourselves you your yours yourself
-		yourselves he him his himself she her hers herself it its itself they
-		them their theirs themselves what which who whom this that these
-		those am is are was were be been being have has had having do does
-		did doing a an the and but if or because as until of at by for with
-		about against into through during before after above below from down
-		off over under again then once here there when where why any both
-		each few other some such nor only same so than too very s t don
-		should`)
+// stopWords are the words buildResultContext does not highlight: Node's
+// STOP_WORDS, postgresStopWords without some of them.
+var stopWords = func() map[string]bool {
+	m := maps.Clone(postgresStopWords)
+	for _, w := range strings.Fields(`while between to up in out on further how all more most no not own
+		can will just now`) {
+		delete(m, w)
+	}
+	return m
+}()
 
 // breakRe are the characters a context starts or ends on.
 var breakRe = regexp.MustCompile("[ .,\"'\n。！？!?…]")
