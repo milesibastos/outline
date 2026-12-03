@@ -162,7 +162,7 @@ func (s search) find(ctx context.Context, q *dbx.SelectQuery, match dbx.Expressi
 	return recs, err
 }
 
-// contains is unaccent(LOWER(column)) like '%text%'.
+// contains matches the section's column against the text.
 func (s search) contains(column string) dbx.Expression {
 	return api.UnaccentContains(column, s.text)
 }
