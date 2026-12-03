@@ -622,10 +622,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	}
 	where := dbx.And(dbx.HashExp{"users.teamId": d.GetString("teamId"), "users.suspendedAt": "", "users.deletedAt": ""}, members)
 	if query != "" {
-		// instr rather than LIKE: SQLite's LIKE has no escape character
-		// unless one is declared, so a query with % or _ would not match.
-		// lower() folds ASCII, as LIKE does.
-		where = dbx.And(where, dbx.NewExp("instr(lower([[users.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
+		where = dbx.And(where, api.UnaccentContains("users.name", query))
 	}
 	if userID != "" {
 		where = dbx.And(where, dbx.HashExp{"users.id": userID})

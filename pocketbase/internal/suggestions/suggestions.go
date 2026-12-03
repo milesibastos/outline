@@ -162,10 +162,9 @@ func (s search) find(ctx context.Context, q *dbx.SelectQuery, match dbx.Expressi
 	return recs, err
 }
 
-// contains is unaccent(LOWER(column)) like '%text%'. SQLite has no
-// unaccent, and its lower() folds ASCII only.
+// contains is unaccent(LOWER(column)) like '%text%'.
 func (s search) contains(column string) dbx.Expression {
-	return dbx.NewExp("instr(lower("+column+"), lower({:suggest})) > 0", dbx.Params{"suggest": s.text})
+	return api.UnaccentContains(column, s.text)
 }
 
 // documents are the published titles that match (searchTitlesForUser).
@@ -201,9 +200,9 @@ func (s search) users(ctx context.Context) (map[string]any, error) {
 			dbx.NewExp("f.userId = [[users.id]]")).AndBind(params)
 		order = append([]string{"COALESCE(f.shared, 0) DESC"}, order...)
 	}
-	match := s.contains("[[users.name]]")
+	match := s.contains("users.name")
 	if policy.CanReadTeamEmails(actor) {
-		match = dbx.Or(match, s.contains("[[users.email]]"))
+		match = dbx.Or(match, s.contains("users.email"))
 	}
 	users, err := s.find(ctx, q, match, order...)
 	if err != nil {
@@ -290,7 +289,7 @@ func (s search) groups(ctx context.Context) (map[string]any, error) {
 	q := app.RecordQuery("groups").AndWhere(dbx.HashExp{
 		"groups.teamId": actor.TeamID(), "groups.disableMentions": false, "groups.deletedAt": "",
 	})
-	groups, err := s.find(ctx, q, s.contains("[[groups.name]]"), "[[groups.name]] COLLATE NOCASE ASC")
+	groups, err := s.find(ctx, q, s.contains("groups.name"), "[[groups.name]] COLLATE NOCASE ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +301,7 @@ func (s search) groups(ctx context.Context) (map[string]any, error) {
 // read whose name matches the text, by name, presented without their data.
 func (s search) collections(ctx context.Context) (map[string]any, error) {
 	q := s.r.E.App.RecordQuery("collections").AndWhere(policy.AccessibleCollections(s.r.Actor, false))
-	collections, err := s.find(ctx, q, s.contains("[[collections.name]]"), "[[collections.name]] COLLATE NOCASE ASC")
+	collections, err := s.find(ctx, q, s.contains("collections.name"), "[[collections.name]] COLLATE NOCASE ASC")
 	if err != nil {
 		return nil, err
 	}
