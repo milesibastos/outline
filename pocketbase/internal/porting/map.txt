@@ -102,13 +102,13 @@ dropped server/utils/{MutexLock,RedisPrefixHelper,ClusterManager,ShutdownHelper,
 dropped server/utils/decorators/**                  # Node runtime plumbing
 ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/kv
 ported  server/utils/BaseIssueProvider.ts            pocketbase/internal/integrations/processor.go # integrations.Plugin
-ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
+ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth # signIn's landing page (default collection, first collection's /recent, /home) in landing.go
 ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go pocketbase/internal/fetch # isInvalidAppPath is scannerPath in internal/web; validateUrlNotPrivate is fetch.CheckURL
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
-ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create; both skip lines in code blocks, a fix this fork made to the Node file too (upstream converts them: keep it when merging upstream)
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory; the router matches paths exactly, so normalizePath has no port
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -154,10 +154,10 @@ ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/document
 ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports/processor.go # saves outside the task's transaction what it can work out first
 ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
 ported  server/queues/processors/{MarkdownImportsProcessor,OKFImportsProcessor}.ts pocketbase/internal/imports/markdown.go
-ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go # schedules no DocumentUpdateTextTask
-partial server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/collab pocketbase/internal/documents # no task: the collaboration store and the documents.* endpoints save the Markdown text with the content; language detection (franc) is not ported
+ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go
+ported  server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/revisions/updatetext.go server/sidecar/content.ts # detects the language only (franc, in the sidecar): the collaboration store and the documents.* endpoints save the Markdown text with the content
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
-ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
+ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the sidecar reports that the last connection closed
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
 ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go # documents.move queues no job when neither parentDocumentId nor publishedAt changed
 ported  server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts pocketbase/internal/documents/processors.go
@@ -206,11 +206,11 @@ ported  server/commands/documentLoader.ts           pocketbase/internal/document
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
 ported  server/commands/documentDuplicator.ts       pocketbase/internal/documents/duplicate.go
-ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go
+ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go # hooks: false is documents.WithoutHooks
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; Go copies the images in between (content.ImageSources, files.CopyToAttachments) and, unlike Outline, deletes the copies when the import fails after them
+ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves on a worker thread (server/sidecar/tasks.ts), as Node runs imports in its worker process; Go copies the images in between (content.ImageSources, files.CopyToAttachments) and, unlike Outline, deletes the copies when the import fails after them
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 ported  server/commands/teamPermanentDeleter.ts     pocketbase/internal/cleanup/teams.go # DestroyTeam
@@ -301,7 +301,7 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 # --- Other routes and services ----------------------------------------------
 
-partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
+partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes; /auth/redirect in transfer.go, its landing page in landing.go
 dropped server/routes/errors.ts                     # a test-only route for the Koa error handler (onerror.ts); Go answers errors as JSON
 partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # renderShareContent is present.StaticHTML (toStaticHTML in the sidecar); not ported: the cloud sessions-cookie redirect, and the apexRedirect and test-only errors routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
@@ -332,8 +332,8 @@ kept    server/onboarding/**                        pocketbase/internal/onboardi
 
 fork    server/sidecar/**                           # the collaboration sidecar; not in upstream
 kept    server/collaboration/**                     server/sidecar # the sidecar imports these extensions
-ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server
-ported  server/collaboration/{sessions,SessionExtension}.ts pocketbase/internal/collab/sessions.go # the /collaboration proxy counts open connections in memory, in place of Redis records
+ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server; disconnect asks collaboration.scope for group members and documents in a collection
+ported  server/collaboration/{sessions,SessionExtension}.ts server/sidecar/extensions/SessionExtension.ts pocketbase/internal/collab/sessions.go # the sidecar reports authenticated sessions to collaboration.sessions; the Go server keeps the records in memory with Redis's 90 second expiry
 kept    server/editor/**                            server/sidecar # ProseMirror schema used by the conversions
 kept    shared/editor/**                            server/sidecar app # editor schema and helpers; the sidecar converts with it
 

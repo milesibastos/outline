@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
@@ -47,7 +48,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
-		if d.GetBool("template") {
+		if d.GetBool("template") || e.Context.Value(withoutHooksKey{}) != nil {
 			return e.Next()
 		}
 		deleted := setDeletedBy(e)
@@ -87,11 +88,13 @@ func bindHooks(app core.App, deps service.Deps) {
 		}
 		return nil
 	})
+	app.OnRecordValidate(documentsName).BindFunc(validateText)
+
 	// notifyCollaborationServer: after the commit, editors load state the
 	// actor changed.
 	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		_, ok := reqctx.ActorFrom(e.Context)
-		if ok && e.Record.GetString("state") != e.Record.Original().GetString("state") {
+		if ok && e.Context.Value(withoutHooksKey{}) == nil && e.Record.GetString("state") != e.Record.Original().GetString("state") {
 			if err := deps.Collab.Reload(e.Context, e.Record.Id); err != nil {
 				e.App.Logger().Error("Failed to notify collaboration server", "documentId", e.Record.Id, "error", err)
 			}
@@ -138,6 +141,32 @@ func processUpdate(e *core.RecordEvent, conv content.Converter) error {
 		d.Set("content", converted)
 	}
 	return nil
+}
+
+// validateText is the Document model's length validator on text, which
+// Sequelize runs on each save that changes it. The text saved is the
+// Markdown serialized from the content, which can be longer than the text
+// sent (converted embed links, for example), so the request's own check
+// does not cover it. Saves without validation skip it, as Node's
+// collaborative updates, which do not write text, never meet it. Outline's
+// Template model has no such validator.
+func validateText(e *core.RecordEvent) error {
+	d := e.Record
+	text := d.GetString("text")
+
+	// A text has at least as many bytes as characters: shorter ones fit.
+	if len(text) > maxTextLength && !d.GetBool("template") && (d.IsNew() || text != d.Original().GetString("text")) &&
+		textLength(text) > maxTextLength {
+		return api.ValidationError("Document text content must be %d characters or less (text)", maxTextLength)
+	}
+	return e.Next()
+}
+
+// textLength is the length that Sequelize's len validator (validator.js's
+// isLength) gives s: its code points, less the variation selectors U+FE0E
+// and U+FE0F that follow emoji.
+func textLength(s string) int {
+	return utf8.RuneCountInString(s) - strings.Count(s, "\ufe0e") - strings.Count(s, "\ufe0f")
 }
 
 // checkParentDocument refuses to nest a document inside itself or one of
@@ -242,6 +271,16 @@ func updateStructure(e *core.RecordEvent) error {
 }
 
 type keepStructureKey struct{}
+
+type withoutHooksKey struct{}
+
+// WithoutHooks returns a context whose document updates skip the Document
+// model's update hooks, before and after the save (the reload of editors
+// too), like Sequelize's hooks: false. Callers set what the hooks would have
+// set themselves. Document creations still run their hooks.
+func WithoutHooks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutHooksKey{}, true)
+}
 
 // KeepStructure returns a context whose document creations leave the
 // collection's documentStructure as it is, for writers that build it once

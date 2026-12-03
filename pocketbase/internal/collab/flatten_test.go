@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -138,26 +141,80 @@ func TestFlattenSkipsDocumentUpdatedAfterSince(t *testing.T) {
 func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
 	s := sessionsOf(e.app)
-	s.open(e.doc.Id)
-	s.open(e.doc.Id)
-
-	if e.flatten(time.Now()) {
-		t.Fatal("state was replaced while a session is open")
-	}
-	s.close(e.app, e.doc.Id)
+	s.open([]string{e.doc.Id}, time.Now())
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced while a session is open")
 	}
 
 	// Not until the sidecar had time to store the room once the last
 	// session closed.
-	s.close(e.app, e.doc.Id)
+	s.close(e.app, e.doc.Id, time.Now())
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced right after the last session closed")
 	}
-	s.closed[e.doc.Id] = time.Now().Add(-closeGrace)
+	s.close(e.app, e.doc.Id, time.Now().Add(-closeGrace))
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
+	}
+}
+
+// A sidecar that stopped refreshing its records has no open sessions.
+func TestCollaborationSessionsExpire(t *testing.T) {
+	app := testutil.App(t)
+	s := sessionsOf(app)
+	s.open([]string{"abc"}, time.Now().Add(-sessionTTL+time.Minute))
+	if !SessionExists(app, "abc") {
+		t.Fatal("expected a session of abc")
+	}
+	s.open([]string{"abc"}, time.Now().Add(-sessionTTL))
+	if SessionExists(app, "abc") {
+		t.Fatal("the session did not expire")
+	}
+}
+
+// The sidecar's reports record sessions, and a closed one counts for
+// closeGrace only. Unlike TestSessionsAreRecordedByTheSidecar, the server
+// has not started serving, so no reconnect window hides the records.
+func TestRecordSessions(t *testing.T) {
+	app := testutil.App(t)
+	r, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.POST("/collaboration.sessions", (&handlers{}).recordSessions)
+	mux, err := r.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/collaboration.sessions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if status := post(`{"documentIds":["abc"]}`); status != http.StatusBadRequest {
+		t.Fatalf("without open: status %d", status)
+	}
+	if SessionExists(app, "abc") {
+		t.Fatal("a request without open recorded a session")
+	}
+	if status := post(`{"documentIds":["abc","def"],"open":true}`); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if !SessionExists(app, "abc") || !SessionExists(app, "def") || SessionExists(app, "other") {
+		t.Fatal("expected sessions of abc and def only")
+	}
+
+	post(`{"documentIds":["abc"],"open":false}`)
+	s := sessionsOf(app)
+	s.mu.Lock()
+	expires := s.expires["abc"]
+	s.mu.Unlock()
+	if !SessionExists(app, "abc") || expires.After(time.Now().Add(closeGrace)) {
+		t.Fatalf("the closed session expires at %v, want within closeGrace", expires)
 	}
 }
 
@@ -279,13 +336,11 @@ func TestLastSessionSchedulesFlattening(t *testing.T) {
 		}
 		s := sessionsOf(e.app)
 		s.onClosed(e.f.closed)
-		s.open(e.doc.Id)
-		s.open(e.doc.Id)
-		s.close(e.app, e.doc.Id)
+		s.open([]string{e.doc.Id}, time.Now())
 		if len(queued) != 0 {
 			t.Fatalf("scheduled %v while a session is open", queued)
 		}
-		s.close(e.app, e.doc.Id)
+		s.close(e.app, e.doc.Id, time.Now())
 	}
 
 	// Small state is not worth a job.
