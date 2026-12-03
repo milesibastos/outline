@@ -18,6 +18,13 @@ func TestTeamSetPreferencesBackfill(t *testing.T) {
 	})
 	optedOut := save(t, app, "teams", map[string]any{"name": "Opted out", "preferences": map[string]any{"membersCanInvite": false}})
 
+	// Most imported teams never set the key, so Outline's default (false)
+	// applies to them.
+	importedDefault := save(t, app, "teams", map[string]any{
+		"name": "Imported default", "lastActiveAt": "2024-01-01 00:00:00.000Z",
+		"preferences": map[string]any{"emailDisplay": "none"},
+	})
+
 	if _, err := core.NewMigrationsRunner(app, core.AppMigrations).Up(); err != nil {
 		t.Fatal(err)
 	}
@@ -48,5 +55,12 @@ func TestTeamSetPreferencesBackfill(t *testing.T) {
 			fresh.GetString("lastActiveAt") != r.GetString("lastActiveAt") {
 			t.Errorf("%s changed: preferences %v, lastActiveAt %v", r.GetString("name"), prefs, fresh.GetDateTime("lastActiveAt"))
 		}
+	}
+
+	// An imported team without the key keeps the default.
+	prefs, fresh := reload(importedDefault)
+	if _, ok := prefs["membersCanInvite"]; ok || prefs["emailDisplay"] != "none" ||
+		fresh.GetString("lastActiveAt") != importedDefault.GetString("lastActiveAt") {
+		t.Errorf("%s changed: preferences %v, lastActiveAt %v", importedDefault.GetString("name"), prefs, fresh.GetDateTime("lastActiveAt"))
 	}
 }
