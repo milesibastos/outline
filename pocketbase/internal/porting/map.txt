@@ -35,7 +35,7 @@ kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditH
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold; parseDocumentIds is content.DocumentIDs; the toJSON options of public shares are content.Public
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
 partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
-partial server/models/{Document,Template}.ts        pocketbase/internal/documents pocketbase/internal/policy/access.go pocketbase/internal/policy/members.go # scopes, hooks, paths, publish/archive/move behavior; accessibleWhere, membershipWhere and membershipUserIds are in policy, findAllParentDocumentIds is in shares/info.go, tasks is present.Tasks; Document.test.ts is ported
+partial server/models/{Document,Template}.ts        pocketbase/internal/documents pocketbase/internal/policy/access.go pocketbase/internal/policy/members.go # scopes, hooks, paths, publish/archive/move behavior; accessibleWhere, membershipWhere, membershipUserIds and the includeDrafts condition of withAccess (VisibleDrafts) are in policy, findAllParentDocumentIds is in shares/info.go, tasks is present.Tasks; Document.test.ts is ported
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls pocketbase/internal/documents/structure.go # index, sort, url, hooks; documentStructure is internal/documents; Collection.test.ts is model_node_test.go and documents/collection_structure_internal_test.go; getDocumentParents is unused in Node
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
@@ -103,13 +103,13 @@ dropped server/utils/{MutexLock,RedisPrefixHelper,ClusterManager,ShutdownHelper,
 dropped server/utils/decorators/**                  # Node runtime plumbing
 ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/kv
 ported  server/utils/BaseIssueProvider.ts            pocketbase/internal/integrations/processor.go # integrations.Plugin
-ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
+ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth # signIn's landing page (default collection, first collection's /recent, /home) in landing.go
 ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go pocketbase/internal/fetch # isInvalidAppPath is scannerPath in internal/web; validateUrlNotPrivate is fetch.CheckURL
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
-ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create; both skip lines in code blocks, a fix this fork made to the Node file too (upstream converts them: keep it when merging upstream)
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory; the router matches paths exactly, so normalizePath has no port
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -311,7 +311,7 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 # --- Other routes and services ----------------------------------------------
 
-partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
+partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes; /auth/redirect in transfer.go, its landing page in landing.go
 dropped server/routes/errors.ts                     # a test-only route for the Koa error handler (onerror.ts)
 partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # renderShareContent is present.StaticHTML (toStaticHTML in the sidecar); not ported: the cloud sessions-cookie redirect, and the apexRedirect and test-only errors routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render

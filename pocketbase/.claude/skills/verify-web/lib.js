@@ -51,13 +51,18 @@ async function step(name, fn) {
   if (extra.length) console.log('     ' + extra.join('\n     '));
 }
 
+/** The pages a sign-in lands on. */
+const LANDING = url => url.origin === new URL(B).origin && /^\/(home|collection\/[^/]+(\/recent)?)$/.test(url.pathname);
+
 /**
  * Signs in as who (the fake OIDC userinfo) in a new browser context.
  *
  * @param browser the browser to open the context in.
  * @param tag the name the page's problems are tagged with.
  * @param who the userinfo the fake OIDC provider returns.
- * @returns the signed-in context and its page, on /home.
+ * @returns the signed-in context and its page, on the page the sign-in
+ *   landed on: /home, the team's default collection, or the first
+ *   collection's /recent for a user who never viewed a document.
  */
 async function signIn(browser, tag, who) {
   fs.writeFileSync(path.join(DATA, 'who.json'), JSON.stringify(who));
@@ -66,7 +71,7 @@ async function signIn(browser, tag, who) {
   const page = await ctx.newPage();
   watch(page, tag);
   await page.goto(B + '/auth/oidc');
-  await page.waitForURL('**/home');
+  await page.waitForURL(LANDING);
   return { ctx, page };
 }
 
