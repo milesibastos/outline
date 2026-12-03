@@ -14,8 +14,8 @@ import (
 )
 
 // These tests port server/mcp/tools/documents.test.ts. Where the Go server
-// does not do something yet (creating the personal collection, documents
-// from templates or HTML), the tool reports it, and the test checks that.
+// does not do something yet (documents from templates or HTML), the tool
+// reports it, and the test checks that.
 
 // draft creates a draft without a collection as user.
 func (f *fixture) draft(t *testing.T, user *core.Record) *core.Record {
@@ -302,13 +302,12 @@ func TestCreateDocumentPersonal(t *testing.T) {
 	f := setup(t)
 	token := f.token(t, f.user)
 
-	// The Go server does not create the personal collection yet.
-	res := f.callTool(t, token, "create_document", map[string]any{"title": "Personal Document", "collectionId": "personal"})
-	if !res.isError() || !strings.Contains(res.texts()[0], "personal collection") {
-		t.Fatalf("without a personal collection: %v", res.texts())
-	}
-	personal := f.personal(t, f.user)
+	// The first use creates the personal collection.
 	data := f.callTool(t, token, "create_document", map[string]any{"title": "Personal Document", "collectionId": "personal"}).object(t)
+	if data["success"] != true {
+		t.Fatalf("create: %v", data)
+	}
+	personal := f.findPersonal(t, f.user)
 	if d := f.record(t, "documents", data["id"].(string)); d.GetString("outlineCollectionId") != personal.Id {
 		t.Fatalf("document in %q", d.GetString("outlineCollectionId"))
 	}
@@ -521,12 +520,11 @@ func TestUpdateDocumentPublish(t *testing.T) {
 		t.Fatalf("published %v", d.FieldsData())
 	}
 
-	personal := f.personal(t, f.user)
 	draft = f.draft(t, f.user)
 	if res := f.callTool(t, token, "update_document", map[string]any{"id": draft.Id, "publish": true, "collectionId": "personal"}); res.isError() {
 		t.Fatal(res.texts())
 	}
-	if d := f.reload(t, draft); d.GetString("outlineCollectionId") != personal.Id || d.GetString("publishedAt") == "" {
+	if d := f.reload(t, draft); d.GetString("outlineCollectionId") != f.findPersonal(t, f.user).Id || d.GetString("publishedAt") == "" {
 		t.Fatalf("published %v", d.FieldsData())
 	}
 
@@ -573,7 +571,8 @@ func TestMoveDocument(t *testing.T) {
 		t.Fatalf("move by urlId: %v", res.texts())
 	}
 
-	strangerToken := f.token(t, f.stranger(t))
+	stranger := f.stranger(t)
+	strangerToken := f.token(t, stranger)
 	for _, ref := range []func(*core.Record) string{func(r *core.Record) string { return r.Id }, func(r *core.Record) string { return r.GetString("urlId") }} {
 		parent := f.document(t, f.user, c1, "Parent")
 		child := f.document(t, f.user, c1, "Child")
@@ -595,8 +594,17 @@ func TestMoveDocument(t *testing.T) {
 		t.Fatalf("no destination: %v", res.texts())
 	}
 
-	personal := f.personal(t, f.user)
-	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); res.isError() || f.reload(t, doc).GetString("outlineCollectionId") != personal.Id {
+	// Someone who may not move the document is refused before their
+	// personal collection is created, as the Node tool authorizes the move
+	// first.
+	if res := f.callTool(t, strangerToken, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); !res.isError() {
+		t.Fatal("a stranger moved the document")
+	}
+	if n, err := f.app.CountRecords("collections", dbx.HashExp{"ownerId": stranger.Id}); err != nil || n != 0 {
+		t.Fatalf("%d personal collections for the stranger: %v", n, err)
+	}
+
+	if res := f.callTool(t, token, "move_document", map[string]any{"id": doc.Id, "collectionId": "personal"}); res.isError() || f.reload(t, doc).GetString("outlineCollectionId") != f.findPersonal(t, f.user).Id {
 		t.Fatalf("move to the personal collection: %v", res.texts())
 	}
 }
@@ -748,6 +756,17 @@ func TestDocumentOwners(t *testing.T) {
 	}
 	if got := f.reload(t, other).GetStringSlice("ownerIds"); len(got) != 0 {
 		t.Fatalf("owners %v", got)
+	}
+
+	// Owners are authorized before the personal collection is created, as
+	// the Node tool does.
+	shared := f.draft(t, admin)
+	f.apiOK(t, admin, "documents.add_user", map[string]any{"id": shared.Id, "userId": f.user.Id, "permission": "read_write"})
+	if res := f.callTool(t, f.token(t, f.user), "update_document", map[string]any{"id": shared.Id, "publish": true, "collectionId": "personal", "ownerIds": []string{owner.Id}}); !res.isError() {
+		t.Fatal("changed owners without permission")
+	}
+	if n, err := f.app.CountRecords("collections", dbx.HashExp{"ownerId": f.user.Id}); err != nil || n != 0 {
+		t.Fatalf("%d personal collections: %v", n, err)
 	}
 }
 

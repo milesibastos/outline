@@ -408,8 +408,11 @@ to read) fills in its {date}, {time}, {datetime} and {author} variables in
 the sidecar (content.Converter.ApplyTemplate), which formats dates with
 Intl in the user's language and its own time zone, as Outline's server
 does; sent text, title, icon, color and fullWidth win over the template's.
-Creating into a personal collection that does not exist yet is refused,
-until personal collections are ported.
+The collectionId "personal" names the actor's personal collection, which
+collections.LoadPersonal (personalCollectionLoader) creates on first use,
+inside the new document's transaction, when the workspace allows personal
+documents. It is audited as collections.create and managed by its owner,
+like every collection that collections.insert saves.
 
 documents.restore with a revisionId on an active document is
 Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
