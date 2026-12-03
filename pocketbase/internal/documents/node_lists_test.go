@@ -79,6 +79,18 @@ func TestNodeDocumentsDrafts(t *testing.T) {
 			ExpectError(t, http.StatusBadRequest, "dateFilter: Invalid input")
 	})
 
+	// DateFilterSchema's union is optional, not nullable: zod refuses null,
+	// "" and other types as it refuses an unknown value.
+	t.Run("should fail for an empty, null or non-string dateFilter", func(t *testing.T) {
+		client := f.as(t, f.buildUser(t, nil, ""))
+		for _, v := range []any{"", nil, 1} {
+			client.Post("/api/documents.drafts", map[string]any{"dateFilter": v}).
+				ExpectError(t, http.StatusBadRequest, "dateFilter: Invalid input")
+			client.Post("/api/documents.search", map[string]any{"query": "x", "dateFilter": v}).
+				ExpectError(t, http.StatusBadRequest, "dateFilter: Invalid input")
+		}
+	})
+
 	t.Run("should return unpublished documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDraftDocument(t, user, nil)
@@ -381,12 +393,16 @@ func TestNodeDocumentsViewed(t *testing.T) {
 
 	t.Run("should paginate in view order and skip deleted documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
+
+		// The views are a second apart from one instant, however long
+		// building each document takes.
+		viewedAt := types.NowDateTime()
 		var docs []string
 		for i := range 4 {
 			d := f.buildDocument(t, user, nil)
 			docs = append(docs, d.Id)
 			v := f.view(t, d, user)
-			f.setColumns(t, v, map[string]any{"updatedAt": types.NowDateTime().Add(-time.Duration(i) * time.Second)})
+			f.setColumns(t, v, map[string]any{"updatedAt": viewedAt.Add(-time.Duration(i) * time.Second)})
 		}
 		f.setColumns(t, f.find(t, "documents", docs[1]), map[string]any{"deletedAt": types.NowDateTime()})
 

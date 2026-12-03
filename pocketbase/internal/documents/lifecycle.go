@@ -208,6 +208,7 @@ func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 			if err := collections.DeletePins(r, tx, in); err != nil {
 				return err
 			}
+
 			// Each descendant's paranoid destroy records who deleted it but,
 			// unlike the document itself, not a new lastModifiedById.
 			params := dbx.Params{"deletedAt": deletedAt, "deletedById": r.Actor.ID(), "updatedAt": deletedAt}

@@ -89,6 +89,23 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 			ExpectError(t, http.StatusBadRequest, "query: Invalid input: expected string, received undefined")
 	})
 
+	t.Run("should fail for a query that is not a string or is blank", func(t *testing.T) {
+		client := f.as(t, f.buildUser(t, nil, ""))
+		for _, tc := range []struct {
+			query   any
+			message string
+		}{
+			{nil, "query: Invalid input: expected string, received null"},
+			{1, "query: Invalid input: expected string, received number"},
+			{true, "query: Invalid input: expected string, received boolean"},
+			{[]string{"x"}, "query: Invalid input: expected string, received array"},
+			{"  ", "query: Invalid input"},
+		} {
+			client.Post("/api/documents.search_titles", map[string]any{"query": tc.query}).
+				ExpectError(t, http.StatusBadRequest, tc.message)
+		}
+	})
+
 	t.Run("should return case insensitive results for partial query", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "Super secret"})
@@ -196,6 +213,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		t.Helper()
 		return resultIDs(t, f.as(t, user).Post("/api/documents.search", body))
 	}
+
 	// teammate is another user of user's workspace, whose documents
 	// buildDocument puts in a new collection of theirs that user can read.
 	teammate := func(t *testing.T, user *core.Record) *core.Record {
@@ -215,6 +233,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, user, map[string]any{"title": "search term", "text": "random text"})
 		renamed := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "random text"})
+
 		// Reloaded, as a record keeps its pre-create Original() after a save.
 		testutil.Set(t, f.app, f.find(t, "documents", renamed.Id), "title", "change")
 		f.buildDocument(t, user, map[string]any{"title": "random text", "text": "search term"})
@@ -291,6 +310,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 	t.Run("should return documents for a specific user", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "search term"})
+
 		// This one will be filtered out
 		f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term"})
 		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "userId": user.Id}), d.Id)
@@ -309,6 +329,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		other := teammate(t, user)
 		d := f.buildDocument(t, other, map[string]any{"title": "search term", "text": "search term"})
+
 		// This one will be filtered out
 		f.buildDocument(t, other, map[string]any{"title": "search term", "text": "search term"})
 		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "collectionId": d.GetString("outlineCollectionId")}), d.Id)

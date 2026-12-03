@@ -178,6 +178,7 @@ func TestNodeDocumentPermissionManagement(t *testing.T) {
 		client.Post("/api/documents.add_group", addGroup).Expect(t, status)
 		client.Post("/api/documents.remove_group", map[string]any{"id": s.document.Id, "groupId": s.group.Id}).Expect(t, status)
 	}
+
 	// build is the shared setup: a document in a collection of permission
 	// by another user of team.
 	build := func(t *testing.T, team, actor *core.Record, permission string) subject {

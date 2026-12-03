@@ -188,6 +188,7 @@ func TestNodeDocumentsTemplatize(t *testing.T) {
 	t.Run("should not allow editor without collection admin to templatize", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		c := f.buildCollection(t, user, "", "")
+
 		// Downgrade user from Admin (default for creator) to ReadWrite
 		if _, err := f.app.DB().Update("user_permissions", dbx.Params{"permission": "read_write"}, dbx.HashExp{"userId": user.Id, "outlineCollectionId": c.Id}).Execute(); err != nil {
 			t.Fatal(err)

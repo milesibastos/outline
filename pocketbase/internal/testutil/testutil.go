@@ -78,6 +78,7 @@ func Session(t testing.TB, app core.App, user *core.Record) string {
 	if err != nil {
 		account = core.NewRecord(accounts)
 		account.SetEmail(user.GetString("email"))
+
 		// Accounts sign in through providers only, so the password is never
 		// checked: a stored hash spares a bcrypt round per user.
 		account.SetRaw(core.FieldNamePassword, &core.PasswordFieldValue{Hash: unusedPasswordHash})

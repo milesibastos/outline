@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -66,16 +67,24 @@ func (f *fixture) teamOf(t *testing.T, user *core.Record) *core.Record {
 }
 
 // buildDocument is the factory of the same name: a published document by
-// user with Node's example text, or extra's text, as its content. Without a collectionId in extra, it is in
-// a new collection of user's, as in Node; a nil or empty collectionId
-// makes a draft without a collection.
+// user with extra's text, or Node's example text when extra has none, as
+// its content. Without a collectionId in extra, it is in a new collection
+// of user's, as in Node; a nil or empty collectionId makes a draft without
+// a collection.
 func (f *fixture) buildDocument(t *testing.T, user *core.Record, extra map[string]any) *core.Record {
 	t.Helper()
-	text, _ := extra["text"].(string)
-	if text == "" {
+
+	// Node keeps an empty text (overrides.text ?? example), whose content
+	// is an empty document.
+	text, ok := extra["text"].(string)
+	if !ok {
 		text = "This is the text in an example document"
 	}
-	data := map[string]any{"editorVersion": "12.0.0", "text": text, "content": paragraphs(text)}
+	var body any = content.EmptyDoc
+	if text != "" {
+		body = paragraphs(text)
+	}
+	data := map[string]any{"editorVersion": "12.0.0", "text": text, "content": body}
 	collectionID, set := extra["collectionId"]
 	if !set {
 		collectionID = f.buildCollection(t, user, "read_write", "").Id
