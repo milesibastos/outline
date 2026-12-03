@@ -30,6 +30,7 @@ func passkeyCreated(app core.App, cfg Config, ev events.Event) error {
 	if err != nil {
 		return err
 	}
+
 	// User.scope("withTeam"): a user that is not deleted, of a team that is
 	// not deleted.
 	user, err := records.FindByPk(app, "users", ev.UserID, false)

@@ -44,6 +44,11 @@ import (
 // encoded without padding. Sign-in is offered when the workspace has
 // passkeysEnabled and at least one passkey.
 
+// Audited are the collections whose writes this package records as events
+// (UserPasskey's createWithCtx, updateWithCtx and destroyWithCtx), for
+// events.Register.
+var Audited = []string{passkeysCollection}
+
 const (
 	passkeysCollection  = "user_passkeys"
 	passkeyChallengeTTL = 5 * time.Minute
@@ -594,11 +599,6 @@ func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
 	}
 	return api.OK(e, map[string]any{"success": true})
 }
-
-// Audited are the collections whose writes this package records as events
-// (UserPasskey's createWithCtx, updateWithCtx and destroyWithCtx), for
-// events.Register.
-var Audited = []string{passkeysCollection}
 
 // audited is the context of a passkey write by the signed-in user, so the
 // events hooks record it with data.

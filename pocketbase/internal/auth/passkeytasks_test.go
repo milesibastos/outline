@@ -48,6 +48,16 @@ func TestPasskeyEvents(t *testing.T) {
 	if created.ModelID != passkey.Id {
 		t.Fatalf("passkeys.create of %s, want %s", created.ModelID, passkey.Id)
 	}
+
+	// As UserPasskey's @SkipChangeset, the public key is not logged.
+	if created.Changes == nil || created.Changes.Attributes["name"] != "Passkey" {
+		t.Fatalf("passkeys.create changes %+v", created.Changes)
+	}
+	for _, field := range []string{"credentialPublicKey", "counter", "lastActiveAt"} {
+		if _, ok := created.Changes.Attributes[field]; ok {
+			t.Fatalf("passkeys.create changes include %s", field)
+		}
+	}
 	if n := testutil.Count(t, e.app, events.Collection, dbx.HashExp{"name": "passkeys.create", "modelId": passkey.Id}); n != 1 {
 		t.Fatalf("%d stored passkeys.create events", n)
 	}
