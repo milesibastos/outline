@@ -566,19 +566,27 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		applied *content.Updated
 	)
 	if u.text != nil {
-		// The transaction authorizes the whole request; reading the base
-		// needs update.
-		d, err := Load(r, r.E.App, u.id, "update", false)
+		// The whole request is authorized before the images of the text
+		// are copied, as the route does before documentUpdater. The
+		// transaction authorizes it again.
+		d, _, err := authorizeUpdate(r, r.E.App, u)
 		if err != nil {
 			return err
 		}
-		base = d.Record
 
-		// documentUpdater copies only the base64 images of the text.
+		// documentUpdater copies only the base64 images of the text. The
+		// copy can be slow, so the base is read again after it: a change
+		// saved meanwhile is not refused as a conflict.
 		text, err := h.deps.ReplaceMarkdownImages(r, *u.text, true)
 		if err != nil {
 			return err
 		}
+		if text != *u.text {
+			if d, err = Load(r, r.E.App, u.id, "update", false); err != nil {
+				return err
+			}
+		}
+		base = d.Record
 		req := content.Update{Markdown: text, EditMode: u.mode, FindText: u.findText}
 		switch {
 		case d.GetString("state") != "":

@@ -101,6 +101,19 @@ func TestReplaceMarkdownImages(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	})
+	t.Run("points a URL that starts another at its own copy", func(t *testing.T) {
+		image := srv.URL + "/image.png"
+
+		// The copies come in no set order: a few runs would show one URL
+		// replaced inside the other.
+		for range 5 {
+			got := replace(t, "![a]("+image+") ![b]("+image+"?v=2)", false)
+			ids := content.TextAttachmentIDs(got)
+			if strings.Contains(got, image) || strings.Contains(got, "?v=2") || len(ids) != 2 || ids[0] == ids[1] {
+				t.Fatalf("got %q", got)
+			}
+		}
+	})
 	t.Run("leaves internal, invalid and failed images as they are", func(t *testing.T) {
 		for _, markdown := range []string{
 			"![x](/api/attachments.redirect?id=existing)", "![x](not-a-url)", "![x](" + srv.URL + "/missing.png)", "[a link](" + srv.URL + "/image.png)",

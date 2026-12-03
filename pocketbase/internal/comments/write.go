@@ -34,14 +34,23 @@ func commentInput(b api.Body) (content.Data, string, error) {
 }
 
 // prepare turns the request's text or data into the comment's data. The
-// images of the text are first copied to attachments of the actor, after
-// the comment is authorized and before any lock, as this can be slow.
+// images of the text are copied to attachments of the actor, after the
+// comment is authorized and before any lock, as this can be slow. The
+// input is validated first, as the route's schema does before the copy,
+// and prepared again only when images were copied.
 func (h *handlers) prepare(r *service.Request, data content.Data, text string) (content.Data, error) {
-	text, err := h.deps.ReplaceMarkdownImages(r, text, false)
+	out, err := h.conv.PrepareComment(r.Ctx, data, text)
+	if err != nil {
+		return nil, sidecarError(err)
+	}
+	copied, err := h.deps.ReplaceMarkdownImages(r, text, false)
 	if err != nil {
 		return nil, err
 	}
-	out, err := h.conv.PrepareComment(r.Ctx, data, text)
+	if copied == text {
+		return out, nil
+	}
+	out, err = h.conv.PrepareComment(r.Ctx, data, copied)
 	return out, sidecarError(err)
 }
 
@@ -85,6 +94,14 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	}
 	anchor.CommentID, anchor.UserID = id, r.Actor.ID()
 	anchored := anchor.AnchorText != "" || anchor.AnchorNodeID != ""
+
+	// Copying the images of the text can be slow: the mark is added to the
+	// document as it is now, not as it was read to authorize the comment.
+	if anchored {
+		if d, err = loadDocument(r, r.E.App, documentID, "comment"); err != nil {
+			return err
+		}
+	}
 
 	var comment *core.Record
 	for attempt := 0; ; attempt++ {

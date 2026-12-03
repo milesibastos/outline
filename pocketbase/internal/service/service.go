@@ -367,7 +367,12 @@ func perUser(e *core.RequestEvent) string {
 
 // ReplaceMarkdownImages copies the images of markdown that the request's
 // actor sent to attachments of theirs, and points the Markdown at the
-// copies (files.ReplaceMarkdownImages).
+// copies (files.ReplaceMarkdownImages). The sidecar refusing to parse the
+// Markdown is a validation error.
 func (d Deps) ReplaceMarkdownImages(r *Request, markdown string, base64Only bool) (string, error) {
-	return files.ReplaceMarkdownImages(r.Ctx, r.E.App, d.Files, d.Storage, d.Content, files.ActorFor(r.Actor), markdown, base64Only)
+	out, err := files.ReplaceMarkdownImages(r.Ctx, r.E.App, d.Files, d.Storage, d.Content, files.ActorFor(r.Actor), markdown, base64Only)
+	if msg, ok := content.ValidationMessage(err); ok {
+		return "", api.ValidationError("%s", msg)
+	}
+	return out, err
 }

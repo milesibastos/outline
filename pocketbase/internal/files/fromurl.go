@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"mime"
 	"net/http"
@@ -185,14 +186,20 @@ func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, stora
 	}
 	images := content.Images(doc)
 	if base64Only {
-		images = slices.DeleteFunc(images, func(s content.ImageSource) bool { return !hasDataScheme(s.URL) })
+		// Case-sensitive, as documentUpdater's startsWith("data:").
+		images = slices.DeleteFunc(images, func(s content.ImageSource) bool { return !strings.HasPrefix(s.URL, "data:") })
 	}
-	var pairs []string
-	for from, to := range CopyToAttachments(ctx, app, cfg, storage, actor, images) {
-		pairs = append(pairs, from, to)
-	}
-	if len(pairs) == 0 {
+	copies := CopyToAttachments(ctx, app, cfg, storage, actor, images)
+	if len(copies) == 0 {
 		return markdown, nil
+	}
+
+	// The Replacer prefers earlier pairs where several match, so the longer
+	// URLs come first: a URL that starts another does not cut it short.
+	froms := slices.SortedFunc(maps.Keys(copies), func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(froms))
+	for _, from := range froms {
+		pairs = append(pairs, from, copies[from])
 	}
 	return strings.NewReplacer(pairs...).Replace(markdown), nil
 }

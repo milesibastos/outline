@@ -132,14 +132,22 @@ func ImageSources(data Data) []ImageSource {
 }
 
 // Images is parseImages on the parsed Markdown: the srcs of the document's
-// images, named as ImageSources names them. Unlike ImageSources, it leaves
-// out videos and data: links, which TextHelper.replaceImagesWithAttachments
-// does not copy.
+// images, each once with the name of its first image, named as
+// ImageSources names them. Unlike ImageSources, it leaves out videos and
+// data: links, which TextHelper.replaceImagesWithAttachments does not copy,
+// and repeated srcs, which would shorten the time CopyToAttachments gives
+// each download.
 func Images(data Data) []ImageSource {
 	var images []ImageSource
+	seen := map[string]bool{}
 	walkDoc(data, func(n pmNode) {
-		if n.Type == "image" {
-			images = append(images, mediaSource(n))
+		if n.Type != "image" {
+			return
+		}
+		s := mediaSource(n)
+		if !seen[s.URL] {
+			seen[s.URL] = true
+			images = append(images, s)
 		}
 	})
 	return images
