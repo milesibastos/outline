@@ -7,12 +7,15 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
 // bindHooks binds the User model's hooks that are not tied to an endpoint:
-// a jwtSecret for new users, and the role change checks and effects.
-func bindHooks(app core.App) {
+// a jwtSecret for new users, the role change checks and effects, and the
+// deletion of a replaced avatar that was the user's attachment.
+func bindHooks(app core.App, deps service.Deps) {
 	app.OnRecordCreate(collectionName).BindFunc(func(e *core.RecordEvent) error {
 		// setRandomJwtSecret: email sign-in, email change and account
 		// deletion codes are derived from it.
@@ -29,7 +32,11 @@ func bindHooks(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return updateMembershipPermissions(e.App, e.Record, orig)
+		if err := updateMembershipPermissions(e.App, e.Record, orig); err != nil {
+			return err
+		}
+		return files.DeleteReplacedAvatar(e.App, deps.Jobs, e.Record.GetString("teamId"), e.Record.Id,
+			orig.GetString("avatarUrl"), e.Record.GetString("avatarUrl"))
 	})
 }
 
