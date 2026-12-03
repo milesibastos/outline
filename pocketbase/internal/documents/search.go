@@ -266,7 +266,7 @@ func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) (query,
 	if s.share != nil {
 		q = s.shareScope()
 	} else {
-		q = query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
+		q = query{includeDrafts: true, where: []dbx.Expression{listable}}
 	}
 	if n := filter.Combine(slices.Concat(s.filters, extra)); n != nil {
 		exp, err := filter.Where(n, s.schema)
