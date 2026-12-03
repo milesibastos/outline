@@ -1,3 +1,4 @@
 pb_data/
 /outline-pocketbase
 /pocketbase
+/.env

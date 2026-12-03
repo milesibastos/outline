@@ -13,10 +13,10 @@ import (
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
@@ -126,7 +126,7 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 			return errTeamSuspended()
 		}
 
-		user, isNewUser, isInvite, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
+		user, authentication, isNewUser, isInvite, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
 		if err != nil {
 			return err
 		}
@@ -152,6 +152,14 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 				jobs.Options{Key: avatarCopyKey(user.Id, p.AvatarURL)})
 			if err != nil {
 				return err
+			}
+		}
+
+		// Sync group memberships from the provider, if it is turned on. The
+		// sync is optional, so failing to queue it does not fail the sign-in.
+		if q != nil && authentication != nil && p.AccessToken != "" {
+			if err := groupsync.Schedule(tx, q, provider, authentication.Id); err != nil {
+				tx.Logger().Warn("Failed to schedule group sync", "userId", user.Id, "error", err)
 			}
 		}
 
@@ -334,29 +342,29 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 }
 
 // provisionUser is userProvisioner.ts. It returns the workspace user with
-// its sign-in recorded. With emailMatchOnly the user is matched by email
-// alone and no authentication is recorded.
+// its sign-in recorded, and the authentication it recorded. With
+// emailMatchOnly the user is matched by email alone and no authentication
+// is recorded.
 // It also reports whether the user is new, and whether this is an invited
 // user's first sign-in.
-func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (user *core.Record, isNew, isInvite bool, err error) {
+func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (user, auth *core.Record, isNew, isInvite bool, err error) {
 	signedIn := signedInFields(ip)
 
 	// Someone has signed in with this identity before. External ids are only
 	// unique within one kind of provider, so match on the provider name too.
-	var auth *core.Record
 	if !emailMatchOnly {
 		var err error
 		auth, err = tx.FindFirstRecordByFilter("user_authentications",
 			"providerId = {:subject} && userId.teamId = {:teamId} && authenticationProviderId.name = {:name}",
 			dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, false, err
+			return nil, nil, false, false, err
 		}
 	}
 	if auth != nil {
 		user, err := tx.FindRecordById("users", auth.GetString("userId"))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, false, err
+			return nil, nil, false, false, err
 		}
 		if user != nil && user.GetDateTime("deletedAt").IsZero() {
 			// The provider moved (eg a new Google Workspace domain):
@@ -364,19 +372,19 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			auth.Set("authenticationProviderId", provider.Id)
 			setTokens(auth, p)
 			if err := tx.Save(auth); err != nil {
-				return nil, false, false, err
+				return nil, nil, false, false, err
 			}
 			if p.EmailVerified {
 				user.Set("email", p.Email)
 			}
 			user.Load(signedIn)
-			return user, false, false, tx.Save(user)
+			return user, auth, false, false, tx.Save(user)
 		}
 
 		// The user was deleted: drop the stale authentication and carry on
 		// as a new sign-in (outline/outline#2022).
 		if err := tx.Delete(auth); err != nil {
-			return nil, false, false, err
+			return nil, nil, false, false, err
 		}
 	}
 
@@ -384,23 +392,23 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 	// signed in with another provider before.
 	user, err = findUserByEmail(tx, team.Id, p.Email)
 	if err != nil {
-		return nil, false, false, err
+		return nil, nil, false, false, err
 	}
 	domains, err := AllowedDomains(tx, team.Id)
 	if err != nil {
-		return nil, false, false, err
+		return nil, nil, false, false, err
 	}
 
 	// Unverified emails cannot match an existing user or pass allowed domains.
 	if !p.EmailVerified && (user != nil || len(domains) > 0) {
-		return nil, false, false, errInvalidAuthentication(fmt.Sprintf(
+		return nil, nil, false, false, errInvalidAuthentication(fmt.Sprintf(
 			"Your email address has not been verified by %s. Please verify your email and try signing in again.",
 			p.ProviderDisplayName))
 	}
 
 	// Matching by email alone needs an existing user or allowed domains.
 	if emailMatchOnly && user == nil && len(domains) == 0 {
-		return nil, false, false, errInvalidAuthentication("No matching user for email or allowed domain")
+		return nil, nil, false, false, errInvalidAuthentication("No matching user for email or allowed domain")
 	}
 
 	if user != nil {
@@ -411,10 +419,10 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		isNew = true
 		if team.GetBool("inviteRequired") {
 			tx.Logger().Info("Sign in without invitation", "teamId", team.Id, "email", p.Email)
-			return nil, false, false, errInviteRequired()
+			return nil, nil, false, false, errInviteRequired()
 		}
 		if !domainAllowedIn(domains, p.Email) {
-			return nil, false, false, errDomainNotAllowed()
+			return nil, nil, false, false, errDomainNotAllowed()
 		}
 		role := team.GetString("defaultUserRole")
 		if isNewTeam {
@@ -427,14 +435,14 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			language = cfg.DefaultLanguage
 		}
 		if user, err = records.NewIn(tx, "users"); err != nil {
-			return nil, false, false, err
+			return nil, nil, false, false, err
 		}
 		user.Load(map[string]any{
 			"email":     p.Email,
 			"language":  language,
 			"role":      role,
 			"teamId":    team.Id,
-			"jwtSecret": security.RandomStringWithAlphabet(128, "0123456789abcdef"),
+			"jwtSecret": NewJWTSecret(),
 		})
 	}
 
@@ -444,20 +452,20 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 	}
 	user.Load(signedIn)
 	if err := tx.Save(user); err != nil {
-		return nil, false, false, err
+		return nil, nil, false, false, err
 	}
 	if emailMatchOnly {
-		return user, isNew, isInvite, nil
+		return user, nil, isNew, isInvite, nil
 	}
 
 	if auth, err = records.NewIn(tx, "user_authentications"); err != nil {
-		return nil, false, false, err
+		return nil, nil, false, false, err
 	}
 	auth.Set("userId", user.Id)
 	auth.Set("authenticationProviderId", provider.Id)
 	auth.Set("providerId", p.Subject)
 	setTokens(auth, p)
-	return user, isNew, isInvite, tx.Save(auth)
+	return user, auth, isNew, isInvite, tx.Save(auth)
 }
 
 // signedInFields are the user fields a sign-in from ip updates

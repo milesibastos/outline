@@ -16,6 +16,7 @@ import (
 // can sign in, optionally only those with one of DISCORD_SERVER_ROLES, and
 // the workspace takes the server's name and icon.
 var discordSpec = providerSpec{
+	oauthClient: true,
 	authOptions: []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "none")},
 	configure: func(provider pbauth.Provider) {
 		if discordServer(provider) != "" {

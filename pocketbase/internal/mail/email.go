@@ -57,7 +57,7 @@ type Config struct {
 }
 
 // ConfigFromEnv reads Config from the environment. The translations are
-// looked up from the working directory and its parent.
+// looked up under WEB_ROOT, or else from the working directory and its parent.
 func ConfigFromEnv() Config {
 	return Config{
 		URL:             strings.TrimRight(os.Getenv("URL"), "/"),
