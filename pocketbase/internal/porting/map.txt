@@ -108,7 +108,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls poc
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
-ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory; the router matches paths exactly, so normalizePath has no port
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -200,7 +200,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go pocketbase/internal/onboarding
-partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go server/sidecar/content.ts # tests: Go side in documents/commands_node_test.go, Markdown edits in server/sidecar/commands.test.ts; images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments, which copies only base64 images on update; files.CopyToAttachments can copy them)
+partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go server/sidecar/content.ts # tests: Go side in documents/commands_node_test.go, Markdown edits in server/sidecar/commands.test.ts; documentUpdater does not copy images in the text to attachments yet (TextHelper.replaceImagesWithAttachments, which copies only base64 images on update; files.CopyToAttachments can copy them); for create the copy is in the route (see server/routes/api/documents/**)
 ported  server/commands/personalCollectionLoader.ts pocketbase/internal/collections/personal.go
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
@@ -272,7 +272,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections # collections.test.ts is the *_node_test.go files
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not convert bare embed URLs to links yet (convertBareUrlsToEmbedMarkdown)
+partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not copy images in the text to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it; skip it under documents.WithTextAsSent, as the MCP tool and the onboarding guides do)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list matches names and emails ignoring case and accents with api.UnaccentContains; the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups

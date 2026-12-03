@@ -18,6 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -205,7 +206,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
-		u := content.Update{Content: content.EmptyDoc, Markdown: *f.text, EditMode: content.EditReplace}
+		text := *f.text
+		if asSent, _ := r.E.Request.Context().Value(textAsSentKey{}).(bool); !asSent {
+			text = links.ConvertBareEmbedURLs(text)
+		}
+		u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
 		if applied, err = h.applyText(r, u); err != nil {
 			return err
 		}
@@ -404,6 +409,18 @@ type sourceMetadataKey struct{}
 // MCP create_document tool) set it.
 func WithSourceMetadata(ctx context.Context, meta map[string]any) context.Context {
 	return context.WithValue(ctx, sourceMetadataKey{}, meta)
+}
+
+type textAsSentKey struct{}
+
+// WithTextAsSent returns ctx for a documents.create that takes its text as
+// sent, as documentCreator does: the text preprocessing that only the Node
+// route does (convertBareUrlsToEmbedMarkdown, and replaceImagesWithAttachments
+// once ported) is skipped. The MCP create_document tool sets it, as the Node
+// tool calls documentCreator directly, and so do the onboarding guides, which
+// Node saves with Document.createWithCtx.
+func WithTextAsSent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, textAsSentKey{}, true)
 }
 
 // newDocument builds a draft of the actor with the request's fields and
