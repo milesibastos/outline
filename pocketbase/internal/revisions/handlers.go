@@ -286,6 +286,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
 	// Document.findByPk with rejectOnEmpty: unlike documents.Load, a
 	// missing document (deleted, or a template) is not found.
 	rec, err := documents.Find(r.E.App, rev.GetString("documentId"), false)

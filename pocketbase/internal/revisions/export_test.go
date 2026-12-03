@@ -102,7 +102,8 @@ func TestExportTextBundle(t *testing.T) {
 	if err := json.Unmarshal([]byte(entries[bundle+"/info.json"]), &info); err != nil {
 		t.Fatal(err)
 	}
-	if info["type"] != "net.daringfireball.markdown" || !strings.HasSuffix(info["sourceURL"].(string), "/history/"+rev.Id) {
+	source, _ := info["sourceURL"].(string)
+	if info["type"] != "net.daringfireball.markdown" || !strings.HasSuffix(source, "/history/"+rev.Id) {
 		t.Fatalf("unexpected info %v", info)
 	}
 
@@ -114,6 +115,13 @@ func TestExportTextBundle(t *testing.T) {
 	entries = testutil.Unzip(t, f.export(t, f.member, "application/x-textbundle", plain.Id).Expect(t, http.StatusOK))
 	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{"plain-export.textbundle/info.json", "plain-export.textbundle/text.markdown"}) {
 		t.Fatalf("unexpected entries %v", got)
+	}
+
+	// Unlike documents.export, a TextBundle asked for along with Markdown
+	// is streamed.
+	res = f.export(t, f.member, "text/markdown, application/x-textbundle", plain.Id).Expect(t, http.StatusOK)
+	if got := res.Header().Get("Content-Disposition"); got != `attachment; filename="plain-export.textpack"` {
+		t.Fatalf("unexpected disposition %q", got)
 	}
 }
 

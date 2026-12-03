@@ -45,6 +45,42 @@ const (
 	maxSignedURLSeconds = float64(math.MaxInt64 / int64(time.Second))
 )
 
+// ExportRevision is the export of revisions.export: revision rev of
+// document d as markdown, or as a file in the format the Accept header
+// asks for. It differs from documents.export as Node's does: PDF is
+// refused before Markdown, a TextBundle is preferred to Markdown,
+// attachment URLs are not signed, HTML inlines no images, and a TextBundle
+// points at the revision's history page.
+func ExportRevision(r *service.Request, deps service.Deps, d, rev *core.Record) error {
+	accept := r.E.Request.Header.Get("Accept")
+	format := exportFormat(accept)
+	if format != "html" && strings.Contains(accept, "application/pdf") {
+		return pdfUnavailable()
+	}
+
+	// Node streams a TextBundle whenever one is asked for, even along with
+	// Markdown, which documents.export prefers.
+	if format == "outline-markdown" && strings.Contains(accept, "application/x-textbundle") {
+		format = "textbundle"
+	}
+
+	// DocumentHelper.toProsemirror of a revision: its content, else its
+	// text.
+	data, err := content.DocumentData(r.Ctx, deps.Content, storedContent(rev), "", rev.GetString("text"))
+	if err != nil {
+		return err
+	}
+	return exportFile(r, deps, exported{
+		format:     format,
+		model:      rev,
+		document:   d,
+		revisionID: rev.Id,
+		data:       data,
+		fileName:   urls.Slugify(rev.GetString("title")),
+		modified:   rev.GetDateTime("updatedAt").Time(),
+	})
+}
+
 // exportFormat is the file operation format the Accept header asks for, ""
 // for none.
 func exportFormat(accept string) string {
@@ -117,50 +153,27 @@ func pdfUnavailable() error {
 	return api.IncorrectEditionError("PDF export is not available in the community edition")
 }
 
-// ExportRevision is the export of revisions.export: revision rev of
-// document d as markdown, or as a file in the format the Accept header
-// asks for. It differs from documents.export as Node's does: PDF is
-// refused before Markdown, attachment URLs are not signed, HTML inlines no
-// images, and a TextBundle points at the revision's history page.
-func ExportRevision(r *service.Request, deps service.Deps, d, rev *core.Record) error {
-	accept := r.E.Request.Header.Get("Accept")
-	format := exportFormat(accept)
-	if format != "html" && strings.Contains(accept, "application/pdf") {
-		return pdfUnavailable()
-	}
-	// DocumentHelper.toProsemirror of a revision: its content, else its
-	// text.
-	data, err := content.DocumentData(r.Ctx, deps.Content, storedContent(rev), "", rev.GetString("text"))
-	if err != nil {
-		return err
-	}
-	return exportFile(r, deps, exported{
-		format:     format,
-		model:      rev,
-		document:   d,
-		revisionID: rev.Id,
-		data:       data,
-		fileName:   urls.Slugify(rev.GetString("title")),
-		modified:   rev.GetDateTime("updatedAt").Time(),
-	})
-}
-
 // exported is a document, or a revision of one, exported as a single file.
 type exported struct {
 	// format is the exportFormat of the Accept header, "" for markdown
 	// returned as JSON.
 	format string
+
 	// model is the document or revision whose title, icon and content are
 	// exported, and document is the document, whose preferences apply.
 	model, document *core.Record
+
 	// revisionID is the revision's id, "" for a document.
 	revisionID string
 	data       content.Data
+
 	// fileName is the file's name without its extension.
 	fileName string
 	modified time.Time
+
 	// signedURLs signs the attachment URLs in markdown for that long.
 	signedURLs time.Duration
+
 	// inlineImages inlines small images in HTML as data URIs.
 	inlineImages bool
 }
@@ -401,6 +414,7 @@ func textBundleInfoJSON(baseURL string, d *core.Record, revisionID string) []byt
 	if revisionID != "" {
 		source += "/history/" + revisionID
 	}
+
 	// A struct keeps Outline's key order.
 	info, _ := json.MarshalIndent(struct {
 		Version           int    `json:"version"`
