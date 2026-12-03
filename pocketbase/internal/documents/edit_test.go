@@ -77,7 +77,9 @@ func TestCreate(t *testing.T) {
 		t.Fatalf("expected the child under its parent: %+v", nodes)
 	}
 
-	member.Post("/api/documents.create", map[string]any{"templateId": first.Id}).Expect(t, http.StatusBadRequest)
+	// A document that is not a template is no template to read
+	// (authorize with null).
+	member.Post("/api/documents.create", map[string]any{"templateId": first.Id}).Expect(t, http.StatusForbidden)
 }
 
 func TestUpdate(t *testing.T) {

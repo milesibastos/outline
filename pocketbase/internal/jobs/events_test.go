@@ -69,14 +69,14 @@ func TestEventsAreQueuedInTheChangesTransaction(t *testing.T) {
 
 // A processor with shouldQueue only gets a job for the events it accepts,
 // and shouldQueue sees the publishing transaction's app.
-func TestProcessorIfFiltersEvents(t *testing.T) {
+func TestProcessorShouldQueueFiltersEvents(t *testing.T) {
 	app := newApp(t)
 	q := newQueue(t, app)
 	var seen atomic.Int32
-	q.ProcessorIf("PickyProcessor", []string{"*"}, func(tx core.App, ev events.Event) bool {
+	q.ProcessorWith("PickyProcessor", []string{"*"}, jobs.ProcessorOptions{ShouldQueue: func(tx core.App, ev events.Event) bool {
 		seen.Add(1)
 		return tx != nil && ev.ModelID == "wanted"
-	}, func(context.Context, core.App, events.Event) error { return nil })
+	}}, func(context.Context, core.App, events.Event) error { return nil })
 	q.Processor("AllProcessor", []string{"*"}, func(context.Context, core.App, events.Event) error { return nil })
 
 	for _, id := range []string{"wanted", "other"} {
