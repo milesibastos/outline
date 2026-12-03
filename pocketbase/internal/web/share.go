@@ -20,9 +20,8 @@ import (
 )
 
 // This file ports the public share pages of server/routes/shares.ts and
-// renderShare in server/routes/app.ts. Not ported yet: the content rendered
-// into the page for bots (DocumentHelper.toStaticHTML), which needs a
-// static HTML conversion from the sidecar.
+// renderShare in server/routes/app.ts, with the content rendered into the
+// page for bots (renderShareContent, present.StaticHTML).
 
 // markdownLinkExpiry is how long the attachment links of a share's markdown
 // form work (signedUrls: 86400).
