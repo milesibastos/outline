@@ -31,8 +31,10 @@ const (
 // UserProps is UploadUserAvatarTask's payload.
 type UserProps struct {
 	UserID string `json:"userId"`
+
 	// AvatarURL is the avatar's URL at the sign-in provider.
 	AvatarURL string `json:"avatarUrl"`
+
 	// UserAuthenticationID, when set, is the user's sign-in whose access
 	// token authorizes the download, for providers that require one.
 	UserAuthenticationID string `json:"userAuthenticationId,omitempty"`
@@ -47,6 +49,9 @@ type TeamProps struct {
 // Register registers AvatarProcessor and the two upload tasks on q. They
 // store files with storage, under cfg's limits and download client.
 func Register(q *jobs.Queue, cfg files.Config, storage *files.Storage) {
+	// Defaults once, so every copy shares one download client and its
+	// connection pool.
+	cfg.WithDefaults()
 	u := &uploader{cfg: cfg, storage: storage}
 	opts := jobs.TaskOptions{MaxAttempts: 3}
 	jobs.Define(q, UploadUserAvatarTask, opts, u.uploadUserAvatar)
@@ -58,6 +63,7 @@ func Register(q *jobs.Queue, cfg files.Config, storage *files.Storage) {
 			if ev.Name == "users.create" {
 				collection, id, task = "users", ev.UserID, UploadUserAvatarTask
 			}
+
 			// The user or team may have been deleted before this runs.
 			rec, err := records.FindByPk(app, collection, id, false)
 			if rec == nil || err != nil || rec.GetString("avatarUrl") == "" {
@@ -141,8 +147,11 @@ func (u *uploader) uploadTeamAvatar(ctx context.Context, app core.App, p TeamPro
 
 // copy stores the image at url, downloaded with header, as an avatar
 // attachment of owner named name, and sets target's avatarUrl to it. A file
-// that could not be copied changes nothing.
+// that could not be copied changes nothing, and neither does a copy whose
+// target was deleted, or given another avatar, during the download: that
+// copy is deleted.
 func (u *uploader) copy(ctx context.Context, app core.App, owner, target *core.Record, name, url string, header http.Header) error {
+	previous := target.GetString("avatarUrl")
 	actor := &files.Actor{ID: owner.Id, TeamID: owner.GetString("teamId")}
 	attachment, err := files.NewCreator(app, u.cfg, u.storage).CreateFromURL(ctx, actor, name, url, files.PresetAvatar, header)
 	if attachment == nil || err != nil {
@@ -152,14 +161,35 @@ func (u *uploader) copy(ctx context.Context, app core.App, owner, target *core.R
 	// The download took a while and a save writes every field, so the
 	// target is reloaded in the save's transaction rather than write back
 	// what changed meanwhile.
-	return app.RunInTransaction(func(tx core.App) error {
-		fresh, err := tx.FindRecordById(target.Collection(), target.Id)
+	saved := false
+	err = app.RunInTransaction(func(tx core.App) error {
+		fresh, err := records.FindByPk(tx, target.Collection().Name, target.Id, false)
 		if err != nil {
 			return err
 		}
+
+		// A deleted user has had its avatar removed, and an avatar set
+		// meanwhile is newer than this copy.
+		if fresh == nil || fresh.GetString("avatarUrl") != previous {
+			return nil
+		}
 		fresh.Set("avatarUrl", files.RedirectURL(attachment.Id))
-		return tx.SaveWithContext(ctx, fresh)
+		if err := tx.SaveWithContext(ctx, fresh); err != nil {
+			return err
+		}
+		saved = true
+		return nil
 	})
+	if saved && err == nil {
+		return nil
+	}
+
+	// Nothing points at the copy, so it would never be deleted.
+	props := files.DeleteAttachmentProps{TeamID: attachment.GetString("teamId"), AttachmentID: attachment.Id}
+	if delErr := files.DeleteAttachment(app, props); delErr != nil {
+		app.Logger().Warn("Failed to delete an unused avatar copy", "attachmentId", attachment.Id, "error", delErr)
+	}
+	return err
 }
 
 // mustFind is findByPk with rejectOnEmpty: a missing or deleted record

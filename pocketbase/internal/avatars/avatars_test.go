@@ -9,6 +9,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/avatars"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -32,13 +33,53 @@ type recorder struct {
 	testutil.Web
 	mu   sync.Mutex
 	auth []string
+
+	// during, when set, runs once while the next request is in flight, as
+	// a change made during the download.
+	during    func() error
+	duringErr error
 }
 
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.mu.Lock()
 	r.auth = append(r.auth, req.Header.Get("Authorization"))
+	during := r.during
+	r.during = nil
 	r.mu.Unlock()
+	if during != nil {
+		err := during()
+		r.mu.Lock()
+		r.duringErr = err
+		r.mu.Unlock()
+	}
 	return r.Web.RoundTrip(req)
+}
+
+// changeDuringDownload makes the next download first change field of r to
+// value.
+func (f *fixture) changeDuringDownload(t *testing.T, r *core.Record, field string, value any) {
+	t.Helper()
+	f.web.mu.Lock()
+	defer f.web.mu.Unlock()
+	f.web.during = func() error {
+		fresh, err := f.app.FindRecordById(r.Collection(), r.Id)
+		if err != nil {
+			return err
+		}
+		fresh.Set(field, value)
+		return f.app.Save(fresh)
+	}
+}
+
+// checkDuring fails the test when the change made during the download
+// failed.
+func (f *fixture) checkDuring(t *testing.T) {
+	t.Helper()
+	f.web.mu.Lock()
+	defer f.web.mu.Unlock()
+	if f.web.duringErr != nil {
+		t.Fatal(f.web.duringErr)
+	}
 }
 
 type fixture struct {
@@ -169,6 +210,49 @@ func TestUploadUserAvatarTask(t *testing.T) {
 		}
 		if n := testutil.Count(t, f.app, "attachments"); n != 0 {
 			t.Fatalf("%d attachments", n)
+		}
+	})
+
+	t.Run("keeps an avatar set during the download", func(t *testing.T) {
+		f := setup(t)
+		custom := "https://example.com/custom.png"
+		f.changeDuringDownload(t, f.user, "avatarUrl", custom)
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
+		f.checkDuring(t)
+		if got := f.reload(t, f.user).GetString("avatarUrl"); got != custom {
+			t.Fatalf("avatarUrl %q", got)
+		}
+		if n := testutil.Count(t, f.app, "attachments"); n != 0 {
+			t.Fatalf("kept %d unused attachments", n)
+		}
+	})
+
+	t.Run("gives no avatar to a user deleted during the download", func(t *testing.T) {
+		f := setup(t)
+		f.changeDuringDownload(t, f.user, "deletedAt", types.NowDateTime())
+		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL})
+		f.checkDuring(t)
+		if got := f.reload(t, f.user).GetString("avatarUrl"); got != "" {
+			t.Fatalf("avatarUrl %q", got)
+		}
+		if n := testutil.Count(t, f.app, "attachments"); n != 0 {
+			t.Fatalf("kept %d unused attachments", n)
+		}
+	})
+}
+
+func TestUploadTeamAvatarTask(t *testing.T) {
+	t.Run("keeps an avatar set during the download", func(t *testing.T) {
+		f := setup(t)
+		custom := "https://example.com/logo.png"
+		f.changeDuringDownload(t, f.team, "avatarUrl", custom)
+		f.enqueue(t, avatars.UploadTeamAvatarTask, avatars.TeamProps{TeamID: f.team.Id, AvatarURL: avatarURL})
+		f.checkDuring(t)
+		if got := f.reload(t, f.team).GetString("avatarUrl"); got != custom {
+			t.Fatalf("avatarUrl %q", got)
+		}
+		if n := testutil.Count(t, f.app, "attachments"); n != 0 {
+			t.Fatalf("kept %d unused attachments", n)
 		}
 	})
 }

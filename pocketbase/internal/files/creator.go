@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/core"
@@ -57,16 +58,14 @@ func (c *Creator) CreateFromURL(ctx context.Context, actor *Actor, name, rawURL 
 	return rec, nil
 }
 
-// RedirectID is the attachment id of a RedirectURL, or "" when url is not
-// one.
+// RedirectID is the attachment id of a RedirectURL, in the lowercase form
+// ids are stored in, or "" when url is not one.
 func RedirectID(url string) string {
 	if m := redirectURL.FindStringSubmatch(url); m != nil {
-		return m[1]
+		return strings.ToLower(m[1])
 	}
 	return ""
 }
-
-var redirectURL = regexp.MustCompile(`attachments\.redirect\?id=([0-9a-fA-F-]{36})`)
 
 // DetectImageType is ImageHelper.detectType: the content type and file
 // extension of a PNG, JPEG, GIF or WebP image, or empty strings.
@@ -83,3 +82,7 @@ func DetectImageType(body []byte) (contentType, extension string) {
 	}
 	return "", ""
 }
+
+// redirectURL matches a RedirectURL and captures its attachment id, which
+// ends the URL or its id parameter.
+var redirectURL = regexp.MustCompile(`attachments\.redirect\?id=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:$|[&#])`)

@@ -256,6 +256,18 @@ func TestUserUpdatedProcessor(t *testing.T) {
 		}
 	})
 
+	t.Run("does not send a security notice when the team was deleted", func(t *testing.T) {
+		f := setupProcessors(t)
+		testutil.Set(t, f.app, f.team, "deletedAt", types.NowDateTime())
+		f.publish(t, "users.update", f.user, &events.Changes{
+			Attributes: map[string]any{"email": "new@example.com"},
+			Previous:   map[string]any{"email": "ada@example.com"},
+		})
+		if n := len(f.queued(t, "EmailTask", "EmailUpdatedEmail")); n != 0 {
+			t.Fatalf("%d notices queued", n)
+		}
+	})
+
 	t.Run("does not send a security notice when the email did not change", func(t *testing.T) {
 		f := setupProcessors(t)
 		f.publish(t, "users.update", f.user, &events.Changes{

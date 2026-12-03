@@ -83,13 +83,14 @@ func sendEmailUpdatedEmail(app core.App, cfg auth.Config, ev events.Event) error
 		return nil
 	}
 
-	// The user may have been deleted since, and the team keeps its name.
+	// The user may have been deleted since. Like the withTeam scope's
+	// required include, a deleted or missing team sends nothing.
 	user, err := records.FindByPk(app, collectionName, ev.UserID, true)
 	if user == nil || err != nil {
 		return err
 	}
-	team, err := app.FindRecordById("teams", user.GetString("teamId"))
-	if err != nil {
+	team, err := records.FindByPk(app, "teams", user.GetString("teamId"), false)
+	if team == nil || err != nil {
 		return err
 	}
 	return mail.Schedule(app, &mail.EmailUpdatedEmail{

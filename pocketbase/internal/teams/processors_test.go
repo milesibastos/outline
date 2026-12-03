@@ -31,6 +31,7 @@ func TestApiKeyCleanupProcessor(t *testing.T) {
 			outsider: key(testutil.User(t, app, other, "outsider@example.com", "member")),
 		}
 	}
+
 	// update publishes teams.update with membersCanCreateApiKey changing
 	// from !allowed to allowed, and waits for the processor.
 	update := func(t *testing.T, app core.App, team *core.Record, allowed bool) {

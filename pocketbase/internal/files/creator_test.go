@@ -1,6 +1,7 @@
 package files_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -27,6 +28,9 @@ func TestRedirectID(t *testing.T) {
 	for url, want := range map[string]string{
 		files.RedirectURL(id): id,
 		"https://docs.example.com/api/attachments.redirect?id=" + id + "&x=1": id,
+		"/api/attachments.redirect?id=" + strings.ToUpper(id):                 id,
+		"/api/attachments.redirect?id=" + id + "0":                            "",
+		"/api/attachments.redirect?id=" + strings.Repeat("-", 36):             "",
 		"/api/attachments.redirect?id=../secret":                              "",
 		"https://example.com/avatar.png":                                      "",
 	} {
