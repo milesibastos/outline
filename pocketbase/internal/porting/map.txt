@@ -181,7 +181,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go pocketbase/internal/onboarding
-partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
+partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go server/sidecar/content.ts # tests: Go side in documents/commands_node_test.go, Markdown edits in server/sidecar/commands.test.ts; images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it)
 ported  server/commands/personalCollectionLoader.ts pocketbase/internal/collections/personal.go
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go

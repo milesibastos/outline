@@ -35,6 +35,9 @@ type Stub struct {
 
 	// OnRestoreRevision, when set, runs first in each RestoreRevision.
 	OnRestoreRevision func(RevisionRestore)
+
+	// OnApplyUpdate, when set, runs first in each ApplyUpdate.
+	OnApplyUpdate func(Update)
 }
 
 type node struct {
@@ -318,6 +321,9 @@ func (s *Stub) NotionToProsemirror(_ context.Context, blocks any) (Data, error) 
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
+	if s.OnApplyUpdate != nil {
+		s.OnApplyUpdate(u)
+	}
 	current := u.Text
 	if len(u.Content) > 0 {
 		current, _ = plainText(u.Content)
