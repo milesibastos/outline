@@ -342,7 +342,8 @@ func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 		text = joinParagraphs(u.Markdown, current)
 	case EditPatch:
 		if !strings.Contains(current, u.FindText) {
-			return nil, &Error{Status: 400, ID: "validation_error", Message: "findText not found"}
+			// The message of MarkdownEditHelper, which the sidecar answers with.
+			return nil, &Error{Status: 400, ID: "validation_error", Message: "The specified text was not found in the document"}
 		}
 		text = strings.Replace(current, u.FindText, u.Markdown, 1)
 	}

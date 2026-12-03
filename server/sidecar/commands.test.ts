@@ -6,7 +6,8 @@
  * and the edit mode. The Go side of the commands is tested in
  * pocketbase/internal/documents/commands_node_test.go.
  *
- * The cases are copied unchanged. The shims below give the factories,
+ * The cases are copied unchanged, except that the mentioned user of the
+ * documentCreator case has no name here. The shims below give the factories,
  * withContext, documentUpdater and the DocumentHelper calls they use the
  * same shapes, built on the sidecar's functions instead of the database.
  */
@@ -24,12 +25,7 @@ import {
   ProsemirrorHelper,
   type MentionAttrs,
 } from "@server/models/helpers/ProsemirrorHelper";
-import {
-  applyMarkdownUpdate,
-  markdownToProsemirror,
-  prosemirrorToMarkdown,
-  toNode,
-} from "./content";
+import { applyMarkdownUpdate, markdownToProsemirror, toNode } from "./content";
 
 /** A stored document, as far as the commands read and write it. */
 interface Document {
@@ -49,6 +45,10 @@ interface User {
 }
 
 const documents = new Map<string, Document>();
+
+afterEach(() => {
+  documents.clear();
+});
 
 /** buildUser: a user of a new team, or of the given one. */
 const buildUser = async (
@@ -93,13 +93,11 @@ const DocumentHelper = {
       text: document.text,
     }),
 
+  /** As prosemirrorToMarkdown serializes it, without a title. */
   toMarkdown: async (
     document: Document,
     _options?: { includeTitle: boolean }
-  ) =>
-    prosemirrorToMarkdown(
-      DocumentHelper.toProsemirror(document).toJSON() as ProsemirrorData
-    ),
+  ) => ProsemirrorHelper.toMarkdown(DocumentHelper.toProsemirror(document)),
 
   parseMentions: (document: Document, options?: Partial<MentionAttrs>) =>
     ProsemirrorHelper.parseMentions(

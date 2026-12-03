@@ -13,7 +13,9 @@ package documents_test
 // out; imports set their metadata in internal/imports.
 
 import (
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -24,10 +26,16 @@ import (
 )
 
 // onApplyUpdate runs fn first in each of the stub sidecar's ApplyUpdate
-// calls until the test ends.
+// calls until the test ends, after any hook set before it.
 func (f *fixture) onApplyUpdate(t *testing.T, fn func(content.Update)) {
-	f.stub.OnApplyUpdate = fn
-	t.Cleanup(func() { f.stub.OnApplyUpdate = nil })
+	prev := f.stub.OnApplyUpdate
+	f.stub.OnApplyUpdate = func(u content.Update) {
+		if prev != nil {
+			prev(u)
+		}
+		fn(u)
+	}
+	t.Cleanup(func() { f.stub.OnApplyUpdate = prev })
 }
 
 // sidecarActors records the actor of each text update sent to the
@@ -91,14 +99,14 @@ func TestNodeDocumentCreator(t *testing.T) {
 		})
 
 		t.Run("should create document as draft when publish is false", func(t *testing.T) {
-			data := create(t, map[string]any{"title": "Draft Document", "collectionId": f.open.Id, "publish": false})
+			data := create(t, map[string]any{"title": "Draft Document", "text": "Draft content", "collectionId": f.open.Id, "publish": false})
 			if data["publishedAt"] != nil {
 				t.Fatalf("publishedAt = %v", data["publishedAt"])
 			}
 		})
 
 		t.Run("should publish document when publish is true", func(t *testing.T) {
-			data := create(t, map[string]any{"title": "Published Document", "collectionId": f.open.Id, "publish": true})
+			data := create(t, map[string]any{"title": "Published Document", "text": "Published content", "collectionId": f.open.Id, "publish": true})
 			if data["publishedAt"] == nil {
 				t.Fatal("expected publishedAt")
 			}
@@ -153,10 +161,10 @@ func TestNodeDocumentUpdater(t *testing.T) {
 	}
 
 	// The sidecar attributes the mentions; Go sends it the writer in every
-	// mode.
+	// mode, and saves the collaborative state it returns with the content.
 	for _, mode := range []string{"replace", "append", "prepend", "patch"} {
 		t.Run("should attribute new mentions and preserve existing actors in "+mode+" mode", func(t *testing.T) {
-			d := f.doc(t, f.open, f.admin, "Mentions", map[string]any{"text": "replace me", "content": nil})
+			d := f.doc(t, f.open, f.admin, "Mentions", map[string]any{"text": "replace me", "content": nil, "state": stubState(t, "replace me")})
 			actors := f.sidecarActors(t)
 			body := map[string]any{"id": d.Id, "text": "@[Writer](mention://user/" + f.member.Id + ")", "editMode": mode}
 			if mode == "patch" {
@@ -165,6 +173,24 @@ func TestNodeDocumentUpdater(t *testing.T) {
 			update(t, f.member, body)
 			if !slices.Equal(*actors, []string{f.member.Id}) {
 				t.Fatalf("sidecar actors = %v, want the writer", *actors)
+			}
+			got := f.find(t, "documents", d.Id)
+			if got.GetString("state") == "" {
+				t.Fatal("expected collaborative state to be persisted")
+			}
+			state, err := f.stub.StateToProsemirror(t.Context(), got.GetString("state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fromState, saved any
+			if err := json.Unmarshal(state, &fromState); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(got.GetString("content")), &saved); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(fromState, saved) {
+				t.Fatalf("state = %s, content = %s", state, got.GetString("content"))
 			}
 		})
 	}
@@ -233,7 +259,7 @@ func TestNodeDocumentUpdater(t *testing.T) {
 			d := f.doc(t, f.open, f.admin, "Doc", map[string]any{"text": "Hello world", "content": nil})
 			f.as(t, f.member).Post("/api/documents.update", map[string]any{
 				"id": d.Id, "text": "x", "editMode": "patch", "findText": "absent",
-			}).ExpectError(t, http.StatusBadRequest, "findText not found")
+			}).ExpectError(t, http.StatusBadRequest, "The specified text was not found in the document")
 			if got := f.find(t, "documents", d.Id).GetString("text"); got != "Hello world" {
 				t.Fatalf("text = %q", got)
 			}
