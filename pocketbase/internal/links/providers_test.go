@@ -125,6 +125,27 @@ func TestUnfurlProviders(t *testing.T) {
 	if first.calls != calls+3 {
 		t.Errorf("calls = %d, want %d: an unrelated update cleared the unfurls", first.calls, calls+3)
 	}
+
+	// Linking an account, such as Figma's, clears the user's unfurls and
+	// keeps the other members'.
+	other := testutil.NewClient(t, app, handler, testutil.User(t, app, team, "other@acme.test", "member"))
+	other.Post("/api/urls.unfurl", map[string]any{"url": "https://git.test/acme/issues/1"}).Expect(t, http.StatusOK)
+	calls = first.calls
+	account := testutil.Save(t, app, "integrations", map[string]any{
+		"teamId": team.Id, "userId": member.Id, "service": "figma", "type": "linkedAccount",
+	})
+	post("https://git.test/acme/issues/1", http.StatusOK)
+	other.Post("/api/urls.unfurl", map[string]any{"url": "https://git.test/acme/issues/1"}).Expect(t, http.StatusOK)
+	if first.calls != calls+1 {
+		t.Errorf("calls = %d, want %d: linking an account cleared other users' unfurls or kept the user's", first.calls, calls+1)
+	}
+
+	// The copy of the account's avatar into its settings keeps them.
+	testutil.Set(t, app, account, "settings", map[string]any{"figma": map[string]any{"account": map[string]any{"avatarUrl": "/api/attachments.redirect"}}})
+	post("https://git.test/acme/issues/1", http.StatusOK)
+	if first.calls != calls+1 {
+		t.Errorf("calls = %d, want %d: a linked account's settings cleared the unfurls", first.calls, calls+1)
+	}
 }
 
 func TestAskProviders(t *testing.T) {
@@ -165,7 +186,7 @@ func TestUnfurlOvertakenByClear(t *testing.T) {
 
 			// An integration changes while the first unfurl runs.
 			if calls == 1 {
-				clearUnfurls(team.Id)
+				clearUnfurls(team.Id, "")
 			}
 			return Unfurl{"type": present.UnfurlTypeURL, "title": "Example"}, nil
 		},

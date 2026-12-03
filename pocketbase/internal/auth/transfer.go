@@ -7,10 +7,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
 )
@@ -64,10 +62,8 @@ func (h *handlers) transferRedirect(e *core.RequestEvent) error {
 		return h.fail(e, errAuth("Invalid token"))
 	}
 
-	// As updateActiveAt in Node, so the token cannot be used again.
-	if _, err := e.App.DB().Update("users",
-		dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": user.Id},
-	).Execute(); err != nil {
+	// updateActiveAt(ctx, true), so the token cannot be used again.
+	if err := updateUserActiveAt(e, user, true); err != nil {
 		return err
 	}
 	return h.startSession(e, account, team, service)

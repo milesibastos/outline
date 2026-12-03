@@ -23,7 +23,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
-	"github.com/milesibastos/outline/pocketbase/internal/vault"
+	"github.com/milesibastos/outline/pocketbase/internal/userauth"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -196,11 +196,11 @@ func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *
 		return true, false, nil
 	}
 
-	client := oauthClientFor(app, cfg, provider)
-	if client != nil {
-		err = refreshAccessTokenIfNeeded(ctx, app, cfg, client, a)
+	if client := oauthClientFor(app, cfg, provider); client != nil {
+		var accessToken string
+		accessToken, err = refreshAccessTokenIfNeeded(ctx, app, cfg, client, a)
 		if err == nil {
-			err = client.userInfo(ctx, storedToken(cfg, a, "accessToken"))
+			err = client.userInfo(ctx, accessToken)
 		}
 	}
 	if errors.Is(err, errAccessRevoked) {
@@ -221,45 +221,52 @@ func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *
 	return true, true, nil
 }
 
-// storedToken reads a token column of a user_authentications record. This
-// server stores tokens as they are, but those import-postgres copied from the
-// Node server are encrypted like its @Encrypted columns, so a value that
-// decrypts with SECRET_KEY is read decrypted.
-func storedToken(cfg Config, a *core.Record, field string) string {
-	stored := a.GetString(field)
-	var token string
-	if stored == "" || vault.Decrypt(cfg.SecretKey, stored, &token) != nil {
-		return stored
-	}
-	return token
-}
-
 // refreshAccessTokenIfNeeded is UserAuthentication.refreshAccessTokenIfNeeded:
 // an access token that expires within five minutes is exchanged with the
 // refresh token, when there is one. The new tokens are saved right away, as
-// the provider may have rotated the refresh token.
-func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, cfg Config, client *oauthClient, a *core.Record) error {
-	expiresAt := a.GetDateTime("expiresAt")
-	refreshToken := storedToken(cfg, a, "refreshToken")
-
+// the provider may have rotated the refresh token. It returns the access
+// token to use. The stored access token is only read when it is not
+// replaced, so a refresh can stand in for one that does not decrypt.
+func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, cfg Config, client *oauthClient, a *core.Record) (string, error) {
 	// Some providers send no expiry, in which case the token cannot be
 	// refreshed and is assumed valid until signed out.
-	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) || refreshToken == "" {
-		return nil
+	expiresAt := a.GetDateTime("expiresAt")
+	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) {
+		return userauth.AccessToken(a, cfg.SecretKey)
+	}
+	refreshToken, err := userauth.RefreshToken(a, cfg.SecretKey)
+	if err != nil {
+		return "", err
+	}
+	if refreshToken == "" {
+		return userauth.AccessToken(a, cfg.SecretKey)
 	}
 	app.Logger().Info("Refreshing expiring access token", "id", a.Id, "userId", a.GetString("userId"))
 	token, err := client.rotateToken(ctx, refreshToken)
 	if err != nil {
-		return err
+		return "", err
 	}
-	a.Set("accessToken", token.AccessToken)
-	a.Set("refreshToken", token.RefreshToken)
-	a.Set("expiresAt", token.Expiry)
-	if err := app.Save(a); err != nil {
-		return err
+
+	// The tokens are saved on the record as it is now: saving a would put
+	// back the fields it was read with (the provider, the scopes) over a
+	// sign-in made while the provider was asked.
+	err = app.RunInTransaction(func(tx core.App) error {
+		current, err := tx.FindRecordById("user_authentications", a.Id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		userauth.SetTokens(current, cfg.SecretKey, token.AccessToken, token.RefreshToken)
+		current.Set("expiresAt", token.Expiry)
+		return tx.Save(current)
+	})
+	if err != nil {
+		return "", err
 	}
 	app.Logger().Info("Successfully refreshed expired access token", "id", a.Id, "userId", a.GetString("userId"))
-	return nil
+	return token.AccessToken, nil
 }
 
 // oauthClient is the OAuthClient of a sign-in plugin: the endpoints and
@@ -339,23 +346,32 @@ func (c *oauthClient) userInfo(ctx context.Context, accessToken string) error {
 
 // rotateToken is OAuthClient.rotateToken: it exchanges the refresh token for
 // a new access token. The refresh token is kept when the provider returns
-// none. A refusal is errAccessRevoked.
+// none. As in Node, an error status with a JSON body is errAccessRevoked,
+// whatever its OAuth error (invalid_client included), while one whose body
+// is not JSON is an error to retry, as Node's response.json() fails first.
+// An outage (providerStatus) is an error to retry too.
 func (c *oauthClient) rotateToken(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, ssoHTTPClient)
 	token, err := c.config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 	var retrieveErr *oauth2.RetrieveError
-	if errors.As(err, &retrieveErr) && retrieveErr.Response != nil {
-		if statusErr := providerStatus(retrieveErr.Response); statusErr != nil {
-			return nil, statusErr
-		}
-
-		// Some servers answer a refused refresh with a success status and an
-		// OAuth error in the body.
-		if retrieveErr.ErrorCode != "" {
-			return nil, errAccessRevoked
-		}
+	if !errors.As(err, &retrieveErr) || retrieveErr.Response == nil {
+		return token, err
 	}
-	return token, err
+	statusErr := providerStatus(retrieveErr.Response)
+	switch {
+	case statusErr == nil && retrieveErr.ErrorCode == "":
+		return nil, err
+	case statusErr == nil:
+		// Some servers answer a refused refresh with a success status and
+		// an OAuth error in the body.
+		return nil, errAccessRevoked
+	case !errors.Is(statusErr, errAccessRevoked):
+		return nil, statusErr
+	case !json.Valid(retrieveErr.Body):
+		return nil, fmt.Errorf("%s answered %d without JSON: %w",
+			c.config.Endpoint.TokenURL, retrieveErr.Response.StatusCode, err)
+	}
+	return nil, errAccessRevoked
 }
 
 // providerStatus turns a provider's error status into an error. The Node

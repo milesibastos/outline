@@ -393,7 +393,9 @@ func childrenToDuplicate(r *service.Request, app core.App, d *core.Record, nodes
 	}
 	q := query{where: []dbx.Expression{dbx.HashExp{"documents.parentDocumentId": d.Id}, archived}}
 
-	// Without drafts, the default scope also leaves out trial imports.
+	// Without drafts, the default scope also leaves out trial imports. With
+	// them, only the actor's own drafts are copied, narrower than the drafts
+	// they can see as a member.
 	if drafts {
 		q.where = append(q.where, dbx.Or(isPublished, dbx.HashExp{"documents.createdById": r.Actor.ID()}))
 		q.includeDrafts = true
