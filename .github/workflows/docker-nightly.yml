@@ -7,8 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # The Node server's image is outline/outline's; this fork publishes the Go
-  # server's (pocketbase-publish.yml).
+  # Only outline/outline publishes the Node server's image (pocketbase-publish.yml here).
   publish:
     if: github.repository == 'outline/outline'
     uses: ./.github/workflows/docker-build.yml

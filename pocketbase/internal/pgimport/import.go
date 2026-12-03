@@ -34,6 +34,12 @@ type Options struct {
 	// filesystem, as files.Config.KeyPrefix.
 	FilesPrefix string
 
+	// AllowMissingColumns imports from a Postgres that lacks columns the
+	// collections have, leaving those fields empty. Without it such a
+	// Postgres is refused: it was migrated by an older Outline, whose newer
+	// migrations would have filled them.
+	AllowMissingColumns bool
+
 	// Log receives progress messages. Nil discards them.
 	Log io.Writer
 }
@@ -126,7 +132,7 @@ func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
 		return nil, err
 	}
 	r := &Report{}
-	plans, err := planTables(app, tables, r)
+	plans, err := planTables(app, tables, opts.AllowMissingColumns, r)
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +176,9 @@ func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
 
 // planTables maps each Outline table and column onto a collection and
 // field. A table or column without a counterpart is an error, as its data
-// would be lost.
-func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]tablePlan, error) {
-	var missing []string
+// would be lost. So is a field without a column, unless allowMissing.
+func planTables(app core.App, tables map[string][]sourceColumn, allowMissing bool, r *Report) ([]tablePlan, error) {
+	var missing, empty []string
 	var plans []tablePlan
 	names := make([]string, 0, len(tables))
 	for name := range tables {
@@ -221,13 +227,19 @@ func planTables(app core.App, tables map[string][]sourceColumn, r *Report) ([]ta
 		for _, f := range coll.Fields {
 			// The id of a table without one (group_users) is generated.
 			if !mapped[f.GetName()] && f.GetName() != core.FieldNameId && !filledByImport[name+"."+f.GetName()] {
-				r.Warnings = append(r.Warnings, fmt.Sprintf("%s.%s has no column in Postgres and stays empty", name, f.GetName()))
+				empty = append(empty, name+"."+f.GetName())
 			}
 		}
 		plans = append(plans, t)
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("Postgres has data with nowhere to go (is the PocketBase schema behind Outline's?): %s", strings.Join(missing, ", "))
+	}
+	if len(empty) > 0 && !allowMissing {
+		return nil, fmt.Errorf("Postgres has no column for %s: migrate it with this version's Outline first, or pass --allow-missing-columns to leave them empty", strings.Join(empty, ", "))
+	}
+	for _, f := range empty {
+		r.Warnings = append(r.Warnings, f+" has no column in Postgres and stays empty")
 	}
 	return plans, nil
 }

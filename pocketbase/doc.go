@@ -652,9 +652,10 @@ A deploy of the Node server moves with its data in one cutover. Postgres is
 only read, so going back is starting the Node server again:
 
  1. Bring the Node server to this repository's version, so that its
-    Postgres has the migrations the collections were generated from. Then
-    stop it (web and worker), so that nothing changes during the copy, and
-    back up Postgres (pg_dump) and its files.
+    Postgres has the migrations the collections were generated from (the
+    import refuses another schema). Then stop it (web and worker), so that
+    nothing changes during the copy, and back up Postgres (pg_dump) and its
+    files.
  2. Write .env from the Node server's settings. Keep URL, SECRET_KEY (it
     decrypts the integration secrets the import copies) and the sign-in
     providers, add SIDECAR_SECRET, and set DATABASE_URL to the Node
@@ -665,10 +666,8 @@ only read, so going back is starting the Node server again:
  3. Copy the data into the outline-data volume with the import service,
     as shown below. For local storage, mount the Node server's files
     (FILE_STORAGE_LOCAL_ROOT_DIR, or its volume's directory on the host).
-    It refuses a volume that already holds Outline records, then checks
-    the copy against Postgres (see Importing from Postgres) and exits with
-    an error if it does not match. After a failure, start again from an
-    empty volume (docker compose down -v).
+    It verifies the copy (see Importing from Postgres); after a failure,
+    start again from an empty volume (docker compose down -v).
  4. Start it with docker compose up -d, sign in and open a few documents
     and files. Redirect the domain once it works.
  5. To go back, stop this deploy and start the Node server: it still has

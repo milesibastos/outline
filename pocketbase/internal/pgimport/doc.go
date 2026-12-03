@@ -8,7 +8,9 @@ It backs the import-postgres command:
 
 The Postgres database must be migrated to the Outline version the
 collections were generated from (see "Regenerating the collections" in the
-module's doc.go). The PocketBase database must not hold Outline records yet;
+module's doc.go). A Postgres with a table or column the collections lack is
+refused, as is one lacking a column they have (an older Outline's), unless
+--allow-missing-columns leaves those fields empty. The PocketBase database must not hold Outline records yet;
 the command applies PocketBase's migrations first. Stop Outline before the
 import: it reads one consistent snapshot, so changes made while it runs are
 left out.

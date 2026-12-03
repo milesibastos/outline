@@ -566,3 +566,29 @@ func seedValue(c seedColumn, i int, enums map[string][]string, inserted map[stri
 	}
 	return nil, false
 }
+
+func TestPlanTablesRefusesMissingColumns(t *testing.T) {
+	app, err := tests.NewTestAppWithConfig(core.BaseAppConfig{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+
+	// stars as an older Outline's Postgres might have it, without most of
+	// today's columns.
+	tables := map[string][]sourceColumn{"stars": {{Name: "id", DataType: "uuid"}, {Name: "userId", DataType: "uuid"}}}
+
+	r := &Report{}
+	if _, err := planTables(app, tables, false, r); err == nil || !strings.Contains(err.Error(), "--allow-missing-columns") {
+		t.Fatalf("without the flag: err = %v, want a refusal naming --allow-missing-columns", err)
+	}
+
+	r = &Report{}
+	plans, err := planTables(app, tables, true, r)
+	if err != nil {
+		t.Fatalf("with the flag: %v", err)
+	}
+	if len(plans) != 1 || !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.HasPrefix(w, "stars.documentId ") }) {
+		t.Errorf("with the flag: %d plans, warnings %q; want one plan and a warning for stars.documentId", len(plans), r.Warnings)
+	}
+}
