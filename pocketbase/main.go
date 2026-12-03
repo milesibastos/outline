@@ -113,6 +113,7 @@ func main() {
 	views.Register(app, deps)
 	searches.Register(app, deps)
 	relationships.Register(app, deps)
+	relationships.RegisterTasks(queue, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
 	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
