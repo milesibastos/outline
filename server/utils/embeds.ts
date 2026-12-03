@@ -208,12 +208,98 @@ function isEmbedUrl(url: string, embedDescriptors: EmbedDescriptor[]): boolean {
  */
 const bareUrlPattern = /^(https?:\/\/[^\s]+)$/;
 
+/** Matches the opening line of a fenced code block: its fence and info string. */
+const codeFencePattern = /^(`{3,}|~{3,})([\s\S]*)$/;
+
+/** Matches the marker of a list item at the start of a line. */
+const listItemPattern = /^([-+*]|\d{1,9}[.)])(\s|$)/;
+
+/**
+ * Returns the indentation of a line in columns, with tabs stopping at
+ * multiples of 4 as in CommonMark, and the line without it.
+ *
+ * @param line - The line to measure.
+ * @returns The indentation width and the rest of the line.
+ */
+function splitIndent(line: string): { width: number; rest: string } {
+  let width = 0;
+  let i = 0;
+  for (; i < line.length; i++) {
+    if (line[i] === " ") {
+      width++;
+    } else if (line[i] === "\t") {
+      width += 4 - (width % 4);
+    } else {
+      break;
+    }
+  }
+  return { width, rest: line.slice(i) };
+}
+
+/**
+ * Finds the lines of markdown text that are inside code blocks: fenced code
+ * blocks, including their fences, and indented code blocks. Fences are
+ * recognized at any indentation so that code blocks nested in list items
+ * are found. Indented lines are code when they follow a blank line or the
+ * start of the text, outside of a list, whose items indent their content.
+ *
+ * @param lines - The lines of the markdown text.
+ * @returns For each line, whether it is part of a code block.
+ */
+function codeBlockLines(lines: string[]): boolean[] {
+  const result = lines.map(() => false);
+  let fence: string | undefined;
+  let inList = false;
+  let previousBlank = true;
+
+  lines.forEach((line, i) => {
+    const { width, rest } = splitIndent(line);
+    const trimmed = rest.trimEnd();
+    const blank = trimmed === "";
+
+    if (fence) {
+      // A closing fence has at least as many of the same character as the
+      // opening one, and nothing else.
+      if (
+        trimmed.length >= fence.length &&
+        trimmed === fence[0].repeat(trimmed.length)
+      ) {
+        fence = undefined;
+      }
+      result[i] = true;
+    } else if (
+      !blank &&
+      width >= 4 &&
+      !inList &&
+      (previousBlank || result[i - 1])
+    ) {
+      result[i] = true;
+    } else {
+      const match = trimmed.match(codeFencePattern);
+      // The info string of a backtick fence can not contain backticks.
+      if (match && !(match[1][0] === "`" && match[2].includes("`"))) {
+        fence = match[1];
+        result[i] = true;
+      } else if (listItemPattern.test(rest)) {
+        inList = true;
+      } else if (!blank && width === 0 && previousBlank) {
+        inList = false;
+      }
+    }
+
+    previousBlank = blank;
+  });
+
+  return result;
+}
+
 /**
  * Converts bare URLs in markdown text to the embed-friendly link format `[url](url)`.
  * This allows the markdown parser to recognize them as embeds when they match
  * supported embed patterns (YouTube, Vimeo, etc.).
  *
  * Only URLs that match a known embed pattern with `matchOnInput` enabled will be converted.
+ * URLs inside fenced or indented code blocks are code and are left as they are.
  *
  * @param text - The markdown text to process.
  * @param embedDescriptors - Optional custom list of embed descriptors. Defaults to built-in embeds.
@@ -231,9 +317,14 @@ export function convertBareUrlsToEmbedMarkdown(
   embedDescriptors: EmbedDescriptor[] = embeds
 ): string {
   const lines = text.split("\n");
+  const inCode = codeBlockLines(lines);
 
   return lines
-    .map((line) => {
+    .map((line, index) => {
+      if (inCode[index]) {
+        return line;
+      }
+
       const trimmed = line.trim();
 
       // Check if the line is a bare URL

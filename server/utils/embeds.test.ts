@@ -343,5 +343,68 @@ https://example.com/not-an-embed
       const input = "Video: https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
     });
+
+    it("should not convert URLs inside fenced code blocks", () => {
+      const input = `\`\`\`
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+\`\`\`
+
+~~~~ text
+https://vimeo.com/123456789
+~~~
+~~~~
+
+https://vimeo.com/987654321`;
+      const expected = `\`\`\`
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+\`\`\`
+
+~~~~ text
+https://vimeo.com/123456789
+~~~
+~~~~
+
+[https://vimeo.com/987654321](https://vimeo.com/987654321)`;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(expected);
+    });
+
+    it("should not convert URLs inside fenced code blocks in list items", () => {
+      const input = `- Item
+
+  \`\`\`
+  https://www.youtube.com/watch?v=dQw4w9WgXcQ
+  \`\`\``;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
+    });
+
+    it("should not convert URLs inside unclosed fenced code blocks", () => {
+      const input = "```js\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ";
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
+    });
+
+    it("should not convert URLs inside indented code blocks", () => {
+      const input = `Some code:
+
+    https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+\thttps://vimeo.com/123456789`;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
+    });
+
+    it("should convert indented URLs that continue a paragraph or list item", () => {
+      const input = `Text
+    https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+1. Item
+
+    https://vimeo.com/123456789`;
+      const expected = `Text
+    [https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
+
+1. Item
+
+    [https://vimeo.com/123456789](https://vimeo.com/123456789)`;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(expected);
+    });
   });
 });
