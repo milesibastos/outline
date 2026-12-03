@@ -42,14 +42,6 @@ func NewTeam(app core.App, name, subdomain string) (*core.Record, error) {
 // TeamURL is Team.url: the workspace's custom domain on the URL setting's
 // scheme and port, its subdomain when cloud hosted, or the URL setting.
 func TeamURL(cfg Config, team *core.Record) string {
-	if domain := team.GetString("domain"); domain != "" {
-		if u, err := url.Parse(cfg.URL); err == nil {
-			if port := u.Port(); port != "" {
-				domain += ":" + port
-			}
-			return u.Scheme + "://" + domain
-		}
-	}
 	if u := teamURL(cfg, team); u != "" {
 		return u
 	}
@@ -65,7 +57,9 @@ func teamForHost(app core.App, cfg Config, host string) (*core.Record, error) {
 	q := app.RecordQuery("teams").AndWhere(dbx.HashExp{"deletedAt": ""}).Limit(1)
 
 	if !cfg.CloudHosted {
-		q = q.OrderBy("createdAt DESC")
+		// createdAt has millisecond precision, so of workspaces created in
+		// the same millisecond the last inserted is the newest.
+		q = q.OrderBy("createdAt DESC", "rowid DESC")
 	} else {
 		base := urls.BaseDomain(cfg.URL)
 		switch {
@@ -133,7 +127,8 @@ func subdomainURL(cfg Config, team *core.Record) string {
 
 // hostURL is the URL setting's scheme and port on another host. The
 // scheme's default port is left out, as JavaScript's URL.port is empty for
-// it. It returns "" when the URL setting is not set.
+// it. The host is kept as it is, not percent-encoded, as Team.url writes a
+// custom domain. It returns "" when the URL setting is not set.
 func hostURL(cfg Config, host string) string {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || cfg.URL == "" {
@@ -146,7 +141,7 @@ func hostURL(cfg Config, host string) string {
 	if port != "" {
 		host += ":" + port
 	}
-	return (&url.URL{Scheme: u.Scheme, Host: host}).String()
+	return u.Scheme + "://" + host
 }
 
 // teamBaseURL is Team.url: the workspace's own URL, otherwise the URL

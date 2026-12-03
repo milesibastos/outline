@@ -270,8 +270,13 @@ func loadPublic(app core.App, id, collectionID, documentID, teamID string) (*pub
 		if doc == nil {
 			return nil, api.NotFoundError()
 		}
+
+		// The shared document named by its slug is the shared document, as
+		// by its id, even when it is not in the tree (a draft). Unlike Node,
+		// the tree check does not override this when child documents are
+		// included.
 		accessible := rec.GetString("documentId") == doc.Id
-		if rec.GetBool("includeChildDocuments") {
+		if !accessible && rec.GetBool("includeChildDocuments") {
 			accessible = list.ExistInSlice(doc.Id, ps.tree.ids())
 		}
 		if !accessible {
