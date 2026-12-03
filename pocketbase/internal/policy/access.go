@@ -44,6 +44,16 @@ func MembershipDocuments(userID string) dbx.Expression {
 	)`, dbx.Params{"memberUser": userID})
 }
 
+// VisibleDrafts is the condition Document.withAccess adds with includeDrafts:
+// published documents, and drafts only to their creator or members.
+func VisibleDrafts(userID string) dbx.Expression {
+	return dbx.Or(
+		dbx.NewExp("[[documents.publishedAt]] != ''"),
+		dbx.HashExp{"documents.createdById": userID},
+		MembershipDocuments(userID),
+	)
+}
+
 // AccessibleDocuments is Document.accessibleWhere on the documents table:
 // the documents the actor can read, the list form of the read policy.
 // withDeleted keeps documents of deleted collections.

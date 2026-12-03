@@ -287,9 +287,28 @@ func TestUnfurl(t *testing.T) {
 		t.Errorf("no access %v %v", u, err)
 	}
 
-	// So does a success without the file's metadata.
+	// A rate limit or a server error is Figma's failure, not the account's,
+	// so it is cached for a minute instead of falling through to a preview
+	// cached for a day.
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
+		f.figma.Set("GET "+apiHost+"/v1/files/Busy/meta", status, `{}`)
+		u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Busy/x", actor)
+		var unfurlErr *links.UnfurlError
+		if u != nil || !errors.As(err, &unfurlErr) || unfurlErr.CacheExpiry != time.Minute {
+			t.Errorf("status %d: %v %v", status, u, err)
+		}
+	}
+
+	// A success without the file's metadata falls through.
 	f.figma.Set("GET "+apiHost+"/v1/files/Empty/meta", 200, `{}`)
 	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Empty/x", actor); u != nil || err != nil {
 		t.Errorf("no metadata %v %v", u, err)
+	}
+
+	// So does a success that is not JSON: Figma answered, so it is not
+	// cached as unavailable.
+	f.figma.Set("GET "+apiHost+"/v1/files/Page/meta", 200, `<html></html>`)
+	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Page/x", actor); u != nil || err != nil {
+		t.Errorf("not JSON %v %v", u, err)
 	}
 }
