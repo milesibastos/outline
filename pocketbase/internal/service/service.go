@@ -168,6 +168,25 @@ func NewRequestAs(e *core.RequestEvent, d Deps, user, team *core.Record, authTyp
 	return r
 }
 
+// NewTaskRequest builds the Request of background work that changes data
+// as user, like createContext({ user, ip }) in a task or processor, so that
+// it can share the helpers of the API endpoints. Its event has no response,
+// and its request carries ctx.
+func NewTaskRequest(ctx context.Context, app core.App, d Deps, user, team *core.Record, ip string) *Request {
+	e := &core.RequestEvent{App: app}
+	e.Request, _ = http.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+	return &Request{
+		E:     e,
+		Actor: policy.NewActor(user, team),
+		Ctx:   reqctx.WithActor(ctx, reqctx.Actor{UserID: user.Id, TeamID: team.Id, IP: ip}),
+		Present: &present.Presenter{
+			App:        app,
+			Content:    d.Content,
+			APIVersion: present.APIVersion(""),
+		},
+	}
+}
+
 // Audited returns the request context with writes audited under the event
 // name (the record's collection is prefixed, or opts.Namespace when set).
 func (r *Request) Audited(opts reqctx.EventOptions) context.Context {

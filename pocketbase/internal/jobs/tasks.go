@@ -57,18 +57,43 @@ type processor struct {
 // "*") is queued as its own job on QueueEvents, retried 5 times from 10
 // seconds as processorEventQueue does.
 func (q *Queue) Processor(name string, eventNames []string, perform func(ctx context.Context, app core.App, ev events.Event) error) {
-	q.ProcessorIf(name, eventNames, nil, perform)
+	q.ProcessorWith(name, eventNames, ProcessorOptions{}, perform)
 }
 
-// ProcessorIf is Processor for a processor with a static shouldQueue: an
-// event it matches is only queued when shouldQueue returns true, so
-// processors that ignore most events do not create a job for each.
-// shouldQueue runs in the publishing transaction, with its app.
+// ProcessorIf is ProcessorWith with only ShouldQueue.
 func (q *Queue) ProcessorIf(name string, eventNames []string, shouldQueue func(app core.App, ev events.Event) bool, perform func(ctx context.Context, app core.App, ev events.Event) error) {
-	Define(q, name, TaskOptions{Queue: QueueEvents, Backoff: 10 * time.Second}, perform)
+	q.ProcessorWith(name, eventNames, ProcessorOptions{ShouldQueue: shouldQueue}, perform)
+}
+
+// ProcessorOptions are the options of a processor registered with
+// ProcessorWith.
+type ProcessorOptions struct {
+	// ShouldQueue, when set, decides whether an event the processor
+	// matches is queued at all, so processors that ignore most events do
+	// not create a job for each. It runs in the publishing transaction,
+	// with its app.
+	ShouldQueue func(app core.App, ev events.Event) bool
+
+	// OnFailed runs with the event once the last attempt has failed, like
+	// BaseProcessor.onFailed.
+	OnFailed func(ctx context.Context, app core.App, ev events.Event, err error)
+}
+
+// ProcessorWith is Processor with options.
+func (q *Queue) ProcessorWith(name string, eventNames []string, opts ProcessorOptions, perform func(ctx context.Context, app core.App, ev events.Event) error) {
+	taskOpts := TaskOptions{Queue: QueueEvents, Backoff: 10 * time.Second}
+	if opts.OnFailed != nil {
+		taskOpts.OnFailed = func(ctx context.Context, app core.App, job *Job, err error) {
+			var ev events.Event
+			if job.Decode(&ev) == nil {
+				opts.OnFailed(ctx, app, ev, err)
+			}
+		}
+	}
+	Define(q, name, taskOpts, perform)
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.processors = append(q.processors, &processor{name: name, events: eventNames, shouldQueue: shouldQueue})
+	q.processors = append(q.processors, &processor{name: name, events: eventNames, shouldQueue: opts.ShouldQueue})
 }
 
 // Publish queues ev for every processor that handles it, with app, so

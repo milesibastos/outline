@@ -59,6 +59,10 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
+  - internal/imports/: the imports.* endpoints, the Import model's rule
+    of one running import per workspace, and the processor and tasks that
+    read an import's source a few pages at a time and save it (JSON
+    exports so far).
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
@@ -404,9 +408,12 @@ transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
 commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl, and so is
-creating into a personal collection that does not exist yet, until
-personal collections are ported.
+{date} and {time} placeholders in the user's locale with Intl. The
+collectionId "personal" names the actor's personal collection, which
+collections.LoadPersonal (personalCollectionLoader) creates on first use,
+inside the new document's transaction, when the workspace allows personal
+documents. It is audited as collections.create and managed by its owner,
+like every collection that collections.insert saves.
 
 documents.restore with a revisionId on an active document is
 Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
@@ -471,6 +478,10 @@ attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
 file operation (fileoperations.CreateExport) like collections.export.
+revisions.export (internal/revisions) shares this code through
+documents.ExportRevision. As in Outline, it needs listRevisions and
+download on a document that is not deleted, signs no URLs, inlines no
+images in HTML, and its TextBundle points at the revision's history page.
 
 internal/fileoperations ports fileOperations.info, list, redirect (GET and
 POST) and delete, and FileOperation.createExport. policy.FileOperation
