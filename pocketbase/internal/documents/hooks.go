@@ -48,7 +48,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
-		if d.GetBool("template") {
+		if d.GetBool("template") || e.Context.Value(withoutHooksKey{}) != nil {
 			return e.Next()
 		}
 		deleted := setDeletedBy(e)
@@ -94,7 +94,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	// actor changed.
 	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		_, ok := reqctx.ActorFrom(e.Context)
-		if ok && e.Record.GetString("state") != e.Record.Original().GetString("state") {
+		if ok && e.Context.Value(withoutHooksKey{}) == nil && e.Record.GetString("state") != e.Record.Original().GetString("state") {
 			if err := deps.Collab.Reload(e.Context, e.Record.Id); err != nil {
 				e.App.Logger().Error("Failed to notify collaboration server", "documentId", e.Record.Id, "error", err)
 			}
@@ -271,6 +271,16 @@ func updateStructure(e *core.RecordEvent) error {
 }
 
 type keepStructureKey struct{}
+
+type withoutHooksKey struct{}
+
+// WithoutHooks returns a context whose document updates skip the Document
+// model's update hooks, before and after the save (the reload of editors
+// too), like Sequelize's hooks: false. Callers set what the hooks would have
+// set themselves. Document creations still run their hooks.
+func WithoutHooks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutHooksKey{}, true)
+}
 
 // KeepStructure returns a context whose document creations leave the
 // collection's documentStructure as it is, for writers that build it once

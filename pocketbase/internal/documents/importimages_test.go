@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
 // importDoc imports a file the stub converts to doc, and returns the
@@ -204,5 +207,35 @@ func TestImportCopiesURLsURLParseRejects(t *testing.T) {
 		if src := attrOf(at(got, i, 0), "src"); !strings.HasPrefix(src, redirectPrefix) {
 			t.Fatalf("expected image %d copied, got %q", i, src)
 		}
+	}
+}
+
+// Go-only: the images an import copied are deleted when the import fails
+// after the copy, here because the collection is deleted while the text is
+// applied. Outline leaves them behind.
+func TestImportDeletesCopiedImagesWhenItFails(t *testing.T) {
+	f := setup(t)
+	data, err := json.Marshal(pmDoc(paragraph(map[string]any{"type": "text", "text": "Photo"}, image("data:image/png;base64,iVBORw0KGgo=", "a photo"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.stub.ImportContent = data
+	var copied int
+	prev := f.stub.OnApplyUpdate
+	f.stub.OnApplyUpdate = func(content.Update) {
+		copied = f.count(t, "attachments", dbx.HashExp{"teamId": f.team.Id})
+		f.setColumns(t, f.open, map[string]any{"deletedAt": types.NowDateTime()})
+	}
+	t.Cleanup(func() { f.stub.OnApplyUpdate = prev })
+
+	res := f.as(t, f.member).PostMultipart("/api/documents.import", map[string]string{"collectionId": f.open.Id, "publish": "true"}, markdownFile("notes.md"))
+	if res.Code == http.StatusOK {
+		t.Fatalf("expected the import to fail, got %s", res.Body.String())
+	}
+	if copied != 1 {
+		t.Fatalf("expected the image copied before the failure, got %d copies", copied)
+	}
+	if n := f.count(t, "attachments", dbx.HashExp{"teamId": f.team.Id}); n != 0 {
+		t.Fatalf("expected the copy deleted, got %d attachments", n)
 	}
 }

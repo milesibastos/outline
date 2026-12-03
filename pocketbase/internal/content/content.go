@@ -149,6 +149,9 @@ type Converter interface {
 
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
+	// DetectLanguage returns the ISO 639-1 code of the language of
+	// content, or "" when unknown, as DocumentUpdateTextTask detects it.
+	DetectLanguage(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
 	StateToProsemirror(ctx context.Context, state string) (Data, error)
 	// ProsemirrorToState encodes content as base64 Y.js state.
@@ -261,10 +264,12 @@ type Collaboration interface {
 // EmptyDoc is the ProseMirror data of empty markdown.
 var EmptyDoc = Data(`{"type":"doc","content":[{"type":"paragraph"}]}`)
 
-// DisconnectTarget selects the connections to close. The sidecar knows
-// no group memberships, so a group's change passes its members as UserIDs.
+// DisconnectTarget selects the connections to close: those that match
+// every field set, as AuthorizationScope. The sidecar asks the server for
+// the members of GroupID and the documents in CollectionID.
 type DisconnectTarget struct {
 	UserIDs      []string `json:"userIds,omitempty"`
+	GroupID      string   `json:"groupId,omitempty"`
 	CollectionID string   `json:"collectionId,omitempty"`
 	DocumentIDs  []string `json:"documentIds,omitempty"`
 }
@@ -415,6 +420,15 @@ func (s *Sidecar) ProsemirrorToPlainText(ctx context.Context, content Data) (str
 	var out struct{ Text string }
 	err := s.call(ctx, "prosemirror.toPlainText", map[string]any{"content": content}, &out)
 	return out.Text, err
+}
+
+func (s *Sidecar) DetectLanguage(ctx context.Context, content Data) (string, error) {
+	var out struct{ Language *string }
+	err := s.call(ctx, "prosemirror.detectLanguage", map[string]any{"content": content}, &out)
+	if out.Language == nil {
+		return "", err
+	}
+	return *out.Language, err
 }
 
 func (s *Sidecar) StateToProsemirror(ctx context.Context, state string) (Data, error) {

@@ -11,6 +11,8 @@
 //	POST /internal/collaboration.initialize    the first state of a document
 //	POST /internal/collaboration.store         a collaborative save
 //	POST /internal/collaboration.view          a user is editing the document
+//	POST /internal/collaboration.sessions      documents with open connections
+//	POST /internal/collaboration.scope         narrows an access change
 //
 // The web app keeps connecting to /collaboration/<room> on Outline's own
 // origin, which is proxied to the sidecar.
@@ -122,7 +124,7 @@ func Register(app core.App, cfg Config) {
 
 	// Ahead of the other serve hooks: the job queue starts in one, and jobs
 	// that fell due while the server was down must not flatten state before
-	// the clients of the previous process had time to connect again.
+	// the sidecar reported the rooms it has open.
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Id:       "outlineCollaborationServing",
 		Priority: -1,
@@ -149,6 +151,8 @@ func Register(app core.App, cfg Config) {
 		g.POST("/collaboration.initialize", h.initialize)
 		g.POST("/collaboration.store", h.store)
 		g.POST("/collaboration.view", h.view)
+		g.POST("/collaboration.sessions", h.recordSessions)
+		g.POST("/collaboration.scope", h.scope)
 		return se.Next()
 	})
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -88,9 +89,16 @@ func (f *fixture) reparent(t *testing.T, d *core.Record, parentID string) {
 	}
 }
 
+// moved runs the processor for the event called name on d. A move's
+// changeset lists a new parent, as the Go processor skips moves that keep
+// it; Node's tests send no changeset.
 func (f *fixture) moved(t *testing.T, name string, d *core.Record) {
 	t.Helper()
-	if err := documents.DocumentMoved(context.Background(), f.app, events.Event{Name: name, DocumentID: d.Id}); err != nil {
+	ev := events.Event{Name: name, DocumentID: d.Id}
+	if name == "documents.move" {
+		ev.Changes = &events.Changes{Attributes: map[string]any{"parentDocumentId": "new"}, Previous: map[string]any{"parentDocumentId": "old"}}
+	}
+	if err := documents.DocumentMoved(context.Background(), f.app, ev); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -280,4 +288,68 @@ func TestDocumentMovedOnRestore(t *testing.T) {
 			f.expectSources(t, child, f.other, group, nil)
 		})
 	}
+}
+
+// Go-only: a move that keeps the parent, such as a reorder, rebuilds no
+// copies. The revoked copy stays revoked, which a rebuild would undo.
+func TestDocumentMovedSkipsReorder(t *testing.T) {
+	f := setup(t)
+	group := f.group(t, "Team")
+	top := f.doc(t, f.open, f.admin, "Top", nil)
+	child := f.doc(t, nil, f.admin, "Child", map[string]any{"parentDocumentId": top.Id})
+	f.grant(t, top, f.other, group)
+	f.revoke(t, child, f.other, group)
+
+	for _, changes := range []*events.Changes{nil, {Attributes: map[string]any{"lastModifiedById": f.admin.Id}}} {
+		if err := documents.DocumentMoved(context.Background(), f.app, events.Event{Name: "documents.move", DocumentID: child.Id, Changes: changes}); err != nil {
+			t.Fatal(err)
+		}
+		f.expectSources(t, child, f.other, group, nil)
+	}
+
+	// Nor is a job queued for one.
+	q := jobs.New(f.app, jobs.Config{})
+	documents.RegisterTasks(q)
+	for _, ev := range []events.Event{
+		{Name: "documents.move", DocumentID: child.Id},
+		{Name: "documents.move", DocumentID: child.Id, Changes: &events.Changes{Attributes: map[string]any{"parentDocumentId": top.Id}}},
+		{Name: "documents.restore", DocumentID: child.Id},
+	} {
+		if err := q.Publish(f.app, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.count(t, jobs.Collection, dbx.HashExp{"name": "DocumentMovedProcessor"}); n != 2 {
+		t.Fatalf("expected jobs for the new parent and the restore only, got %d", n)
+	}
+}
+
+// Go-only: documents.move's event lists the new parent in its changeset,
+// and leaves it out for a reorder, which is what the processor checks.
+func TestDocumentMoveEventChanges(t *testing.T) {
+	f := setup(t)
+	top := f.doc(t, f.open, f.admin, "Top", nil)
+	other := f.doc(t, f.open, f.admin, "Other", nil)
+	child := f.doc(t, f.open, f.admin, "Child", map[string]any{"parentDocumentId": top.Id})
+	f.setStructure(t, f.open, top, other)
+
+	lastMove := func() map[string]any {
+		var evs []*core.Record
+		if err := f.app.RecordQuery("events").AndWhere(dbx.HashExp{"name": "documents.move", "documentId": child.Id}).OrderBy("createdAt DESC", "rowid DESC").Limit(1).All(&evs); err != nil || len(evs) != 1 {
+			t.Fatalf("expected a documents.move event: %v", err)
+		}
+		changes := map[string]any{}
+		_ = evs[0].UnmarshalJSONField("changes", &changes)
+		attributes, _ := changes["attributes"].(map[string]any)
+		return attributes
+	}
+	f.as(t, f.admin).Post("/api/documents.move", map[string]any{"id": child.Id, "collectionId": f.open.Id, "parentDocumentId": other.Id}).Expect(t, 200)
+	if got := lastMove(); got["parentDocumentId"] != other.Id {
+		t.Fatalf("expected the new parent in the changeset, got %v", got)
+	}
+	f.as(t, f.admin).Post("/api/documents.move", map[string]any{"id": child.Id, "collectionId": f.open.Id, "parentDocumentId": other.Id, "index": 0}).Expect(t, 200)
+	if _, ok := lastMove()["parentDocumentId"]; ok {
+		t.Fatal("expected no parent change for a reorder")
+	}
+
 }

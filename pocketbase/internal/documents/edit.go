@@ -224,6 +224,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return importError(r, err)
 		}
 		applied, state, meta, template = im.applied, im.state, im.metadata, nil
+		discard = func() { im.discard(r) }
 		im.fill(&f)
 	} else {
 		if f.text != nil && *f.text != "" {
@@ -389,6 +390,23 @@ func personalCollection(r *service.Request, tx core.App, collectionID string) (s
 // when publishNow, with a documents.publish event unless it has no title.
 // It returns the saved document.
 func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, index *int) (*core.Record, error) {
+	d, err := insertDraft(r, tx, d)
+	if err != nil || !publishNow {
+		return d, err
+	}
+	c, err := publishTarget(tx, d)
+	if err != nil {
+		return nil, err
+	}
+	if err := publish(r, tx, d, c, index); err != nil {
+		return nil, err
+	}
+	return d, savePublished(r, tx, d)
+}
+
+// insertDraft saves the new document d with its create event, and returns
+// it read again.
+func insertDraft(r *service.Request, tx core.App, d *core.Record) (*core.Record, error) {
 	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
 		return nil, err
 	}
@@ -396,10 +414,12 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 	// A saved record keeps the blank original of a new one, so reload it:
 	// the next save then compares to the stored draft, as Sequelize does
 	// after a save, and its event and hooks see only what changed.
-	d, err := tx.FindRecordById(documentsName, d.Id)
-	if err != nil || !publishNow {
-		return d, err
-	}
+	return tx.FindRecordById(documentsName, d.Id)
+}
+
+// publishTarget is the collection that the new document d is published
+// into.
+func publishTarget(tx core.App, d *core.Record) (*core.Record, error) {
 	collectionID := d.GetString("outlineCollectionId")
 	if collectionID == "" {
 		return nil, api.InvalidRequestError("collectionId is required to publish")
@@ -413,14 +433,17 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 	if c == nil {
 		return nil, api.AuthorizationError()
 	}
-	if err := publish(r, tx, d, c, index); err != nil {
-		return nil, err
-	}
+	return c, nil
+}
+
+// savePublished saves the document that insert published, with the
+// publish event when it has a title.
+func savePublished(r *service.Request, tx core.App, d *core.Record) error {
 	ctx := r.Ctx
 	if d.GetString("title") != "" {
 		ctx = r.Audited(reqctx.EventOptions{Name: "publish"})
 	}
-	return d, tx.SaveWithContext(ctx, d)
+	return tx.SaveWithContext(ctx, d)
 }
 
 // readCreatedAt reads createdAt, which must be in the past.
@@ -610,14 +633,6 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		return err
 	}
 
-	// The sidecar applies the text before the transaction, so SQLite's
-	// write lock is not held while it runs, and the transaction refuses
-	// to save it over a document that changed meanwhile.
-	var (
-		base    *core.Record
-		applied *content.Updated
-	)
-
 	// The copies of the text's images are deleted unless the update is
 	// saved, as Node's are rolled back with its transaction.
 	discard, saved := func() {}, false
@@ -626,29 +641,56 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			discard()
 		}
 	}()
-	if u.text != nil {
+	text := u.text
+	if text != nil {
 		// The whole request is authorized before the images of the text
 		// are copied, as the route does before documentUpdater. The
-		// transaction authorizes it again.
-		d, _, err := authorizeUpdate(r, r.E.App, u)
-		if err != nil {
+		// transaction authorizes it again. documentUpdater copies only the
+		// base64 images of the text.
+		if _, _, err := authorizeUpdate(r, r.E.App, u); err != nil {
 			return err
 		}
+		var copied string
+		if copied, discard, err = h.deps.ReplaceMarkdownImages(r, *text, true); err != nil {
+			return err
+		}
+		text = &copied
+	}
 
-		// documentUpdater copies only the base64 images of the text. A
-		// copy can be slow, so the base is read again after one: a change
-		// saved meanwhile is not refused as a conflict.
-		var text string
-		if text, discard, err = h.deps.ReplaceMarkdownImages(r, *u.text, true); err != nil {
-			return err
-		}
-		if text != *u.text {
-			if d, err = Load(r, r.E.App, u.id, "update", false); err != nil {
-				return err
-			}
+	// The sidecar applies the text before the transaction, so SQLite's
+	// write lock is not held while it runs. When the document changed
+	// meanwhile, such as the collaboration server creating its first
+	// state, the text is applied again over the new state, as Node waits
+	// for the row lock. Like Node, a later state generation is refused.
+	var docID string
+	err = retryWhileChanged("Document was modified during the update", func() (err error) {
+		docID, err = h.tryUpdate(r, u, text)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	saved = true
+	return respondDocument(r, docID, u.reasonOnly)
+}
+
+// tryUpdate runs documents.update once, with text, the request's text with
+// its images copied, and returns the document's id. It returns
+// errDocumentChanged when the document changed after the text was applied.
+func (h *handlers) tryUpdate(r *service.Request, u update, text *string) (string, error) {
+	var (
+		base    *core.Record
+		applied *content.Updated
+	)
+	if text != nil {
+		// Read after the images were copied, which can be slow, so that a
+		// change saved meanwhile is not refused as a conflict.
+		d, err := Load(r, r.E.App, u.id, "update", false)
+		if err != nil {
+			return "", err
 		}
 		base = d.Record
-		req := content.Update{Markdown: text, EditMode: u.mode, FindText: u.findText}
+		req := content.Update{Markdown: *text, EditMode: u.mode, FindText: u.findText}
 		switch {
 		case d.GetString("state") != "":
 			req.State = d.GetString("state")
@@ -658,12 +700,12 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			req.Text = d.GetString("text")
 		}
 		if applied, err = h.applyText(r, req); err != nil {
-			return err
+			return "", err
 		}
 	}
 
 	var docID string
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
+	err := r.E.App.RunInTransaction(func(tx core.App) error {
 		d, target, err := authorizeUpdate(r, tx, u)
 		if err != nil {
 			return err
@@ -673,22 +715,21 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			return api.DocumentConflictError("")
 		}
 		if base != nil && changedSince(base, d.Record) {
-			return api.DocumentConflictError("Document was modified during the update")
+			if d.GetInt("stateGeneration") != base.GetInt("stateGeneration") {
+				return api.DocumentConflictError("Document was modified during the update")
+			}
+			return errDocumentChanged
 		}
 		if u.reasonSet {
 			return updateReason(r, tx, d, u.reason)
 		}
 		return updateDocument(r, tx, d.Record, target, u, applied)
 	})
-	if err != nil {
-		return err
-	}
-	saved = true
-	return respondDocument(r, docID, u.reasonOnly)
+	return docID, err
 }
 
-// changedSince reports whether d changed after base was read, as Outline
-// rules out by reading the document under a row lock. Every save stamps
+// changedSince reports whether d changed after base was read, which
+// Outline rules out by saving under a row lock. Every save stamps
 // updatedAt, except silent ones: the collaboration server's first state
 // changes only the state, and anchoring an inline comment only the content.
 // Every save with hooks and every collaborative save also counts a
