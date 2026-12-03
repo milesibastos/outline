@@ -47,6 +47,15 @@ func TestConvertBareURLsToEmbedMarkdown(t *testing.T) {
 		{"should convert indented URLs that continue a paragraph or list item",
 			"Text\n    " + youtube + "\n\n1. Item\n\n    https://vimeo.com/123456789",
 			"Text\n    " + link(youtube) + "\n\n1. Item\n\n    " + link("https://vimeo.com/123456789")},
+		{"should not convert URLs inside indented code blocks after a list, heading or thematic break",
+			"- Item\n\n```\ncode\n```\n\n    " + youtube + "\n\n# Heading\n    https://vimeo.com/123456789\n\n* * *\n\n    " + vimeo,
+			"- Item\n\n```\ncode\n```\n\n    " + youtube + "\n\n# Heading\n    https://vimeo.com/123456789\n\n* * *\n\n    " + vimeo},
+		{"should not convert URLs inside code blocks in list items",
+			"- Item\n\n      " + youtube + "\n\n- ```\n  https://vimeo.com/123456789\n  ```",
+			"- Item\n\n      " + youtube + "\n\n- ```\n  https://vimeo.com/123456789\n  ```"},
+		{"should convert URLs after fences that do not open or close code blocks",
+			"Text\n    ```\n\n" + youtube + "\n\n- Item\n  ```\n  code\n- Next\n\nhttps://vimeo.com/123456789\n\n```\n    ```\n" + vimeo + "\n```\n\nhttps://youtu.be/dQw4w9WgXcQ",
+			"Text\n    ```\n\n" + link(youtube) + "\n\n- Item\n  ```\n  code\n- Next\n\n" + link("https://vimeo.com/123456789") + "\n\n```\n    ```\n" + vimeo + "\n```\n\n" + link("https://youtu.be/dQw4w9WgXcQ")},
 
 		// Go only: lines are trimmed as JavaScript trims, so a BOM is space and
 		// U+0085 is not.

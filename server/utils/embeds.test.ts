@@ -406,5 +406,74 @@ https://vimeo.com/123456789
     [https://vimeo.com/123456789](https://vimeo.com/123456789)`;
       expect(convertBareUrlsToEmbedMarkdown(input)).toBe(expected);
     });
+
+    it("should not convert URLs inside indented code blocks after a list, heading or thematic break", () => {
+      const input = `- Item
+
+\`\`\`
+code
+\`\`\`
+
+    https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+# Heading
+    https://vimeo.com/123456789
+
+* * *
+
+    https://vimeo.com/987654321`;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
+    });
+
+    it("should not convert URLs inside code blocks in list items", () => {
+      const input = `- Item
+
+      https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+- \`\`\`
+  https://vimeo.com/123456789
+  \`\`\``;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(input);
+    });
+
+    it("should convert URLs after fences that do not open or close code blocks", () => {
+      const input = `Text
+    \`\`\`
+
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+- Item
+  \`\`\`
+  code
+- Next
+
+https://vimeo.com/123456789
+
+\`\`\`
+    \`\`\`
+https://vimeo.com/987654321
+\`\`\`
+
+https://youtu.be/dQw4w9WgXcQ`;
+      const expected = `Text
+    \`\`\`
+
+[https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
+
+- Item
+  \`\`\`
+  code
+- Next
+
+[https://vimeo.com/123456789](https://vimeo.com/123456789)
+
+\`\`\`
+    \`\`\`
+https://vimeo.com/987654321
+\`\`\`
+
+[https://youtu.be/dQw4w9WgXcQ](https://youtu.be/dQw4w9WgXcQ)`;
+      expect(convertBareUrlsToEmbedMarkdown(input)).toBe(expected);
+    });
   });
 });

@@ -66,4 +66,12 @@ func TestDuplicateValidatesSavedTextLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.as(t, f.member).Post("/api/documents.duplicate", map[string]any{"id": original.Id}).ExpectError(t, http.StatusBadRequest, textTooLong)
+
+	// As in validator.js, the variation selectors of emoji are not counted.
+	emoji := f.doc(t, f.open, f.member, "Emoji", nil)
+	withField(emoji, "content", paragraphs(strings.Repeat("a", maxTextLength-1)+"\u2764\ufe0f"))
+	if err := f.app.Save(emoji); err != nil {
+		t.Fatal(err)
+	}
+	f.as(t, f.member).Post("/api/documents.duplicate", map[string]any{"id": emoji.Id}).Expect(t, http.StatusOK)
 }
