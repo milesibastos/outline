@@ -163,7 +163,7 @@ func TestSlackSignInFromSecondSlackWorkspace(t *testing.T) {
 			Email: "ada@acme.com", EmailVerified: true, Name: "Ada", Domain: "acme.com", Subdomain: "acme", TeamName: "Acme",
 		}
 	}
-	first, err := auth.Provision(e.app, auth.Config{}, "", slack("T1", "U1"), "127.0.0.1")
+	first, err := auth.Provision(e.app, auth.Config{}, nil, "", slack("T1", "U1"), "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestSlackSignInFromSecondSlackWorkspace(t *testing.T) {
 	// Slack user ids are per Slack workspace, so the same person signs in
 	// with another id. The account keeps its first Slack identity.
 	for range 2 {
-		second, err := auth.Provision(e.app, auth.Config{}, first.Team.Id, slack("T2", "U2"), "127.0.0.1")
+		second, err := auth.Provision(e.app, auth.Config{}, nil, first.Team.Id, slack("T2", "U2"), "127.0.0.1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func TestSlackSignInFromSecondSlackWorkspace(t *testing.T) {
 	cloud := auth.Config{CloudHosted: true}
 	other := slack("T3", "U3")
 	other.Subdomain = "other"
-	third, err := auth.Provision(e.app, cloud, "", other, "127.0.0.1")
+	third, err := auth.Provision(e.app, cloud, nil, "", other, "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestAzureEmailMatchFromAnotherTenant(t *testing.T) {
 			Email: email, EmailVerified: true, Name: "Ada", Domain: emailDomainOf(email), Subdomain: "contoso", TeamName: "Contoso",
 		}
 	}
-	first, err := auth.Provision(e.app, cloud, "", azure("tenant-1", "oid-1", "ada@contoso.com"), "127.0.0.1")
+	first, err := auth.Provision(e.app, cloud, nil, "", azure("tenant-1", "oid-1", "ada@contoso.com"), "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestAzureEmailMatchFromAnotherTenant(t *testing.T) {
 
 	// As in the plugin, an invited person from another tenant signs in to
 	// their user by email.
-	result, err := auth.Provision(e.app, cloud, first.Team.Id, azure("tenant-2", "oid-2", "bob@fabrikam.com"), "127.0.0.1")
+	result, err := auth.Provision(e.app, cloud, nil, first.Team.Id, azure("tenant-2", "oid-2", "bob@fabrikam.com"), "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestAzureEmailMatchFromAnotherTenant(t *testing.T) {
 	}
 
 	// Without a matching user it is still refused.
-	if _, err := auth.Provision(e.app, cloud, first.Team.Id, azure("tenant-2", "oid-3", "eve@fabrikam.com"), "127.0.0.1"); err == nil {
+	if _, err := auth.Provision(e.app, cloud, nil, first.Team.Id, azure("tenant-2", "oid-3", "eve@fabrikam.com"), "127.0.0.1"); err == nil {
 		t.Fatal("expected a person from another tenant without a user to be refused")
 	}
 }

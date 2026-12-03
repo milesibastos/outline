@@ -2,7 +2,6 @@ package documents
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -190,15 +189,19 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if publishNow && parentID == "" && collectionID == "" {
 		return api.ValidationError("collectionId or parentDocumentId is required to publish")
 	}
-	if templateID != "" {
-		// Applying a template formats {date}, {time} and {datetime} in the
-		// user's locale with Intl, which the sidecar would have to do.
-		return api.InvalidRequestError("creating a document from a template is not supported yet")
-	}
 
 	collectionID, err = authorizeCreate(r, collectionID, parentID)
 	if err != nil {
 		return err
+	}
+
+	// The template is authorized before the text is converted, as the
+	// route does before calling documentCreator.
+	var template *core.Record
+	if templateID != "" {
+		if template, err = readTemplate(r, r.E.App, templateID); err != nil {
+			return err
+		}
 	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
@@ -206,6 +209,23 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if applied, err = h.applyText(r, u); err != nil {
 			return err
 		}
+	}
+	if template != nil {
+		// Sent text wins over the template's content, and a sent title
+		// over its title. The content is only sent when it is used.
+		if applied == nil || f.title == nil {
+			t, err := h.applyTemplate(r, template, applied == nil)
+			if err != nil {
+				return err
+			}
+			if applied == nil {
+				applied = &t.Updated
+			}
+			if f.title == nil {
+				f.title = &t.Title
+			}
+		}
+		f.fromTemplate(b, template)
 	}
 
 	var ownerIDs []string
@@ -227,7 +247,13 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if id != "" {
 			d.Id = id
 		}
+		if collectionID, err = personalCollection(r, tx, collectionID); err != nil {
+			return err
+		}
 		d.Load(map[string]any{"outlineCollectionId": collectionID, "parentDocumentId": parentID})
+		if template != nil {
+			d.Set("templateId", template.Id)
+		}
 		docID = d.Id
 		if d, err = insert(r, tx, d, publishNow, &index); err != nil {
 			return err
@@ -265,6 +291,61 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return err
 	}
 	return respondDocument(r, docID, false)
+}
+
+// applyTemplate fills in the template's variables for the actor in the
+// sidecar, as documentCreator does with replaceTemplateVariables. With
+// withContent, the template is sent in the one form the sidecar reads:
+// content, else state, else text. Without it only the title is filled in,
+// and the sidecar does not read the template's content, as documentCreator
+// does not when text is sent.
+func (h *handlers) applyTemplate(r *service.Request, t *core.Record, withContent bool) (*content.AppliedTemplate, error) {
+	var source content.DocumentSource
+	if withContent {
+		if source.Content = storedContent(t); source.Content == nil {
+			if source.State = t.GetString("state"); source.State == "" {
+				source.Text = t.GetString("text")
+			}
+		}
+	}
+	return h.deps.Content.ApplyTemplate(r.Ctx, content.TemplateApplication{
+		Template: source,
+		Title:    t.GetString("title"),
+		User:     content.TemplateUser{Name: r.Actor.User.GetString("name"), Language: r.Actor.User.GetString("language")},
+	})
+}
+
+// fromTemplate takes the icon, color and fullWidth that the request does
+// not set, or sets to null, from the template, as documentCreator does
+// (icon ?? template.icon).
+func (f *fields) fromTemplate(b api.Body, t *core.Record) {
+	if !b.Set("icon") {
+		icon := t.GetString("icon")
+		f.icon = &icon
+	}
+	if !b.Set("color") {
+		color := t.GetString("color")
+		f.color = &color
+	}
+	if f.fullWidth == nil {
+		fullWidth := t.GetBool("fullWidth")
+		f.fullWidth = &fullWidth
+	}
+}
+
+// personalCollection resolves the PersonalCollectionID that authorizeCreate
+// returned, creating the actor's personal collection in tx, as
+// documentCreator does with personalCollectionLoader. Other ids are
+// returned unchanged.
+func personalCollection(r *service.Request, tx core.App, collectionID string) (string, error) {
+	if collectionID != PersonalCollectionID {
+		return collectionID, nil
+	}
+	c, err := collections.LoadPersonal(r, tx)
+	if err != nil {
+		return "", err
+	}
+	return c.Id, authorizeCollection(r, tx, c, "createDocument")
 }
 
 // insert saves the new document d as documentCreator does, with a
@@ -349,7 +430,9 @@ func newDocument(tx core.App, r *service.Request, f fields, applied *content.Upd
 // authorizeCreate is authorizeDocumentCreate: a child document needs
 // createChildDocument on its parent, a document in a collection
 // createDocument on it, and a draft without a collection createDocument
-// on the workspace. It returns the id of the document's collection.
+// on the workspace. It returns the id of the document's collection, or
+// PersonalCollectionID for a personal collection to create
+// (personalCollection).
 func authorizeCreate(r *service.Request, collectionID, parentID string) (string, error) {
 	app := r.E.App
 	switch {
@@ -360,9 +443,18 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		}
 		return parent.GetString("outlineCollectionId"), nil
 	case collectionID == PersonalCollectionID:
-		c, err := PersonalCollection(app, r.Actor)
+		// A personal collection that does not exist yet is created in the
+		// document's transaction (personalCollection), so a failed create
+		// leaves none behind.
+		c, err := collections.FindPersonal(app, r.Actor)
 		if err != nil {
 			return "", err
+		}
+		if c == nil {
+			if !policy.CanCreatePersonalCollection(r.Actor) {
+				return "", api.AuthorizationError()
+			}
+			return PersonalCollectionID, nil
 		}
 		return c.Id, authorizeCollection(r, app, c, "createDocument")
 	case collectionID != "":
@@ -376,21 +468,6 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		return "", api.AuthorizationError()
 	}
 	return "", nil
-}
-
-// PersonalCollection is personalCollectionLoader: the actor's personal
-// collection, the one PersonalCollectionId ("personal") names.
-func PersonalCollection(app core.App, actor *policy.Actor) (*core.Record, error) {
-	c := &core.Record{}
-	err := app.RecordQuery("collections").
-		AndWhere(dbx.HashExp{"ownerId": actor.ID(), "teamId": actor.TeamID(), "deletedAt": ""}).
-		Limit(1).One(c)
-	if errors.Is(err, sql.ErrNoRows) {
-		// personalCollectionLoader creates the collection, which comes with
-		// personal collections.
-		return nil, api.InvalidRequestError("creating a personal collection is not supported yet")
-	}
-	return c, err
 }
 
 // --- documents.update ------------------------------------------------------
@@ -574,15 +651,7 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 		}
 	}
 	if u.templateID != "" && u.templateID != d.GetString("templateId") {
-		// Template.findByPk with read on it.
-		t, err := findTemplate(app, u.templateID, false)
-		if err != nil {
-			return nil, nil, err
-		}
-		if t == nil {
-			return nil, nil, api.AuthorizationError()
-		}
-		if _, err := authorizeTemplate(r, app, t, "read", false); err != nil {
+		if _, err := readTemplate(r, app, u.templateID); err != nil {
 			return nil, nil, err
 		}
 	}

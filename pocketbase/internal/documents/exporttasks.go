@@ -318,7 +318,7 @@ func (t *treeExport) addDocument(z *files.Archive, id, pathInZip string) error {
 	}
 	var text string
 	if t.format == "html" {
-		text, err = documentHTML(t.ctx, t.deps.Content, d, data, false)
+		text, err = documentHTML(t.ctx, t.deps.Content, d.GetString("title"), d, data, false)
 	} else {
 		text, err = documentMarkdown(t.ctx, t.deps.Content, d, data)
 	}
@@ -397,7 +397,7 @@ func (t *treeExport) addDocument(z *files.Archive, id, pathInZip string) error {
 
 	modified := d.GetDateTime("updatedAt").Time()
 	if textBundle {
-		if err := z.File(path.Join(pathInZip, textBundleInfo), textBundleInfoJSON(t.deps.Files.URL, d), modified); err != nil {
+		if err := z.File(path.Join(pathInZip, textBundleInfo), textBundleInfoJSON(t.deps.Files.URL, d, ""), modified); err != nil {
 			return err
 		}
 	}

@@ -17,6 +17,8 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/natural"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -32,6 +34,29 @@ const (
 
 // defaultSort is the sort of a new collection, the model's default.
 var defaultSort = map[string]any{"field": "title", "direction": "asc"}
+
+// FirstIndex is the index of the first collection in the user's sidebar
+// (findFirstCollectionForUser), or "" when there is none.
+func FirstIndex(app core.App, userID string) (string, error) {
+	user, err := app.FindRecordById("users", userID)
+	if err != nil {
+		return "", err
+	}
+	team, err := app.FindRecordById("teams", user.GetString("teamId"))
+	if err != nil {
+		return "", err
+	}
+	var index string
+	err = app.DB().Select("index").From(collectionsName).
+		Where(policy.AccessibleCollections(policy.NewActor(user, team), false)).
+		AndWhere(dbx.HashExp{"collections.ownerId": ""}).
+		AndWhere(dbx.NewExp("[[collections.index]] != ''")).
+		OrderBy("[[collections.index]] ASC", "[[collections.updatedAt]] DESC").Limit(1).Row(&index)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return index, err
+}
 
 // Find is Collection.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
@@ -237,4 +262,39 @@ func OwnerEvents(before, after []string) []reqctx.EventOptions {
 // SameSet reports whether a and b hold the same ids.
 func SameSet(a, b []string) bool {
 	return len(list.SubtractSlice(a, b)) == 0 && len(list.SubtractSlice(b, a)) == 0
+}
+
+// insert saves a new collection of the actor's workspace with values, as
+// Collection.create does: first in the sidebar unless values hold an index,
+// audited as collections.create, and managed by its creator
+// (onAfterCreate).
+func insert(r *service.Request, tx core.App, values map[string]any) (*core.Record, error) {
+	c, err := records.NewIn(tx, collectionsName)
+	if err != nil {
+		return nil, err
+	}
+	c.Load(map[string]any{
+		"teamId":      r.Actor.TeamID(),
+		"createdById": r.Actor.ID(),
+		"urlId":       urls.NewURLID(),
+	})
+	c.Load(values)
+	if c.GetString("index") == "" {
+		first, err := firstIndex(tx, r.Actor.TeamID())
+		if err != nil {
+			return nil, err
+		}
+		index, err := fractional.Between("", first)
+		if err != nil {
+			return nil, err
+		}
+		c.Set("index", index)
+	}
+	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
+		return nil, err
+	}
+	if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+		return nil, err
+	}
+	return c, nil
 }

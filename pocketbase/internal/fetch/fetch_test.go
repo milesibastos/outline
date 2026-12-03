@@ -301,3 +301,29 @@ func TestIsPublic(t *testing.T) {
 		}
 	}
 }
+
+// Mirrors validateUrlNotPrivate in server/utils/url.ts.
+func TestCheckURL(t *testing.T) {
+	ctx := t.Context()
+	t.Setenv("ALLOWED_PRIVATE_IP_ADDRESSES", "10.1.0.0/16")
+	for _, tc := range []struct {
+		url, err string
+		cloud    bool
+	}{
+		{"https://93.184.215.14/x", "", false},
+		{"https://10.1.2.3", "", false},
+		{"https://127.0.0.1", "DNS lookup 127.0.0.1 is not allowed. To allow this request, add the IP address or CIDR range to the ALLOWED_PRIVATE_IP_ADDRESSES environment variable.", false},
+		{"https://[::1]:8080", "DNS lookup ::1 is not allowed.", true},
+		{"https://nothing.invalid", "DNS lookup for nothing.invalid failed.", false},
+	} {
+		err := fetch.CheckURL(ctx, tc.url, tc.cloud)
+		if got := ""; err != nil {
+			got = err.Error()
+			if got != tc.err {
+				t.Errorf("%s: %q, want %q", tc.url, got, tc.err)
+			}
+		} else if tc.err != "" {
+			t.Errorf("%s: allowed, want %q", tc.url, tc.err)
+		}
+	}
+}

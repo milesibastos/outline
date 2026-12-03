@@ -113,3 +113,17 @@ func FindByPk(app core.App, table, id string, withDeleted bool) (*core.Record, e
 	}
 	return rec, nil
 }
+
+// SoftDelete is a paranoid model's bulk destroy: it sets deletedAt on the
+// records of table that match where and are not deleted yet, with no hooks,
+// and returns how many it deleted. The update is atomic, so of concurrent
+// calls deleting one record only one counts it.
+func SoftDelete(app core.App, table string, where dbx.Expression) (int64, error) {
+	res, err := app.NonconcurrentDB().Update(table,
+		dbx.Params{"deletedAt": types.NowDateTime().String()},
+		dbx.And(where, dbx.HashExp{"deletedAt": ""})).Execute()
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

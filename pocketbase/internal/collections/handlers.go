@@ -5,6 +5,7 @@ package collections
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,8 +20,8 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
-	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -47,10 +48,10 @@ const (
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
 
-	// maxNameLength and maxDescriptionLength are CollectionValidation's,
+	// maxNameLength and MaxDescriptionLength are CollectionValidation's,
 	// which the Collection model validates on every save.
 	maxNameLength        = 100
-	maxDescriptionLength = 100 * 1000
+	MaxDescriptionLength = 100 * 1000
 )
 
 // Audited are the collections the endpoints write with audit events. Pass
@@ -198,8 +199,8 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 	if description, err = b.String("description"); err != nil {
 		return
 	}
-	if len([]rune(description)) > maxDescriptionLength {
-		err = api.ValidationError("description must be %d characters or less", maxDescriptionLength)
+	if len([]rune(description)) > MaxDescriptionLength {
+		err = api.ValidationError("description must be %d characters or less", MaxDescriptionLength)
 		return
 	}
 	if b.Set("data") {
@@ -291,10 +292,11 @@ func ReadOwnerIDs(b api.Body) ([]string, bool, error) {
 	return ids, true, nil
 }
 
-// truncate cuts s to at most n characters.
+// truncate is lodash's truncate: s cut to n characters, the last three of
+// them "...", when it is longer.
 func truncate(s string, n int) string {
 	if r := []rune(s); len(r) > n {
-		return string(r[:n])
+		return string(r[:n-3]) + "..."
 	}
 	return s
 }
@@ -365,42 +367,28 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 
 	var created *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := records.NewIn(tx, collectionsName)
-		if err != nil {
-			return err
-		}
-		c.Load(map[string]any{
+		values := map[string]any{
 			"name":               name,
 			"icon":               icon,
 			"color":              color,
-			"teamId":             r.Actor.TeamID(),
-			"createdById":        r.Actor.ID(),
 			"permission":         permission,
 			"sharing":            sharing,
 			"sort":               sort,
 			"templateManagement": templateManagement,
-			"urlId":              urls.NewURLID(),
-		})
-		c.Load(fields)
+		}
+		maps.Copy(values, fields)
 		if commentingSet {
-			c.Set("commenting", commenting)
+			values["commenting"] = commenting
 		}
 		if index != "" {
-			index, err = removeIndexCollision(tx, r.Actor.TeamID(), index, "")
-		} else {
-			var first string
-			if first, err = firstIndex(tx, r.Actor.TeamID()); err == nil {
-				index, err = fractional.Between("", first)
+			index, err := removeIndexCollision(tx, r.Actor.TeamID(), index, "")
+			if err != nil {
+				return err
 			}
+			values["index"] = index
 		}
+		c, err := insert(r, tx, values)
 		if err != nil {
-			return err
-		}
-		c.Set("index", index)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
-			return err
-		}
-		if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 
@@ -486,45 +474,26 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		if err := validateName(name); err != nil {
 			return err
 		}
-		d, err := records.NewIn(tx, collectionsName)
-		if err != nil {
-			return err
-		}
 		var meta map[string]any
 		_ = c.UnmarshalJSONField("sourceMetadata", &meta)
 		if meta == nil {
 			meta = map[string]any{}
 		}
 		meta["originalCollectionId"] = c.Id
-		d.Load(map[string]any{
+		d, err := insert(r, tx, map[string]any{
 			"name":               name,
 			"content":            c.Get("content"),
 			"description":        c.GetString("description"),
 			"icon":               c.GetString("icon"),
 			"color":              c.GetString("color"),
-			"teamId":             r.Actor.TeamID(),
-			"createdById":        r.Actor.ID(),
 			"permission":         c.GetString("permission"),
 			"sharing":            c.GetBool("sharing"),
 			"sort":               c.Get("sort"),
 			"commenting":         c.Get("commenting"),
 			"templateManagement": c.GetString("templateManagement"),
 			"sourceMetadata":     meta,
-			"urlId":              urls.NewURLID(),
 		})
-		first, err := firstIndex(tx, r.Actor.TeamID())
 		if err != nil {
-			return err
-		}
-		index, err := fractional.Between("", first)
-		if err != nil {
-			return err
-		}
-		d.Set("index", index)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
-			return err
-		}
-		if err := ensureManager(r.Ctx, tx, d.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 		duplicated = d
@@ -614,7 +583,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 		return err
 	}
 	imp.Load(map[string]any{
-		"name":        truncate(attachment.GetString("name"), maxImportNameLength),
+		"name":        truncate(files.AttachmentName(attachment), maxImportNameLength),
 		"service":     integration,
 		"state":       "created",
 		"input":       []any{input},
@@ -1033,7 +1002,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		// Making the collection private gives the actor the manage
 		// permission, so someone can still manage it.
 		if b.Has("permission") && permission != policy.PermissionReadWrite && c.GetString("permission") == policy.PermissionReadWrite {
-			if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+			if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 				return err
 			}
 		}
@@ -1256,19 +1225,26 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if b.Has("reason") {
 			c.Set("deprecatedReason", reason)
 		}
-		if err := lastCollectionCheck(tx, c.GetString("teamId")); err != nil {
-			return err
-		}
-		if err := deleteDocuments(r, tx, c.Record); err != nil {
-			return err
-		}
-		c.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c.Record)
+		return Destroy(r, tx, c.Record)
 	})
 	if err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})
+}
+
+// Destroy is Collection.destroyWithCtx: unless it is the team's last
+// collection, the collection is deleted with its documents that are not
+// archived.
+func Destroy(r *service.Request, tx core.App, c *core.Record) error {
+	if err := lastCollectionCheck(tx, c.GetString("teamId")); err != nil {
+		return err
+	}
+	if err := deleteDocuments(r, tx, c); err != nil {
+		return err
+	}
+	c.Set("deletedAt", types.NowDateTime())
+	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c)
 }
 
 // deleteDocuments soft-deletes the collection's published documents that

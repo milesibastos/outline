@@ -59,6 +59,23 @@ func loadTemplate(r *service.Request, app core.App, id, action string, withDelet
 	return authorizeTemplate(r, app, rec, action, withDeleted)
 }
 
+// readTemplate is Template.findByPk with read on it, for the templateId
+// of documents.create and documents.update. A missing template is refused
+// as unreadable, as authorize does with null.
+func readTemplate(r *service.Request, app core.App, id string) (*core.Record, error) {
+	rec, err := findTemplate(app, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, api.AuthorizationError()
+	}
+	if _, err := authorizeTemplate(r, app, rec, "read", false); err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
 // authorizeTemplate loads the template's policy and authorizes the action
 // on it.
 func authorizeTemplate(r *service.Request, app core.App, rec *core.Record, action string, withDeleted bool) (*policy.Document, error) {
