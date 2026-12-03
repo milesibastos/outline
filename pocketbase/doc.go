@@ -64,7 +64,9 @@ storage, search and collaboration follow.
     read an import's source a few pages at a time and save it (JSON
     exports and Notion workspaces so far).
   - internal/views/, internal/searches/, internal/relationships/: the
-    views.*, searches.* and relationships.* endpoints.
+    views.*, searches.* and relationships.* endpoints, and
+    BacklinksProcessor, which stores a published document's links and
+    mentions of other documents of its team as backlinks.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and
@@ -80,6 +82,7 @@ storage, search and collaboration follow.
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/onboarding/: the Welcome collection of a new workspace.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.
@@ -397,7 +400,9 @@ events are named templates.* and carry no documentId (events.Record).
 
 Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
-UserMembership and GroupMembership do.
+UserMembership and GroupMembership do. DocumentMovedProcessor
+(internal/documents/moved.go) rebuilds those copies when a move, a
+restore or an unarchive changes a document's place.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take

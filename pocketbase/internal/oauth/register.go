@@ -5,7 +5,6 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -13,6 +12,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Audited are the collections the endpoints here write with audit events.
@@ -128,11 +128,5 @@ func revokeGrantsAndCodes(app core.App, where dbx.Expression) (int64, error) {
 // how many it revoked. The update is atomic, so of concurrent requests
 // revoking one grant only one revokes it.
 func revokeGrants(app core.App, where dbx.Expression) (int64, error) {
-	res, err := app.NonconcurrentDB().Update(AuthenticationsCollection,
-		dbx.Params{"deletedAt": types.NowDateTime().String()},
-		dbx.And(where, dbx.HashExp{"deletedAt": ""})).Execute()
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return records.SoftDelete(app, AuthenticationsCollection, where)
 }
