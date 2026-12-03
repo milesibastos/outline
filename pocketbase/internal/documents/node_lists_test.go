@@ -45,8 +45,6 @@ func pluck(items []map[string]any, key string) []string {
 	return out
 }
 
-func listIDs(data []map[string]any) []string { return pluck(data, "id") }
-
 // expectSameIDs fails unless got and want hold the same ids, in any order.
 func expectSameIDs(t *testing.T, got []string, want ...string) {
 	t.Helper()
@@ -325,7 +323,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 		f.destroy(t, otherDraft, other)
 		f.destroy(t, otherDocument, other)
 
-		ids := listIDs(expectLen(t, f.as(t, user).Post("/api/documents.deleted", nil), 2))
+		ids := pluck(expectLen(t, f.as(t, user).Post("/api/documents.deleted", nil), 2), "id")
 		if !slices.Contains(ids, ownDraft.Id) || !slices.Contains(ids, otherDocument.Id) || slices.Contains(ids, otherDraft.Id) {
 			t.Fatalf("unexpected ids %v", ids)
 		}
@@ -370,7 +368,7 @@ func TestNodeDocumentsViewed(t *testing.T) {
 
 	viewedIDs := func(t *testing.T, client *testutil.Client, body map[string]any) []string {
 		t.Helper()
-		return listIDs(client.Post("/api/documents.viewed", body).Expect(t, http.StatusOK).List())
+		return listIDs(client.Post("/api/documents.viewed", body).Expect(t, http.StatusOK))
 	}
 
 	t.Run("should reject sorting by a document column", func(t *testing.T) {

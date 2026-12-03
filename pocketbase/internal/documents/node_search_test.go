@@ -30,19 +30,15 @@ func resultIDs(t *testing.T, res testutil.Response) []string {
 	return ids
 }
 
-func group(operator string, filters ...any) map[string]any {
-	return map[string]any{"operator": operator, "filters": filters}
-}
-
-// victim is setupVictim: a viewer, a teammate's private collection with a
+// searchVictim is setupVictim: a viewer, a teammate's private collection with a
 // secret document the viewer cannot read, and a collection of the viewer.
-type victim struct {
+type searchVictim struct {
 	viewer, otherUser, privateCollection, secretDoc, ownCollection *core.Record
 }
 
-func (f *fixture) setupVictim(t *testing.T, title, text string) victim {
+func (f *fixture) setupVictim(t *testing.T, title, text string) searchVictim {
 	t.Helper()
-	v := victim{viewer: f.buildUser(t, nil, "")}
+	v := searchVictim{viewer: f.buildUser(t, nil, "")}
 	v.otherUser = f.buildUser(t, f.teamOf(t, v.viewer), "")
 	v.privateCollection = f.buildCollection(t, v.otherUser, "", "")
 	v.secretDoc = f.buildDocument(t, v.otherUser, map[string]any{"title": title, "text": text, "collectionId": v.privateCollection.Id})
@@ -71,7 +67,7 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 
 	titleIDs := func(t *testing.T, user *core.Record, body map[string]any) []string {
 		t.Helper()
-		return listIDs(f.as(t, user).Post("/api/documents.search_titles", body).Expect(t, http.StatusOK).List())
+		return listIDs(f.as(t, user).Post("/api/documents.search_titles", body).Expect(t, http.StatusOK))
 	}
 
 	t.Run("should include individually shared drafts with a user in search results", func(t *testing.T) {
@@ -491,15 +487,15 @@ func TestNodeDocumentsSearch(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		filter func(v victim) map[string]any
+		filter func(v searchVictim) map[string]any
 	}{
-		{"must not leak docs across collections via OR with collectionId+title", func(v victim) map[string]any {
+		{"must not leak docs across collections via OR with collectionId+title", func(v searchVictim) map[string]any {
 			return group("OR", eq("collectionId", v.ownCollection.Id), cond("title", "contains", "secret"))
 		}},
-		{"must not leak docs via OR with collectionId+userId of teammate", func(v victim) map[string]any {
+		{"must not leak docs via OR with collectionId+userId of teammate", func(v searchVictim) map[string]any {
 			return group("OR", eq("collectionId", v.ownCollection.Id), eq("userId", v.otherUser.Id))
 		}},
-		{"must not leak docs via deeply nested AND-of-OR with collectionId", func(v victim) map[string]any {
+		{"must not leak docs via deeply nested AND-of-OR with collectionId", func(v searchVictim) map[string]any {
 			return group("AND", group("OR", eq("collectionId", v.ownCollection.Id), cond("title", "contains", "")))
 		}},
 	} {

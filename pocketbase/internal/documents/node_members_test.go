@@ -54,7 +54,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		c := f.buildCollection(t, user, "read_write", "")
 		d := f.buildDocument(t, user, map[string]any{"collectionId": c.Id})
 		alan, bret, ken := f.named(t, team, "Alan Kay", ""), f.named(t, team, "Bret Victor", ""), f.named(t, team, "Ken Thompson", "")
-		ids := listIDs(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 4))
+		ids := pluck(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 4), "id")
 		for _, u := range []*core.Record{alan, bret, ken, user} {
 			if !slices.Contains(ids, u.Id) {
 				t.Fatalf("expected %s in %v", u.GetString("name"), ids)
@@ -71,7 +71,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		f.named(t, team, "Bret Victor", "")
 		f.membership(t, c, alan, alan, "read_write")
 		f.membership(t, d, ken, ken, "read_write")
-		ids := listIDs(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 3))
+		ids := pluck(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 3), "id")
 		for _, u := range []*core.Record{user, alan, ken} {
 			if !slices.Contains(ids, u.Id) {
 				t.Fatalf("expected %s in %v", u.GetString("name"), ids)
@@ -112,7 +112,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		data = expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id, "query": "e"}), 3)
 		names := pluck(data, "name")
 		for _, name := range []string{"bret", "ken", "jamie"} {
-			if !slices.Contains(listIDs(data), people[name].Id) || !slices.Contains(names, people[name].GetString("name")) {
+			if !slices.Contains(pluck(data, "id"), people[name].Id) || !slices.Contains(names, people[name].GetString("name")) {
 				t.Fatalf("expected %s in %v", name, names)
 			}
 		}
@@ -139,7 +139,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		}
 		testutil.Set(t, f.app, alan, "suspendedAt", types.NowDateTime())
 
-		ids := listIDs(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 3))
+		ids := pluck(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 3), "id")
 		if slices.Contains(ids, alan.Id) || !slices.Contains(ids, bret.Id) || !slices.Contains(ids, ken.Id) {
 			t.Fatalf("unexpected ids %v", ids)
 		}
@@ -518,7 +518,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 		filters := []any{eq("ownerIds", owner.Id)}
 
 		client := f.as(t, user)
-		if got := listIDs(client.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{owned.Id}) {
+		if got := listIDs(client.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK)); !slices.Equal(got, []string{owned.Id}) {
 			t.Fatalf("unexpected list %v", got)
 		}
 		if found := resultIDs(t, client.Post("/api/documents.search", map[string]any{"query": "ownership", "filters": filters})); !slices.Equal(found, []string{owned.Id}) {
