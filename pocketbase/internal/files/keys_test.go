@@ -220,3 +220,25 @@ func TestEscapeStrayPercents(t *testing.T) {
 		}
 	}
 }
+
+// Downloadable is APIImportTask.isDownloadableUrl: archive
+// paths and the server's own links are not downloaded.
+func TestDownloadable(t *testing.T) {
+	const base = "https://outline.test"
+	for link, want := range map[string]bool{
+		"https://example.com/a.png":                          true,
+		"http://example.com/a%zz.png":                        true,
+		"data:image/png;base64,iVBORw0KGgo=":                 true,
+		"data:image/png,raw":                                 false,
+		"images/a.png":                                       false,
+		"/api/attachments.redirect?id=x":                     false,
+		"https://outline.test/api/attachments.redirect?id=x": false,
+		"https://outline.test/images/a%zz.png":               false,
+		"mailto:someone@example.com":                         false,
+		"":                                                   false,
+	} {
+		if got := Downloadable(base, link); got != want {
+			t.Errorf("Downloadable(%q) = %v, want %v", link, got, want)
+		}
+	}
+}

@@ -83,6 +83,12 @@ func NotFoundError(msg ...string) error {
 	return &Error{http.StatusNotFound, "not_found", "Resource not found"}
 }
 
+// UnprocessableEntityError is a request that is valid but cannot be done
+// now, such as a second import while one is running.
+func UnprocessableEntityError(msg string) error {
+	return &Error{http.StatusUnprocessableEntity, "unprocessable_entity", msg}
+}
+
 // Errorer is an error that carries its own Outline API error, such as a
 // sign-in failure from the auth package.
 type Errorer interface {
