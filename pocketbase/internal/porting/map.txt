@@ -61,7 +61,7 @@ partial server/models/validators/**                pocketbase/internal/webhooks/
 ported  server/models/helpers/AttachmentHelper.ts   pocketbase/internal/files # getKey is AttachmentKey (the name stays one key segment), presetToAcl is Config.ACL, addToArchive is Archive.Attachment
 partial server/models/helpers/HTMLHelper.ts         pocketbase/internal/documents/export.go server/sidecar/emails.ts # inlineImage; inlineCSS runs in the sidecar for emails
 ported  server/models/helpers/ImageHelper.ts        pocketbase/internal/files/creator.go # DetectImageType
-partial server/models/helpers/TextHelper.ts         pocketbase/internal/present/public.go pocketbase/internal/files/fromurl.go # attachmentsToSignedUrls is Presenter.SignText; replaceImagesWithAttachments is files.ReplaceImagesWithAttachments, used on import but not yet on documents.create, documents.update or comments
+partial server/models/helpers/TextHelper.ts         pocketbase/internal/present/public.go pocketbase/internal/files/fromurl.go # attachmentsToSignedUrls is Presenter.SignText; replaceImagesWithAttachments (Markdown text, base64 images only on documents.update) is not ported, so documents.create, documents.update and comments do not copy images yet; the test file's ProsemirrorHelper.replaceImagesWithAttachments cases are files.ReplaceImagesWithAttachments, which import uses
 partial server/models/Notification.ts               pocketbase/internal/notifications pocketbase/internal/mail/email.go # emailReferences and emailMessageId are in mail
 partial server/models/FileOperation.ts              pocketbase/internal/fileoperations # createExport and getExportKey; findByPk's options are Sequelize's
 partial server/models/View.ts                       pocketbase/internal/views # incrementOrCreate and findByDocument
@@ -200,7 +200,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go pocketbase/internal/onboarding
-partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments; files.ReplaceImagesWithAttachments can do it)
+partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go # images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments, which copies only base64 images on update; files.CopyToAttachments can copy them)
 ported  server/commands/personalCollectionLoader.ts pocketbase/internal/collections/personal.go
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go

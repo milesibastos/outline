@@ -85,17 +85,22 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 		return n
 	}
-	// The cases share an app, each with a document of its own.
+
+	// The other cases share an app, each with a document of its own.
 	f := setup(t)
+
 	// weekStart is the Monday (UTC) of the ISO week 60 days ago.
 	weekStart := startOfISOWeek(f.ago(60 * day))
 
 	t.Run("writes nothing when no source activity exists in the window", func(t *testing.T) {
-		doc := f.document(t, nil)
-		if n := rollup(t, f, f.ago(day), 1, "day"); n != 0 {
+		// An app of its own, as the count is of every document, which
+		// Node scopes to this document's UUID partition.
+		empty := setup(t)
+		doc := empty.document(t, nil)
+		if n := rollup(t, empty, empty.ago(day), 1, "day"); n != 0 {
 			t.Fatalf("%d upserted", n)
 		}
-		if rows := f.insights(t, doc); len(rows) != 0 {
+		if rows := empty.insights(t, doc); len(rows) != 0 {
 			t.Fatalf("%d insights", len(rows))
 		}
 	})

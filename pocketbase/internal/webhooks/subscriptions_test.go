@@ -314,7 +314,12 @@ func TestIsUrl(t *testing.T) {
 	validate := func(t *testing.T, f *fixture, url string, status int) {
 		t.Helper()
 		body := map[string]any{"name": "Test webhook", "url": url, "events": []string{"*"}}
-		f.as(t, f.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, status)
+		res := f.as(t, f.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, status)
+
+		// A rejection must be the url's, not another field's.
+		if msg, _ := res.JSON["message"].(string); status != http.StatusOK && !strings.HasPrefix(msg, "url: ") {
+			t.Fatalf("expected the url rejected, got %q", msg)
+		}
 	}
 	t.Run("when cloud hosted", func(t *testing.T) {
 		f := setup(t, true)

@@ -47,28 +47,28 @@ func TestNotificationEmailReferences(t *testing.T) {
 			t.Fatalf("unexpected references %q", refs)
 		}
 	})
+
+	// The groups and their cases are Node's: group mentions are among the
+	// mention cases.
 	for _, group := range []struct {
-		title  string
-		suffix string
-		cases  []struct{ title, event string }
+		title string
+		cases []struct{ title, event, suffix string }
 	}{
-		{"should return document update reference", "-updates", []struct{ title, event string }{
-			{"document published", mail.EventPublishDocument},
-			{"document updated", mail.EventUpdateDocument},
+		{"should return document update reference", []struct{ title, event, suffix string }{
+			{"document published", mail.EventPublishDocument, "-updates"},
+			{"document updated", mail.EventUpdateDocument, "-updates"},
 		}},
-		{"should return mention reference", "-mentions", []struct{ title, event string }{
-			{"mentioned in document", mail.EventMentionedInDocument},
-			{"mentioned in comment", mail.EventMentionedInComment},
-		}},
-		{"should return group mention reference", "-group-mentions", []struct{ title, event string }{
-			{"group mentioned in document", mail.EventGroupMentionedInDocument},
-			{"group mentioned in comment", mail.EventGroupMentionedInComment},
+		{"should return mention reference", []struct{ title, event, suffix string }{
+			{"mentioned in document", mail.EventMentionedInDocument, "-mentions"},
+			{"mentioned in comment", mail.EventMentionedInComment, "-mentions"},
+			{"group mentioned in document", mail.EventGroupMentionedInDocument, "-group-mentions"},
+			{"group mentioned in comment", mail.EventGroupMentionedInComment, "-group-mentions"},
 		}},
 	} {
 		t.Run(group.title, func(t *testing.T) {
 			for _, c := range group.cases {
 				t.Run(c.title, func(t *testing.T) {
-					expect(t, references(t, map[string]any{"event": c.event, "documentId": doc.Id}), doc.Id+group.suffix)
+					expect(t, references(t, map[string]any{"event": c.event, "documentId": doc.Id}), doc.Id+c.suffix)
 				})
 			}
 		})

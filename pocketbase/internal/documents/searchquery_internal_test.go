@@ -22,6 +22,7 @@ import (
 // recorded search has a user or a share.
 func TestSearchQueryRecord(t *testing.T) {
 	app := testutil.App(t)
+
 	// record saves a search of query by user in team.
 	record := func(t *testing.T, team, user *core.Record, query string, results int) {
 		t.Helper()

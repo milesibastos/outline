@@ -264,6 +264,7 @@ func TestView(t *testing.T) {
 		t.Run("should update lastViewedAt on increment", func(t *testing.T) {
 			d := doc(t)
 			first := f.view(t, f.user, d)
+
 			// Move the first view a second into the past, as Node fakes the clock.
 			earlier := types.NowDateTime().Add(-time.Second)
 			if _, err := f.app.DB().Update("views", dbx.Params{"updatedAt": earlier.String()}, dbx.HashExp{"id": first["id"]}).Execute(); err != nil {

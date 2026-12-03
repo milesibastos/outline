@@ -22,6 +22,7 @@ func TestHTMLHelperInlineImage(t *testing.T) {
 	redirect := files.RedirectURL(id)
 	image := `<p><img src="` + redirect + `"></p>`
 	small := []byte("small image")
+
 	// attachment stores data as the attachment's file.
 	attachment := func(t *testing.T, contentType string, data []byte) *core.Record {
 		t.Helper()
@@ -53,8 +54,16 @@ func TestHTMLHelperInlineImage(t *testing.T) {
 		}
 	})
 	t.Run("should not inline images larger than the maximum size", func(t *testing.T) {
-		if _, ok := inline(t, image, attachment(t, "image/png", bytes.Repeat([]byte{0}, maxInlineImageSize+1)), 0); ok {
+		large := bytes.Repeat([]byte{0}, maxInlineImageSize+1)
+		if _, ok := inline(t, image, attachment(t, "image/png", large), 0); ok {
 			t.Fatal("inlined a large image")
+		}
+
+		// Node checks the buffer: a file larger than its recorded size.
+		a := attachment(t, "image/png", large)
+		a.Set("size", len(small))
+		if _, ok := inline(t, image, a, 0); ok {
+			t.Fatal("inlined an image whose file is larger than its recorded size")
 		}
 	})
 	t.Run("should not inline images referenced more than once", func(t *testing.T) {

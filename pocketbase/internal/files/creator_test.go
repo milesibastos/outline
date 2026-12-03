@@ -11,25 +11,28 @@ import (
 // Ports server/models/helpers/ImageHelper.test.ts (detectType).
 func TestDetectImageType(t *testing.T) {
 	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-	check := func(t *testing.T, want string, bodies ...string) {
+
+	// check also compares the extension, which names stored OAuth client
+	// logos.
+	check := func(t *testing.T, want, wantExt string, bodies ...string) {
 		t.Helper()
 		for _, body := range bodies {
-			if got, _ := files.DetectImageType([]byte(body)); got != want {
-				t.Errorf("DetectImageType(%q) = %q, want %q", body, got, want)
+			if got, ext := files.DetectImageType([]byte(body)); got != want || ext != wantExt {
+				t.Errorf("DetectImageType(%q) = %q, %q, want %q, %q", body, got, ext, want, wantExt)
 			}
 		}
 	}
 	t.Run("should detect raster images from their leading bytes", func(t *testing.T) {
-		check(t, "image/png", string(png))
-		check(t, "image/jpeg", "\xff\xd8\xff\xe0")
-		check(t, "image/gif", "GIF89a...", "GIF87a")
-		check(t, "image/webp", "RIFF\x00\x00\x00\x00WEBPVP8 ")
+		check(t, "image/png", "png", string(png))
+		check(t, "image/jpeg", "jpg", "\xff\xd8\xff\xe0")
+		check(t, "image/gif", "gif", "GIF89a...", "GIF87a")
+		check(t, "image/webp", "webp", "RIFF\x00\x00\x00\x00WEBPVP8 ")
 	})
 	t.Run("should not detect SVG or HTML", func(t *testing.T) {
-		check(t, "", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, "<html><script>alert(1)</script></html>")
+		check(t, "", "", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, "<html><script>alert(1)</script></html>")
 	})
 	t.Run("should not detect an empty or truncated buffer", func(t *testing.T) {
-		check(t, "", "", string(png[:4]))
+		check(t, "", "", "", string(png[:4]))
 	})
 }
 

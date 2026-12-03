@@ -160,11 +160,11 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 // point at copied to attachments of actor (CopyToAttachments), and pointing
 // at the copies.
 func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, error) {
-	urls := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
-	if len(urls) == 0 {
+	copies := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
+	if len(copies) == 0 {
 		return doc, nil
 	}
-	return content.Apply(doc, content.ReplaceImageSources(urls))
+	return content.Apply(doc, content.ReplaceImageSources(copies))
 }
 
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.
