@@ -141,10 +141,12 @@ func Apply(data Data, rewrites ...Rewrite) (Data, error) {
 // DocumentIDs is ProsemirrorHelper.parseDocumentIds: the documents that
 // document mentions and links point at, each once, in document order. A
 // mention gives an id, a link the segment after /doc/, an id or a slug.
-func DocumentIDs(data Data) []string {
+// Content that is not a valid document is an error, as Node.fromJSON
+// throws, rather than a document without references.
+func DocumentIDs(data Data) ([]string, error) {
 	var doc pmNode
-	if json.Unmarshal(data, &doc) != nil {
-		return nil
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
 	}
 	var ids []string
 	seen := map[string]bool{}
@@ -172,7 +174,7 @@ func DocumentIDs(data Data) []string {
 		}
 	}
 	walk(doc)
-	return ids
+	return ids, nil
 }
 
 // documentSlug is parseDocumentSlug: the path segment after "doc" in a URL
@@ -183,6 +185,13 @@ func documentSlug(href string) string {
 	if strings.HasPrefix(href, "/") {
 		href = "http://localhost" + href
 	}
+
+	// Like the URL parser of Node, ignore surrounding spaces and control
+	// characters, and tabs and newlines anywhere. The fragment holds no
+	// slug, and url.Parse rejects one that Node accepts, such as "#50%".
+	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+	href = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(href)
+	href, _, _ = strings.Cut(href, "#")
 	u, err := url.Parse(href)
 	if err != nil || u.Scheme == "" {
 		return ""

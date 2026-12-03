@@ -34,27 +34,36 @@ func (b Backlinks) Perform(ctx context.Context, app core.App, ev events.Event) e
 	backlinks := dbx.HashExp{"type": "backlink"}
 	switch ev.Name {
 	case "documents.publish", "documents.update":
-		// Document.findByPk: drafts too, but not templates or deleted
-		// documents.
-		d, err := records.FindByPk(app, "documents", ev.DocumentID, false)
-		if err != nil || d == nil || d.GetBool("template") {
-			return err
-		}
-		// Backlinks are only created for published documents.
-		if ev.Name == "documents.update" && d.GetString("publishedAt") == "" {
-			return nil
-		}
-		data, err := content.DocumentData(ctx, b.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
-		if err != nil {
-			return err
-		}
+		// The document is read in the transaction, so that concurrent jobs
+		// of successive edits, or of an edit and a delete, apply in commit
+		// order and the last one wins.
 		return app.RunInTransaction(func(tx core.App) error {
-			linked, err := createBacklinks(tx, d, content.DocumentIDs(data))
+			// Document.findByPk: drafts too, but not templates or deleted
+			// documents.
+			d, err := records.FindByPk(tx, "documents", ev.DocumentID, false)
+			if err != nil || d == nil || d.GetBool("template") {
+				return err
+			}
+
+			// Backlinks are only created for published documents.
+			if ev.Name == "documents.update" && d.GetString("publishedAt") == "" {
+				return nil
+			}
+			data, err := content.DocumentData(ctx, b.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
+			if err != nil {
+				return err
+			}
+			refs, err := content.DocumentIDs(data)
+			if err != nil {
+				return err
+			}
+			linked, err := createBacklinks(tx, d, refs)
 			if err != nil || ev.Name == "documents.publish" {
 				return err
 			}
+
 			// Backlinks that no longer exist go.
-			where := dbx.And(backlinks, dbx.HashExp{"reverseDocumentId": ev.DocumentID}, dbx.NotIn("documentId", list.ToInterfaceSlice(linked)...))
+			where := dbx.And(backlinks, dbx.HashExp{"reverseDocumentId": d.Id}, dbx.NotIn("documentId", list.ToInterfaceSlice(linked)...))
 			_, err = tx.DB().Delete(collection, where).Execute()
 			return err
 		})
