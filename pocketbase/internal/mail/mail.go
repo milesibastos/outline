@@ -38,21 +38,23 @@ func Register(app core.App, q *jobs.Queue) {
 
 // ConfigureFromEnv saves SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 // SMTP_SECURE, SMTP_NAME and SMTP_FROM_EMAIL on PocketBase's mail settings.
-// Without SMTP_HOST the settings are left as they are.
+// Without SMTP_HOST the settings are left as they are. An invalid
+// SMTP_REPLY_EMAIL is an error either way.
 func ConfigureFromEnv(app core.App, getenv func(string) string) error {
+	// Outline's env validation refuses to start with an invalid reply-to.
+	// Emails use it whenever SMTP is set up, in the dashboard too.
+	if replyTo := getenv("SMTP_REPLY_EMAIL"); replyTo != "" {
+		if _, err := ParseMailbox(replyTo); err != nil {
+			return fmt.Errorf("SMTP_REPLY_EMAIL: %w", err)
+		}
+	}
+
 	host := getenv("SMTP_HOST")
 	if host == "" {
 		if getenv("SMTP_SERVICE") != "" {
 			app.Logger().Warn("SMTP_SERVICE is not supported; set SMTP_HOST and SMTP_PORT instead")
 		}
 		return nil
-	}
-
-	// Outline's env validation refuses to start with an invalid reply-to.
-	if replyTo := getenv("SMTP_REPLY_EMAIL"); replyTo != "" {
-		if _, err := ParseMailbox(replyTo); err != nil {
-			return fmt.Errorf("SMTP_REPLY_EMAIL: %w", err)
-		}
 	}
 
 	settings := app.Settings()

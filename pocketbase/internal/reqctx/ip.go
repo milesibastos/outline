@@ -14,9 +14,13 @@ import (
 // stores it.
 func NormalizeIP(value string) string {
 	first, _, _ := strings.Cut(value, ",")
-	addr, err := netip.ParseAddr(strings.TrimSpace(first))
+
+	// The zone is dropped before parsing, as Outline does, because
+	// netip refuses a zone on an IPv4 address.
+	first, _, _ = strings.Cut(strings.TrimSpace(first), "%")
+	addr, err := netip.ParseAddr(first)
 	if err != nil {
 		return ""
 	}
-	return addr.Unmap().WithZone("").String()
+	return addr.Unmap().String()
 }

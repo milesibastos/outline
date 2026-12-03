@@ -17,11 +17,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unicode"
 )
-
-// mu serializes the reads of file secrets, so that a secret's file is read
-// once.
-var mu sync.Mutex
 
 // Get is the value of the variable, or of its file secret, as os.Getenv.
 func Get(name string) string {
@@ -46,14 +43,38 @@ func Lookup(name string) (string, bool) {
 	if v, ok := os.LookupEnv(name); ok {
 		return v, ok
 	}
+
+	// Some variables are read on every request, while Outline reads them
+	// once at startup: a file that cannot be read is tried and reported once.
+	key := name + "\x00" + path
+	if failed[key] {
+		return "", false
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		failed[key] = true
 		slog.Error("Failed to read file for "+name+"_FILE", "path", path, "error", err)
 		return "", false
 	}
-	v := strings.TrimSpace(string(raw))
+	v := strings.TrimFunc(string(raw), isJSSpace)
 	if err := os.Setenv(name, v); err != nil {
 		return "", false
 	}
 	return v, true
+}
+
+var (
+	// mu serializes the reads of file secrets, so that a secret's file is
+	// read once.
+	mu sync.Mutex
+
+	// failed holds the variables, with their paths, whose file could not be
+	// read.
+	failed = map[string]bool{}
+)
+
+// isJSSpace reports whether String.prototype.trim removes r: Unicode
+// whitespace and the byte order mark, but not U+0085.
+func isJSSpace(r rune) bool {
+	return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r))
 }

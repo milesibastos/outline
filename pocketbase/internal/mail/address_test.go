@@ -43,9 +43,24 @@ func TestParseMailbox(t *testing.T) {
 		t.Run("should reject a group address", valid("Group: user@example.com;", false))
 	})
 
-	addr, err := mail.ParseMailbox("Company, Inc. <user@example.com>")
-	if err != nil || addr.Name != "Company, Inc." || addr.Address != "user@example.com" {
-		t.Fatalf("unexpected mailbox %+v, %v", addr, err)
+	// Cases where net/mail and validator.js agree with Outline.
+	t.Run("parity", func(t *testing.T) {
+		t.Run("should accept a colon in a comment", valid("user@example.com (Support: team)", true))
+		t.Run("should accept a bracketed IP domain", valid("Outline <user@[192.168.1.1]>", true))
+		t.Run("should reject a bracketed non-IP domain", valid("user@[example.com]", false))
+		t.Run("should reject a local part over 64 bytes", valid(strings.Repeat("a", 65)+"@example.com", false))
+		t.Run("should reject a fullwidth domain", valid("user@\uff45xample.com", false))
+	})
+
+	for value, name := range map[string]string{
+		"Company, Inc. <user@example.com>":             "Company, Inc.",
+		"Société\u00a0Générale, SA <user@example.com>": "Société\u00a0Générale, SA",
+		`Back\slash, Inc. <user@example.com>`:          `Back\slash, Inc.`,
+	} {
+		addr, err := mail.ParseMailbox(value)
+		if err != nil || addr.Name != name || addr.Address != "user@example.com" {
+			t.Errorf("ParseMailbox(%q) = %+v, %v; want name %q", value, addr, err, name)
+		}
 	}
 }
 
@@ -66,5 +81,18 @@ func TestConfigureFromEnvMailboxes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: expected an error, got %v", name, err)
 		}
+	}
+
+	// A display name with a comma is quoted in the Reply-To header, so that
+	// mail clients read one address.
+	t.Setenv("SMTP_REPLY_EMAIL", "Company, Inc. <reply@example.com>")
+	if got := mail.ConfigFromEnv().ReplyTo; got != `"Company, Inc." <reply@example.com>` {
+		t.Errorf("unexpected Reply-To %q", got)
+	}
+
+	// Emails use the reply-to address when SMTP is set up in the dashboard.
+	err = mail.ConfigureFromEnv(app, env(map[string]string{"SMTP_REPLY_EMAIL": "a@example.com, b@example.com"}))
+	if err == nil || !strings.Contains(err.Error(), "SMTP_REPLY_EMAIL") {
+		t.Errorf("SMTP_REPLY_EMAIL without SMTP_HOST: expected an error, got %v", err)
 	}
 }

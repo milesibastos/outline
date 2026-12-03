@@ -66,9 +66,22 @@ func ConfigFromEnv() Config {
 		CloudHosted:     env.Get("DEPLOYMENT") == "hosted",
 		DefaultLanguage: env.Get("DEFAULT_LANGUAGE"),
 		SecretKey:       env.Get("SECRET_KEY"),
-		ReplyTo:         env.Get("SMTP_REPLY_EMAIL"),
+		ReplyTo:         replyToHeader(env.Get("SMTP_REPLY_EMAIL")),
 		LocalesDir:      findLocalesDir(),
 	}
+}
+
+// replyToHeader is SMTP_REPLY_EMAIL as a Reply-To header. A display name is
+// quoted or encoded as nodemailer writes it, so that "Company, Inc.
+// <reply@example.com>" is one address and a non-ASCII name leaves the
+// address readable. A value without a name, or one ParseMailbox refuses,
+// which ConfigureFromEnv reports, is kept as it is.
+func replyToHeader(value string) string {
+	addr, err := ParseMailbox(value)
+	if err != nil || addr.Name == "" {
+		return value
+	}
+	return addr.String()
 }
 
 func (c Config) withDefaults() Config {

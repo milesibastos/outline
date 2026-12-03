@@ -21,6 +21,10 @@ func TestFileSecrets(t *testing.T) {
 	}
 	expect := func(t *testing.T, name, want string, wantSet bool) {
 		t.Helper()
+
+		// Lookup sets the variable it reads from a file, which t.Setenv does
+		// not restore.
+		t.Cleanup(func() { os.Unsetenv(name) })
 		if got, ok := env.Lookup(name); got != want || ok != wantSet {
 			t.Fatalf("Lookup(%q) = %q, %v; want %q, %v", name, got, ok, want, wantSet)
 		}
@@ -36,6 +40,10 @@ func TestFileSecrets(t *testing.T) {
 	t.Run("should trim whitespace and newlines from file contents", func(t *testing.T) {
 		t.Setenv("TEST_TRIM_FILE", secret("trim", "  my-secret-value\n\n"))
 		expect(t, "TEST_TRIM", "my-secret-value", true)
+	})
+	t.Run("should trim a byte order mark as String.prototype.trim does", func(t *testing.T) {
+		t.Setenv("TEST_BOM_FILE", secret("bom", "\uFEFFmy-secret-value\u0085"))
+		expect(t, "TEST_BOM", "my-secret-value\u0085", true)
 	})
 	t.Run("should not override existing env value with _FILE", func(t *testing.T) {
 		t.Setenv("TEST_OVERRIDE", "direct-value")
@@ -62,7 +70,6 @@ func TestFileSecrets(t *testing.T) {
 	t.Run("should cache the resolved value on the underlying record", func(t *testing.T) {
 		path := secret("cache", "first-value")
 		t.Setenv("TEST_CACHE_FILE", path)
-		t.Cleanup(func() { os.Unsetenv("TEST_CACHE") })
 		expect(t, "TEST_CACHE", "first-value", true)
 		if os.Getenv("TEST_CACHE") != "first-value" {
 			t.Fatal("the value was not set on the environment")
