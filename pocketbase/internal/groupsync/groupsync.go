@@ -28,12 +28,9 @@ type ExternalGroup struct {
 }
 
 // Provider is implemented by the authentication provider plugins that
-// support group sync (GroupSyncProvider).
+// support group sync (GroupSyncProvider). Its useGroupClaim and
+// startGroupSync wait for a provider that needs them.
 type Provider interface {
-	// UseGroupClaim tells whether the provider needs a configurable group
-	// claim path.
-	UseGroupClaim() bool
-
 	// FetchUserGroups returns the groups the user is a member of, with the
 	// user's OAuth access token and the provider's settings
 	// (AuthenticationProvider.settings).

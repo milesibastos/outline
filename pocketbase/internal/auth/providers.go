@@ -31,6 +31,10 @@ type providerSpec struct {
 	// oauthClient tells whether the plugin has an OAuthClient, which checks
 	// and refreshes the tokens stored on user_authentications.
 	oauthClient bool
+	// refreshURL, when set, picks the token endpoint that refreshes the
+	// tokens of a workspace's provider (an authentication_providers record),
+	// "" for the configured one.
+	refreshURL func(cfg Config, provider *core.Record) string
 	// allowEmailMatch lets a sign-in the workspace's providers do not cover
 	// still match an existing user by email (allowEmailMatch in the plugin).
 	allowEmailMatch bool

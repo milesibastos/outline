@@ -52,61 +52,46 @@ func Sync(ctx context.Context, tx core.App, user, team, provider *core.Record, g
 			return result, err
 		}
 		description := normalizeDescription(eg.Description)
-
 		if external == nil {
 			if external, err = records.NewIn(tx, "external_groups"); err != nil {
 				return result, err
 			}
-			external.Load(map[string]any{
-				"authenticationProviderId": provider.Id,
-				"externalId":               eg.ID,
-				"name":                     eg.Name,
-				"teamId":                   team.Id,
-				"lastSyncedAt":             now,
-			})
-			if err := tx.Save(external); err != nil {
-				return result, err
-			}
-		} else {
-			external.Set("name", eg.Name)
-			external.Set("lastSyncedAt", now)
-			if err := tx.Save(external); err != nil {
-				return result, err
-			}
-			if err := updateGroup(tx, external.GetString("groupId"), eg, description); err != nil {
-				return result, err
-			}
+			external.Load(map[string]any{"authenticationProviderId": provider.Id, "externalId": eg.ID, "teamId": team.Id})
+		} else if err := updateGroup(tx, external.GetString("groupId"), eg, description); err != nil {
+			return result, err
 		}
+		external.Set("name", eg.Name)
+		external.Set("lastSyncedAt", now)
 
-		groupID := external.GetString("groupId")
-		if groupID == "" {
+		if external.GetString("groupId") == "" {
 			group, err := records.NewIn(tx, "groups")
 			if err != nil {
 				return result, err
 			}
 			group.Load(map[string]any{
 				"name":        eg.Name,
-				"description": derefOr(description, ""),
 				"externalId":  eg.ID,
 				"teamId":      team.Id,
 				"createdById": user.Id,
 			})
+			if description != nil {
+				group.Set("description", *description)
+			}
 			if err := tx.SaveWithContext(audited(""), group); err != nil {
 				return result, err
 			}
-			groupID = group.Id
-			external.Set("groupId", groupID)
-			if err := tx.Save(external); err != nil {
-				return result, err
-			}
+			external.Set("groupId", group.Id)
 			result.GroupsCreated++
+		}
+		if err := tx.Save(external); err != nil {
+			return result, err
 		}
 
 		// Guests cannot be members of groups.
 		if isGuest {
 			continue
 		}
-		added, err := addMember(tx, audited("add_user"), groupID, user.Id)
+		added, err := addMember(tx, audited("add_user"), external.GetString("groupId"), user.Id)
 		if err != nil {
 			return result, err
 		}
@@ -207,11 +192,4 @@ func normalizeDescription(description *string) *string {
 	}
 	s := string(d)
 	return &s
-}
-
-func derefOr(s *string, fallback string) string {
-	if s == nil {
-		return fallback
-	}
-	return *s
 }

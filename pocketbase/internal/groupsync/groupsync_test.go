@@ -176,21 +176,18 @@ func TestSyncGroupsWithDuplicateNames(t *testing.T) {
 	if result := f.sync(t, reported...); result.GroupsCreated != 0 {
 		t.Fatalf("unexpected result %+v", result)
 	}
-	var got []struct {
+	type row struct {
 		Name        string `db:"name"`
 		ExternalID  string `db:"externalId"`
 		Description string `db:"description"`
 	}
+	var got []row
 	err := f.app.DB().Select("name", "externalId", "description").From("groups").
 		Where(dbx.HashExp{"teamId": f.team.Id}).OrderBy("externalId").All(&got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []struct {
-		Name        string `db:"name"`
-		ExternalID  string `db:"externalId"`
-		Description string `db:"description"`
-	}{
+	want := []row{
 		{"All Company", "", ""},
 		{"All Company", "ext-1", "Everyone"},
 		{"All Company", "ext-2", "Also everyone"},
@@ -284,8 +281,6 @@ type fakeProvider struct {
 	settings map[string]any
 }
 
-func (p *fakeProvider) UseGroupClaim() bool { return false }
-
 func (p *fakeProvider) FetchUserGroups(_ context.Context, token string, settings map[string]any) ([]groupsync.ExternalGroup, error) {
 	p.calls++
 	p.token, p.settings = token, settings
@@ -338,31 +333,33 @@ func TestTaskSyncsGroupsWithTheStoredAccessToken(t *testing.T) {
 	}
 }
 
-func TestTaskSkipsSuspendedUsers(t *testing.T) {
-	entitle(t)
-	f := setup(t, policy.RoleMember)
-	testutil.Set(t, f.app, f.user, "suspendedAt", types.NowDateTime())
-	provider := &fakeProvider{}
-	if err := f.perform(t, provider); err != nil || provider.calls != 0 {
-		t.Fatalf("expected no sync: %v, %d calls", err, provider.calls)
-	}
-}
-
-func TestTaskSkipsWhenGroupSyncIsDisabled(t *testing.T) {
-	entitle(t)
-	f := setup(t, policy.RoleMember)
-	testutil.Set(t, f.app, f.provider, "settings", map[string]any{"groupSyncEnabled": false})
-	provider := &fakeProvider{}
-	if err := f.perform(t, provider); err != nil || provider.calls != 0 {
-		t.Fatalf("expected no sync: %v, %d calls", err, provider.calls)
-	}
-}
-
-func TestTaskSkipsWorkspacesWithoutTheEntitlement(t *testing.T) {
-	f := setup(t, policy.RoleMember)
-	provider := &fakeProvider{}
-	if err := f.perform(t, provider); err != nil || provider.calls != 0 {
-		t.Fatalf("expected no sync: %v, %d calls", err, provider.calls)
+func TestTaskSkips(t *testing.T) {
+	for name, c := range map[string]struct {
+		entitled bool
+		prepare  func(t *testing.T, f *fixture)
+	}{
+		"suspended users": {true, func(t *testing.T, f *fixture) {
+			testutil.Set(t, f.app, f.user, "suspendedAt", types.NowDateTime())
+		}},
+		"providers with group sync off": {true, func(t *testing.T, f *fixture) {
+			testutil.Set(t, f.app, f.provider, "settings", map[string]any{"groupSyncEnabled": false})
+		}},
+		"authentications without an access token": {true, func(t *testing.T, f *fixture) {
+			testutil.Set(t, f.app, f.authentication, "accessToken", "")
+		}},
+		"workspaces without the entitlement": {false, func(*testing.T, *fixture) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.entitled {
+				entitle(t)
+			}
+			f := setup(t, policy.RoleMember)
+			c.prepare(t, f)
+			provider := &fakeProvider{}
+			if err := f.perform(t, provider); err != nil || provider.calls != 0 {
+				t.Fatalf("expected no sync: %v, %d calls", err, provider.calls)
+			}
+		})
 	}
 }
 

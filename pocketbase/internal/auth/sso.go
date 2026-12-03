@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
+	"golang.org/x/oauth2"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
@@ -34,15 +35,15 @@ import (
 // access with the providers they signed in with.
 const ValidateSSOAccessTask = "ValidateSSOAccessTask"
 
-// validateSSOProps are ValidateSSOAccessTask's.
-type validateSSOProps struct {
+// ValidateSSOAccessProps are ValidateSSOAccessTask's.
+type ValidateSSOAccessProps struct {
 	UserID string `json:"userId"`
 }
 
 // JobKey runs one validation per user at a time: the Node task's job id,
 // which also stands in for its mutex, since a keyed job is not queued again
 // while it waits or runs.
-func (p validateSSOProps) JobKey() string { return "validate-sso:" + p.UserID }
+func (p ValidateSSOAccessProps) JobKey() string { return "validate-sso:" + p.UserID }
 
 // validationInterval is how long a validated authentication is trusted
 // before the provider is asked again.
@@ -64,27 +65,48 @@ var errAccessRevoked = errors.New("the provider no longer accepts the stored tok
 // ssoHTTPClient calls the providers' token and userinfo endpoints.
 var ssoHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
+// NewJWTSecret returns a new value for a user's jwtSecret, which signs
+// their email sign-in and transfer tokens.
+func NewJWTSecret() string { return security.RandomStringWithAlphabet(128, "0123456789abcdef") }
+
 // RegisterTasks registers ValidateSSOAccessTask on q. cfg tells whether
 // Outline is cloud hosted, which picks the Azure token endpoint.
 func RegisterTasks(q *jobs.Queue, cfg Config) {
 	jobs.Define(q, ValidateSSOAccessTask, jobs.TaskOptions{MaxAttempts: 2, Priority: jobs.PriorityBackground},
-		func(ctx context.Context, app core.App, p validateSSOProps) error {
-			return validateSSOAccess(ctx, app, cfg, q, p.UserID)
+		func(ctx context.Context, app core.App, p ValidateSSOAccessProps) error {
+			return ValidateSSOAccess(ctx, app, cfg, q, p.UserID)
 		})
 }
 
-// scheduleSSOValidation queues ValidateSSOAccessTask for the user. A failure
-// is logged: the request it comes from goes on.
+// touchValidated is UserAuthentication's setValidated and updateValidated
+// hooks: a new access token counts as a validation of the person's access.
+func touchValidated(e *core.RecordEvent) error {
+	r := e.Record
+	if (r.IsNew() && r.GetDateTime("lastValidatedAt").IsZero()) ||
+		(!r.IsNew() && r.GetString("accessToken") != r.Original().GetString("accessToken")) {
+		r.Set("lastValidatedAt", types.NowDateTime())
+	}
+	return e.Next()
+}
+
+// scheduleSSOValidation queues ValidateSSOAccessTask for the user, unless
+// none of their authentications is due for a check, in which case the task
+// would do nothing. A failure is logged: the request it comes from goes on.
 func (h *handlers) scheduleSSOValidation(app core.App, userID string) {
 	if h.queue == nil {
 		return
 	}
-	if err := h.queue.EnqueueWith(app, ValidateSSOAccessTask, validateSSOProps{UserID: userID}, jobs.Options{}); err != nil {
+	due, err := app.CountRecords("user_authentications", dbx.HashExp{"userId": userID},
+		dbx.NewExp("[[lastValidatedAt]] < {:cutoff}", dbx.Params{"cutoff": types.NowDateTime().Add(-validationInterval).String()}))
+	if err == nil && due > 0 {
+		err = h.queue.EnqueueWith(app, ValidateSSOAccessTask, ValidateSSOAccessProps{UserID: userID}, jobs.Options{})
+	}
+	if err != nil {
 		app.Logger().Warn("Failed to schedule SSO validation", "userId", userID, "error", err)
 	}
 }
 
-// validateSSOAccess is ValidateSSOAccessTask.perform. While any of the
+// ValidateSSOAccess is ValidateSSOAccessTask.perform. While any of the
 // user's authentications is still valid, it queues SyncUserGroupsTask for
 // each one the provider was just asked about. When the providers refuse
 // them all, the user's sessions are revoked and users.signout is recorded,
@@ -94,7 +116,7 @@ func (h *handlers) scheduleSSOValidation(app core.App, userID string) {
 // Sessions here are the PocketBase account's tokens, so revoking them signs
 // the person out of every workspace, where the Node server only rotates the
 // workspace user's jwtSecret (which is rotated here too).
-func validateSSOAccess(ctx context.Context, app core.App, cfg Config, q Queue, userID string) error {
+func ValidateSSOAccess(ctx context.Context, app core.App, cfg Config, q Queue, userID string) error {
 	authentications, err := app.FindAllRecords("user_authentications", dbx.HashExp{"userId": userID})
 	if err != nil || len(authentications) == 0 {
 		return err
@@ -102,30 +124,29 @@ func validateSSOAccess(ctx context.Context, app core.App, cfg Config, q Queue, u
 
 	var lastErr error
 	var valid bool
-	var fresh []*core.Record
 	for _, a := range authentications {
-		previous := a.GetDateTime("lastValidatedAt")
-		ok, err := validateAccess(ctx, app, cfg, a)
+		provider, err := app.FindRecordById("authentication_providers", a.GetString("authenticationProviderId"))
+		if err != nil {
+			return fmt.Errorf("authentication provider of user authentication %s: %w", a.Id, err)
+		}
+		ok, asked, err := validateAccess(ctx, app, cfg, a, provider)
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		valid = valid || ok
-		if ok && a.GetDateTime("lastValidatedAt").After(previous) {
-			fresh = append(fresh, a)
+
+		// Re-sync group memberships from each provider that was just asked.
+		if ok && asked {
+			if err := groupsync.Schedule(app, q, provider, a.Id); err != nil {
+				return err
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
 	if valid {
-		// Re-sync group memberships from each provider that was just asked.
-		for _, a := range fresh {
-			if err := q.EnqueueWith(app, groupsync.Task, groupsync.Props{UserAuthenticationID: a.Id}, jobs.Options{}); err != nil {
-				return err
-			}
-		}
 		return nil
 	}
 	if lastErr != nil {
@@ -146,7 +167,7 @@ func validateSSOAccess(ctx context.Context, app core.App, cfg Config, q Queue, u
 // provider: User.rotateJwtSecret, the account's token key (which every
 // session is signed with) and the users.signout event with the reason.
 func revokeSessions(tx core.App, pub events.Publisher, user *core.Record) error {
-	user.Set("jwtSecret", security.RandomStringWithAlphabet(128, "0123456789abcdef"))
+	user.Set("jwtSecret", NewJWTSecret())
 	if err := tx.Save(user); err != nil {
 		return err
 	}
@@ -170,38 +191,38 @@ func revokeSessions(tx core.App, pub events.Publisher, user *core.Record) error 
 }
 
 // validateAccess is UserAuthentication.validateAccess: it reports whether
-// the authentication's tokens are still accepted by the provider,
-// refreshing an expiring access token first. An authentication validated
-// in the last five minutes is trusted without asking. A provider without a
-// client to check tokens with (Slack) only has the check recorded.
-func validateAccess(ctx context.Context, app core.App, cfg Config, a *core.Record) (bool, error) {
+// the authentication's tokens are still accepted by its provider (an
+// authentication_providers record), refreshing an expiring access token
+// first, and whether the provider was asked: an authentication validated in
+// the last five minutes is trusted as it is. A provider without a client to
+// check tokens with (Slack) only has the check recorded.
+func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *core.Record) (valid, asked bool, err error) {
 	if time.Since(a.GetDateTime("lastValidatedAt").Time()) < validationInterval {
 		app.Logger().Debug("Recently validated, skipping access token validation", "id", a.Id)
-		return true, nil
-	}
-	provider, err := app.FindRecordById("authentication_providers", a.GetString("authenticationProviderId"))
-	if err != nil {
-		return false, fmt.Errorf("authentication provider of user authentication %s: %w", a.Id, err)
+		return true, false, nil
 	}
 
-	client := oauthClientFor(app, cfg, provider.GetString("name"))
-	err = refreshAccessTokenIfNeeded(ctx, app, client, a)
-	if err == nil && client != nil {
-		err = client.userInfo(ctx, a.GetString("accessToken"))
+	client := oauthClientFor(app, cfg, provider)
+	if client != nil {
+		err = refreshAccessTokenIfNeeded(ctx, app, client, a)
+		if err == nil {
+			err = client.userInfo(ctx, a.GetString("accessToken"))
+		}
 	}
 	if errors.Is(err, errAccessRevoked) {
-		return false, nil
+		return false, true, nil
 	}
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
 	a.Set("lastValidatedAt", types.NowDateTime())
-	return true, app.Save(a)
+	return true, true, app.Save(a)
 }
 
 // refreshAccessTokenIfNeeded is UserAuthentication.refreshAccessTokenIfNeeded:
 // an access token that expires within five minutes is exchanged with the
-// refresh token, when there is one and the provider has a client.
+// refresh token, when there is one. The new tokens are saved right away, as
+// the provider may have rotated the refresh token.
 func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, client *oauthClient, a *core.Record) error {
 	expiresAt := a.GetDateTime("expiresAt")
 
@@ -210,24 +231,14 @@ func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, client *oauth
 	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) || a.GetString("refreshToken") == "" {
 		return nil
 	}
-	if client == nil {
-		return nil
-	}
 	app.Logger().Info("Refreshing expiring access token", "id", a.Id, "userId", a.GetString("userId"))
-	token, err := client.rotateToken(ctx, a.GetString("accessToken"), a.GetString("refreshToken"))
+	token, err := client.rotateToken(ctx, a.GetString("refreshToken"))
 	if err != nil {
 		return err
 	}
-
-	// Not all providers return a new refresh token.
-	if token.RefreshToken != "" {
-		a.Set("refreshToken", token.RefreshToken)
-	}
-	if token.AccessToken != a.GetString("accessToken") {
-		a.Set("lastValidatedAt", types.NowDateTime())
-	}
 	a.Set("accessToken", token.AccessToken)
-	a.Set("expiresAt", token.ExpiresAt)
+	a.Set("refreshToken", token.RefreshToken)
+	a.Set("expiresAt", token.Expiry)
 	if err := app.Save(a); err != nil {
 		return err
 	}
@@ -238,47 +249,35 @@ func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, client *oauth
 // oauthClient is the OAuthClient of a sign-in plugin: the endpoints and
 // credentials that check and refresh a person's tokens.
 type oauthClient struct {
-	clientID, clientSecret string
-	tokenURL, userInfoURL  string
-	// tenantTokenURL, when set, gives the token endpoint for an access
-	// token, as AzureClient.rotateToken uses the token's tenant.
-	tenantTokenURL func(accessToken string) string
+	config      oauth2.Config
+	userInfoURL string
 }
 
 // oauthClientFor returns the client of a configured provider whose plugin
-// has one (AuthenticationProvider.oauthClient), else nil.
-func oauthClientFor(app core.App, cfg Config, name string) *oauthClient {
-	if !providers[name].oauthClient {
+// has one (AuthenticationProvider.oauthClient), else nil. record is the
+// workspace's authentication_providers record.
+func oauthClientFor(app core.App, cfg Config, record *core.Record) *oauthClient {
+	name := record.GetString("name")
+	spec := providers[name]
+	if !spec.oauthClient {
 		return nil
 	}
 	provider, err := providerFor(app, name)
 	if err != nil {
 		return nil
 	}
-	c := &oauthClient{
-		clientID:     provider.ClientId(),
-		clientSecret: provider.ClientSecret(),
-		tokenURL:     provider.TokenURL(),
-		userInfoURL:  provider.UserInfoURL(),
+	tokenURL := provider.TokenURL()
+	if spec.refreshURL != nil {
+		tokenURL = cmp.Or(spec.refreshURL(cfg, record), tokenURL)
 	}
-	if name == "azure" && !cfg.CloudHosted {
-		c.tenantTokenURL = azureTenantTokenURL
+	return &oauthClient{
+		config: oauth2.Config{
+			ClientID:     provider.ClientId(),
+			ClientSecret: provider.ClientSecret(),
+			Endpoint:     oauth2.Endpoint{TokenURL: tokenURL, AuthStyle: oauth2.AuthStyleInParams},
+		},
+		userInfoURL: provider.UserInfoURL(),
 	}
-	return c
-}
-
-// azureTenantTokenURL is the token endpoint of the tenant an Azure access
-// token was issued by, or "" when it names none.
-func azureTenantTokenURL(accessToken string) string {
-	claims, err := security.ParseUnverifiedJWT(accessToken)
-	if err != nil {
-		return ""
-	}
-	tid, _ := claims["tid"].(string)
-	if tid == "" {
-		return ""
-	}
-	return "https://login.microsoftonline.com/" + url.PathEscape(tid) + "/oauth2/v2.0/token"
 }
 
 // userInfo is OAuthClient.userInfo: the provider's userinfo endpoint must
@@ -318,58 +317,19 @@ func (c *oauthClient) userInfo(ctx context.Context, accessToken string) error {
 	return nil
 }
 
-// rotatedToken is what a refresh returned.
-type rotatedToken struct {
-	AccessToken  string
-	RefreshToken string
-	// ExpiresAt is empty when the provider gave no expiry.
-	ExpiresAt types.DateTime
-}
-
 // rotateToken is OAuthClient.rotateToken: it exchanges the refresh token for
-// a new access token. A refusal is errAccessRevoked.
-func (c *oauthClient) rotateToken(ctx context.Context, accessToken, refreshToken string) (*rotatedToken, error) {
-	endpoint := c.tokenURL
-	if c.tenantTokenURL != nil {
-		if u := c.tenantTokenURL(accessToken); u != "" {
-			endpoint = u
+// a new access token. The refresh token is kept when the provider returns
+// none. A refusal is errAccessRevoked.
+func (c *oauthClient) rotateToken(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, ssoHTTPClient)
+	token, err := c.config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
+	var retrieveErr *oauth2.RetrieveError
+	if errors.As(err, &retrieveErr) && retrieveErr.Response != nil {
+		if statusErr := providerStatus(retrieveErr.Response); statusErr != nil {
+			return nil, statusErr
 		}
 	}
-	form := url.Values{
-		"client_id":     {c.clientID},
-		"client_secret": {c.clientSecret},
-		"refresh_token": {refreshToken},
-		"grant_type":    {"refresh_token"},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := ssoHTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-
-	// As the Node client, the body is read as JSON before the status is
-	// looked at, so an answer that is not JSON is an error to retry.
-	var data struct {
-		AccessToken  string  `json:"access_token"`
-		RefreshToken string  `json:"refresh_token"`
-		ExpiresIn    float64 `json:"expires_in"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&data); err != nil {
-		return nil, fmt.Errorf("token refresh at %s: %w", endpoint, err)
-	}
-	if err := providerStatus(res); err != nil {
-		return nil, err
-	}
-	token := &rotatedToken{AccessToken: data.AccessToken, RefreshToken: data.RefreshToken}
-	if data.ExpiresIn > 0 {
-		token.ExpiresAt = types.NowDateTime().Add(time.Duration(data.ExpiresIn * float64(time.Second)))
-	}
-	return token, nil
+	return token, err
 }
 
 // providerStatus turns a provider's error status into an error. The Node

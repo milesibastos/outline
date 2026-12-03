@@ -24,6 +24,20 @@ type Props struct {
 // schedule sets the job id.
 func (p Props) JobKey() string { return "sync-user-groups:" + p.UserAuthenticationID }
 
+// Enqueuer queues tasks: the app's job queue.
+type Enqueuer interface {
+	EnqueueWith(app core.App, task string, props any, opts jobs.Options) error
+}
+
+// Schedule queues SyncUserGroupsTask for the authentication when group sync
+// is turned on for its provider (an authentication_providers record).
+func Schedule(app core.App, q Enqueuer, provider *core.Record, authenticationID string) error {
+	if !Enabled(provider) {
+		return nil
+	}
+	return q.EnqueueWith(app, Task, Props{UserAuthenticationID: authenticationID}, jobs.Options{})
+}
+
 // RegisterTasks registers SyncUserGroupsTask on q. providers are the group
 // sync providers by authentication provider name (PluginManager's
 // GroupSyncProvider hooks).
@@ -53,16 +67,13 @@ func syncUserGroups(ctx context.Context, app core.App, providers map[string]Prov
 	if provider == nil || err != nil {
 		return err
 	}
-	user, err := records.FindByPk(app, "users", authentication.GetString("userId"), false)
-	if user == nil || err != nil {
-		return err
-	}
-	if !user.GetDateTime("suspendedAt").IsZero() || !Enabled(provider) {
-		return nil
-	}
 	syncProvider := providers[provider.GetString("name")]
-	if syncProvider == nil {
+	if syncProvider == nil || !Enabled(provider) {
 		return nil
+	}
+	user, err := records.FindByPk(app, "users", authentication.GetString("userId"), false)
+	if user == nil || err != nil || !user.GetDateTime("suspendedAt").IsZero() {
+		return err
 	}
 	team, err := records.FindByPk(app, "teams", user.GetString("teamId"), false)
 	if team == nil || err != nil {

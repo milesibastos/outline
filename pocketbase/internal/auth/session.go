@@ -46,15 +46,10 @@ const (
 )
 
 // NewSessionToken issues a PocketBase auth token for the account, with the
-// workspace added as a claim. It is signed like core.Record.NewAuthToken, so
-// PocketBase accepts it as the account's token and rotating the account's
-// tokenKey revokes it.
-func NewSessionToken(account *core.Record, teamID string) (string, error) {
-	return newSessionToken(account, teamID, "")
-}
-
-// newSessionToken is NewSessionToken for a sign-in with service.
-func newSessionToken(account *core.Record, teamID, service string) (string, error) {
+// workspace added as a claim, and the sign-in method (service) when given.
+// It is signed like core.Record.NewAuthToken, so PocketBase accepts it as
+// the account's token and rotating the account's tokenKey revokes it.
+func NewSessionToken(account *core.Record, teamID, service string) (string, error) {
 	return newToken(account, teamID, "", service, account.Collection().AuthToken.DurationTime())
 }
 

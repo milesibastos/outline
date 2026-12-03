@@ -99,6 +99,8 @@ func Register(app core.App, cfg Config, q Queue) {
 	h := &handlers{cfg: cfg, queue: q}
 
 	RegisterAccountCleanup(app)
+	app.OnRecordCreate("user_authentications").BindFunc(touchValidated)
+	app.OnRecordUpdate("user_authentications").BindFunc(touchValidated)
 
 	// PocketBase's own OAuth2 sign-in would link identities and create
 	// accounts outside Outline's rules, so it stays closed even if the
@@ -309,7 +311,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 // is refused (UserForToken), so the hook gets the request on the workspace's
 // own host.
 func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
-	token, err := NewSessionToken(result.Account, result.Team.Id)
+	token, err := NewSessionToken(result.Account, result.Team.Id, "")
 	if err != nil {
 		return err
 	}
@@ -330,7 +332,7 @@ func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
 // startSession sets the session cookie for the account in the workspace and
 // sends the browser to the workspace. service names the sign-in method.
 func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record, service string) error {
-	sessionToken, err := newSessionToken(account, team.Id, service)
+	sessionToken, err := NewSessionToken(account, team.Id, service)
 	if err != nil {
 		return err
 	}

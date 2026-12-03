@@ -661,7 +661,7 @@ func TestSessionIsBoundToItsWorkspace(t *testing.T) {
 		teamIDs = append(teamIDs, team.Id)
 	}
 
-	token, err := auth.NewSessionToken(account, teamIDs[0])
+	token, err := auth.NewSessionToken(account, teamIDs[0], "")
 	if err != nil {
 		t.Fatal(err)
 	}

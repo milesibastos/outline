@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +23,6 @@ import (
 
 type ssoEnv struct {
 	*env
-	cfg   auth.Config
 	queue *signInQueue
 	b     *browser
 	user  *core.Record
@@ -34,9 +32,8 @@ type ssoEnv struct {
 // token it hands out.
 func setupSSO(t *testing.T, refresh string) *ssoEnv {
 	t.Helper()
-	cfg := auth.Config{}
 	q := &signInQueue{}
-	e := &ssoEnv{env: setupWithQueue(t, cfg, q), cfg: cfg, queue: q}
+	e := &ssoEnv{env: setupWithQueue(t, auth.Config{}, q), queue: q}
 	e.idp.refresh = refresh
 	e.b = e.browser()
 	e.b.signIn(ada)
@@ -59,8 +56,15 @@ func (e *ssoEnv) set(fields map[string]any) {
 	}
 }
 
+// enableGroupSync turns group sync on for the workspace's provider.
+func (e *ssoEnv) enableGroupSync() {
+	e.t.Helper()
+	provider := onlyRecord(e.t, e.app, "authentication_providers", nil)
+	testutil.Set(e.t, e.app, provider, "settings", map[string]any{"groupSyncEnabled": true})
+}
+
 func (e *ssoEnv) validate() error {
-	return auth.ValidateSSOAccess(context.Background(), e.app, e.cfg, e.queue, e.user.Id)
+	return auth.ValidateSSOAccess(context.Background(), e.app, auth.Config{}, e.queue, e.user.Id)
 }
 
 // failIdP makes a path of the fake IdP answer with status.
@@ -76,8 +80,18 @@ func (e *ssoEnv) groupSyncs() []any { return e.queue.Jobs.Named(groupsync.Task) 
 
 func TestValidateSSOAccessSchedulesGroupSyncAfterFreshValidation(t *testing.T) {
 	e := setupSSO(t, "")
-	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
 
+	// No group sync is queued while it is off for the provider.
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
+	if err := e.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.groupSyncs(); len(got) != 0 {
+		t.Fatalf("scheduled %v with group sync off", got)
+	}
+
+	e.enableGroupSync()
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
 	if err := e.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +172,7 @@ func TestValidateSSOAccessRetriesProviderOutages(t *testing.T) {
 
 func TestValidateSSOAccessRefreshesExpiringTokens(t *testing.T) {
 	e := setupSSO(t, "refresh-1")
+	e.enableGroupSync()
 	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
 
 	if err := e.validate(); err != nil {
@@ -204,9 +219,8 @@ func TestValidateSSOAccessWithoutAuthentications(t *testing.T) {
 }
 
 func TestValidateSSOAccessJobKey(t *testing.T) {
-	props, ok := auth.ValidateSSOProps("abc").(interface{ JobKey() string })
-	if !ok || props.JobKey() != "validate-sso:abc" {
-		t.Fatalf("job key of %v", props)
+	if got := (auth.ValidateSSOAccessProps{UserID: "abc"}).JobKey(); got != "validate-sso:abc" {
+		t.Fatalf("job key %q", got)
 	}
 }
 
@@ -218,22 +232,18 @@ func TestAuthInfoChecksSSOAccess(t *testing.T) {
 	}
 	info := func(service string) int {
 		t.Helper()
-		token, err := auth.NewSessionTokenFor(account, e.user.GetString("teamId"), service)
+		token, err := auth.NewSessionToken(account, e.user.GetString("teamId"), service)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/api/auth.info", strings.NewReader("{}"))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		res, err := http.DefaultClient.Do(req)
-		status, _ := decode(t, res, err)
-		if status != http.StatusOK {
+		if status, _ := e.call(token, "/api/auth.info", "{}"); status != http.StatusOK {
 			t.Fatalf("auth.info: %d", status)
 		}
 		return len(e.queue.Jobs.Named(auth.ValidateSSOAccessTask))
 	}
 
-	// Ada just signed in.
+	// Her token is due for a check, but she just signed in.
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
 	if n := info("oidc"); n != 0 {
 		t.Fatalf("%d validations after a fresh sign-in", n)
 	}
@@ -252,7 +262,7 @@ func TestAuthInfoChecksSSOAccess(t *testing.T) {
 			t.Errorf("%q session: checked %v, want %v", c.service, checked, c.checked)
 		}
 	}
-	if got := e.queue.Jobs.Named(auth.ValidateSSOAccessTask)[0]; !reflect.DeepEqual(got, auth.ValidateSSOProps(e.user.Id)) {
+	if got := e.queue.Jobs.Named(auth.ValidateSSOAccessTask)[0]; got != (auth.ValidateSSOAccessProps{UserID: e.user.Id}) {
 		t.Fatalf("scheduled %v", got)
 	}
 }
