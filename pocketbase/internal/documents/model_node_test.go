@@ -25,6 +25,7 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 		t.Helper()
 		return f.doc(t, f.open, f.admin, "Commented", nil)
 	}
+
 	// comment is buildComment, a reply when parent is set.
 	comment := func(t *testing.T, d, parent *core.Record) *core.Record {
 		t.Helper()
@@ -34,6 +35,7 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 		}
 		return testutil.Save(t, f.app, "comments", fields)
 	}
+
 	// setResolved resolves the comment, or unresolves it.
 	setResolved := func(t *testing.T, c *core.Record, resolved bool) {
 		t.Helper()

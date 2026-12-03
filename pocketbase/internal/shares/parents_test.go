@@ -5,9 +5,14 @@ package shares_test
 // in Go, so only the default half of the last case applies.
 
 import (
+	"context"
+	"database/sql"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -31,6 +36,7 @@ func TestNodeDocumentFindAllParentDocumentIds(t *testing.T) {
 			t.Fatalf("parents = %v, want %v", got, ids)
 		}
 	}
+
 	// family is a document with a child and a grandchild.
 	family := func(t *testing.T) (parent, child, grandchild *core.Record) {
 		t.Helper()
@@ -44,10 +50,23 @@ func TestNodeDocumentFindAllParentDocumentIds(t *testing.T) {
 		expectParents(t, f.doc(t, f.open, f.admin, nil))
 	})
 
-	// ParentDocumentIDs runs one recursive query.
+	// ParentDocumentIDs runs one recursive query, counted on the database
+	// reads go to.
 	t.Run("should return nested parent document ids in one query", func(t *testing.T) {
 		parent, child, grandchild := family(t)
+		db, ok := f.app.ConcurrentDB().(*dbx.DB)
+		if !ok {
+			t.Fatalf("unexpected builder %T", f.app.ConcurrentDB())
+		}
+		var queries atomic.Int32
+		previous := db.QueryLogFunc
+		db.QueryLogFunc = func(context.Context, time.Duration, string, *sql.Rows, error) { queries.Add(1) }
+		t.Cleanup(func() { db.QueryLogFunc = previous })
+
 		expectParents(t, grandchild, child, parent)
+		if n := queries.Load(); n != 1 {
+			t.Fatalf("%d queries, want 1", n)
+		}
 	})
 
 	t.Run("should stop at soft-deleted parents unless paranoid is false", func(t *testing.T) {

@@ -198,7 +198,10 @@ func nodeRestoreTo(t *testing.T, f *modelFixture) {
 	for _, status := range []string{"archived", "deleted"} {
 		t.Run(fmt.Sprintf("should clear a reason saved after an %s document was loaded", status), func(t *testing.T) {
 			c := f.collection(t, "Collection")
-			d := f.document(t, c, map[string]any{status + "At": types.NowDateTime()})
+
+			// PocketBase writes every column on save, so d is loaded with a
+			// reason of its own: restoreTo must clear it, or the save writes it.
+			d := f.document(t, c, map[string]any{status + "At": types.NowDateTime(), "deprecatedReason": "Earlier"})
 
 			// Another request saves a reason after the restore loaded d.
 			if _, err := f.app.DB().Update(documentsName, dbx.Params{"deprecatedReason": "Outdated"}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
@@ -228,8 +231,8 @@ func nodeRestoreTo(t *testing.T, f *modelFixture) {
 			if got.GetString("outlineCollectionId") != destination.Id || got.GetString("parentDocumentId") != "" {
 				t.Fatalf("expected the root of the destination, got %v", got.PublicExport())
 			}
-			if findNode(Structure(f.reload(t, destination)), d.Id) == nil {
-				t.Fatal("expected the document in the destination's structure")
+			if !slices.ContainsFunc(Structure(f.reload(t, destination)), func(n Node) bool { return n.ID == d.Id }) {
+				t.Fatal("expected the document at the root of the destination's structure")
 			}
 		})
 	}
@@ -524,6 +527,7 @@ func nodeMembershipWhere(t *testing.T, f *modelFixture) {
 		}
 		return ids
 	}
+
 	// shared is a document of another user of the team.
 	shared := func(t *testing.T) (*core.Record, *core.Record) {
 		t.Helper()
@@ -764,6 +768,7 @@ func nodeOwners(t *testing.T, f *modelFixture) {
 		}
 		return out
 	}
+
 	// addOwner is Document.addOwner as documents.add_user with an owner
 	// does it: the document is loaded in the write transaction, which
 	// SQLite runs one at a time, so the owners it adds to are current.
