@@ -570,10 +570,28 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-
 	// The sidecar applies the text before the transaction, so SQLite's
-	// write lock is not held while it runs, and the transaction refuses
-	// to save it over a document that changed meanwhile.
+	// write lock is not held while it runs. When the document changed
+	// meanwhile, such as the collaboration server creating its first
+	// state, the text is applied again over the new state, as Node waits
+	// for the row lock. Like Node, a later state generation is refused.
+	for range maxRestoreAttempts {
+		docID, err := h.tryUpdate(r, u)
+		if errors.Is(err, errDocumentChanged) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return respondDocument(r, docID, u.reasonOnly)
+	}
+	return api.DocumentConflictError("Document was modified during the update")
+}
+
+// tryUpdate runs documents.update once and returns the document's id. It
+// returns errDocumentChanged when the document changed after the text was
+// applied.
+func (h *handlers) tryUpdate(r *service.Request, u update) (string, error) {
 	var (
 		base    *core.Record
 		applied *content.Updated
@@ -583,7 +601,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		// needs update.
 		d, err := Load(r, r.E.App, u.id, "update", false)
 		if err != nil {
-			return err
+			return "", err
 		}
 		base = d.Record
 		req := content.Update{Markdown: *u.text, EditMode: u.mode, FindText: u.findText}
@@ -596,12 +614,12 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			req.Text = d.GetString("text")
 		}
 		if applied, err = h.applyText(r, req); err != nil {
-			return err
+			return "", err
 		}
 	}
 
 	var docID string
-	err = r.E.App.RunInTransaction(func(tx core.App) error {
+	err := r.E.App.RunInTransaction(func(tx core.App) error {
 		d, target, err := authorizeUpdate(r, tx, u)
 		if err != nil {
 			return err
@@ -611,21 +629,21 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			return api.DocumentConflictError("")
 		}
 		if base != nil && changedSince(base, d.Record) {
-			return api.DocumentConflictError("Document was modified during the update")
+			if d.GetInt("stateGeneration") != base.GetInt("stateGeneration") {
+				return api.DocumentConflictError("Document was modified during the update")
+			}
+			return errDocumentChanged
 		}
 		if u.reasonSet {
 			return updateReason(r, tx, d, u.reason)
 		}
 		return updateDocument(r, tx, d.Record, target, u, applied)
 	})
-	if err != nil {
-		return err
-	}
-	return respondDocument(r, docID, u.reasonOnly)
+	return docID, err
 }
 
-// changedSince reports whether d changed after base was read, as Outline
-// rules out by reading the document under a row lock. Every save stamps
+// changedSince reports whether d changed after base was read, which
+// Outline rules out by saving under a row lock. Every save stamps
 // updatedAt, except silent ones: the collaboration server's first state
 // changes only the state, and anchoring an inline comment only the content.
 // Every save with hooks and every collaborative save also counts a

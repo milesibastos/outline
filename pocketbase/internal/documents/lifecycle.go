@@ -339,11 +339,13 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 	return api.DocumentConflictError("Document was modified during the restore")
 }
 
-// maxRestoreAttempts bounds how often documents.restore starts again when
-// the document changes while the sidecar restores a revision.
+// maxRestoreAttempts bounds how often documents.restore and
+// documents.update start again when the document changes while the sidecar
+// restores a revision or applies text.
 const maxRestoreAttempts = 3
 
-var errDocumentChanged = errors.New("document changed during the restore")
+// errDocumentChanged starts a restore or update again.
+var errDocumentChanged = errors.New("document changed while the sidecar ran")
 
 // restoredRevision is a document restored to a revision, as
 // Document.restoreFromRevision builds it, and the document it was built

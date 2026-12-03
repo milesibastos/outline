@@ -255,3 +255,44 @@ func TestUpdatePublish(t *testing.T) {
 		t.Fatalf("expected the document first in the structure with an event: %v", got)
 	}
 }
+
+// Outline waits on the document's row lock for a concurrent save, such as
+// the collaboration server writing the first state; documents.update
+// applies its text again over that save rather than refusing it.
+func TestUpdateAppliesTextAgainAfterConcurrentSave(t *testing.T) {
+	f := setup(t)
+	member := f.as(t, f.member)
+	d := f.doc(t, f.open, f.member, "Doc", map[string]any{"text": "Original", "content": nil})
+	live, _ := f.stub.MarkdownToProsemirror(t.Context(), "Edited live")
+	state, _ := f.stub.ProsemirrorToState(t.Context(), live)
+
+	var bases []content.Update
+	f.onApplyUpdate(t, func(u content.Update) {
+		bases = append(bases, u)
+		if len(bases) == 1 {
+			if _, err := f.app.DB().Update("documents", dbx.Params{"state": state}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	data := member.Post("/api/documents.update", map[string]any{"id": d.Id, "text": "More", "editMode": "append"}).Expect(t, http.StatusOK).Data()
+	if data["text"] != "Edited live\n\nMore" {
+		t.Fatalf("text = %q", data["text"])
+	}
+	if len(bases) != 2 || bases[0].State != "" || bases[1].State != state {
+		t.Fatalf("applied over %+v", bases)
+	}
+
+	// A document that keeps changing is refused after the last attempt.
+	bases = nil
+	f.onApplyUpdate(t, func(content.Update) {
+		if _, err := f.app.DB().Update("documents", dbx.Params{"revisionCount": dbx.NewExp("revisionCount + 1")}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
+			t.Error(err)
+		}
+	})
+	member.Post("/api/documents.update", map[string]any{"id": d.Id, "text": "Never"}).
+		ExpectError(t, http.StatusConflict, "Document was modified during the update")
+	if len(bases) != 3 {
+		t.Fatalf("applied %d times, want 3", len(bases))
+	}
+}
