@@ -11,13 +11,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
@@ -49,7 +49,7 @@ type Config struct {
 
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv() Config {
-	return Config{ClientID: os.Getenv("LINEAR_CLIENT_ID"), ClientSecret: os.Getenv("LINEAR_CLIENT_SECRET"), Translator: mail.TranslatorFromEnv()}
+	return Config{ClientID: env.Get("LINEAR_CLIENT_ID"), ClientSecret: env.Get("LINEAR_CLIENT_SECRET"), Translator: mail.TranslatorFromEnv()}
 }
 
 // Plugin is the Linear plugin: its route and hooks.

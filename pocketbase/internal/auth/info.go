@@ -2,6 +2,7 @@ package auth
 
 import (
 	"slices"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -18,9 +19,18 @@ import (
 //
 // The sessions cookie that remembers other signed-in workspaces is not
 // ported (it is only set when cloud hosted), so a workspace counts as signed
-// in when it is the user's own. ValidateSSOAccessTask is not ported either.
+// in when it is the user's own.
 func (h *handlers) info(e *core.RequestEvent) error {
 	user, team := CurrentUser(e)
+
+	// Unless the user just signed in, check that they still have access at
+	// the providers they sign in with. Passkey sessions are included.
+	signedInAt := user.GetDateTime("lastSignedInAt")
+	if !slices.Contains(nonSSOServices, currentService(e)) && !signedInAt.IsZero() &&
+		time.Since(signedInAt.Time()) > ssoRevalidateAfter {
+		h.scheduleSSOValidation(e.App, user.Id)
+	}
+
 	domains, err := AllowedDomains(e.App, team.Id)
 	if err != nil {
 		return err
