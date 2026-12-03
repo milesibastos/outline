@@ -63,6 +63,7 @@ func Share(m ShareModels, opts ShareOptions) map[string]any {
 	if m.User != nil && !opts.IsPublic {
 		out["createdBy"] = User(m.User)
 	}
+
 	// lastAccessedAt || undefined: never accessed is left out too.
 	if at := s.GetDateTime("lastAccessedAt"); opts.IsAdmin && !at.IsZero() {
 		out["lastAccessedAt"] = Time(at)
