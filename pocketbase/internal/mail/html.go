@@ -71,6 +71,15 @@ func Button(href string, children ...HTML) HTML {
 	}, children...)
 }
 
+// Diff is components/Diff.tsx around rendered document content: html is
+// the content's HTML from the sidecar, put in as it is.
+func Diff(html string) HTML {
+	return element("div", []string{
+		"style", "border:1.5px solid hsl(212 31% 95% / 1);border-radius:4px;padding:.75em 1em;color:#111319;display:block;text-decoration:none;width:100%",
+		"class", "content-diff",
+	}, element("div", nil, HTML(html)))
+}
+
 // CopyableCode is components/CopyableCode.tsx.
 func CopyableCode(code string) HTML {
 	return element("pre", []string{
@@ -140,13 +149,20 @@ func footerLink(dir, href string, children ...HTML) HTML {
 // twitterURL is UrlHelper.twitter.
 const twitterURL = "https://twitter.com/getoutline"
 
-// footer is components/Footer.tsx.
-func footer(cfg Config, dir string, unsubscribeURL, unsubscribeText string) HTML {
+// footer is components/Footer.tsx, with links as its children.
+func footer(cfg Config, dir string, links []Action, unsubscribeURL, unsubscribeText string) HTML {
 	const linkStyle = "padding:0;color:" + slate + ";font-size:14px"
 	rows := []HTML{element("tr", nil, element("td", []string{"style", "padding:20px 0;border-top:1px solid #E8EBED;color:" + slate + ";font-size:14px"},
 		footerLink(dir, cfg.URL, Text(cfg.AppName)),
 		element("a", []string{"href", twitterURL, "style", "color:" + slate + ";text-decoration:none;margin:0 10px"}, "Twitter"),
 	))}
+	if len(links) > 0 {
+		children := make([]HTML, len(links))
+		for i, l := range links {
+			children[i] = footerLink(dir, l.URL, Text(l.Name))
+		}
+		rows = append(rows, element("tr", nil, element("td", []string{"style", linkStyle}, children...)))
+	}
 	if unsubscribeURL != "" {
 		rows = append(rows, element("tr", nil, element("td", []string{"style", linkStyle}, footerLink(dir, unsubscribeURL, Text(unsubscribeText)))))
 	}

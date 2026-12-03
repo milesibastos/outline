@@ -1,7 +1,7 @@
 // Package users ports the users.* and userMemberships.* endpoints
 // (server/routes/api/users, server/routes/api/userMemberships), the User
-// model's hooks that guard role changes, and the invites of
-// server/commands/userInviter.ts.
+// model's hooks that guard role changes and delete a replaced avatar, and
+// the invites of server/commands/userInviter.ts.
 //
 // Emails (invites, email change and account deletion confirmations) are
 // scheduled as Outline's EmailTask jobs, {templateName, props}, which the
@@ -34,7 +34,7 @@ const collectionName = "users"
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	events.Register(app, deps.Events, collectionName)
-	bindHooks(app)
+	bindHooks(app, deps)
 	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	routes := []service.Route{
 		{Name: "users.list", Fn: h.list},

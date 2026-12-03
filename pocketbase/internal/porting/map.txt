@@ -39,8 +39,8 @@ partial server/models/{Document,Template}.ts        pocketbase/internal/document
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
-partial server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # all but the active scope, which comes with ShareSubscriptionNotificationsTask
-partial server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/shares/subscriptions.go # confirmUrl; unsubscribeUrl comes with ShareSubscriptionNotificationsTask
+ported  server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # the active scope is in notifications.go
+ported  server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/urls/links.go # ShareSubscriptionToken and ShareSubscriptionURL (confirmUrl, unsubscribeUrl)
 partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
@@ -50,8 +50,8 @@ ported  server/models/{Import,ImportTask}.ts        pocketbase/internal/imports 
 partial server/models/Emoji.ts                      pocketbase/internal/emojis # name and attachment rules as record hooks
 partial server/models/{TeamDomain,UserAuthentication,UserPasskey}.ts pocketbase/internal/auth # sign-in, provisioning and session rules
 partial server/models/AuthenticationProvider.ts     pocketbase/internal/auth pocketbase/internal/present/group.go # sign-in rules; displayName of presented external groups
-partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode and getEmailUpdateToken; deletePreviousAvatar is not ported
-partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/users pocketbase/internal/web/workspace.go # sign-in, provisioning and session rules in auth; isDomainAllowed and isTeamDomain also in users (invites, email changes, guests); url and publicAvatarUrl for the app shell
+partial server/models/User.ts                       pocketbase/internal/auth pocketbase/internal/users pocketbase/internal/files/avatar.go # sign-in rules in auth (sign-out rotates the account token key, not jwtSecret); in users: the jwtSecret, role change and destroy hooks (checkLastUser, checkLastAdmin, removeIdentifyingInfo), deleteConfirmationCode, getEmailUpdateToken and deletePreviousAvatar (files.DeleteReplacedAvatar)
+partial server/models/Team.ts                       pocketbase/internal/auth pocketbase/internal/users pocketbase/internal/web/workspace.go pocketbase/internal/teams pocketbase/internal/files/avatar.go # sign-in, provisioning and session rules in auth; isDomainAllowed and isTeamDomain also in users (invites, email changes, guests); url and publicAvatarUrl for the app shell; savePreviousSubdomain and deletePreviousAvatar (files.DeleteReplacedAvatar) in teams
 partial server/models/Integration.ts                pocketbase/internal/web/workspace.go pocketbase/internal/integrations/processor.go # findAnalyticsIntegrationsForTeam, destoryIntegrationAuthentications; the rest is F3.11
 ported  server/models/helpers/IntegrationHelper.ts  pocketbase/internal/web/workspace.go
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents pocketbase/internal/users # memberships that grant access; users lists them and lowers them on demotion
@@ -147,8 +147,8 @@ ported  server/queues/tasks/DetachDraftsFromCollectionTask.ts pocketbase/interna
 ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
 ported  server/queues/processors/ApiKeyCleanupProcessor.ts pocketbase/internal/teams/processors.go
 ported  server/queues/{processors/AvatarProcessor,tasks/UploadUserAvatarTask,tasks/UploadTeamAvatarTask}.ts pocketbase/internal/avatars
-todo    server/queues/tasks/ShareSubscriptionNotificationsTask.ts # F4.5: comes with the shares port
-partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask comes with the shares port
+ported  server/queues/tasks/ShareSubscriptionNotificationsTask.ts pocketbase/internal/shares/notifications.go
+ported  server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask is a revisions.create processor in shares/notifications.go
 ported  server/queues/tasks/RevisionCreatedNotificationsTask.ts pocketbase/internal/notifications/revision.go
 ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go
@@ -157,7 +157,7 @@ ported  server/queues/tasks/DocumentAccessRequestNotification{s,}Task.ts pocketb
 ported  server/queues/{processors/NotificationsRevokeProcessor,tasks/RevokeUserNotificationsTask}.ts pocketbase/internal/notifications/revoke.go
 ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscriptionRemoveUserTask,DocumentSubscriptionAddOwnerTask,DocumentSubscriptionRemoveUserTask}.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
-todo    server/queues/processors/EmailsProcessor.ts # F6.2
+ported  server/queues/processors/EmailsProcessor.ts pocketbase/internal/notifications/emails.go
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
@@ -299,9 +299,8 @@ ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts p
 partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML waits for the documents API
 ported  server/mcp/tools/revisions.ts               pocketbase/internal/mcp/revisions.go pocketbase/internal/linediff # reads revisions directly, as the Node tool does; markdown comes from the sidecar
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
-todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails
-todo    server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} # F6.2: show document content
-todo    server/emails/templates/components/Diff.tsx # F6.2
+kept    server/emails/snippets.ts                   server/sidecar/emails.ts # the sidecar renders snippets for pocketbase/internal/mail/previews.go
+ported  server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} pocketbase/internal/mail/templates_content.go
 partial server/env.ts                               pocketbase/internal/auth pocketbase/internal/files pocketbase/internal/mail pocketbase/internal/collab pocketbase/internal/jobs pocketbase/internal/web # the Go server reads the same variables; @Public ones go in window.env (internal/web/env.go)
 dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plumbing
 partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
@@ -344,7 +343,7 @@ ported  plugins/slack/server/auth/**                pocketbase/internal/auth poc
 partial plugins/{oidc,slack}/server/env.ts          pocketbase/internal/auth pocketbase/internal/web/env.go # env used by sign-in; @Public ones go in window.env
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
-todo    plugins/passkeys/server/processors/**       # F6.2
+todo    plugins/passkeys/server/processors/**       # F6.2 follow-up: needs passkeys.create events, which wait for auth to get the queue (#113)
 ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks

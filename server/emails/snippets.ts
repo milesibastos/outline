@@ -8,7 +8,6 @@ import { addTags } from "@server/logging/tracer";
 import { traceFunction } from "@server/logging/tracing";
 import type { Document, Revision } from "@server/models";
 import type { HTMLOptions } from "@server/models/helpers/DocumentHelper";
-import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import type { MentionAttrs } from "@server/models/helpers/ProsemirrorHelper";
 
 /**
@@ -179,6 +178,27 @@ export const diffSnippet = traceFunction({
   methodName: "diffSnippet",
 })(renderDiffSnippet);
 
+/**
+ * Clips rendered diff HTML to the changed parts and their context.
+ *
+ * @param html the rendered diff.
+ * @returns the clipped HTML, or undefined when there is nothing to show.
+ */
+export async function clipDiffHTML(html: string) {
+  // Loaded lazily to keep jsdom off the startup path — only HTML export needs it.
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM(html);
+  try {
+    return clipDiff(dom.window.document);
+  } finally {
+    try {
+      dom.window.close();
+    } catch (_err) {
+      // Best effort, closing the window releases its timers and resources.
+    }
+  }
+}
+
 async function renderDiffSnippet(
   before: Document | Revision | null,
   after: Revision,
@@ -187,6 +207,11 @@ async function renderDiffSnippet(
   if (!before) {
     return "";
   }
+
+  // Loaded lazily, as DocumentHelper needs the models: the collaboration
+  // sidecar, which has no database, uses the other snippets.
+  const { DocumentHelper } =
+    await import("@server/models/helpers/DocumentHelper");
 
   addTags({
     beforeId: before.id,
@@ -208,18 +233,7 @@ async function renderDiffSnippet(
     ...options,
     changes: changeset.changes,
   });
-  // Loaded lazily to keep jsdom off the startup path — only HTML export needs it.
-  const { JSDOM } = await import("jsdom");
-  const dom = new JSDOM(html);
-  try {
-    return clipDiff(dom.window.document);
-  } finally {
-    try {
-      dom.window.close();
-    } catch (_err) {
-      // Best effort, closing the window releases its timers and resources.
-    }
-  }
+  return clipDiffHTML(html);
 }
 
 /**
