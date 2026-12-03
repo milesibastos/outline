@@ -15,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
@@ -345,12 +346,7 @@ func TestEmailSignInCodeChecks(t *testing.T) {
 	if loc := a.postCallback(form).Header.Get("Location"); !strings.Contains(loc, "notice=auth-error") {
 		t.Fatalf("expected a refusal without the CSRF token, got %q", loc)
 	}
-	u, _ := url.Parse(a.url("/"))
-	for _, c := range a.Jar.Cookies(u) {
-		if c.Name == "csrfToken" {
-			form.Set("_csrf", c.Value)
-		}
-	}
+	form.Set(api.CSRFFieldName, a.csrfToken())
 	if loc := a.postCallback(form).Header.Get("Location"); loc != "/home" {
 		t.Fatalf("expected /home with the CSRF token, got %q", loc)
 	}

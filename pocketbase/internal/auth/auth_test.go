@@ -358,13 +358,30 @@ func (b *browser) csrfPost(path, body string) (int, map[string]any) {
 	b.env.t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, b.url(path), strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	for _, c := range b.Jar.Cookies(req.URL) {
-		if c.Name == api.CSRFCookieName {
-			req.Header.Set(api.CSRFHeaderName, c.Value)
-		}
-	}
+	req.Header.Set(api.CSRFHeaderName, b.csrfToken())
 	res, err := b.Do(req)
 	return decode(b.env.t, res, err)
+}
+
+// csrfToken is the browser's CSRF cookie. Signing in clears it, and the
+// web client's next page load mints a fresh one, so a missing cookie is
+// fetched with a safe request.
+func (b *browser) csrfToken() string {
+	b.env.t.Helper()
+	u, _ := url.Parse(b.url("/"))
+	for range 2 {
+		for _, c := range b.Jar.Cookies(u) {
+			if c.Name == api.CSRFCookieName {
+				return c.Value
+			}
+		}
+		res, err := b.Get(b.url("/api/health"))
+		if err != nil {
+			b.env.t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	return ""
 }
 
 // decode reads a response's status and JSON body.

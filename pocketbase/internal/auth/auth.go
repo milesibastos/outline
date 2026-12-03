@@ -348,6 +348,7 @@ func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record
 		Secure:   h.secure(e),
 		SameSite: http.SameSiteLaxMode,
 	})
+	api.ClearCSRFCookie(e)
 
 	// A hint for the login page, as in the Node server.
 	e.SetCookie(&http.Cookie{
@@ -483,7 +484,11 @@ func (h *handlers) signOut(e *core.RequestEvent) error {
 	if err := e.App.Save(e.Auth); err != nil {
 		return err
 	}
+	if token, _, err := requestToken(e); err == nil && token != "" {
+		forgetRateLimitToken(token)
+	}
 	e.SetCookie(&http.Cookie{Name: SessionCookie, Value: "", Path: "/", Domain: cookieDomain(h.cfg, requestHost(e)), MaxAge: -1})
+	api.ClearCSRFCookie(e)
 	return e.JSON(http.StatusOK, map[string]any{"success": true})
 }
 
