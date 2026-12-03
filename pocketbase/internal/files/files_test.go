@@ -712,6 +712,32 @@ func TestDeleteAttachment(t *testing.T) {
 		t.Fatal("expected another team's attachment kept")
 	}
 	props := files.DeleteAttachmentProps{TeamID: e.owner.GetString("teamId"), AttachmentID: id}
+
+	// An attachment that is the avatar of a user or of the team is kept.
+	team, err := e.app.FindRecordById("teams", props.TeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := e.app.FindRecordById("users", e.owner.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range []*core.Record{user, team} {
+		rec.Set("avatarUrl", "https://docs.example.com"+files.RedirectURL(strings.ToUpper(id)))
+		if err := e.app.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := files.DeleteAttachment(e.app, props); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.app.FindRecordById("attachments", id); err != nil {
+			t.Fatalf("expected the %s avatar kept", rec.Collection().Name)
+		}
+		rec.Set("avatarUrl", "")
+		if err := e.app.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for range 2 {
 		if err := files.DeleteAttachment(e.app, props); err != nil {
 			t.Fatal(err)
