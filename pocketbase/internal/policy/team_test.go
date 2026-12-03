@@ -3,7 +3,10 @@ package policy_test
 import (
 	"testing"
 
+	"github.com/pocketbase/pocketbase/core"
+
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // Expectations follow server/policies/team.ts and the team abilities of
@@ -46,5 +49,61 @@ func TestTeamPolicy(t *testing.T) {
 				t.Errorf("%s: %s = %v, want %v", c.name, action, p.Abilities[action], want)
 			}
 		}
+	}
+}
+
+// Ports server/policies/team.test.ts. setSelfHosted is cloudHosted false.
+func TestTeamPolicyCases(t *testing.T) {
+	app := testutil.App(t)
+	teamAbilities := func(b *builder, user *core.Record, cloudHosted bool) map[string]policy.Ability {
+		return policy.TeamPolicy(b.actor(user), cloudHosted).Abilities
+	}
+
+	t.Run("should allow reading only", func(t *testing.T) {
+		b := build(t, app)
+		check(t, teamAbilities(b, b.user(b.team(nil), policy.RoleMember), false), want{
+			"read": true, "createTeam": false, "createAttachment": true, "createCollection": true,
+			"createTemplate": false, "createGroup": false, "createIntegration": false,
+		})
+	})
+
+	t.Run("should allow admins to manage", func(t *testing.T) {
+		b := build(t, app)
+		w := all(true, "read", "createAttachment", "createCollection", "createTemplate", "createGroup", "createIntegration")
+		w["createTeam"] = false
+		check(t, teamAbilities(b, b.user(b.team(nil), policy.RoleAdmin), false), w)
+	})
+
+	t.Run("should allow creation on hosted envs", func(t *testing.T) {
+		b := build(t, app)
+		check(t, teamAbilities(b, b.user(b.team(nil), policy.RoleAdmin), true), all(true,
+			"read", "createTeam", "createAttachment", "createCollection", "createTemplate", "createGroup", "createIntegration"))
+	})
+
+	t.Run("should not allow creation from another team", func(t *testing.T) {
+		b := build(t, app)
+		team := testutil.Save(t, app, "teams", map[string]any{"name": "Team", "memberTeamCreate": true})
+		admin := b.user(b.team(nil), policy.RoleAdmin)
+		if policy.NewActor(admin, team).CanTeam("createTeam", true) {
+			t.Error("createTeam: got true")
+		}
+	})
+
+	for _, c := range []struct {
+		describe, action string
+		allowed          map[string]bool
+	}{
+		{"read template", "readTemplate", map[string]bool{policy.RoleAdmin: true, policy.RoleMember: true}},
+		{"create template", "createTemplate", map[string]bool{policy.RoleAdmin: true}},
+		{"update template", "updateTemplate", map[string]bool{policy.RoleAdmin: true}},
+	} {
+		t.Run(c.describe, func(t *testing.T) {
+			for _, role := range roles {
+				t.Run("check permission for "+role, func(t *testing.T) {
+					b := build(t, app)
+					check(t, teamAbilities(b, b.user(b.team(nil), role), true), want{c.action: c.allowed[role]})
+				})
+			}
+		})
 	}
 }

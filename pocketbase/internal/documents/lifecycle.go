@@ -184,7 +184,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 // descendants (Collection.deleteDocument); others, including documents
 // without a collection, are deleted alone. Descendants are deleted in bulk
 // with their pins; the document's own save removes its pins and its node
-// (see onDestroy and updateStructure).
+// (see removePins and updateStructure).
 func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 	deletedAt := now()
 	cascade := false
@@ -474,9 +474,8 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 	}
 
 	if d.GetString("deletedAt") != "" {
-		// ParanoidModel's BeforeRestore hook clears the deleting user.
+		// The documents' update hook clears the deleting user.
 		d.Set("deletedAt", "")
-		d.Set("deletedById", "")
 		d.Set("deprecatedReason", "")
 		d.Set("outlineCollectionId", c.Id)
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d); err != nil {

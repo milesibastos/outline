@@ -193,51 +193,6 @@ func loadCollection(app core.App, user *core.Record, id string) (*policy.Actor, 
 	return actor, c, err
 }
 
-// rank orders permissions as DocumentPermissionPriority and
-// CollectionPermissionPriority do. No permission ranks lowest.
-func rank(permission string) int {
-	return slices.Index(policy.Permissions, permission)
-}
-
-func higher(a, b string) string {
-	if rank(b) > rank(a) {
-		return b
-	}
-	return a
-}
-
-// documentPermission is getDocumentPermission: the user's highest
-// permission on the document through its collection and through their user
-// or group memberships of the document, leaving out skipMembershipID, or
-// "" when they have none.
-func documentPermission(app core.App, user, d *core.Record, skipMembershipID string) (string, error) {
-	pd, err := policy.LoadDocument(app, policy.NewActor(user, nil), d)
-	if err != nil {
-		return "", err
-	}
-	best := ""
-	if c := pd.Collection; c != nil {
-		viaCollection := c.GetString("permission")
-		for _, m := range c.Memberships {
-			viaCollection = higher(viaCollection, m.Permission)
-		}
-
-		// The collection gives read, or read_write for anything higher.
-		switch viaCollection {
-		case "", policy.PermissionRead:
-			best = viaCollection
-		default:
-			best = policy.PermissionReadWrite
-		}
-	}
-	for _, m := range pd.Memberships {
-		if m.ID != skipMembershipID {
-			best = higher(best, m.Permission)
-		}
-	}
-	return best, nil
-}
-
 // collectionRecipients is getCollectionNotificationRecipients: the other
 // users of the workspace who want notifications of the event.
 func collectionRecipients(app core.App, c *core.Record, eventType string) ([]*core.Record, error) {
