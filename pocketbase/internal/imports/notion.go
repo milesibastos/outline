@@ -17,6 +17,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/notion"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // notionAPI is what the importer reads from Notion, which tests fake.
@@ -74,9 +75,13 @@ func (n *notionImporter) connect(run *Run) (notionAPI, error) {
 	if id == "" {
 		return nil, errors.New("Notion import is missing integrationId")
 	}
-	integration, err := run.App.FindRecordById(integrations.Collection, id)
+	// A deleted integration's token is not used, as Integration is paranoid.
+	integration, err := records.FindByPk(run.App, integrations.Collection, id, false)
 	if err != nil {
 		return nil, err
+	}
+	if integration == nil {
+		return nil, errors.New("Notion import's integration was not found")
 	}
 	authn, err := integrations.IntegrationAuthentication(run.App, run.Deps.SecretKey, integration)
 	if err != nil {
@@ -203,7 +208,7 @@ func (n *notionImporter) parsePage(ctx context.Context, run *Run, client notionA
 		for _, page := range db.Pages {
 			children = append(children, notionItem(page.ID, page.Type))
 		}
-		return notionOutput(item, &db.PageInfo, content.EmptyDoc), children, nil
+		return notionOutput(item, &db.PageInfo, content.Empty), children, nil
 	}
 	page, err := client.FetchPage(ctx, item.ExternalID, titleMaxLength)
 	if err != nil {

@@ -179,13 +179,20 @@ func (t *accessToken) workspaceIcon() string {
 }
 
 // hasEmoji approximates emoji-regex's test: a character of the emoji
-// blocks, which hold the pictographs, symbols and regional indicators.
+// blocks, which hold the pictographs, symbols and regional indicators, one
+// of the emoji outside them, or a keycap.
 func hasEmoji(s string) bool {
 	for _, r := range s {
 		switch {
 		case r >= 0x1F000 && r <= 0x1FAFF, r >= 0x2600 && r <= 0x27BF, r >= 0x2300 && r <= 0x23FF, r >= 0x2B00 && r <= 0x2BFF:
 			return true
 		case r == 0x3030 || r == 0x303D || r == 0x3297 || r == 0x3299:
+			return true
+		case r == 0x00A9 || r == 0x00AE || r == 0x203C || r == 0x2049 || r == 0x20E3 || r == 0x2122 || r == 0x2139 || r == 0x24C2:
+			return true
+		case r >= 0x2194 && r <= 0x2199, r == 0x21A9 || r == 0x21AA, r == 0x2934 || r == 0x2935:
+			return true
+		case r == 0x25AA || r == 0x25AB || r == 0x25B6 || r == 0x25C0, r >= 0x25FB && r <= 0x25FE:
 			return true
 		}
 	}

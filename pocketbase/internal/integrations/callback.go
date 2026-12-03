@@ -52,6 +52,9 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 	if c.Authorize == nil {
 		panic("integrations: the " + c.Name + " callback has no Authorize")
 	}
+	if c.ErrorURL == nil {
+		panic("integrations: the " + c.Name + " callback has no ErrorURL")
+	}
 	return func(e *core.RequestEvent) error {
 		q := e.Request.URL.Query()
 		if errParam := q.Get("error"); errParam != "" {

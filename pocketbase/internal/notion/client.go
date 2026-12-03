@@ -66,8 +66,17 @@ func (e *APIError) Error() string {
 
 // IsCode reports whether err is an APIError with one of the codes.
 func IsCode(err error, codes ...string) bool {
+	code := errorCode(err)
+	return code != "" && slices.Contains(codes, code)
+}
+
+// errorCode is the code of the APIError in err, or "" when there is none.
+func errorCode(err error) string {
 	var apiErr *APIError
-	return errors.As(err, &apiErr) && apiErr.Code != "" && slices.Contains(codes, apiErr.Code)
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return ""
 }
 
 // Page is Page: a page or database, by its id, with its title and emoji.
@@ -570,7 +579,7 @@ func (c *Client) blockChildren(ctx context.Context, id string) ([]Block, error) 
 		err = g.Wait()
 	}
 	if IsCode(err, CodeObjectNotFound, CodeUnauthorized) {
-		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion block children for %s - Error code: %s", id, err.(*APIError).Code))
+		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion block children for %s - Error code: %s", id, errorCode(err)))
 		return []Block{}, nil
 	}
 	return blocks, err
@@ -584,7 +593,7 @@ func (c *Client) queryDatabase(ctx context.Context, id string) ([]Page, error) {
 		return &page, c.do(ctx, http.MethodPost, "databases/"+url.PathEscape(id)+"/query", url.Values{"filter_properties": {"title"}}, pagedBody(cursor), &page)
 	})
 	if IsCode(err, CodeObjectNotFound, CodeUnauthorized) {
-		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion database query for %s - Error code: %s", id, err.(*APIError).Code))
+		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion database query for %s - Error code: %s", id, errorCode(err)))
 		return []Page{}, nil
 	}
 	if err != nil {

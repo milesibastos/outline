@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,6 +222,32 @@ func TestFetchPage(t *testing.T) {
 	}
 	if c, ok := got.Blocks[2]["children"].([]Block); !ok || len(c) != 0 {
 		t.Errorf("unreadable children %v", got.Blocks[2])
+	}
+}
+
+// A failed block read fails the page only once the other reads it started
+// have finished, so none outlives the task's attempt.
+func TestFetchPageDrainsBlockReadsBeforeFailing(t *testing.T) {
+	fake := &testutil.FakeHTTP{}
+	fake.Set("GET "+apiHost+"/v1/pages/p1", 200, page("p1", "workspace", "Page", ""))
+	fake.Set("GET "+apiHost+"/v1/users/u1", 200, `{"object":"user","id":"u1","type":"person","name":"Ada"}`)
+	fake.Set("GET "+apiHost+"/v1/blocks/p1/children", 200, `{"results":[{"object":"block","id":"b1","type":"toggle","has_children":true,"toggle":{}},
+		{"object":"block","id":"b2","type":"toggle","has_children":true,"toggle":{}}],"has_more":false,"next_cursor":null}`)
+	fake.Set("GET "+apiHost+"/v1/blocks/b1/children", 400, `{"object":"error","status":400,"code":"validation_error","message":"bad"}`)
+	var running atomic.Int32
+	fake.Handle("GET "+apiHost+"/v1/blocks/b2/children", func(*http.Request, string) testutil.FakeRoute {
+		running.Add(1)
+		defer running.Add(-1)
+		time.Sleep(50 * time.Millisecond)
+		return testutil.FakeRoute{Status: 200, Body: `{"results":[],"has_more":false,"next_cursor":null}`}
+	})
+
+	_, err := newTestClient(fake, nil).FetchPage(context.Background(), "p1", 100)
+	if !IsCode(err, "validation_error") {
+		t.Fatalf("error %v", err)
+	}
+	if n := running.Load(); n != 0 {
+		t.Fatalf("%d block reads still running", n)
 	}
 }
 

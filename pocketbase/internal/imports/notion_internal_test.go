@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -201,6 +202,24 @@ func TestNotionTaskStopsWhenTheImportHasFinished(t *testing.T) {
 	}
 }
 
+// A deleted integration's token is not used: the task fails as
+// Integration.findByPk with rejectOnEmpty does.
+func TestNotionTaskFailsWhenTheIntegrationIsDeleted(t *testing.T) {
+	f := newTaskFixture(t)
+	fake := &fakeNotion{pages: pageWith()}
+	r, integration := f.notionRunner(t, fake)
+	imp := f.notionImport(t, integration, map[string]any{})
+	task := f.notionTask(t, imp, pageItem(uuid.NewString()))
+	testutil.Set(t, f.app, integration, "deletedAt", types.NowDateTime())
+
+	if err := r.perform(context.Background(), f.app, task.Id); err == nil {
+		t.Fatal("the task read Notion with a deleted integration")
+	}
+	if fake.token != "" || len(fake.fetched) != 0 {
+		t.Fatalf("token %q, fetched %v", fake.token, fake.fetched)
+	}
+}
+
 // A page is converted with its blocks, a database is an empty page with
 // its pages as children, and what the integration cannot read is left
 // out. Remote files become attachments, as Notion's links expire.
@@ -252,7 +271,7 @@ func TestNotionTaskReadsPagesAndDatabases(t *testing.T) {
 	if !strings.Contains(string(page.Content), "Hello") || !strings.Contains(string(page.Content), files.RedirectURL("")) || strings.Contains(string(page.Content), "s3.notion.test") {
 		t.Errorf("page content %s", page.Content)
 	}
-	if db.ExternalID != dbID || db.Title != "Tasks" || string(db.Content) != string(content.EmptyDoc) {
+	if db.ExternalID != dbID || db.Title != "Tasks" || string(db.Content) != string(content.Empty) {
 		t.Errorf("database %+v", db)
 	}
 	if n := len(f.jobs.Named(uploadTask)); n != 1 {
