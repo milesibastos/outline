@@ -36,7 +36,7 @@ partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts po
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
 partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
 partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
-partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
+partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls pocketbase/internal/documents/structure.go # index, sort, url, hooks; documentStructure is internal/documents; Collection.test.ts is model_node_test.go and documents/collection_structure_internal_test.go; getDocumentParents is unused in Node
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
 ported  server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # the active scope is in notifications.go
@@ -251,7 +251,7 @@ ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts 
 ported  server/routes/api/auth/**                   pocketbase/internal/auth/auth.go
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
-ported  server/routes/api/collections/**            pocketbase/internal/collections
+ported  server/routes/api/collections/**            pocketbase/internal/collections # collections.test.ts is the *_node_test.go files
 partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not convert bare embed URLs to links yet (convertBareUrlsToEmbedMarkdown)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
