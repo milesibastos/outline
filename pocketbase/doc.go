@@ -123,6 +123,10 @@ storage, search and collaboration follow.
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/groupsync/: SyncUserGroupsTask, which syncs a user's group
+    memberships from their sign-in provider, for providers that implement
+    groupsync.Provider. ValidateSSOAccessTask, which re-checks a session's
+    access with the providers and schedules it, is in internal/auth.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
     processors that create notifications and subscriptions from events

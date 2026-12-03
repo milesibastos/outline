@@ -77,7 +77,8 @@ todo    server/middlewares/{apexRedirect,feature}.ts # F8.1, F8.2, F7.2
 ported  server/middlewares/validateWebhook.ts      pocketbase/internal/integrations/webhook.go # HMAC of the body as sent
 ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
 ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
-partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # generateOAuthStateNonce, verifyOAuthStateNonce; OAuthClient is the sign-in providers
+ported  server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go pocketbase/internal/auth/sso.go # generateOAuthStateNonce, verifyOAuthStateNonce; OAuthClient's userInfo and rotateToken are oauthClient in sso.go
+ported  server/utils/GroupSyncProvider.ts         pocketbase/internal/groupsync/groupsync.go
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
 ported  server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # allowScriptSrc and allowStyleSrc are cspSources
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
@@ -167,7 +168,8 @@ ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/inter
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
 ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go
-todo    server/queues/tasks/{SyncUserGroupsTask,ValidateSSOAccessTask}.ts # F4.4
+ported  server/queues/tasks/SyncUserGroupsTask.ts   pocketbase/internal/groupsync/task.go # providers are passed to groupsync.RegisterTasks; none implements group sync yet
+ported  server/queues/tasks/ValidateSSOAccessTask.ts pocketbase/internal/auth/sso.go # the job key stands in for the mutex; revoking rotates the account's token key, so every workspace's session ends
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
 ported  server/queues/tasks/UpdateTeam*AttachmentsSizeTask.ts pocketbase/internal/files/teamsize.go
 ported  server/queues/tasks/CleanupExpiredAttachmentsTask.ts pocketbase/internal/files/register.go
@@ -198,7 +200,7 @@ ported  server/commands/documentImporter.ts         server/sidecar/content.ts po
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 ported  server/commands/teamPermanentDeleter.ts     pocketbase/internal/cleanup/teams.go # DestroyTeam
-todo    server/commands/groupsSyncer.ts             # F4.4
+ported  server/commands/groupsSyncer.ts             pocketbase/internal/groupsync/syncer.go
 ported  server/commands/{teamUpdater,teamCreator}.ts pocketbase/internal/teams
 ported  server/commands/shareLoader.ts              pocketbase/internal/shares/info.go pocketbase/internal/shares/load.go
 ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifications # Subscribe
