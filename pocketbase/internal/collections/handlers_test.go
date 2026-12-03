@@ -256,10 +256,27 @@ func TestUpdateArchiveRestoreDelete(t *testing.T) {
 		"title": "Doc", "urlId": "docdocdoc1", "teamId": f.team.Id, "outlineCollectionId": second["id"],
 		"createdById": f.member.Id, "lastModifiedById": f.member.Id, "publishedAt": "2024-01-01 00:00:00.000Z",
 	})
+
+	// Drafts are neither archived nor deleted with their collection, as
+	// Document.update keeps to the default scope:
+	// DetachDraftsFromCollectionTask moves them out of it instead.
+	draft := testutil.Save(t, f.app, "documents", map[string]any{
+		"title": "Draft", "urlId": "draftdraf1", "teamId": f.team.Id, "outlineCollectionId": second["id"],
+		"createdById": f.member.Id, "lastModifiedById": f.member.Id,
+	})
+	member.Post("/api/collections.archive", map[string]any{"id": second["id"]}).Expect(t, http.StatusOK)
+	if got, _ := f.app.FindRecordById("documents", draft.Id); got.GetString("archivedAt") != "" {
+		t.Fatal("expected the draft not to be archived with its collection")
+	}
+	member.Post("/api/collections.restore", map[string]any{"id": second["id"]}).Expect(t, http.StatusOK)
+
 	member.Post("/api/collections.delete", map[string]any{"id": second["id"]}).Expect(t, http.StatusOK)
 	doc, _ = f.app.FindRecordById("documents", doc.Id)
 	if doc.GetDateTime("deletedAt").IsZero() {
 		t.Fatal("expected the collection's documents to be deleted")
+	}
+	if got, _ := f.app.FindRecordById("documents", draft.Id); got.GetString("deletedAt") != "" {
+		t.Fatal("expected the draft not to be deleted with its collection")
 	}
 	if !f.published.has("collections.delete") {
 		t.Fatalf("expected collections.delete, got %v", f.published.events)
