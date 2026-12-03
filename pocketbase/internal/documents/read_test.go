@@ -339,6 +339,13 @@ func TestMembershipsAndUsers(t *testing.T) {
 		t.Fatalf("group_memberships returned %v", data)
 	}
 
+	// DocumentsMembershipsSchema's permission is .optional(), so null is
+	// refused.
+	for _, route := range []string{"documents.memberships", "documents.group_memberships"} {
+		admin.Post("/api/"+route, map[string]any{"id": a.Id, "permission": nil}).
+			ExpectError(t, http.StatusBadRequest, `permission: Invalid option: expected one of "read"|"read_write"|"admin"`)
+	}
+
 	// documents.users lists the document's and the collection's members.
 	res := admin.Post("/api/documents.users", map[string]any{"id": a.Id}).Expect(t, http.StatusOK)
 	ids := make([]string, 0)
