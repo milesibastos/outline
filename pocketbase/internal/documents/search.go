@@ -210,7 +210,7 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 			leaves = append(leaves, filter.Condition(key, "eq", id))
 		}
 	}
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +271,10 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	// search_titles accepts a shareId too, but does not use it.
 	if _, err := shares.ReadID(b, "shareId", true); err != nil {
 		return err
+	}
+	// query is z.string().refine(non-blank): required, then not blank.
+	if !b.Has("query") {
+		return api.ValidationError("query: Invalid input: expected string, received undefined")
 	}
 	s, err := readSearch(r, b, nil)
 	if err != nil {

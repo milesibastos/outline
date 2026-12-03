@@ -428,8 +428,18 @@ func (h *handlers) viewed(r *service.Request, b api.Body) error {
 // dateFilters are DURATION_BY_DATE_FILTER.
 var dateFilters = map[string]string{"day": "-P1D", "week": "-P1W", "month": "-P1M", "year": "-P1Y"}
 
+// readDateFilter reads DateFilterSchema's dateFilter, a union of literals
+// that zod refuses with "Invalid input".
+func readDateFilter(b api.Body) (string, error) {
+	v, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	if err != nil {
+		return "", api.ValidationError("dateFilter: Invalid input")
+	}
+	return v, nil
+}
+
 func (h *handlers) drafts(r *service.Request, b api.Body) error {
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return err
 	}
@@ -661,11 +671,14 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var tree *Node
+	// Node answers { data: undefined }, which JSON leaves out.
+	body := map[string]any{}
 	if d.Collection != nil {
-		tree = documentTree(d.Collection.Record, d.Id)
+		if tree := documentTree(d.Collection.Record, d.Id); tree != nil {
+			body["data"] = tree
+		}
 	}
-	return api.OK(r.E, map[string]any{"data": tree})
+	return api.OK(r.E, body)
 }
 
 // documentTree is Collection.getDocumentTree: the document's node in the
