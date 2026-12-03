@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/tools/types"
@@ -62,7 +63,7 @@ func TestUploadLogo(t *testing.T) {
 		t.Errorf("attachments without a path = %d", n)
 	}
 
-	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path, TokenDomain: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "Bearer token" {
@@ -110,5 +111,64 @@ func TestUploadLogo(t *testing.T) {
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 1 {
 		t.Errorf("attachments after the integration went away = %d", n)
+	}
+
+	// A logo off the service's domain, or of a service without one such as
+	// Figma's public avatars, is downloaded without the token, by an
+	// integration that may have none.
+	public := testutil.Save(t, app, Collection, map[string]any{
+		"service": "figma", "type": policy.IntegrationTypeLinkedAccount, "teamId": team.Id, "userId": admin.Id,
+	})
+	for _, domain := range []string{"", "linear.app", "cdn.test.evil"} {
+		sent := remote.Sent("GET cdn.test/logo.png")
+		if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: public.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: []string{"figma", "account", "avatarUrl"}, TokenDomain: domain}); err != nil {
+			t.Fatal(err)
+		}
+
+		// A download must happen: the integration has no token, so one
+		// skipped for the token's sake would leave the earlier request last.
+		if n := remote.Sent("GET cdn.test/logo.png"); n != sent+1 {
+			t.Errorf("domain %q: downloads = %d, want %d", domain, n, sent+1)
+		}
+		if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "" {
+			t.Errorf("domain %q: download headers %v", domain, req.Header)
+		}
+	}
+	if fresh, err := app.FindRecordById(Collection, public.Id); err != nil || !strings.Contains(fresh.GetString("settings"), "avatarUrl") {
+		t.Errorf("public logo settings %v %v", fresh, err)
+	}
+
+	// A Linear job queued before TokenDomain existed carries none, and still
+	// sends the token, to Linear's domain only.
+	remote.Set("GET public.linear.app/logo.png", 200, "\x89PNG\r\n\x1a\nfake image")
+	queued := testutil.Save(t, app, Collection, map[string]any{
+		"service": "linear", "type": policy.IntegrationTypeEmbed, "teamId": team.Id, "userId": admin.Id, "authenticationId": authn.Id,
+	})
+	for logoURL, want := range map[string]string{"https://public.linear.app/logo.png": "Bearer token", "https://cdn.test/logo.png": ""} {
+		if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: queued.Id, LogoURL: logoURL, SettingsPath: path}); err != nil {
+			t.Fatal(err)
+		}
+		if req, _ := remote.Last("GET " + strings.TrimPrefix(logoURL, "https://")); req.Header.Get("Authorization") != want {
+			t.Errorf("queued job for %s: download headers %v", logoURL, req.Header)
+		}
+	}
+}
+
+func TestOnDomain(t *testing.T) {
+	for _, tc := range []struct {
+		url, domain string
+		want        bool
+	}{
+		{"https://public.linear.app/logo.png", "linear.app", true},
+		{"https://LINEAR.app/logo.png", "linear.app", true},
+		{"https://public.linear.app/logo.png", "Linear.App", true},
+		{"https://evillinear.app/logo.png", "linear.app", false},
+		{"https://linear.app.evil.test/logo.png", "linear.app", false},
+		{"http://public.linear.app/logo.png", "linear.app", false},
+		{"https://public.linear.app/logo.png", "", false},
+	} {
+		if got := onDomain(tc.url, tc.domain); got != tc.want {
+			t.Errorf("onDomain(%q, %q) = %v", tc.url, tc.domain, got)
+		}
 	}
 }

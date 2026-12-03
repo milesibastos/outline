@@ -336,3 +336,13 @@ func ByID(app core.App, collection string, ids []string) (map[string]*core.Recor
 	}
 	return out, nil
 }
+
+// Find returns the record by id, deleted ones included, or nil when id is
+// empty or no record has it, as an association a presenter reads.
+func Find(app core.App, collection, id string) *core.Record {
+	if id == "" {
+		return nil
+	}
+	rec, _ := app.FindRecordById(collection, id)
+	return rec
+}
