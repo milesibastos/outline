@@ -28,6 +28,13 @@ const AccountsCollection = "accounts"
 type providerSpec struct {
 	// authOptions are extra parameters for the provider's sign-in page.
 	authOptions []oauth2.AuthCodeOption
+	// oauthClient tells whether the plugin has an OAuthClient, which checks
+	// and refreshes the tokens stored on user_authentications.
+	oauthClient bool
+	// refreshURL, when set, picks the token endpoint that refreshes the
+	// tokens of a workspace's provider (an authentication_providers record),
+	// "" for the configured one.
+	refreshURL func(cfg Config, provider *core.Record) string
 	// allowEmailMatch lets a sign-in the workspace's providers do not cover
 	// still match an existing user by email (allowEmailMatch in the plugin).
 	allowEmailMatch bool
@@ -50,6 +57,7 @@ var providers = map[string]providerSpec{
 	"azure":   azureSpec,
 	"discord": discordSpec,
 	"google": {
+		oauthClient:     true,
 		allowEmailMatch: true,
 		authOptions: []oauth2.AuthCodeOption{
 			oauth2.AccessTypeOffline,
@@ -67,7 +75,8 @@ var providers = map[string]providerSpec{
 		},
 	},
 	"oidc": {
-		fetchExtra: mergeIDTokenClaims,
+		oauthClient: true,
+		fetchExtra:  mergeIDTokenClaims,
 		shape: func(p *Profile, provider pbauth.Provider, _ map[string]any, appName string) error {
 			p.Domain = emailDomain(p.Email)
 			if p.Domain == "" {

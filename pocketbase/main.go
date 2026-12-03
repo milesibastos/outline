@@ -30,6 +30,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/github"
 	"github.com/milesibastos/outline/pocketbase/internal/gitlab"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/imports"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
@@ -87,6 +88,9 @@ func main() {
 	authConfig.Welcome = onboarding.Register(app, onboarding.Config{AppName: authConfig.AppName, Root: webConfig.RootDir()})
 	auth.Register(app, authConfig, queue)
 	auth.RegisterTasks(queue, authConfig)
+
+	// No sign-in provider here supports group sync yet (GroupSyncProvider).
+	groupsync.RegisterTasks(queue, nil)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)

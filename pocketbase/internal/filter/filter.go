@@ -10,6 +10,7 @@ package filter
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -151,7 +152,41 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 	if total > maxNodes {
 		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
 	}
+
+	// Postgres refuses these when it runs the query, after every filter
+	// was validated.
+	now := time.Now().UTC()
+	for i := range nodes {
+		if !s.inRange(&nodes[i], now) {
+			return nil, api.ValidationError("Date value in request is out of range")
+		}
+	}
 	return nodes, nil
+}
+
+// inRange reports whether Postgres can compare every date of n: relative
+// dates must be InRange, and absolute ones, which Sequelize sends in UTC,
+// must not fall before year 1, as Postgres has no year 0.
+func (s Schema) inRange(n *Node, now time.Time) bool {
+	if n.group {
+		return !slices.ContainsFunc(n.Filters, func(f Node) bool { return !s.inRange(&f, now) })
+	}
+	var value any
+	if s[n.Field].Kind != Date || json.Unmarshal(n.Value, &value) != nil {
+		return true
+	}
+	for _, v := range stringValues(value) {
+		if isRelative(n.Operator, v) {
+			if !InRange(now, v) {
+				return false
+			}
+			continue
+		}
+		if t, ok := parseDate(v); ok && t.UTC().Year() < 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // canonicalize rewrites the values of uuid fields in the lowercase form ids
@@ -325,10 +360,14 @@ func matchesKind(kind Kind, v any, operator string) bool {
 		if !ok {
 			return false
 		}
-		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
+		if isRelative(operator, s) {
 			return true
 		}
-		return dateRe.MatchString(s) || dateTimeRe.MatchString(s)
+
+		// z.iso.date() and z.iso.datetime() refuse days, months and times
+		// that do not exist, such as 2024-02-30.
+		_, ok = ParseISODate(s)
+		return ok
 	}
 	return false
 }
@@ -349,43 +388,122 @@ func IsDuration(s string) bool {
 }
 
 // FromDuration returns t moved by a signed ISO 8601 duration, like
-// dateFromDuration's now() ± interval.
+// dateFromDuration's now() ± interval. s must be a duration IsDuration
+// accepts; see InRange for the ones Postgres refuses.
 func FromDuration(t time.Time, s string) time.Time {
-	sign := 1
+	t, _ = fromDuration(t, s)
+	return t
+}
+
+// InRange reports whether Postgres can compute now() ± the duration from
+// t: an interval whose months and days fit 32 bits and whose time fits 64
+// bits of microseconds, landing on a timestamp from 4714-11-24 BC to the
+// end of 294276 AD. Outline answers the others with "Date value in request
+// is out of range".
+func InRange(t time.Time, s string) bool {
+	_, ok := fromDuration(t, s)
+	return ok
+}
+
+const (
+	// maxDurationNumber is the largest number Postgres reads in a
+	// duration.
+	maxDurationNumber int64 = 1_000_000_000_000_000
+
+	// maxIntervalSeconds is the longest time part of a Postgres interval,
+	// which counts microseconds in 64 bits.
+	maxIntervalSeconds int64 = math.MaxInt64 / 1_000_000
+)
+
+var (
+	// minTimestamp and endTimestamp bound Postgres's timestamps: from
+	// 4714-11-24 BC (year -4713) up to, not including, 294277 AD.
+	minTimestamp = time.Date(-4713, 11, 24, 0, 0, 0, 0, time.UTC)
+	endTimestamp = time.Date(294277, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// fromDuration is now() ± interval as Postgres computes it: the duration
+// is read into the months, days and seconds of an interval, which are
+// added in that order. It reports false when Postgres refuses the
+// interval or the timestamp it lands on.
+func fromDuration(t time.Time, s string) (time.Time, bool) {
+	sign := int64(1)
 	if strings.HasPrefix(s, "-") {
 		sign, s = -1, s[1:]
 	}
 	s = strings.TrimPrefix(s, "P")
 	inTime := false
-	num := 0
+	var num, months, days, secs int64
 	for _, r := range s {
 		switch {
 		case r == 'T':
 			inTime = true
 		case r >= '0' && r <= '9':
-			num = num*10 + int(r-'0')
+			if num = num*10 + int64(r-'0'); num > maxDurationNumber {
+				return t, false
+			}
 		default:
 			n := sign * num
 			num = 0
 			switch {
 			case r == 'Y':
-				t = t.AddDate(n, 0, 0)
+				months += 12 * n
 			case r == 'M' && !inTime:
-				t = t.AddDate(0, n, 0)
+				months += n
 			case r == 'W':
-				t = t.AddDate(0, 0, 7*n)
+				days += 7 * n
 			case r == 'D':
-				t = t.AddDate(0, 0, n)
+				days += n
 			case r == 'H':
-				t = t.Add(time.Duration(n) * time.Hour)
+				secs += 3600 * n
 			case r == 'M':
-				t = t.Add(time.Duration(n) * time.Minute)
+				secs += 60 * n
 			case r == 'S':
-				t = t.Add(time.Duration(n) * time.Second)
+				secs += n
 			}
 		}
 	}
-	return t
+	if !fitsInt32(months) || !fitsInt32(days) || secs > maxIntervalSeconds || secs < -maxIntervalSeconds {
+		return t, false
+	}
+	t = addSeconds(addMonths(t, months).AddDate(0, 0, int(days)), secs)
+	utc := t.UTC()
+	return t, !utc.Before(minTimestamp) && utc.Before(endTimestamp)
+}
+
+func fitsInt32(n int64) bool {
+	return n >= math.MinInt32 && n <= math.MaxInt32
+}
+
+// addMonths is the month step of timestamp + interval: the day of month
+// is kept, or becomes the last day of the month reached when that month
+// is shorter, so March 31 less a month is the end of February.
+func addMonths(t time.Time, months int64) time.Time {
+	if months == 0 {
+		return t
+	}
+	y, m, d := t.Date()
+	total := int64(y)*12 + int64(m) - 1 + months
+	year, month := total/12, total%12
+	if month < 0 {
+		year, month = year-1, month+12
+	}
+	first := time.Date(int(year), time.Month(month)+1, 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	last := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(d, last)-1)
+}
+
+// addSeconds adds elapsed seconds as Postgres adds an interval's time:
+// whole days go through AddDate, as a time.Duration overflows past 292
+// years, in UTC so that a daylight saving change does not shorten them.
+func addSeconds(t time.Time, secs int64) time.Time {
+	return t.UTC().AddDate(0, 0, int(secs/86400)).Add(time.Duration(secs%86400) * time.Second).In(t.Location())
+}
+
+// isRelative reports whether a date value is a duration from now, which
+// only the range operators take.
+func isRelative(operator, s string) bool {
+	return slices.Contains(rangeOperators, operator) && IsDuration(s)
 }
 
 // Combine is combineFilters: the list ANDed into one expression, or nil.
@@ -578,17 +696,31 @@ func (b *builder) scalar(kind Kind, operator string, v any) any {
 		return 0
 	case Date:
 		s := v.(string)
-		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
-			dt, _ := types.ParseDateTime(FromDuration(b.now, s))
-			return dt.String()
+		if isRelative(operator, s) {
+			return storedDate(FromDuration(b.now, s))
 		}
 		if t, ok := parseDate(s); ok {
-			dt, _ := types.ParseDateTime(t)
-			return dt.String()
+			return storedDate(t)
 		}
 		return s
 	}
 	return v
+}
+
+// storedDate is t in PocketBase's datetime format, which is in UTC. Stored
+// dates compare as text, so a UTC date outside years 1 to 9999, which
+// Postgres would compare, is clamped to the first or last one: it matches
+// the same rows.
+func storedDate(t time.Time) string {
+	t = t.UTC()
+	switch {
+	case t.Year() < 1:
+		t = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	case t.Year() > 9999:
+		t = time.Date(9999, 12, 31, 23, 59, 59, 999e6, time.UTC)
+	}
+	dt, _ := types.ParseDateTime(t)
+	return dt.String()
 }
 
 // ParseISODate parses a value that z.iso.date() or
