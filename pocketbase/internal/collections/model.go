@@ -17,6 +17,8 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/natural"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -239,4 +241,39 @@ func OwnerEvents(before, after []string) []reqctx.EventOptions {
 // SameSet reports whether a and b hold the same ids.
 func SameSet(a, b []string) bool {
 	return len(list.SubtractSlice(a, b)) == 0 && len(list.SubtractSlice(b, a)) == 0
+}
+
+// insert saves a new collection of the actor's workspace with values, as
+// Collection.create does: first in the sidebar unless values hold an index,
+// audited as collections.create, and managed by its creator
+// (onAfterCreate).
+func insert(r *service.Request, tx core.App, values map[string]any) (*core.Record, error) {
+	c, err := records.NewIn(tx, collectionsName)
+	if err != nil {
+		return nil, err
+	}
+	c.Load(map[string]any{
+		"teamId":      r.Actor.TeamID(),
+		"createdById": r.Actor.ID(),
+		"urlId":       urls.NewURLID(),
+	})
+	c.Load(values)
+	if c.GetString("index") == "" {
+		first, err := firstIndex(tx, r.Actor.TeamID())
+		if err != nil {
+			return nil, err
+		}
+		index, err := fractional.Between("", first)
+		if err != nil {
+			return nil, err
+		}
+		c.Set("index", index)
+	}
+	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
+		return nil, err
+	}
+	if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
