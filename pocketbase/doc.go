@@ -297,9 +297,12 @@ query these tables like PostgresSearchProvider. Differences from Postgres:
     _documents_title_trgm, which folds case beyond ASCII, as iLike does;
     queries under 3 characters, and quoted phrases matched as literal text,
     compare with SQLite's lower(), which folds ASCII only.
-  - Stop words. Postgres's english configuration drops stop words. FTS5
-    indexes every word, so a search for "the" matches more, and bm25
-    discounts common words in ranking instead.
+  - Stop words. Postgres's english configuration drops stop words from the
+    index and the query. FTS5 indexes every word, and ftsQuery leaves the
+    stop words out of the query as to_tsquery does, so "the config" finds
+    what "config" finds, and a query of only stop words matches nothing,
+    without the retry as literal text. Quoted phrases keep their stop
+    words, which the FTS5 phrase then matches exactly.
   - Stemming. Porter (FTS5) and Snowball (Postgres) stem a few words
     differently.
   - Accents. Postgres's english configuration keeps accents. FTS5 folds

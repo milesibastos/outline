@@ -400,9 +400,9 @@ type searchResult struct {
 
 // ranked is PostgresSearchProvider.rankedSearch: a page of the documents
 // matching the query, best first, and how many match. A query that matches
-// nothing is tried again as a phrase, which matches it as literal text. An
-// empty page past the first still follows earlier matches, so it is not
-// retried.
+// nothing is tried again as a phrase, which matches it as literal text,
+// unless it is shorter than two characters or only stop words. An empty
+// page past the first still follows earlier matches, so it is not retried.
 func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) {
 	text := parseQuery(s.query)
 	results, total, err := s.run(r, text)
@@ -414,7 +414,7 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 	// quoted.
 	rest := strings.Join(strings.Fields(removeURLs(s.query, text.urls)), " ")
 	rest = strings.TrimSpace(truncate(rest, maxQueryLength-2))
-	if utf8.RuneCountInString(rest) < 2 {
+	if utf8.RuneCountInString(rest) < 2 || ftsQuery(rest) == "" {
 		return results, total, nil
 	}
 	return s.run(r, parseQuery(strings.Join(append([]string{`"` + rest + `"`}, text.urls...), " ")))
@@ -631,6 +631,11 @@ func ftsQuery(q string) string {
 			if len(text) > 1 && strings.HasPrefix(text, "-") {
 				text, not = text[1:], true
 			}
+
+			// to_tsquery drops stop words, even as a prefix.
+			if postgresStopWords[strings.ToLower(text)] {
+				continue
+			}
 		}
 		if !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 			continue
@@ -684,12 +689,32 @@ func truncate(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// postgresStopWords are the stop words of Postgres's english text search
+// configuration (snowball's english.stop), which to_tsquery drops from a
+// query.
+var postgresStopWords = wordSet(`i me my myself we our ours ourselves you your yours yourself yourselves
+	he him his himself she her hers herself it its itself they them their theirs
+	themselves what which who whom this that these those am is are was were be
+	been being have has had having do does did doing a an the and but if or
+	because as until while of at by for with about against between into through
+	during before after above below to from up down in out on off over under
+	again further then once here there when where why how all any both each few
+	more most other some such no nor not only own same so than too very s t can
+	will just don should now`)
+
+func wordSet(words string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		m[w] = true
+	}
+	return m
+}
+
 // --- Result context --------------------------------------------------------
 
-// stopWords are Postgres's English stop words, which are not highlighted.
-var stopWords = func() map[string]bool {
-	m := map[string]bool{}
-	for _, w := range strings.Fields(`i me my myself we our ours ourselves you your yours yourself
+// stopWords are the words buildResultContext does not highlight, a part of
+// postgresStopWords.
+var stopWords = wordSet(`i me my myself we our ours ourselves you your yours yourself
 		yourselves he him his himself she her hers herself it its itself they
 		them their theirs themselves what which who whom this that these
 		those am is are was were be been being have has had having do does
@@ -697,11 +722,7 @@ var stopWords = func() map[string]bool {
 		about against into through during before after above below from down
 		off over under again then once here there when where why any both
 		each few other some such nor only same so than too very s t don
-		should`) {
-		m[w] = true
-	}
-	return m
-}()
+		should`)
 
 // breakRe are the characters a context starts or ends on.
 var breakRe = regexp.MustCompile("[ .,\"'\n。！？!?…]")

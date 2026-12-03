@@ -74,7 +74,7 @@ func TestSearch(t *testing.T) {
 	}
 
 	// Each exclusion nests the query deeper, past what FTS5 parses.
-	member.Post("/api/documents.search", map[string]any{"query": "x" + strings.Repeat(" -a", 330)}).Expect(t, http.StatusBadRequest)
+	member.Post("/api/documents.search", map[string]any{"query": "x" + strings.Repeat(" -b", 330)}).Expect(t, http.StatusBadRequest)
 	if got := searchTitles(member.Post("/api/documents.search", map[string]any{"query": "e=42"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Quarterly report"}) {
 		t.Fatalf("expected a literal match when the terms match nothing, got %v", got)
 	}
