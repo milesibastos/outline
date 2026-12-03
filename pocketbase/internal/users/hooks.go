@@ -3,10 +3,10 @@ package users
 import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -20,7 +20,7 @@ func bindHooks(app core.App, deps service.Deps) {
 		// setRandomJwtSecret: email sign-in, email change and account
 		// deletion codes are derived from it.
 		if e.Record.GetString("jwtSecret") == "" {
-			e.Record.Set("jwtSecret", security.RandomStringWithAlphabet(128, "0123456789abcdef"))
+			e.Record.Set("jwtSecret", auth.NewJWTSecret())
 		}
 		return e.Next()
 	})

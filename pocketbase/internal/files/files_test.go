@@ -427,7 +427,7 @@ func TestSignInSession(t *testing.T) {
 	if err := e.app.Save(e.owner); err != nil {
 		t.Fatal(err)
 	}
-	token, err := auth.NewSessionToken(account, e.owner.GetString("teamId"))
+	token, err := auth.NewSessionToken(account, e.owner.GetString("teamId"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
