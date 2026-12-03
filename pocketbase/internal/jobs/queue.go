@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -49,6 +48,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 )
 
@@ -165,7 +165,7 @@ type Config struct {
 // WORKER_CONCURRENCY_EVENTS and WORKER_CONCURRENCY_TASKS, which default to 10.
 func ConfigFromEnv() Config {
 	n := func(name string) int {
-		if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		if v, err := strconv.Atoi(env.Get(name)); err == nil && v > 0 {
 			return v
 		}
 		return 10

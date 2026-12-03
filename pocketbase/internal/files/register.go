@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/pocketbase/dbx"
@@ -12,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
@@ -41,7 +41,7 @@ func RegisterWithConfig(app core.App, cfg Config) *Storage {
 		if cfg.SecretKey == "" {
 			se.App.Logger().Warn("SECRET_KEY is not set: attachment uploads and signed downloads will fail")
 		}
-		if os.Getenv("AWS_S3_UPLOAD_METHOD") == "put" {
+		if env.Get("AWS_S3_UPLOAD_METHOD") == "put" {
 			se.App.Logger().Warn(`AWS_S3_UPLOAD_METHOD="put" is not supported with PocketBase storage; uploads use "post"`)
 		}
 		// The web client reads the CSRF token from this cookie and sends it

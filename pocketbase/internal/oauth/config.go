@@ -3,10 +3,10 @@ package oauth
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
@@ -53,17 +53,17 @@ type Config struct {
 func ConfigFromEnv() Config {
 	// Unset or invalid values are 0, which withDefaults replaces.
 	seconds := func(key string) time.Duration {
-		n, _ := strconv.Atoi(os.Getenv(key))
+		n, _ := strconv.Atoi(env.Get(key))
 		return time.Duration(n) * time.Second
 	}
 	return Config{
 		AccessTokenLifetime:  seconds("OAUTH_PROVIDER_ACCESS_TOKEN_LIFETIME"),
 		RefreshTokenLifetime: seconds("OAUTH_PROVIDER_REFRESH_TOKEN_LIFETIME"),
 		CodeLifetime:         seconds("OAUTH_PROVIDER_AUTHORIZATION_CODE_LIFETIME"),
-		DisableDCR:           envFlag(os.Getenv("OAUTH_DISABLE_DCR")),
-		DisableCIMD:          envFlag(os.Getenv("OAUTH_DISABLE_CIMD")),
+		DisableDCR:           envFlag(env.Get("OAUTH_DISABLE_DCR")),
+		DisableCIMD:          envFlag(env.Get("OAUTH_DISABLE_CIMD")),
 		StorageURLs: []string{
-			os.Getenv("CDN_URL"), os.Getenv("AWS_S3_UPLOAD_BUCKET_URL"), os.Getenv("AWS_S3_ACCELERATE_URL"),
+			env.Get("CDN_URL"), env.Get("AWS_S3_UPLOAD_BUCKET_URL"), env.Get("AWS_S3_ACCELERATE_URL"),
 		},
 	}.withDefaults()
 }

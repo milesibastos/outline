@@ -56,11 +56,7 @@ func (f *fixture) workspaceDraft(t *testing.T, user *core.Record) *core.Record {
 
 func expectIDs(t *testing.T, res testutil.Response, want ...string) {
 	t.Helper()
-	var got []string
-	for _, item := range res.List() {
-		got = append(got, item["id"].(string))
-	}
-	if !slices.Equal(got, want) {
+	if got := listIDs(res); !slices.Equal(got, want) {
 		t.Fatalf("expected %v, got %v", want, got)
 	}
 }

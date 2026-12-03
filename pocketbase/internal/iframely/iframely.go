@@ -12,13 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -51,7 +51,7 @@ type Config struct {
 // ConfigFromEnv reads the Node server's environment variables. cdnURL is
 // the web app's CDN_URL.
 func ConfigFromEnv(cdnURL string) Config {
-	return Config{URL: os.Getenv("IFRAMELY_URL"), APIKey: os.Getenv("IFRAMELY_API_KEY"), CDNURL: cdnURL}
+	return Config{URL: env.Get("IFRAMELY_URL"), APIKey: env.Get("IFRAMELY_API_KEY"), CDNURL: cdnURL}
 }
 
 // Enabled reports whether the plugin is configured: the cloud service
