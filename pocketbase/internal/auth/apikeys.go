@@ -89,22 +89,10 @@ func findLiveRecord(app core.App, collection, id string) (*core.Record, error) {
 	return r, err
 }
 
-// touchAPIKey records that a key was used.
-func touchAPIKey(e *core.RequestEvent, key *core.Record) { touchLastActive(e, key) }
-
-// touchLastActive records that an API key, OAuth grant or OAuth client was
-// used. As in the Node server, lastActiveAt is kept to within five minutes,
-// so requests do not each write. A raw update leaves updatedAt alone, as
-// Node's silent saves do.
-func touchLastActive(e *core.RequestEvent, r *core.Record) {
-	if last := r.GetDateTime("lastActiveAt"); !last.IsZero() && time.Since(last.Time()) <= 5*time.Minute {
-		return
-	}
-	_, err := e.App.NonconcurrentDB().Update(r.Collection().Name,
-		dbx.Params{"lastActiveAt": types.NowDateTime().String()}, dbx.HashExp{"id": r.Id}).Execute()
-	if err != nil {
-		e.App.Logger().Warn("Could not update lastActiveAt", "collection", r.Collection().Name, "id", r.Id, "error", err)
-	}
+// touchAPIKey records that a key was used. As ApiKey.updateActiveAt's
+// silent save, it leaves updatedAt alone.
+func touchAPIKey(e *core.RequestEvent, key *core.Record) {
+	_ = touchLastActive(e, key, types.NowDateTime(), nil, false)
 }
 
 // apiKeyScope is a key's scope, or nil for a key without one, which may

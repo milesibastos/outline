@@ -383,7 +383,8 @@ func changedKeys(a, b map[string]any) (map[string]any, map[string]any) {
 // it signs email sign-in and email change tokens and derives the account
 // deletion code, so it must never be logged. A webhook subscription's
 // signing secret is an encrypted BLOB column too. A view's count changes
-// with every visit. A passkey's public key is a BLOB column, and UserPasskey
+// with every visit, and a user's or workspace's last activity with its
+// requests. A passkey's public key is a BLOB column, and UserPasskey
 // skips it with its signature counter and last use.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
@@ -393,6 +394,7 @@ var skippedChanges = map[string][]string{
 		"jwtSecret", "lastActiveAt", "lastActiveIp", "lastSignedInAt", "lastSignedInIp",
 		"lastSigninEmailSentAt",
 	},
+	"teams":                 {"lastActiveAt"},
 	"webhook_subscriptions": {"secret"},
 	"oauth_clients":         {"lastActiveAt", "metadataExpiresAt"},
 	"oauth_authentications": {"grantId", "lastActiveAt"},
