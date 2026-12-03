@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -227,6 +229,12 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		return fail(e, http.StatusBadRequest, "validation_error", "content must be JSON")
 	}
 
+	// The save skips the Document hooks, which would build missing content
+	// from the text, so the content must be a document.
+	if c := bytes.TrimSpace(req.Content); len(c) == 0 || c[0] != '{' {
+		return fail(e, http.StatusBadRequest, "validation_error", "content must be a JSON object")
+	}
+
 	reset := false
 	err := e.App.RunInTransaction(func(tx core.App) error {
 		doc, err := tx.FindRecordById("documents", req.DocumentID)
@@ -261,6 +269,12 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			}
 		}
 
+		// Stored as an empty list rather than null, as the Document hooks
+		// would, since they do not run on this save.
+		if collaboratorIDs == nil {
+			collaboratorIDs = []string{}
+		}
+
 		generation := doc.GetInt("stateGeneration")
 		if req.Flattened {
 			generation++
@@ -279,9 +293,11 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			doc.Set("text", *req.Text)
 		}
 
-		// Like hooks: false in Node, this write is not audited as a record
-		// change. The collaborative update event follows it instead.
-		ctx := reqctx.WithoutEvent(e.Request.Context())
+		// Like hooks: false in Node, this write skips the Document hooks,
+		// which would count the revision a second time, and is not audited
+		// as a record change. The collaborative update event follows it
+		// instead.
+		ctx := documents.WithoutHooks(reqctx.WithoutEvent(e.Request.Context()))
 		if err := tx.SaveNoValidateWithContext(ctx, doc); err != nil {
 			return err
 		}

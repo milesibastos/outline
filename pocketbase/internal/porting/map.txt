@@ -206,7 +206,7 @@ ported  server/commands/documentLoader.ts           pocketbase/internal/document
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
 ported  server/commands/documentDuplicator.ts       pocketbase/internal/documents/duplicate.go
-ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go
+ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go # hooks: false is documents.WithoutHooks
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
