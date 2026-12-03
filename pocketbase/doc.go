@@ -478,6 +478,17 @@ duplicated documents at their copies), and asks the sidecar for the
 markdown text, all before its transaction. The duplicates are created like
 documents.create creates documents (insert in edit.go).
 
+documents.RegisterProcessors (internal/documents/processors.go) ports the
+background work that follows collection and document changes. Deleting or
+archiving a collection runs CollectionsProcessor: the collection stops
+being the team's default, and DetachDraftsFromCollectionTask moves its
+drafts out of it (move with no collection), deleted drafts too.
+Archiving a document runs DocumentArchivedProcessor, which unstars it for
+the actor. collections.duplicate schedules DuplicateCollectionDocumentsTask
+(collections.DuplicateDocumentsProps), which runs documentDuplicator once
+for all the original's published top-level documents, recursively, so that
+links between their trees point at the copies.
+
 documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as
 JSON; the sidecar writes the markdown (CommonMark) and the HTML. HTML
