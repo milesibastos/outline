@@ -8,8 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+	"github.com/pocketbase/pocketbase/tools/router"
 )
 
 // RateLimitExceededError is the error for a request over a route's rate
@@ -23,11 +25,13 @@ type RateLimitConfig struct {
 	// Enabled is RATE_LIMITER_ENABLED (default true). Without it no request
 	// is limited.
 	Enabled bool
+
 	// Requests and Window are the default allowance of every caller,
 	// RATE_LIMITER_REQUESTS (default 1000) per RATE_LIMITER_DURATION_WINDOW
 	// seconds (default 60).
 	Requests int
 	Window   time.Duration
+
 	// Multiplier is RATE_LIMITER_MULTIPLIER (default 1), which scales the
 	// allowance of the routes with their own limit.
 	Multiplier float64
@@ -45,7 +49,7 @@ func RateLimitConfigFromEnv(getenv func(string) string) RateLimitConfig {
 	if v, err := strconv.Atoi(getenv("RATE_LIMITER_DURATION_WINDOW")); err == nil && v > 0 {
 		cfg.Window = time.Duration(v) * time.Second
 	}
-	if v, err := strconv.ParseFloat(getenv("RATE_LIMITER_MULTIPLIER"), 64); err == nil && v > 0 {
+	if v, err := strconv.ParseFloat(getenv("RATE_LIMITER_MULTIPLIER"), 64); err == nil && v > 0 && !math.IsInf(v, 0) {
 		cfg.Multiplier = v
 	}
 	return cfg
@@ -67,13 +71,17 @@ func RateLimit(requests int, window time.Duration, key func(e *core.RequestEvent
 }
 
 func routeRateLimit(cfg RateLimitConfig, requests int, window time.Duration, key func(e *core.RequestEvent) string) *hook.Handler[*core.RequestEvent] {
-	l := newLimiter(max(1, int(math.Round(float64(requests)*cfg.Multiplier))), window)
+	// Capped before the conversion to int, which a large multiplier would
+	// overflow.
+	scaled := min(math.Round(float64(requests)*cfg.Multiplier), math.MaxInt32)
+	l := newLimiter(max(1, int(scaled)), window)
 	return &hook.Handler[*core.RequestEvent]{
 		Id: "outlineRateLimit",
 		Func: func(e *core.RequestEvent) error {
 			if !cfg.Enabled {
 				return e.Next()
 			}
+
 			// From now on the default limit leaves the route's requests
 			// alone. The first request was charged against it already, as
 			// in Node, where a route's limiter is made on its first request.
@@ -90,8 +98,10 @@ func routeRateLimit(cfg RateLimitConfig, requests int, window time.Duration, key
 var routeLimits sync.Map
 
 // DefaultRateLimitPriority runs the default limit inside the error envelope
-// of the API routes, so that its error is in Outline's format.
-const DefaultRateLimitPriority = EnvelopePriority + 1
+// of the API routes, so that its error is in Outline's format, and after
+// PocketBase's panic recovery and security headers, so that a refusal gets
+// them as any other response does.
+const DefaultRateLimitPriority = apis.DefaultRateLimitMiddlewarePriority + 1
 
 // DefaultRateLimit returns the middleware that limits every request, as the
 // defaultRateLimiter middleware of the Node server, to cfg.Requests per
@@ -156,7 +166,22 @@ func (l *limiter) consume(e *core.RequestEvent, key string) error {
 	h.Set("RateLimit-Limit", strconv.Itoa(l.requests))
 	h.Set("RateLimit-Remaining", "0")
 	h.Set("RateLimit-Reset", seconds)
-	return RateLimitExceededError()
+	return &rateLimitExceeded{RateLimitExceededError().(*Error)}
+}
+
+// rateLimitExceeded is RateLimitExceededError for a limit that also covers
+// routes without the API envelope, such as web pages, sign-in redirects and
+// PocketBase's own routes. PocketBase's error handler writes the error there
+// and reads only its own errors, so the refusal carries one of those too:
+// otherwise it would be answered with a 400.
+type rateLimitExceeded struct {
+	err *Error
+}
+
+func (e *rateLimitExceeded) Error() string { return e.err.Message }
+
+func (e *rateLimitExceeded) Unwrap() []error {
+	return []error{e.err, router.NewTooManyRequestsError(e.err.Message, nil)}
 }
 
 // allow charges a request to key at now, or reports how long until key has

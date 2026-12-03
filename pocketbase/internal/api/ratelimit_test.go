@@ -55,6 +55,10 @@ func byKey(key string) func(*core.RequestEvent) string {
 // default limit (users, credentials and addresses) are tested with
 // auth.RateLimitIdentifiers.
 func TestRateLimit(t *testing.T) {
+	// Start from no remembered routes, so that the test can run again in
+	// the same process (go test -count).
+	routeLimits.Clear()
+
 	routeLimit := func(cfg RateLimitConfig, requests int, pattern string) func() error {
 		h := routeRateLimit(cfg, requests, time.Hour, byKey("user"))
 		return func() error {
@@ -89,6 +93,13 @@ func TestRateLimit(t *testing.T) {
 		cfg.Multiplier = 0.01
 		if n := allowed(20, routeLimit(cfg, 3, "POST /api/floor")); n != 1 {
 			t.Fatalf("allowed %d requests, want 1", n)
+		}
+	})
+	t.Run("caps a multiplier too large for the limit", func(t *testing.T) {
+		cfg := testRateLimits
+		cfg.Multiplier = 1e300
+		if n := allowed(20, routeLimit(cfg, 3, "POST /api/huge")); n != 20 {
+			t.Fatalf("allowed %d requests, want 20", n)
 		}
 	})
 
@@ -230,6 +241,28 @@ func TestRateLimit(t *testing.T) {
 		})
 	})
 
+	t.Run("refuses with a 429 on routes without the API envelope", func(t *testing.T) {
+		cfg := testRateLimits
+		cfg.Requests = 1
+		r := router.NewRouter(func(w http.ResponseWriter, req *http.Request) (*core.RequestEvent, router.EventCleanupFunc) {
+			return &core.RequestEvent{Event: router.Event{Response: w, Request: req}}, nil
+		})
+		r.Bind(DefaultRateLimit(cfg, func(*core.RequestEvent) []string { return []string{"ip"} }))
+		r.GET("/page", func(e *core.RequestEvent) error { return e.String(http.StatusOK, "ok") })
+		mux, err := r.BuildMux()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var w *httptest.ResponseRecorder
+		for range 2 {
+			w = httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/page", nil))
+		}
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+			t.Fatalf("got %d %s", w.Code, w.Body)
+		}
+	})
+
 	t.Run("is off without RATE_LIMITER_ENABLED", func(t *testing.T) {
 		cfg := testRateLimits
 		cfg.Enabled, cfg.Requests = false, 1
@@ -255,5 +288,9 @@ func TestRateLimitConfigFromEnv(t *testing.T) {
 	want := RateLimitConfig{Enabled: false, Requests: 50, Window: 10 * time.Second, Multiplier: 1.5}
 	if cfg := RateLimitConfigFromEnv(getenv); cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
+	}
+	env = map[string]string{"RATE_LIMITER_MULTIPLIER": "Inf"}
+	if cfg := RateLimitConfigFromEnv(getenv); cfg.Multiplier != 1 {
+		t.Fatalf("an infinite multiplier was kept: %+v", cfg)
 	}
 }

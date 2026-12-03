@@ -295,8 +295,10 @@ func paginationParam(query string, body json.RawMessage) (n int, set, ok bool) {
 	if end == 0 {
 		return 0, true, false
 	}
+	// Capped, so that a huge offset cannot overflow the next page's offset
+	// (limit + offset).
 	n, err := strconv.Atoi(digits[:end])
-	if err != nil {
+	if err != nil || n > math.MaxInt32 {
 		n = math.MaxInt32 // past any limit
 	}
 	if strings.HasPrefix(trimmed, "-") {

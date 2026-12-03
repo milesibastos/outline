@@ -157,8 +157,29 @@ func ToError(e *core.RequestEvent, err error) *Error {
 	if ae := KnownError(err); ae != nil {
 		return ae
 	}
+	if ae := transformedError(err); ae != nil {
+		return ae
+	}
 	e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
 	return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
+}
+
+// transformedError is the API error that apiErrorHandler answers a plain
+// error with: a missing row or file, or an error that says so, is a 404, and
+// an error that says it is an authorization error is one. It applies to API
+// responses only, so KnownError, which also gives the message of an MCP
+// tool's error, leaves these errors alone.
+func transformedError(err error) *Error {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
+		return NotFoundError().(*Error)
+	}
+	switch msg := strings.ToLower(err.Error()); {
+	case strings.Contains(msg, "not found"):
+		return NotFoundError().(*Error)
+	case strings.Contains(msg, "authorization error"):
+		return AuthorizationError().(*Error)
+	}
+	return nil
 }
 
 // KnownError is the Outline API error of an error the API knows how to
@@ -186,17 +207,6 @@ func KnownError(err error) *Error {
 			id = "internal_server_error"
 		}
 		return &Error{re.Status, id, re.Message}
-
-	// As apiErrorHandler: a missing row or file, or an error that says so,
-	// is a 404, and an error that says it is an authorization error is one.
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, fs.ErrNotExist):
-		return NotFoundError().(*Error)
-	}
-	switch msg := strings.ToLower(err.Error()); {
-	case strings.Contains(msg, "not found"):
-		return NotFoundError().(*Error)
-	case strings.Contains(msg, "authorization error"):
-		return AuthorizationError().(*Error)
 	}
 	return nil
 }

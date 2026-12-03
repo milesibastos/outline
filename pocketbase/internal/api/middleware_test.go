@@ -122,6 +122,16 @@ func TestEnvelopeErrors(t *testing.T) {
 			t.Fatalf("got %d %s", w.Code, w.Body)
 		}
 	})
+
+	// KnownError also gives the message of an MCP tool's error, which Node
+	// reports as it is (errToString).
+	t.Run("leaves plain errors to the envelope only", func(t *testing.T) {
+		for _, err := range []error{errors.New("Issue 5 not found"), sql.ErrNoRows, errors.New("Authorization error")} {
+			if ae := KnownError(err); ae != nil {
+				t.Errorf("%v: known as %+v", err, ae)
+			}
+		}
+	})
 }
 
 // Ports server/errors.test.ts. Go reports no errors to Sentry: the
@@ -201,6 +211,12 @@ func TestPaginate(t *testing.T) {
 	t.Run("should not allow non-numeric limit types", func(t *testing.T) {
 		invalid(t, `{"limit":true}`)
 		invalid(t, `{"limit":{}}`)
+	})
+	t.Run("caps a huge offset so the next page's offset does not overflow", func(t *testing.T) {
+		p, err := paginate(`{"offset":"9223372036854775807"}`)
+		if err != nil || strings.Contains(p.NextPath, "offset=-") {
+			t.Fatalf("got %+v, %v", p, err)
+		}
 	})
 	t.Run("uses the defaults for unset and falsy values", func(t *testing.T) {
 		if p, err := paginate(`{"limit":0,"offset":null}`); err != nil || p.Limit != 25 || p.Offset != 0 {

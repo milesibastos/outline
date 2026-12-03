@@ -87,4 +87,41 @@ func TestRateLimitIdentifiers(t *testing.T) {
 			t.Fatal("expected the token not to verify any more")
 		}
 	})
+	t.Run("keys by user on any host when cloud hosted, as getUserForJWT", func(t *testing.T) {
+		// The session cookie reaches the base domain's host too, where the
+		// workspace's session is refused.
+		cloud := auth.RateLimitIdentifiers(auth.Config{CloudHosted: true, URL: "https://outline.example.com"})
+		other := testutil.User(t, app, team, "cloud@example.com", "member")
+		token := testutil.Session(t, app, other)
+		r := httptest.NewRequest(http.MethodPost, "https://outline.example.com/api/documents.list", nil)
+		r.RemoteAddr = "192.168.1.1:1234"
+		r.Header.Set("Authorization", "Bearer "+token)
+		expect(t, cloud(&core.RequestEvent{App: app, Event: router.Event{Response: httptest.NewRecorder(), Request: r}}), other.Id)
+	})
+}
+
+// Ports the clearCachedToken call of auth.delete: a signed out token no
+// longer counts against its user.
+func TestRateLimitIdentifiersForgetSignedOutToken(t *testing.T) {
+	e := setup(t, auth.Config{})
+	team := testutil.Team(t, e.app, "Acme")
+	user := testutil.User(t, e.app, team, "user@example.com", "member")
+	token := testutil.Session(t, e.app, user)
+	identify := auth.RateLimitIdentifiers(auth.Config{})
+	keys := func() []string {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents.list", nil)
+		r.RemoteAddr = "192.168.1.1:1234"
+		r.Header.Set("Authorization", "Bearer "+token)
+		return identify(&core.RequestEvent{App: e.app, Event: router.Event{Response: httptest.NewRecorder(), Request: r}})
+	}
+
+	if got := keys(); !slices.Equal(got, []string{user.Id}) {
+		t.Fatalf("keys %v before sign-out", got)
+	}
+	if status, data := e.call(token, "/api/auth.delete", "{}"); status != http.StatusOK {
+		t.Fatalf("auth.delete: %d %v", status, data)
+	}
+	if got := keys(); !slices.Equal(got, []string{"192.168.1.1"}) {
+		t.Fatalf("keys %v after sign-out", got)
+	}
 }
