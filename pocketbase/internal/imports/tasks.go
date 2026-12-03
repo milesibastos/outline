@@ -138,7 +138,10 @@ type Importer struct {
 	UploadPerPage bool
 
 	// TasksInput is buildTasksInput: the input items of the first tasks.
-	TasksInput func(imp *core.Record) ([]json.RawMessage, error)
+	// It runs outside a transaction, with no Task, as it may call the
+	// source, and may set the import's input, which is saved with the
+	// tasks.
+	TasksInput func(ctx context.Context, run *Run) ([]json.RawMessage, error)
 
 	// ProcessBootstrap and ProcessPage are processBootstrap and
 	// processPage. An importer with ProcessBootstrap starts the import with
@@ -176,13 +179,17 @@ type runner struct {
 }
 
 // RegisterTasks registers UploadAttachmentsForImportTask, and the
-// processor and task of each importer. deps must have its defaults filled.
-func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps) {
+// processor and task of each importer, with the plugins' importers that
+// are on (not nil). deps must have its defaults filled.
+func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps, plugins ...*Importer) {
 	attachments := files.NewImports(app, deps.Files, deps.Storage)
 	jobs.Define(q, uploadTask, jobs.TaskOptions{MaxAttempts: 3}, func(ctx context.Context, _ core.App, items []uploadItem) error {
 		return upload(ctx, attachments, items)
 	})
-	for _, im := range importers {
+	for _, im := range slices.Concat(importers, plugins) {
+		if im == nil {
+			continue
+		}
 		r := &runner{im: im, deps: deps, files: attachments}
 		r.register(q)
 	}

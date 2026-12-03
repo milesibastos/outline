@@ -26,7 +26,8 @@ var jsonImporter = &Importer{
 	Service:   "json",
 	Processor: "JSONImportsProcessor",
 	Task:      "JSONAPIImportTask",
-	TasksInput: func(imp *core.Record) ([]json.RawMessage, error) {
+	TasksInput: func(_ context.Context, run *Run) ([]json.RawMessage, error) {
+		imp := run.Import
 		scratch, err := jsonScratchOf(imp)
 		if err != nil {
 			return nil, err

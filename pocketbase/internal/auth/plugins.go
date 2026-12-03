@@ -113,6 +113,12 @@ func ParseOAuthState[S any](raw string) *S {
 // then ApexAuthRedirect to the workspace named by the state's teamId,
 // which finishes at path there, or to settingsPath?error=unauthenticated.
 func PluginCallback(cfg Config, path, settingsPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
+	return PluginCallbackTo(cfg, path, settingsPath+"?error=unauthenticated", validate)
+}
+
+// PluginCallbackTo is PluginCallback for a plugin whose settings page
+// takes more than the error, which lands on errorPath instead.
+func PluginCallbackTo(cfg Config, path, errorPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
 	return []*hook.Handler[*core.RequestEvent]{
 		api.Envelope(),
 		OptionalUser(cfg),
@@ -129,7 +135,7 @@ func PluginCallback(cfg Config, path, settingsPath string, validate func(e *core
 			func(e *core.RequestEvent, team *core.Record) string {
 				return TeamURL(cfg, team) + path + "?" + e.Request.URL.RawQuery
 			},
-			settingsPath+"?error=unauthenticated"),
+			errorPath),
 	}
 }
 

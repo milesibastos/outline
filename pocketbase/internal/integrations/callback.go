@@ -32,6 +32,10 @@ type Callback struct {
 	// with, such as "unauthenticated" or "unknown".
 	FailureReason string
 
+	// ErrorURL, when set, is where an error lands instead of SettingsPath
+	// with the error.
+	ErrorURL func(reason string) string
+
 	// Install exchanges the code and saves the integration, returning where
 	// to send the user.
 	Install func(r *service.Request, code string) (string, error)
@@ -51,10 +55,14 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 	if c.Authorize == nil {
 		panic("integrations: the " + c.Name + " callback has no Authorize")
 	}
+	errorURL := c.ErrorURL
+	if errorURL == nil {
+		errorURL = func(reason string) string { return SettingsError(c.SettingsPath, reason) }
+	}
 	return func(e *core.RequestEvent) error {
 		q := e.Request.URL.Query()
 		if errParam := q.Get("error"); errParam != "" {
-			return e.Redirect(http.StatusFound, SettingsError(c.SettingsPath, errParam))
+			return e.Redirect(http.StatusFound, errorURL(errParam))
 		}
 		state := auth.ParseOAuthState[struct {
 			Nonce string `json:"nonce"`
@@ -72,7 +80,7 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 		to, err := c.Install(r, q.Get("code"))
 		if err != nil {
 			e.App.Logger().Error("Encountered error during "+c.Name+" OAuth callback", "error", err)
-			to = SettingsError(c.SettingsPath, c.FailureReason)
+			to = errorURL(c.FailureReason)
 		}
 		return e.Redirect(http.StatusFound, to)
 	}
