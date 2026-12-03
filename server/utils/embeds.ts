@@ -214,6 +214,7 @@ const bareUrlPattern = /^(https?:\/\/[^\s]+)$/;
  * supported embed patterns (YouTube, Vimeo, etc.).
  *
  * Only URLs that match a known embed pattern with `matchOnInput` enabled will be converted.
+ * URLs inside fenced or indented code blocks are code and are left as they are.
  *
  * @param text - The markdown text to process.
  * @param embedDescriptors - Optional custom list of embed descriptors. Defaults to built-in embeds.
@@ -231,9 +232,14 @@ export function convertBareUrlsToEmbedMarkdown(
   embedDescriptors: EmbedDescriptor[] = embeds
 ): string {
   const lines = text.split("\n");
+  const inCode = codeBlockLines(lines);
 
   return lines
-    .map((line) => {
+    .map((line, index) => {
+      if (inCode[index]) {
+        return line;
+      }
+
       const trimmed = line.trim();
 
       // Check if the line is a bare URL
@@ -254,4 +260,212 @@ export function convertBareUrlsToEmbedMarkdown(
       return line;
     })
     .join("\n");
+}
+
+/** Matches the opening line of a fenced code block: its fence and info string. */
+const codeFencePattern = /^(`{3,}|~{3,})([\s\S]*)$/;
+
+/** Matches the marker of a list item at the start of a line. */
+const listItemPattern = /^([-+*]|\d{1,9}[.)])(\s|$)/;
+
+/** Matches a thematic break: three or more *, - or _ characters, which may be spaced. */
+const thematicBreakPattern =
+  /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** Matches the underline of a setext heading. */
+const setextUnderlinePattern = /^(?:=+|-+)$/;
+
+/** Matches the start of an ATX heading. */
+const headingPattern = /^#{1,6}(?:[ \t]|$)/;
+
+/** A fenced code block that is open. */
+interface OpenFence {
+  /** The fence that opened the block. */
+  marker: string;
+  /** The content indentation of the list item that holds the block, or 0. */
+  indent: number;
+}
+
+/**
+ * Returns the indentation of a line in columns, with tabs stopping at
+ * multiples of 4 as in CommonMark, and the line without it.
+ *
+ * @param line - the line to measure.
+ * @returns the indentation width and the rest of the line.
+ */
+function splitIndent(line: string): { width: number; rest: string } {
+  let width = 0;
+  let i = 0;
+  for (; i < line.length; i++) {
+    if (line[i] === " ") {
+      width++;
+    } else if (line[i] === "\t") {
+      width += 4 - (width % 4);
+    } else {
+      break;
+    }
+  }
+  return { width, rest: line.slice(i) };
+}
+
+/**
+ * Returns the fence of a line that opens a fenced code block.
+ *
+ * @param line - the line without its indentation and trailing whitespace.
+ * @returns the fence, or undefined when the line opens no code block.
+ */
+function openingFence(line: string): string | undefined {
+  const match = line.match(codeFencePattern);
+
+  // The info string of a backtick fence can not contain backticks.
+  if (!match || (match[1][0] === "`" && match[2].includes("`"))) {
+    return undefined;
+  }
+  return match[1];
+}
+
+/**
+ * Returns the marker of a line that starts a list item. After a paragraph
+ * line, an empty item or an ordered one that does not start at 1 continues
+ * the paragraph instead.
+ *
+ * @param line - the line without its indentation and trailing whitespace.
+ * @param paragraphOpen - whether the line follows a paragraph line.
+ * @returns the marker, or undefined when the line starts no list item.
+ */
+function listItemMarker(
+  line: string,
+  paragraphOpen: boolean
+): string | undefined {
+  const marker = line.match(listItemPattern)?.[1];
+  if (!marker || !paragraphOpen) {
+    return marker;
+  }
+  if (line.length === marker.length) {
+    return undefined;
+  }
+  return /^\d/.test(marker) && Number(marker.slice(0, -1)) !== 1
+    ? undefined
+    : marker;
+}
+
+/**
+ * Finds the lines of markdown text that are inside code blocks, as
+ * CommonMark parses them: fenced code blocks, including their fences, and
+ * indented code blocks, at the top level or in list items. Lines in
+ * blockquotes start with ">", so they are never bare URLs and are not
+ * followed.
+ *
+ * @param lines - the lines of the markdown text.
+ * @returns for each line, whether it is part of a code block.
+ */
+function codeBlockLines(lines: string[]): boolean[] {
+  const result = lines.map(() => false);
+
+  // The content indentation of each open list item, the innermost last.
+  const listIndents: number[] = [];
+  let fence: OpenFence | undefined;
+
+  // Whether no paragraph is open, so that an indented line starts code.
+  let canStartCode = true;
+
+  // Whether the previous line was a list item without content.
+  let emptyItem = false;
+
+  lines.forEach((line, i) => {
+    const { width, rest } = splitIndent(line);
+    const trimmed = rest.trimEnd();
+    const blank = trimmed === "";
+
+    // A line indented less than the list item that holds a fence ends both.
+    if (fence && (blank || width >= fence.indent)) {
+      // A closing fence has at least as many of the same character as the
+      // opening one, and nothing else, indented less than 4 columns.
+      if (
+        width - fence.indent < 4 &&
+        trimmed.length >= fence.marker.length &&
+        trimmed === fence.marker[0].repeat(trimmed.length)
+      ) {
+        fence = undefined;
+      }
+      result[i] = true;
+      canStartCode = true;
+      return;
+    }
+    fence = undefined;
+
+    if (blank) {
+      // A list item can begin with at most one blank line.
+      if (emptyItem) {
+        listIndents.pop();
+      }
+      emptyItem = false;
+      canStartCode = true;
+      return;
+    }
+    emptyItem = false;
+
+    const marker = openingFence(trimmed);
+    const item = listItemMarker(trimmed, !canStartCode);
+    const thematicBreak = thematicBreakPattern.test(trimmed);
+    const heading = headingPattern.test(trimmed);
+
+    // A line that continues no paragraph, or starts a block, closes the
+    // list items it is not indented into.
+    if (
+      canStartCode ||
+      marker ||
+      item ||
+      thematicBreak ||
+      heading ||
+      trimmed.startsWith(">")
+    ) {
+      while (
+        listIndents.length &&
+        width < listIndents[listIndents.length - 1]
+      ) {
+        listIndents.pop();
+      }
+    }
+    const indent = listIndents.length ? listIndents[listIndents.length - 1] : 0;
+
+    // Indented 4 columns into its list item, a line is code, unless it
+    // continues a paragraph.
+    if (width - indent >= 4) {
+      result[i] = canStartCode;
+      return;
+    }
+
+    if (marker) {
+      fence = { marker, indent };
+      result[i] = true;
+      canStartCode = true;
+    } else if (
+      thematicBreak ||
+      (!canStartCode && width >= indent && setextUnderlinePattern.test(trimmed))
+    ) {
+      canStartCode = true;
+    } else if (item) {
+      const after = splitIndent(trimmed.slice(item.length));
+      const spaces =
+        after.width === 0 || after.width > 4 || after.rest === ""
+          ? 1
+          : after.width;
+      const itemIndent = width + item.length + spaces;
+      listIndents.push(itemIndent);
+
+      // A list item can start with a fenced code block.
+      const itemFence = after.width <= 4 ? openingFence(after.rest) : undefined;
+      if (itemFence) {
+        fence = { marker: itemFence, indent: itemIndent };
+        result[i] = true;
+      }
+      emptyItem = after.rest === "";
+      canStartCode = emptyItem || !!itemFence;
+    } else {
+      canStartCode = heading;
+    }
+  });
+
+  return result;
 }
