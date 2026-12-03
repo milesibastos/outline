@@ -3,6 +3,7 @@ import { TextHelper } from "@shared/utils/TextHelper";
 import {
   applyMarkdownUpdate,
   applyTemplate,
+  detectLanguage,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
@@ -187,5 +188,27 @@ describe("content", () => {
     });
     expect(applied.title).toEqual("template title");
     expect(applied.text).toEqual("By Ana");
+  });
+
+  it("detects the language of the text, as DocumentUpdateTextTask", async () => {
+    expect(
+      await detectLanguage(
+        markdownToProsemirror(
+          "The quick brown fox jumps over the lazy dog, and then it runs back into the forest to find its family."
+        )
+      )
+    ).toEqual("en");
+    expect(
+      await detectLanguage(
+        markdownToProsemirror(
+          "Der schnelle braune Fuchs springt über den faulen Hund und läuft dann zurück in den Wald zu seiner Familie."
+        )
+      )
+    ).toEqual("de");
+
+    // Text under 50 characters is not enough.
+    expect(await detectLanguage(markdownToProsemirror("Hello world"))).toEqual(
+      null
+    );
   });
 });

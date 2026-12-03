@@ -22,7 +22,7 @@ func TestReplaceImagesWithAttachments(t *testing.T) {
 	actor := &files.Actor{ID: e.owner.Id, TeamID: e.owner.GetString("teamId")}
 	replace := func(t *testing.T, doc content.Data) content.Data {
 		t.Helper()
-		out, err := files.ReplaceImagesWithAttachments(context.Background(), e.app, &cfg, e.storage, actor, doc)
+		out, _, err := files.ReplaceImagesWithAttachments(context.Background(), e.app, &cfg, e.storage, actor, doc)
 		if err != nil {
 			t.Fatal(err)
 		}

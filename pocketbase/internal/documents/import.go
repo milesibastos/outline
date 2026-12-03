@@ -19,6 +19,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -202,20 +203,35 @@ type imported struct {
 	title, icon string
 	state       string
 	metadata    map[string]any
+
+	// copies are the attachments the file's external images were copied
+	// to.
+	copies []string
 }
 
 // convertImport is documentImporter: it converts the file in the sidecar,
 // outside any transaction, copies its external images to attachments, and
-// builds the content from the converted text.
-func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (*imported, error) {
+// builds the content from the converted text. Unlike Outline, the copies
+// are deleted when it fails after them, and the caller discards them when
+// the document is not saved, as no document points at them.
+func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (im *imported, err error) {
 	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
+	doc, copies, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
 	if err != nil {
 		return nil, err
 	}
+	im = &imported{
+		title: converted.Title, icon: converted.Icon, copies: copies,
+		metadata: map[string]any{"fileName": file.FileName, "mimeType": file.MimeType},
+	}
+	defer func() {
+		if err != nil {
+			im.discard(r)
+		}
+	}()
 	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
 	if err != nil {
 		return nil, err
@@ -223,10 +239,7 @@ func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (*
 
 	// documentCreator builds the content from the text, and keeps the
 	// imported state.
-	im := &imported{
-		title: converted.Title, icon: converted.Icon, state: serialized.State,
-		metadata: map[string]any{"fileName": file.FileName, "mimeType": file.MimeType},
-	}
+	im.state = serialized.State
 	if serialized.Text != "" {
 		u := content.Update{Content: content.EmptyDoc, Markdown: serialized.Text, EditMode: content.EditReplace}
 		if im.applied, err = h.applyText(r, u); err != nil {
@@ -234,6 +247,12 @@ func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (*
 		}
 	}
 	return im, nil
+}
+
+// discard deletes the copies of the file's images, for a document that was
+// not saved.
+func (im *imported) discard(r *service.Request) {
+	files.DeleteAttachments(r.E.App, r.Actor.TeamID(), im.copies)
 }
 
 // fill sets the title and icon that f does not have, as documentCreator
@@ -250,15 +269,23 @@ func (im *imported) fill(f *fields) {
 // runImport is DocumentImportTask.perform with documentImporter and
 // documentCreator: it converts the file and creates the document,
 // returning its id.
-func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (string, error) {
+func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (id string, err error) {
 	im, err := h.convertImport(r, file)
 	if err != nil {
 		return "", err
 	}
+
+	// The copies stay once the document committed, even when an
+	// after-commit callback fails the transaction's result.
+	var committed bool
+	defer func() {
+		if err != nil && !committed {
+			im.discard(r)
+		}
+	}()
 	var f fields
 	im.fill(&f)
 
-	var id string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		d, err := newDocument(tx, r, f, im.applied)
 		if err != nil {
@@ -282,6 +309,7 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 			return err
 		}
 		id = d.Id
+		events.AfterCommit(tx, func() { committed = true })
 		return nil
 	})
 	return id, err

@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -26,7 +27,7 @@ type Backlinks struct {
 // RegisterTasks registers BacklinksProcessor on the queue.
 func RegisterTasks(q *jobs.Queue, deps service.Deps) {
 	b := Backlinks{Content: deps.Content}
-	q.Processor("BacklinksProcessor", []string{"documents.publish", "documents.update", "documents.delete"}, b.Perform)
+	q.Processor(documents.BacklinksProcessor, []string{"documents.publish", "documents.update", "documents.delete"}, b.Perform)
 }
 
 // Perform handles one event.

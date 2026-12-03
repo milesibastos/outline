@@ -396,6 +396,24 @@ func TestCreateDocumentFromHTML(t *testing.T) {
 		}
 	})
 
+	t.Run("deletes the copied images when the document is not created", func(t *testing.T) {
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+		f.content.ImportContent = []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"image","attrs":{"src":"data:image/png;base64,` + png + `"}}]}]}`)
+		defer func() { f.content.ImportContent = nil }()
+		before, _ := f.app.CountRecords("attachments", dbx.HashExp{"userId": f.user.Id})
+
+		// The owners are checked after the conversion.
+		res := f.callTool(t, token, "create_document", map[string]any{
+			"title": "Owned", "text": "<p></p>", "format": "html", "collectionId": c.Id, "ownerIds": []string{uuid.NewString()},
+		})
+		if !res.isError() {
+			t.Fatalf("expected an error, got %v", res.texts())
+		}
+		if after, _ := f.app.CountRecords("attachments", dbx.HashExp{"userId": f.user.Id}); after != before {
+			t.Fatalf("%d copied images left", after-before)
+		}
+	})
+
 	t.Run("reports a failed conversion", func(t *testing.T) {
 		f.content.ImportError = &content.Error{Status: http.StatusBadRequest, Message: "Could not parse HTML"}
 		defer func() { f.content.ImportError = nil }()

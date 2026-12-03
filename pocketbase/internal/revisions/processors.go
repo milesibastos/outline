@@ -56,6 +56,7 @@ func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps) {
 	}
 	q.Processor(debounceName, []string{eventUpdate, eventDelayed}, p.Debounce)
 	q.Processor("RevisionsProcessor", []string{eventPublish, eventUpdate, eventDebounced}, p.Revisions)
+	jobs.Define(q, updateTextTask, jobs.TaskOptions{}, p.UpdateText)
 }
 
 // Debounce is DebounceProcessor: each documents.update comes back as
@@ -87,14 +88,16 @@ func (p Processors) Debounce(_ context.Context, app core.App, ev events.Event) e
 
 // Revisions is RevisionsProcessor: it makes a revision of the document when
 // it is published, when its last collaborator leaves and once edits settle,
-// unless nothing but comments changed since the last revision.
-//
-// Unlike the Node processor it schedules no DocumentUpdateTextTask: the
-// collaboration store and the documents.* endpoints already save the
-// document's Markdown text. Language detection is not ported.
+// unless nothing but comments changed since the last revision. With a
+// revision, and on every edit of a new document, it schedules
+// DocumentUpdateTextTask.
 func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event) error {
 	if ev.Name == eventUpdate && ev.Data["done"] != true {
-		return nil
+		// Ensure new documents are detected immediately.
+		if recent, err := isNew(app, ev.DocumentID); err != nil || !recent {
+			return err
+		}
+		return p.scheduleUpdateText(app, ev.DocumentID)
 	}
 	doc, err := documents.Find(app, ev.DocumentID, true)
 	if err != nil || doc == nil {
@@ -112,6 +115,11 @@ func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event
 	same, err := p.sameAs(ctx, doc, latest)
 	if err != nil || same && !attributed {
 		return err
+	}
+	if !same {
+		if err := p.scheduleUpdateText(app, doc.Id); err != nil {
+			return err
+		}
 	}
 	return app.RunInTransaction(func(tx core.App) error {
 		// Another job for the document may have made a revision since the

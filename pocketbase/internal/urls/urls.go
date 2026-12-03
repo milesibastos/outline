@@ -4,6 +4,7 @@
 package urls
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -88,7 +89,22 @@ next:
 
 // NewURLID returns a random 10 character alphanumeric urlId, like
 // generateUrlId.
-func NewURLID() string { return security.RandomString(10) }
+func NewURLID() string { return security.RandomStringWithAlphabet(urlIDLength, urlIDAlphabet) }
+
+// URLIDFrom is a urlId derived from seed: always the same for one seed.
+func URLIDFrom(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	id := make([]byte, urlIDLength)
+	for i := range id {
+		id[i] = urlIDAlphabet[int(sum[i])%len(urlIDAlphabet)]
+	}
+	return string(id)
+}
+
+const (
+	urlIDLength   = 10
+	urlIDAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+)
 
 // slugURL matches UrlHelper.SLUG_URL_REGEX: an optional slug and a urlId.
 var slugURL = regexp.MustCompile(`^(?:[0-9a-zA-Z-_~]*-)?([a-zA-Z0-9]{10,15})$`)
