@@ -22,6 +22,8 @@ import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
+  convertDocument,
+  documentTransforms,
   convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
@@ -71,6 +73,9 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  * - documents.convertImport and documents.serializeImport are the two halves
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
+ * - documents.convert is DocumentConverter.convert, which the Markdown
+ *   importer runs on each page; extractTitle defaults to true. transform
+ *   names an importer's transformDocument, such as slab.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
  * - emails.snippet renders the document content of a notification email,
@@ -154,6 +159,16 @@ export class Api {
           Buffer.from(string(body, "data"), "base64"),
           string(body, "fileName"),
           string(body, "mimeType")
+        ),
+      "documents.convert": (body) =>
+        convertDocument(
+          Buffer.from(string(body, "data"), "base64"),
+          string(body, "fileName"),
+          string(body, "mimeType"),
+          {
+            extractTitle: body.extractTitle !== false,
+            transform: transform(body),
+          }
         ),
       "documents.serializeImport": (body) =>
         serializeImport(content(body, "content"), string(body, "title")),
@@ -396,6 +411,17 @@ function source(body: Body): DocumentSource {
     content: body.content ? content(body, "content") : undefined,
     text: optionalString(body, "text"),
   };
+}
+
+function transform(body: Body): string | undefined {
+  // An empty string, the Go client's zero value, is no transform.
+  const value = optionalString(body, "transform") || undefined;
+  if (value !== undefined && !Object.hasOwn(documentTransforms, value)) {
+    throw ValidationError(
+      `transform must be one of ${Object.keys(documentTransforms).join(", ")}`
+    );
+  }
+  return value;
 }
 
 function update(body: Body): MarkdownUpdate {

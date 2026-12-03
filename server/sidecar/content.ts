@@ -11,10 +11,12 @@ import {
   convertForImport,
   serializeForImport,
 } from "@server/commands/documentImporter";
+import { DocumentConverter } from "@server/converters/DocumentConverter";
 import { parser, schema, serializer } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
+import { convertSlabFileLinks } from "./slab";
 
 /**
  * Conversions of document content for the Go server, the model-free
@@ -329,6 +331,49 @@ export async function convertImport(
     mimeType,
   });
   return { content: doc.toJSON(), title, icon };
+}
+
+/**
+ * The transformDocument overrides of the importers that extend
+ * MarkdownAPIImportTask, by the name the Go server sends.
+ */
+export const documentTransforms: Record<string, (doc: Node) => Node> = {
+  slab: convertSlabFileLinks,
+};
+
+/** Options of convertDocument. */
+export interface ConvertOptions {
+  /** Whether a leading H1 heading becomes the title. */
+  extractTitle: boolean;
+  /** The name of a transform in documentTransforms to apply. */
+  transform?: string;
+}
+
+/**
+ * Converts a file to a document with DocumentConverter, as the Markdown
+ * importer does for each page of an archive (MarkdownAPIImportTask), then
+ * applies the importer's transformDocument.
+ *
+ * @param data the file.
+ * @param fileName the file's name, with its extension.
+ * @param mimeType the file's mime type.
+ * @param options whether to extract the title, and the transform.
+ * @returns the content, and the title and icon, empty when the file has none.
+ */
+export async function convertDocument(
+  data: Buffer,
+  fileName: string,
+  mimeType: string,
+  { extractTitle, transform }: ConvertOptions
+): Promise<{ content: ProsemirrorData; title: string; icon?: string }> {
+  const { doc, title, icon } = await DocumentConverter.convert(
+    data,
+    fileName,
+    mimeType,
+    { extractTitle }
+  );
+  const transformed = transform ? documentTransforms[transform](doc) : doc;
+  return { content: transformed.toJSON(), title, icon };
 }
 
 /**

@@ -141,7 +141,7 @@ func TestTaskProcessingKeepsACancelThatCommitsWhileTheTaskRuns(t *testing.T) {
 		canceled := f.reload(t, imp)
 		canceled.Set("deletedAt", types.NowDateTime())
 		testutil.Set(t, run.App, canceled, "state", policy.ImportCanceled)
-		return &Processed{Output: []Output{{ExternalID: "a", Title: "A", Content: emptyDoc}}}, nil
+		return &Processed{Output: []Output{{ExternalID: "a", Title: "A", Content: content.Empty}}}, nil
 	}
 	if err := r.perform(context.Background(), f.app, task.Id); err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestTaskWhoseSaveRollsBackIsNotCompleted(t *testing.T) {
 	r := f.stubRunner(nil)
 	r.im.ProcessPage = func(context.Context, *Run) (*Processed, error) {
 		return &Processed{
-			Output:   []Output{{ExternalID: "a", Title: "A", Content: emptyDoc}},
+			Output:   []Output{{ExternalID: "a", Title: "A", Content: content.Empty}},
 			Children: []json.RawMessage{mustJSON(TaskItem{ExternalID: uuid.NewString()})},
 		}, nil
 	}
@@ -315,7 +315,7 @@ func TestTaskProcessesItsPagesAndCreatesTheNextTasks(t *testing.T) {
 		for range 4 {
 			children = append(children, mustJSON(TaskItem{ExternalID: uuid.NewString()}))
 		}
-		return &Processed{Output: []Output{{ExternalID: "a", Title: "A", Content: emptyDoc}}, Children: children}, nil
+		return &Processed{Output: []Output{{ExternalID: "a", Title: "A", Content: content.Empty}}, Children: children}, nil
 	}
 	if err := r.perform(context.Background(), f.app, task.Id); err != nil {
 		t.Fatal(err)
