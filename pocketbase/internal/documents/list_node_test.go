@@ -657,7 +657,7 @@ func TestListFilterDSLNode(t *testing.T) {
 
 	t.Run("must reject SQL-injection attempts in ISO 8601 duration values", func(t *testing.T) {
 		f := setup(t)
-		f.doc(t, f.open, f.member, "Doc", nil)
+		d := f.doc(t, f.open, f.member, "Doc", nil)
 		res := f.as(t, f.member).Post("/api/documents.list", filters(leaf("updatedAt", "gte", "P1D'; DROP TABLE documents; --")))
 		switch res.Code {
 		case http.StatusOK:
@@ -666,7 +666,7 @@ func TestListFilterDSLNode(t *testing.T) {
 		default:
 			t.Fatalf("unexpected status %d", res.Code)
 		}
-		if _, err := f.app.FindRecordById("documents", f.doc(t, f.open, f.member, "Still there", nil).Id); err != nil {
+		if _, err := f.app.FindRecordById("documents", d.Id); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -680,6 +680,7 @@ func TestListFilterDSLNode(t *testing.T) {
 	})
 
 	searchEndpoints := []string{"/api/documents.list", "/api/documents.search", "/api/documents.search_titles"}
+	const outOfRange = "Date value in request is out of range"
 
 	t.Run("must reject an out-of-range duration rather than fail at the database", func(t *testing.T) {
 		f := shared
@@ -687,7 +688,7 @@ func TestListFilterDSLNode(t *testing.T) {
 		for _, value := range []string{"-P999999999Y", "P999999999Y", "-PT99999999999999999S"} {
 			for _, endpoint := range searchEndpoints {
 				res := member.Post(endpoint, map[string]any{"query": "test", "filters": []any{leaf("createdAt", "gte", value)}})
-				if res.Code != http.StatusBadRequest {
+				if res.Code != http.StatusBadRequest || res.JSON["message"] != outOfRange {
 					t.Errorf("%s with %s: status %d: %s", endpoint, value, res.Code, res.Body.String())
 				}
 			}
@@ -698,9 +699,12 @@ func TestListFilterDSLNode(t *testing.T) {
 		f := setup(t)
 		d := f.doc(t, f.open, f.admin, "Shared", nil)
 		share := f.share(t, d, map[string]any{"includeChildDocuments": true})
-		f.as(t, nil).Post("/api/documents.search", map[string]any{
+		res := f.as(t, nil).Post("/api/documents.search", map[string]any{
 			"shareId": share.Id, "query": "test", "filters": []any{leaf("createdAt", "gte", "-P999999999Y")},
 		}).Expect(t, http.StatusBadRequest)
+		if msg := res.JSON["message"]; msg != outOfRange {
+			t.Fatalf("unexpected message %v", msg)
+		}
 	})
 
 	t.Run("must reject a filter expression over the node limit", func(t *testing.T) {

@@ -57,6 +57,7 @@ func openDB(t *testing.T, queries ...string) *dbx.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	// Every connection to :memory: is a new database.
 	db.DB().SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
@@ -178,6 +179,10 @@ func TestBuildWhere(t *testing.T) {
 	t.Run("compares durations past year 9999 as Postgres does", func(t *testing.T) {
 		tb.expect(t, `{"field":"updatedAt","operator":"gte","value":"-P3000Y"}`, "first", "second", "percent", "digits")
 		tb.expect(t, `{"field":"dueDate","operator":"gte","value":"P9000Y"}`)
+
+		// The offset moves this date into year 10000 in UTC.
+		tb.expect(t, `{"field":"createdAt","operator":"lt","value":"9999-12-31T23:00:00-02:00"}`, "first", "second")
+		tb.expect(t, `{"field":"createdAt","operator":"gt","value":"9999-12-31T23:00:00-02:00"}`)
 	})
 	t.Run("converts a duration on lt for the older-than case", func(t *testing.T) {
 		tb.expect(t, `{"field":"updatedAt","operator":"lt","value":"-P30D"}`, "percent", "digits")
@@ -187,6 +192,7 @@ func TestBuildWhere(t *testing.T) {
 	})
 	t.Run("does not transform a duration-shaped value on eq", func(t *testing.T) {
 		tb.expect(t, `{"field":"title","operator":"eq","value":"P1D"}`, "duration")
+
 		// A date field takes no duration on eq.
 		rejects(t, schema, `[{"field":"updatedAt","operator":"eq","value":"P1D"}]`)
 	})
@@ -240,6 +246,7 @@ func TestBuildWhere(t *testing.T) {
 		s := filter.Schema{"userId": {Kind: filter.UUID, Operators: []string{"eq", "in"}}}
 		rejects(t, s, `[{"field":"userId","operator":"neq","value":"6f2e8f0c-4a8b-4d3e-9c1a-2b7d5e9f1a3c"}]`)
 	})
+
 	// "maps userId eq/in to collaboratorIds" and "rejects ownerIds without a
 	// teamId" are the documents schema's Match functions, tested through
 	// documents.list in internal/documents; the schema always has the team.
@@ -516,17 +523,29 @@ func TestFilterValidation(t *testing.T) {
 		}
 		rejects(t, schema, `[`+nested+`]`)
 	})
+	t.Run("rejects dates that do not exist, as z.iso.date() does", func(t *testing.T) {
+		for _, v := range []string{"2024-02-30", "2023-02-29", "2024-13-01", "2024-01-01T24:00:00Z", "2024-01-01T12:60Z"} {
+			rejects(t, schema, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`)
+			rejects(t, schema, `[{"field":"createdAt","operator":"in","value":["`+v+`"]}]`)
+		}
+		parse(t, `{"field":"createdAt","operator":"gte","value":"2024-02-29"}`)
+	})
 }
 
 func TestDurationRange(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for s, want := range map[string]bool{
 		"-P1Y": true, "P7D": true, "-PT36H": true, "P1000Y": true,
-		// Postgres takes these, so they compare as Outline does.
+
+		// Postgres takes these, so they compare as Outline does. An
+		// interval's time is microseconds in 64 bits, about 292,000 years.
 		"-P2026Y": true, "P8000Y": true, "-PT500000000S": true, "-PT150000000M": true,
+		"PT5000000000000S": true, "P78000000D": true,
+
 		// Postgres refuses these.
 		"-P999999999Y": false, "P999999999Y": false, "-PT99999999999999999S": false,
-		"P300000Y": false, "-P7000Y": false, "P3000000000M": false,
+		"P300000Y": false, "-P7000Y": false, "P3000000000M": false, "P2147483647D": false,
+		"PT9300000000000S": false, "P2147483648D": false, "P1000000000000001Y": false,
 	} {
 		if got := filter.InRange(now, s); got != want {
 			t.Errorf("InRange(%q) = %v, want %v", s, got, want)
@@ -535,9 +554,62 @@ func TestDurationRange(t *testing.T) {
 	if got := filter.FromDuration(now, "-PT36H"); !got.Equal(now.Add(-36 * time.Hour)) {
 		t.Errorf("-PT36H = %v", got)
 	}
-	t.Run("must reject an out-of-range duration rather than fail at the database", func(t *testing.T) {
-		for _, v := range []string{"-P999999999Y", "P999999999Y", "-PT99999999999999999S"} {
-			rejects(t, schema, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`)
+	t.Run("accepts timestamps from 4714-11-24 BC", func(t *testing.T) {
+		now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+		if !filter.InRange(now, "-P6739Y") {
+			t.Error("refused 4714-12-03 BC")
+		}
+		if filter.InRange(now, "-P6739Y10D") || filter.InRange(now, "-P6740Y") {
+			t.Error("accepted a date before 4714-11-24 BC")
 		}
 	})
+	t.Run("adds months as Postgres does, keeping to the end of shorter months", func(t *testing.T) {
+		for _, c := range []struct {
+			from     time.Time
+			duration string
+			want     time.Time
+		}{
+			{time.Date(2024, 3, 31, 9, 0, 0, 0, time.UTC), "-P1M", time.Date(2024, 2, 29, 9, 0, 0, 0, time.UTC)},
+			{time.Date(2024, 5, 31, 9, 0, 0, 0, time.UTC), "P1M", time.Date(2024, 6, 30, 9, 0, 0, 0, time.UTC)},
+			{time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC), "P1Y", time.Date(2025, 2, 28, 0, 0, 0, 0, time.UTC)},
+			{time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC), "P1Y1M", time.Date(2025, 3, 29, 0, 0, 0, 0, time.UTC)},
+			{time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC), "P1M1D", time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)},
+			{time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), "-P13M", time.Date(2022, 12, 15, 0, 0, 0, 0, time.UTC)},
+		} {
+			if got := filter.FromDuration(c.from, c.duration); !got.Equal(c.want) {
+				t.Errorf("%v %s = %v, want %v", c.from, c.duration, got, c.want)
+			}
+		}
+	})
+	t.Run("adds hours as elapsed time across a daylight saving change", func(t *testing.T) {
+		ny, err := time.LoadLocation("America/New_York")
+		if err != nil {
+			t.Skip(err)
+		}
+		from := time.Date(2024, 3, 9, 12, 0, 0, 0, ny)
+		if got := filter.FromDuration(from, "PT36H"); got.Sub(from) != 36*time.Hour {
+			t.Errorf("PT36H moved %v", got.Sub(from))
+		}
+	})
+	t.Run("must reject an out-of-range duration rather than fail at the database", func(t *testing.T) {
+		for _, v := range []string{"-P999999999Y", "P999999999Y", "-PT99999999999999999S"} {
+			rejectsWith(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`, "Date value in request is out of range")
+		}
+	})
+	t.Run("rejects absolute dates before year 1 in UTC, which Postgres has not", func(t *testing.T) {
+		for _, v := range []string{"0000-01-01", "0000-06-01T00:00:00Z", "0001-01-01T00:30:00+01:00"} {
+			rejectsWith(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`, "Date value in request is out of range")
+			rejectsWith(t, `[{"field":"createdAt","operator":"in","value":["2024-01-01","`+v+`"]}]`, "Date value in request is out of range")
+		}
+		parse(t, `{"field":"createdAt","operator":"gte","value":"0001-01-01"}`)
+	})
+}
+
+// rejectsWith checks that Parse refuses filters with message.
+func rejectsWith(t *testing.T, filters, message string) {
+	t.Helper()
+	_, err := filter.Parse(json.RawMessage(filters), schema)
+	if err == nil || !strings.Contains(err.Error(), message) {
+		t.Errorf("%s: got error %v, want %q", filters, err, message)
+	}
 }
