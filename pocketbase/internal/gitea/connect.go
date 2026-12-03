@@ -21,10 +21,10 @@ import (
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	service.Bind(se.Router, p.deps, []service.Route{{Name: "gitea.connect", Fn: p.connect}})
 	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
-		Name: "Gitea", SettingsPath: settingsPath, NonceCookie: nonceCookie,
+		Name: "Gitea", ErrorURL: integrations.SettingsErrors(settingsPath), NonceCookie: nonceCookie,
 		Authorize: policy.CanCreateIntegration, FailureReason: "unauthenticated", Install: p.install,
 	})).
-		Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateCallback)...)
+		Bind(auth.PluginCallback(p.deps.Auth, callbackPath, integrations.SettingsError(settingsPath, "unauthenticated"), integrations.ValidateCallback)...)
 }
 
 // readConnect is GiteaConnectSchema: an https URL and the instance's OAuth

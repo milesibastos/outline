@@ -40,6 +40,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
+	"github.com/milesibastos/outline/pocketbase/internal/notion"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
 	"github.com/milesibastos/outline/pocketbase/internal/onboarding"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
@@ -109,8 +110,11 @@ func main() {
 	documents.Register(app, deps)
 	fileoperations.Register(app, deps)
 	imports.Register(app, deps)
-	imports.RegisterTasks(app, queue, deps)
+	notionConfig := notion.ConfigFromEnv()
+	notion.Register(app, deps, notionConfig)
+	imports.RegisterTasks(app, queue, deps, imports.NotionImporter(notionConfig))
 	documents.RegisterTasks(queue)
+	documents.RegisterProcessors(queue, deps)
 	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
 	searches.Register(app, deps)

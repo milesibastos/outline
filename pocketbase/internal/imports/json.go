@@ -53,8 +53,9 @@ type manifestItem struct {
 
 // archiveTasksInput is buildTasksInput of an importer that reads an
 // uploaded archive: one bootstrap item, for the import's placeholder.
-func archiveTasksInput(kind string) func(imp *core.Record) ([]json.RawMessage, error) {
-	return func(imp *core.Record) ([]json.RawMessage, error) {
+func archiveTasksInput(kind string) func(context.Context, *Run) ([]json.RawMessage, error) {
+	return func(_ context.Context, run *Run) ([]json.RawMessage, error) {
+		imp := run.Import
 		scratch, err := scratchOf[archiveScratch](imp)
 		if err != nil {
 			return nil, err
