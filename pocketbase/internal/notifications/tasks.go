@@ -407,8 +407,8 @@ func (t *tasks) documentAddUser(ctx context.Context, app core.App, ev events.Eve
 	}
 
 	// Only a membership that raises the user's access is news to them.
-	existing, err := documentPermission(app, recipient, d, ev.ModelID)
-	if err != nil || rank(existing) >= rank(permission) {
+	elevated, err := policy.IsElevatedPermission(app, recipient, d, permission, ev.ModelID)
+	if err != nil || !elevated {
 		return err
 	}
 	return createNotifications(ctx, app, t.pub, notification{

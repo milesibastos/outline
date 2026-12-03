@@ -27,6 +27,10 @@ const teamClaim = "teamId"
 // scopeClaim limits what a token opens. Session tokens have none.
 const scopeClaim = "scope"
 
+// serviceClaim names the sign-in method a session came from, eg "google"
+// or "email", as the Node server's session JWTs do.
+const serviceClaim = "service"
+
 // CollaborationScope is the scope of tokens that only open collaborative
 // editing, like the Node server's "collaboration" JWTs. The web app reads them
 // from auth.info, so unlike the httpOnly session cookie, script can see them;
@@ -42,20 +46,20 @@ const (
 )
 
 // NewSessionToken issues a PocketBase auth token for the account, with the
-// workspace added as a claim. It is signed like core.Record.NewAuthToken, so
-// PocketBase accepts it as the account's token and rotating the account's
-// tokenKey revokes it.
-func NewSessionToken(account *core.Record, teamID string) (string, error) {
-	return newToken(account, teamID, "", account.Collection().AuthToken.DurationTime())
+// workspace added as a claim, and the sign-in method (service) when given.
+// It is signed like core.Record.NewAuthToken, so PocketBase accepts it as
+// the account's token and rotating the account's tokenKey revokes it.
+func NewSessionToken(account *core.Record, teamID, service string) (string, error) {
+	return newToken(account, teamID, "", service, account.Collection().AuthToken.DurationTime())
 }
 
 // NewCollaborationToken issues a token that only opens collaborative editing
 // in the workspace, for the web app to hand to the collaboration server.
 func NewCollaborationToken(account *core.Record, teamID string) (string, error) {
-	return newToken(account, teamID, CollaborationScope, collaborationTokenDuration)
+	return newToken(account, teamID, CollaborationScope, "", collaborationTokenDuration)
 }
 
-func newToken(account *core.Record, teamID, scope string, duration time.Duration) (string, error) {
+func newToken(account *core.Record, teamID, scope, service string, duration time.Duration) (string, error) {
 	collection := account.Collection()
 	key := account.TokenKey() + collection.AuthToken.Secret
 	claims := jwt.MapClaims{
@@ -67,6 +71,9 @@ func newToken(account *core.Record, teamID, scope string, duration time.Duration
 	}
 	if scope != "" {
 		claims[scopeClaim] = scope
+	}
+	if service != "" {
+		claims[serviceClaim] = service
 	}
 	return security.NewJWT(claims, key, duration)
 }
@@ -96,7 +103,10 @@ func AsMCP(ctx context.Context) context.Context { return context.WithValue(ctx, 
 // isMCP tells whether the request is an MCP tool's (AsMCP).
 func isMCP(e *core.RequestEvent) bool { return e.Request.Context().Value(mcpKey{}) != nil }
 
-const authTypeKey = "outline.authType"
+const (
+	authTypeKey = "outline.authType"
+	serviceKey  = "outline.service"
+)
 
 // RequireUser is route middleware for Outline's API. It reads the session
 // from the accessToken cookie or an Authorization bearer token, which may
@@ -177,10 +187,19 @@ func CurrentAuthType(e *core.RequestEvent) string {
 	return t
 }
 
+// currentService is the sign-in method of the request's session, "" when
+// its token names none (an API key or OAuth token, or an older session).
+func currentService(e *core.RequestEvent) string {
+	s, _ := e.Get(serviceKey).(string)
+	return s
+}
+
 // session is who a request is authenticated as.
 type session struct {
 	user, team, account *core.Record
 	authType            string
+	// service is the sign-in method of a session token, if it names one.
+	service string
 	// scope is an API key's scope, nil when it may reach every route.
 	scope []string
 	// apiKey is the key of an API key session, nil otherwise.
@@ -232,6 +251,7 @@ func (s *session) set(e *core.RequestEvent) {
 		authType = AuthTypeMCP
 	}
 	e.Set(authTypeKey, authType)
+	e.Set(serviceKey, s.service)
 	e.Set(scopeKey, s.scope)
 	if s.apiKey != nil {
 		touchAPIKey(e, s.apiKey)
@@ -241,27 +261,36 @@ func (s *session) set(e *core.RequestEvent) {
 	}
 }
 
-func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
-	token, fromCookie := "", false
+// requestToken is parseAuthentication: the token of the Authorization
+// header, or else of the session cookie.
+func requestToken(e *core.RequestEvent) (token string, fromCookie bool, err error) {
 	if header := e.Request.Header.Get("Authorization"); header != "" {
-		// As parseAuthentication: the header has two parts, and only the
-		// Bearer scheme gives a token.
+		// The header has two parts, and only the Bearer scheme gives a token.
 		parts := strings.Split(header, " ")
 		if len(parts) != 2 {
-			return nil, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
+			return "", false, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
 		}
 		if strings.EqualFold(parts[0], "Bearer") {
-			token = parts[1]
+			return parts[1], false, nil
 		}
-	} else if c, err := e.Request.Cookie(SessionCookie); err == nil {
-		token, fromCookie = c.Value, true
+		return "", false, nil
+	}
+	if c, err := e.Request.Cookie(SessionCookie); err == nil {
+		return c.Value, true, nil
+	}
+	return "", false, nil
+}
+
+func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
+	token, fromCookie, err := requestToken(e)
+	if err != nil {
+		return nil, err
 	}
 	if token == "" {
 		return nil, errAuthenticationRequired()
 	}
 
 	var s *session
-	var err error
 	if strings.HasPrefix(token, OAuthAccessTokenPrefix) {
 		s, err = oauthSession(e, token, fromCookie)
 	} else if isAPIKey(token) {
@@ -290,7 +319,7 @@ func appSession(e *core.RequestEvent, cfg Config, token string) (*session, error
 	if err != nil {
 		return nil, err
 	}
-	return &session{user: s.User, team: s.Team, account: s.Account, authType: AuthTypeApp}, nil
+	return &session{user: s.User, team: s.Team, account: s.Account, authType: AuthTypeApp, service: s.Service}, nil
 }
 
 // Session is what a verified token opens.
@@ -303,6 +332,9 @@ type Session struct {
 	User *core.Record
 	// ExpiresAt is when the token expires.
 	ExpiresAt time.Time
+	// Service is the sign-in method the session came from, if the token
+	// names one.
+	Service string
 }
 
 // UserForToken verifies a token the way RequireUser does and loads the
@@ -374,7 +406,8 @@ func UserForToken(app core.App, cfg Config, token, host string, scopes ...string
 	if !user.GetDateTime("suspendedAt").IsZero() {
 		return nil, errUserSuspended()
 	}
-	return &Session{Account: account, Team: team, User: user, ExpiresAt: expiresAt}, nil
+	service, _ := claims[serviceClaim].(string)
+	return &Session{Account: account, Team: team, User: user, ExpiresAt: expiresAt, Service: service}, nil
 }
 
 // apiError answers in the Node server's error shape.

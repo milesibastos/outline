@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -70,10 +70,10 @@ type DeliveryConfig struct {
 // DeliveryConfigFromEnv reads the Node server's environment variables.
 func DeliveryConfigFromEnv() DeliveryConfig {
 	c := DeliveryConfig{FailureWindow: 24 * time.Hour, FailureRate: 80}
-	if s, err := strconv.ParseFloat(os.Getenv("WEBHOOK_FAILURE_TIME_WINDOW"), 64); err == nil {
+	if s, err := strconv.ParseFloat(env.Get("WEBHOOK_FAILURE_TIME_WINDOW"), 64); err == nil {
 		c.FailureWindow = time.Duration(s * float64(time.Second))
 	}
-	if r, err := strconv.ParseFloat(os.Getenv("WEBHOOK_FAILURE_RATE_THRESHOLD"), 64); err == nil {
+	if r, err := strconv.ParseFloat(env.Get("WEBHOOK_FAILURE_RATE_THRESHOLD"), 64); err == nil {
 		c.FailureRate = r
 	}
 	return c

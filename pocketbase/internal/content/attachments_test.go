@@ -1,6 +1,7 @@
 package content_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,54 @@ func TestImageSources(t *testing.T) {
 	// Only a node's first link mark counts, as in Outline.
 	if got := content.ImageSources(doc); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// The cases of server/utils/parseImages.test.ts, on the ProseMirror data
+// that the sidecar parses from each case's Markdown: Go reads images there.
+func TestImageSourcesParseImages(t *testing.T) {
+	const heading = `{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Header"}]}`
+	image := func(alt string) string {
+		return `{"type":"image","attrs":{"src":"/attachments/image.png","alt":"` + alt + `"}}`
+	}
+	link := func(href string) string {
+		return `{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"` + href + `"}}]}]}`
+	}
+	cases := []struct {
+		name, doc, alt string // alt is the image found, if any
+	}{
+		{"should not return non images", heading, ""},
+		{"should return an array of images", heading + `,{"type":"paragraph","content":[` + image("internal") + `]}`, "internal"},
+		{"should return deeply nested images", heading + `,
+			{"type":"bullet_list","content":[{"type":"list_item","content":[
+				{"type":"paragraph","content":[{"type":"text","text":"one"}]},
+				{"type":"bullet_list","content":[{"type":"list_item","content":[
+					{"type":"paragraph","content":[{"type":"text","text":"two"}]},
+					{"type":"bullet_list","content":[{"type":"list_item","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"three "},` + image("oh my") + `]}
+					]}]}
+				]}]}
+			]}]}`, "oh my"},
+		{"should not return non document links", link("http://www.google.com"), ""},
+		{"should not return non document relative links", link("/developers"), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var want []content.ImageSource
+			if c.alt != "" {
+				want = []content.ImageSource{{URL: "/attachments/image.png", Name: c.alt}}
+			}
+
+			// ImageSources finds nothing in content that is not JSON, so a
+			// case without images would pass on a typo.
+			doc := `{"type":"doc","content":[` + c.doc + `]}`
+			if !json.Valid([]byte(doc)) {
+				t.Fatalf("invalid JSON %s", doc)
+			}
+			if got := content.ImageSources(content.Data(doc)); !slices.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		})
 	}
 }
 
