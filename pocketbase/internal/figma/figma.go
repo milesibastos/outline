@@ -10,6 +10,7 @@ package figma
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -202,11 +203,17 @@ func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *co
 	}
 	_, err = p.api.Get(ctx, p.cfg.APIURL, "/v1/files/"+url.PathEscape(key)+"/meta", token, &meta)
 	statusErr := (*integrations.StatusError)(nil)
+	syntaxErr := (*json.SyntaxError)(nil)
+	typeErr := (*json.UnmarshalTypeError)(nil)
 	switch {
 	case errors.As(err, &statusErr) && !statusErr.Transient():
 		// Another client error means the account cannot open the file,
 		// which Node does not log.
 		return nil, nil
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+		// A success that is not the file's metadata is no outage: like Node,
+		// the next account is tried, and then the next provider.
+		return nil, err
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", errUnavailable, err)
 	}

@@ -181,7 +181,7 @@ ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/inter
 ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
-ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go # the token goes only to LogoProps.TokenDomain (none for Figma's public avatars); Node always sends it
+ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go # the token goes only to LogoProps.TokenDomain (none for Figma's public avatars; Linear's for jobs queued without one); Node always sends it
 ported  server/queues/tasks/SyncUserGroupsTask.ts   pocketbase/internal/groupsync/task.go # providers are passed to groupsync.RegisterTasks; none implements group sync yet
 ported  server/queues/tasks/ValidateSSOAccessTask.ts pocketbase/internal/auth/sso.go # the job key stands in for the mutex; revoking rotates the account's token key, so every workspace's session ends
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup

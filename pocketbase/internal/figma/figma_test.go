@@ -304,4 +304,11 @@ func TestUnfurl(t *testing.T) {
 	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Empty/x", actor); u != nil || err != nil {
 		t.Errorf("no metadata %v %v", u, err)
 	}
+
+	// So does a success that is not JSON: Figma answered, so it is not
+	// cached as unavailable.
+	f.figma.Set("GET "+apiHost+"/v1/files/Page/meta", 200, `<html></html>`)
+	if u, err := f.p.unfurl(ctx, f.app, "https://www.figma.com/design/Page/x", actor); u != nil || err != nil {
+		t.Errorf("not JSON %v %v", u, err)
+	}
 }
