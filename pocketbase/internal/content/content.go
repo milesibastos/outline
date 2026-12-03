@@ -183,6 +183,14 @@ type ConvertOptions struct {
 	Transform string `json:"transform,omitempty"`
 }
 
+// Notion converts the pages of a Notion import. The sidecar and the Stub
+// implement it beside Converter.
+type Notion interface {
+	// NotionToProsemirror converts the blocks of a Notion page, with the
+	// blocks they hold under "children", as NotionConverter.page.
+	NotionToProsemirror(ctx context.Context, blocks any) (Data, error)
+}
+
 // RevisionRestore is a document's state, if it has any, and the revision
 // to restore it to, by its content or, for an old revision, its text.
 type RevisionRestore struct {
@@ -471,6 +479,12 @@ func (s *Sidecar) SerializeImport(ctx context.Context, content Data, title strin
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Sidecar) NotionToProsemirror(ctx context.Context, blocks any) (Data, error) {
+	var out struct{ Content Data }
+	err := s.callImport(ctx, "notion.toProsemirror", map[string]any{"blocks": blocks}, &out)
+	return out.Content, err
 }
 
 func (s *Sidecar) Reload(ctx context.Context, documentID string) error {
