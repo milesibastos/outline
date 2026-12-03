@@ -340,11 +340,6 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		// Importing HTML (DocumentImportTask) comes with documents.import.
 		return nil, api.InvalidRequestError("creating a document from HTML is not supported yet")
 	}
-	if args.Has("templateId") {
-		// Applying a template comes with documents.create, which refuses it
-		// too, but only after checking the location and the id's format.
-		return nil, api.InvalidRequestError("creating a document from a template is not supported yet")
-	}
 	body := args.copyTo(map[string]any{"publish": !args.Has("publish") || args.Bool("publish")},
 		"title", "text", "icon", "color", "fullWidth", "ownerIds")
 
@@ -362,6 +357,11 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		body["collectionId"] = id
 	} else if id != "" {
 		if body["collectionId"], err = c.collectionUUID(id); err != nil {
+			return nil, err
+		}
+	}
+	if id := args.String("templateId"); id != "" {
+		if body["templateId"], err = c.uuidOf(id, documents.Find); err != nil {
 			return nil, err
 		}
 	}

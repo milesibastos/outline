@@ -209,6 +209,39 @@ func stubInline(text string) []node {
 	return out
 }
 
+// ApplyTemplate replaces {author} with the user's name and {date},
+// {time} and {datetime} with "<language> date", "<language> time" and
+// "<language> datetime" in the title and in the text of the template's
+// content (or state, or text), which it returns as paragraphs.
+func (s *Stub) ApplyTemplate(ctx context.Context, t TemplateApplication) (*AppliedTemplate, error) {
+	replace := strings.NewReplacer(
+		"{author}", t.User.Name,
+		"{date}", t.User.Language+" date",
+		"{time}", t.User.Language+" time",
+		"{datetime}", t.User.Language+" datetime",
+	).Replace
+	text := t.Template.Text
+	data := t.Template.Content
+	if len(data) == 0 && t.Template.State != "" {
+		var err error
+		if data, err = s.StateToProsemirror(ctx, t.Template.State); err != nil {
+			return nil, err
+		}
+	}
+	if len(data) > 0 {
+		var err error
+		if text, err = plainText(data); err != nil {
+			return nil, err
+		}
+	}
+	text = replace(text)
+	content, err := s.MarkdownToProsemirror(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return &AppliedTemplate{Title: replace(t.Title), Updated: Updated{Content: content, Text: text}}, nil
+}
+
 // SerializeImport returns the text of content and its stub state.
 func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*SerializedImport, error) {
 	text, err := plainText(content)
