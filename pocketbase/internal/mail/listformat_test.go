@@ -18,6 +18,15 @@ func TestFormatList(t *testing.T) {
 		{"ja_JP", items, "Ada、Bob、Cy"},
 		{"zh_CN", items, "Ada、Bob和Cy"},
 		{"xx_XX", items, "Ada, Bob, and Cy"},
+
+		// The conjunctions ICU adapts to the last item.
+		{"es_ES", []string{"Ana", "Isabel"}, "Ana e Isabel"},
+		{"es_ES", []string{"Ana", "Bob", "Hilda"}, "Ana, Bob e Hilda"},
+		{"es_ES", []string{"Ana", "Hielo"}, "Ana y Hielo"},
+		{"es_ES", []string{"Isabel", "Bob"}, "Isabel y Bob"},
+		{"he_IL", items, "Ada, Bob ו-Cy"},
+		{"he_IL", []string{"אבי", "בני"}, "אבי ובני"},
+		{"fa_IR", items, "Ada،‏ Bob، و Cy"},
 	} {
 		c := &Context{locale: tc.locale}
 		if got := c.FormatList(tc.items); got != tc.want {

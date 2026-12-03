@@ -445,7 +445,7 @@ func (m *Mailer) message(c *Context, name string, category Category, to string, 
 	msg := &mailer.Message{
 		From:    from,
 		To:      []netmail.Address{{Address: to}},
-		Subject: content.Subject,
+		Subject: headerText(content.Subject),
 		HTML:    document(content.Subject, lang, dir, markup),
 		Text:    text,
 		Headers: map[string]string{"Reply-To": cmp.Or(content.ReplyTo, cfg.ReplyTo, sender.String())},
@@ -471,6 +471,15 @@ func (m *Mailer) message(c *Context, name string, category Category, to string, 
 	maps.Copy(msg.Headers, tagHeaders(c.App.Settings().SMTP.Host, category, name))
 	return msg, nil
 }
+
+// headerNewlines are the line breaks nodemailer turns into spaces in a
+// header. The SMTP client drops them instead, which would join the lines
+// of a quoted comment in a subject.
+var headerNewlines = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// headerText is a header value with its line breaks as spaces, as
+// nodemailer writes it.
+func headerText(s string) string { return headerNewlines.Replace(s) }
 
 // senderAddress is the configured sender, SMTP_FROM_EMAIL.
 func senderAddress(app core.App) *netmail.Address {

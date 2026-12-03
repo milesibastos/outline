@@ -320,6 +320,14 @@ func TestCommentCreatedEmail(t *testing.T) {
 	if !strings.Contains(sent[1].HTML, "<p>A reply</p>") {
 		t.Fatal("expected the comment's content")
 	}
+
+	// The line breaks of a quoted comment are spaces in the subject, as
+	// nodemailer writes them, rather than dropped by the SMTP client.
+	paragraphs := f.comment(t, doc("First", "Second"), "")
+	send(t, f.app, f.m, &mail.CommentCreatedEmail{f.commentEmail(paragraphs.Id)}, "")
+	if subject := f.box.all()[2].Subject; subject != "New comment on “Doc” – First  Second" {
+		t.Fatalf("unexpected subject %q", subject)
+	}
 }
 
 func TestCommentEmailsNeedingACollection(t *testing.T) {

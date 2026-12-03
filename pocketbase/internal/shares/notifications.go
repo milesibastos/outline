@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -90,7 +91,14 @@ func notifySubscribers(app core.App, cfg auth.Config, ev events.Event) error {
 		// the shared tree, or had sharing turned off around it.
 		p, err := LoadPublic(app, shareID, doc.GetString("teamId"), doc.Id)
 		if err != nil {
-			continue
+			// The share's API errors mean it does not serve the document;
+			// any other error is returned so the event is retried, and the
+			// subscribers emailed meanwhile are throttled then.
+			var apiErr *api.Error
+			if errors.As(err, &apiErr) {
+				continue
+			}
+			return err
 		}
 		shareURL := CanonicalURL(cfg, p.Share, p.Team)
 		if doc.Id != p.Share.GetString("documentId") {
@@ -111,8 +119,13 @@ func notifySubscribers(app core.App, cfg auth.Config, ev events.Event) error {
 			if err != nil {
 				return err
 			}
-			sub.Set("lastNotifiedAt", types.NowDateTime())
-			if err := app.Save(sub); err != nil {
+			// Only lastNotifiedAt is written, as Sequelize saves only changed
+			// fields: saving the record loaded above would undo an
+			// unsubscribe made meanwhile.
+			now := types.NowDateTime().String()
+			_, err = app.NonconcurrentDB().Update(subscriptionsName,
+				dbx.Params{"lastNotifiedAt": now, "updatedAt": now}, dbx.HashExp{"id": sub.Id}).Execute()
+			if err != nil {
 				return err
 			}
 		}

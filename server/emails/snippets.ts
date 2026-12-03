@@ -178,6 +178,27 @@ export const diffSnippet = traceFunction({
   methodName: "diffSnippet",
 })(renderDiffSnippet);
 
+/**
+ * Clips rendered diff HTML to the changed parts and their context.
+ *
+ * @param html the rendered diff.
+ * @returns the clipped HTML, or undefined when there is nothing to show.
+ */
+export async function clipDiffHTML(html: string) {
+  // Loaded lazily to keep jsdom off the startup path — only HTML export needs it.
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM(html);
+  try {
+    return clipDiff(dom.window.document);
+  } finally {
+    try {
+      dom.window.close();
+    } catch (_err) {
+      // Best effort, closing the window releases its timers and resources.
+    }
+  }
+}
+
 async function renderDiffSnippet(
   before: Document | Revision | null,
   after: Revision,
@@ -213,27 +234,6 @@ async function renderDiffSnippet(
     changes: changeset.changes,
   });
   return clipDiffHTML(html);
-}
-
-/**
- * Clips rendered diff HTML to the changed parts and their context.
- *
- * @param html The rendered diff.
- * @returns The clipped HTML, or undefined when there is nothing to show.
- */
-export async function clipDiffHTML(html: string) {
-  // Loaded lazily to keep jsdom off the startup path — only HTML export needs it.
-  const { JSDOM } = await import("jsdom");
-  const dom = new JSDOM(html);
-  try {
-    return clipDiff(dom.window.document);
-  } finally {
-    try {
-      dom.window.close();
-    } catch (_err) {
-      // Best effort, closing the window releases its timers and resources.
-    }
-  }
 }
 
 /**

@@ -30,6 +30,15 @@ const mention = (id: string): ProsemirrorData => ({
 });
 
 describe("emailSnippet", () => {
+  // The first render loads the editor and the CSS inliner's WebAssembly,
+  // which can take longer than a test's timeout on a busy machine.
+  beforeAll(async () => {
+    await emailSnippet({
+      kind: "content",
+      content: markdownToProsemirror("Warm up"),
+    });
+  }, 60_000);
+
   it("renders the whole content with its CSS inlined", async () => {
     const html = await emailSnippet({
       kind: "content",

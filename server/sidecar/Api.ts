@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { MentionType, ProsemirrorData } from "@shared/types";
-import { TextEditMode } from "@shared/types";
+import type { ProsemirrorData } from "@shared/types";
+import { MentionType, TextEditMode } from "@shared/types";
 import { toError } from "@shared/utils/error";
 import {
   AuthenticationError,
@@ -316,12 +316,13 @@ function htmlOptions(body: Body): HTMLOptions {
 
 function snippetKind(body: Body): EmailSnippetKind {
   const kind = string(body, "kind");
-  if (!emailSnippetKinds.includes(kind as EmailSnippetKind)) {
+  const match = emailSnippetKinds.find((item) => item === kind);
+  if (!match) {
     throw ValidationError(
       `kind must be one of ${emailSnippetKinds.join(", ")}`
     );
   }
-  return kind as EmailSnippetKind;
+  return match;
 }
 
 /** The type and modelId of the mentions to look for, for emails.snippet. */
@@ -333,8 +334,15 @@ function mentionFilter(body: Body) {
   if (!isBody(value)) {
     throw ValidationError("mention must be an object");
   }
+  const type = optionalString(value, "type");
+  const mentionType = Object.values(MentionType).find((item) => item === type);
+  if (type !== undefined && !mentionType) {
+    throw ValidationError(
+      `mention.type must be one of ${Object.values(MentionType).join(", ")}`
+    );
+  }
   return {
-    type: optionalString(value, "type") as MentionType | undefined,
+    type: mentionType,
     modelId: optionalString(value, "modelId"),
   };
 }

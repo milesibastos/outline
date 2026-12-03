@@ -39,12 +39,16 @@ export type EmailSnippetKind = (typeof emailSnippetKinds)[number];
 /** A request for the HTML of document content in an email. */
 export interface EmailSnippet {
   kind: EmailSnippetKind;
+
   /** The content to show: the document, revision or comment. */
   content: ProsemirrorData;
+
   /** The earlier content, for diff and mention. */
   before?: ProsemirrorData;
+
   /** The mentions to look for (type and modelId), for mention. */
   mention?: Partial<MentionAttrs>;
+
   /** Options for the HTML output: baseUrl and headingPrefix are used. */
   options?: HTMLOptions;
 }

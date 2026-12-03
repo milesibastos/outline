@@ -623,7 +623,9 @@ func (e *ShareDocumentUpdatedEmail) body(c *Context, sub *core.Record) (string, 
 	if err != nil || !c.previewsOn(team) {
 		return "", err
 	}
-	return cachedHTML("diff:share:"+e.RevisionID, func() (string, error) {
+	// Links are made absolute with the share's URL, so subscribers of
+	// another share of the document do not get this one's.
+	return cachedHTML("diff:share:"+e.RevisionID+":"+e.ShareURL, func() (string, error) {
 		rev, err := c.findRevision(e.RevisionID)
 		if err != nil || rev == nil {
 			return "", err

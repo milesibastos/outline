@@ -109,6 +109,13 @@ describe("Api", () => {
       content: body.content,
     });
     expect(invalid.status).toEqual(400);
+
+    const invalidMention = await post("emails.snippet", {
+      kind: "mention",
+      content: body.content,
+      mention: { type: "nope" },
+    });
+    expect(invalidMention.status).toEqual(400);
   });
 
   it("applies an empty editMode as replace", async () => {
