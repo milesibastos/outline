@@ -7,9 +7,16 @@ storage, search and collaboration follow.
 	go run . serve    # http://127.0.0.1:8090/_/
 	go test ./...
 
+The server reads Outline's environment variables. As in Outline, a
+variable that is not set can be read from a file, a Docker secret for
+instance: SECRET_KEY_FILE=/run/secrets/secret_key stands in for SECRET_KEY
+(internal/env).
+
 # Layout
 
   - main.go: the PocketBase app.
+  - Dockerfile, docker-compose.yml, .env.sample: the deploy; see Deploying
+    below.
   - migrations/: Go migrations. 1764612000_outline_schema.go imports
     outline_collections.json, which holds all 41 Outline tables.
     1764612100_outline_search.go adds the SQLite FTS5 search indexes,
@@ -22,6 +29,7 @@ storage, search and collaboration follow.
     indexes the document insights rollups query by.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
+  - internal/env/: environment variables, with *_FILE secrets.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
   - internal/mail/: emails through PocketBase's mailer; see Email below.
   - internal/api/: Outline's API error ids and response envelope, shared by
@@ -121,6 +129,10 @@ storage, search and collaboration follow.
     User model's role change hooks.
   - internal/groups/: the groups.* and groupMemberships.* endpoints; see
     the package doc.
+  - internal/groupsync/: SyncUserGroupsTask, which syncs a user's group
+    memberships from their sign-in provider, for providers that implement
+    groupsync.Provider. ValidateSSOAccessTask, which re-checks a session's
+    access with the providers and schedules it, is in internal/auth.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
     processors that create notifications and subscriptions from events
@@ -595,6 +607,57 @@ SMTP_* variables (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 SMTP_SECURE, SMTP_FROM_EMAIL) are saved on PocketBase's mail settings at
 startup, and email is enabled when SMTP is (Outline's EMAIL_ENABLED). Emails
 are templates queued as EmailTask jobs; see the package doc.
+
+# Deploying
+
+Dockerfile builds one image from the repository root with the Go server, the
+web app (yarn build) and the collaboration sidecar with its production
+dependencies. docker-compose.yml runs it as two services, outline (the Go
+server, the image's default command) and sidecar (node
+build/server/sidecar/index.js), with no Postgres or Redis:
+
+	cd pocketbase && cp .env.sample .env    # then fill it in
+	docker compose up -d --build
+
+What the deploy needs to know:
+
+  - Settings are the Node server's variable names, read from .env by both
+    services: URL, SECRET_KEY, SIDECAR_SECRET, a sign-in provider or SMTP,
+    and the optional ones in the sections above, with the sidecar's
+    connection limits. S3 storage, like the other PocketBase settings, is
+    set in the dashboard at /_/.
+  - The Go server listens on port 3000. The sidecar is only on the compose
+    network: the Go server proxies /collaboration to it at SIDECAR_URL. A
+    reverse proxy in front of Outline must pass WebSocket upgrades for
+    /collaboration and must not buffer /api/realtime (SSE).
+  - Behind a reverse proxy, set the header it sends the client's address in
+    (such as X-Forwarded-For) as a trusted proxy header in the dashboard's
+    application settings, and do not publish port 3000 past the proxy.
+    Without it every request comes from the proxy's address, so all users
+    share the sign-in rate limits and the sidecar's collaboration throttle,
+    which bans the address for five minutes once it opens more than
+    RATE_LIMITER_COLLABORATION_REQUESTS connections (50) a minute.
+  - Everything the server keeps is in the outline-data volume, PocketBase's
+    pb_data under the working directory (/opt/outline/pb_data): data.db and
+    auxiliary.db (SQLite) and storage/ (files, when stored locally). Back it
+    up with PocketBase's backups (dashboard, or its backup API) or by
+    copying the volume while the server is stopped.
+  - Run one replica of each service: one process owns the SQLite database,
+    and the sidecar keeps a document's editors in memory.
+  - Moving from the Node server: stop it, then run import-postgres (see
+    Importing from Postgres) in the outline service with the old database's
+    DSN and, for local storage, its files mounted for --files-dir, before the
+    first start.
+
+The binary is on the image's PATH. Run by name, it uses pb_data under the
+working directory, so commands run in the container's default working
+directory (/opt/outline) need no --dir; with another one, pass
+--dir=/opt/outline/pb_data. A superuser opens the dashboard at /_/:
+
+	docker compose exec outline outline-pocketbase superuser upsert EMAIL PASSWORD
+
+The PocketBase workflow (.github/workflows/pocketbase.yml) checks the Go
+server, the sidecar without a database and the image under docker compose.
 
 # Importing from Postgres
 

@@ -307,3 +307,43 @@ func TestDelete(t *testing.T) {
 	outsider := testutil.User(t, f.app, other, "admin@other.test", "admin")
 	f.as(t, outsider).Post("/api/webhookSubscriptions.delete", map[string]any{"id": s2.Id}).Expect(t, http.StatusForbidden)
 }
+
+// Ports server/models/validators/IsUrl.test.ts, which validates a webhook
+// subscription's url: here through webhookSubscriptions.create.
+func TestIsUrl(t *testing.T) {
+	validate := func(t *testing.T, f *fixture, url string, status int) {
+		t.Helper()
+		body := map[string]any{"name": "Test webhook", "url": url, "events": []string{"*"}}
+		res := f.as(t, f.admin).Post("/api/webhookSubscriptions.create", body).Expect(t, status)
+
+		// A rejection must be the url's, not another field's.
+		if msg, _ := res.JSON["message"].(string); status != http.StatusOK && !strings.HasPrefix(msg, "url: ") {
+			t.Fatalf("expected the url rejected, got %q", msg)
+		}
+	}
+	t.Run("when cloud hosted", func(t *testing.T) {
+		f := setup(t, true)
+		t.Run("should allow urls with a top-level domain", func(t *testing.T) {
+			validate(t, f, "https://example.com", http.StatusOK)
+		})
+		t.Run("should reject urls without a top-level domain", func(t *testing.T) {
+			validate(t, f, "https://webhook", http.StatusBadRequest)
+		})
+	})
+	self := setup(t, false)
+	t.Run("self hosted", func(t *testing.T) {
+		f := self
+		t.Run("should allow urls with a top-level domain", func(t *testing.T) {
+			validate(t, f, "https://example.com", http.StatusOK)
+		})
+		t.Run("should allow urls without a top-level domain", func(t *testing.T) {
+			validate(t, f, "http://webhook", http.StatusOK)
+		})
+	})
+	t.Run("should reject urls without a protocol", func(t *testing.T) {
+		validate(t, self, "example.com", http.StatusBadRequest)
+	})
+	t.Run("should reject non-http protocols", func(t *testing.T) {
+		validate(t, self, "ftp://example.com", http.StatusBadRequest)
+	})
+}

@@ -14,9 +14,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // Data is ProseMirror JSON, kept raw: Go stores and forwards it, and only
@@ -304,11 +305,11 @@ func NewSidecar(url, secret string) *Sidecar {
 // SidecarFromEnv returns a client configured by SIDECAR_URL (default
 // http://127.0.0.1:3002) and SIDECAR_SECRET.
 func SidecarFromEnv() *Sidecar {
-	url := os.Getenv("SIDECAR_URL")
+	url := env.Get("SIDECAR_URL")
 	if url == "" {
 		url = "http://127.0.0.1:3002"
 	}
-	return NewSidecar(url, os.Getenv("SIDECAR_SECRET"))
+	return NewSidecar(url, env.Get("SIDECAR_SECRET"))
 }
 
 // importTimeout bounds an import's calls, which convert whole files and

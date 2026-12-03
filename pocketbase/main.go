@@ -2,16 +2,17 @@ package main
 
 import (
 	"log"
-	"os"
 	"slices"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/activity"
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/avatars"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
@@ -22,6 +23,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/figma"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
@@ -30,6 +32,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/github"
 	"github.com/milesibastos/outline/pocketbase/internal/gitlab"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
+	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/iframely"
 	"github.com/milesibastos/outline/pocketbase/internal/imports"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
@@ -87,6 +90,9 @@ func main() {
 	authConfig.Welcome = onboarding.Register(app, onboarding.Config{AppName: authConfig.AppName, Root: webConfig.RootDir()})
 	auth.Register(app, authConfig, queue)
 	auth.RegisterTasks(queue, authConfig)
+
+	// No sign-in provider here supports group sync yet (GroupSyncProvider).
+	groupsync.RegisterTasks(queue, nil)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
@@ -103,7 +109,7 @@ func main() {
 	// The API endpoint groups share one sidecar client, job queue and event
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
-		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Auth: authConfig, SecretKey: env.Get("SECRET_KEY"), Jobs: queue, Events: queue,
 		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited, auth.Audited)...)
@@ -155,7 +161,7 @@ func main() {
 	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations(), linearPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
-	developer.Register(app, deps, os.Getenv("NODE_ENV"))
+	developer.Register(app, deps, env.Get("NODE_ENV"))
 	stars.Register(app, deps)
 	shares.Register(app, deps, shares.ConfigFromEnv())
 	shares.RegisterTasks(queue, deps.Auth)
@@ -173,6 +179,14 @@ func main() {
 	mcp.Register(app, deps, filesConfig)
 	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
+
+	// Every request counts against RATE_LIMITER_REQUESTS per window, except
+	// on the routes with their own limit.
+	rateLimit := api.DefaultRateLimit(api.RateLimits(), auth.RateLimitIdentifiers(authConfig))
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		se.Router.Bind(rateLimit)
+		return se.Next()
+	})
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

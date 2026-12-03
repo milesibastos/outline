@@ -10,11 +10,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
-	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
-	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -36,29 +32,22 @@ func (p *published) has(name string) bool {
 	return slices.Contains(p.events, name)
 }
 
+// fixture is an env with a workspace of four users.
 type fixture struct {
-	app                          core.App
-	collab                       *content.Stub
-	jobs                         *testutil.Jobs
-	published                    *published
+	*env
 	team                         *core.Record
 	admin, member, other, viewer *core.Record
-	handler                      http.Handler
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	app := testutil.App(t)
-	f := &fixture{app: app, collab: &content.Stub{}, jobs: &testutil.Jobs{}, published: &published{}}
-	deps := service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published}
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, fileoperations.Audited)...)
-	collections.Register(app, deps)
+	f := &fixture{env: newEnv(t)}
+	app := f.app
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
 	f.other = testutil.User(t, app, f.team, "other@acme.test", "member")
 	f.viewer = testutil.User(t, app, f.team, "viewer@acme.test", "viewer")
-	f.handler = testutil.Handler(t, app)
 	return f
 }
 
@@ -497,11 +486,7 @@ func TestExportKeyKeepsNameInOneSegment(t *testing.T) {
 	f := setup(t)
 	admin := f.as(t, f.admin)
 	c := f.create(t, admin, map[string]any{"name": "Q1/Q2 ../plans"})
-	op := admin.Post("/api/collections.export", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK).Data()["fileOperation"].(map[string]any)
-	rec, err := f.app.FindRecordById("file_operations", op["id"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rec := f.exportOp(t, admin.Post("/api/collections.export", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK))
 	if parts := strings.Split(rec.GetString("key"), "/"); len(parts) != 4 || parts[3] != "Q1Q2 ..plans-export.markdown.zip" {
 		t.Fatalf("unexpected key %q", rec.GetString("key"))
 	}
@@ -511,4 +496,45 @@ func TestExportKeyKeepsNameInOneSegment(t *testing.T) {
 	if all["name"] != "Acme-export.markdown.zip" {
 		t.Fatalf("unexpected name %v", all["name"])
 	}
+}
+
+// exportOp returns the file operation an export responded with.
+func (f *fixture) exportOp(t *testing.T, res testutil.Response) *core.Record {
+	t.Helper()
+	rec, err := f.app.FindRecordById("file_operations", res.Data()["fileOperation"].(map[string]any)["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// Ports the createExport cases of server/models/FileOperation.test.ts.
+func TestFileOperationCreateExport(t *testing.T) {
+	f := setup(t)
+	admin := f.as(t, f.admin)
+	options := func(t *testing.T, op *core.Record) map[string]any {
+		t.Helper()
+		var o map[string]any
+		if err := op.UnmarshalJSONField("options", &o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	t.Run("should create a team export with the requested options", func(t *testing.T) {
+		op := f.exportOp(t, admin.Post("/api/collections.export_all", map[string]any{"includeAttachments": false, "includePrivate": false}).Expect(t, http.StatusOK))
+		o := options(t, op)
+		if op.GetString("type") != "export" || op.GetString("state") != "creating" || op.GetString("format") != "outline-markdown" ||
+			!strings.Contains(op.GetString("key"), "uploads/"+f.team.Id+"/") || op.GetString("userId") != f.admin.Id ||
+			o["includeAttachments"] != false || o["includePrivate"] != false {
+			t.Fatalf("unexpected export %v", op.FieldsData())
+		}
+	})
+	t.Run("should set the collection association for a collection export", func(t *testing.T) {
+		c := f.create(t, admin, map[string]any{"name": "Docs"})
+		op := f.exportOp(t, admin.Post("/api/collections.export", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK))
+		if o := options(t, op); op.GetString("outlineCollectionId") != c["id"] || o["includeAttachments"] != true || o["includePrivate"] != true {
+			t.Fatalf("unexpected export %v", op.FieldsData())
+		}
+	})
 }
