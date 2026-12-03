@@ -64,7 +64,9 @@ storage, search and collaboration follow.
     read an import's source a few pages at a time and save it (JSON
     exports so far).
   - internal/views/, internal/searches/, internal/relationships/: the
-    views.*, searches.* and relationships.* endpoints.
+    views.*, searches.* and relationships.* endpoints, and
+    BacklinksProcessor, which stores a published document's links and
+    mentions of other documents of its team as backlinks.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and
@@ -80,6 +82,7 @@ storage, search and collaboration follow.
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/onboarding/: the Welcome collection of a new workspace.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.
@@ -393,7 +396,9 @@ events are named templates.* and carry no documentId (events.Record).
 
 Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
-UserMembership and GroupMembership do.
+UserMembership and GroupMembership do. DocumentMovedProcessor
+(internal/documents/moved.go) rebuilds those copies when a move, a
+restore or an unarchive changes a document's place.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
@@ -407,9 +412,12 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl. The
-collectionId "personal" names the actor's personal collection, which
+commit. Creating from a template (templateId, which the actor must be able
+to read) fills in its {date}, {time}, {datetime} and {author} variables in
+the sidecar (content.Converter.ApplyTemplate), which formats dates with
+Intl in the user's language and its own time zone, as Outline's server
+does; sent text, title, icon, color and fullWidth win over the template's.
+The collectionId "personal" names the actor's personal collection, which
 collections.LoadPersonal (personalCollectionLoader) creates on first use,
 inside the new document's transaction, when the workspace allows personal
 documents. It is audited as collections.create and managed by its owner,

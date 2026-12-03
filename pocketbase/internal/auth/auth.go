@@ -54,6 +54,11 @@ type Config struct {
 	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
 	// change data through the API routes here must carry.
 	SecretKey string
+
+	// Welcome, when set, creates the onboarding collection of a sign-in
+	// whose Result asks for it, as the signed-in user (sessionToken). A
+	// failure is logged and the sign-in goes on.
+	Welcome func(e *core.RequestEvent, sessionToken string) error
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
@@ -92,6 +97,8 @@ func Register(app core.App, cfg Config, q Queue) {
 	}
 	cfg.DefaultLanguage = cfg.Language()
 	h := &handlers{cfg: cfg, queue: q}
+
+	RegisterAccountCleanup(app)
 
 	// PocketBase's own OAuth2 sign-in would link identities and create
 	// accounts outside Outline's rules, so it stays closed even if the
@@ -288,8 +295,36 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 	if err != nil {
 		return h.fail(e, err)
 	}
+	if result.Welcome && h.cfg.Welcome != nil {
+		if err := h.welcome(e, result); err != nil {
+			e.App.Logger().Error("Failed to create the onboarding collection", "teamId", result.Team.Id, "error", err)
+		}
+	}
 
 	return h.startSession(e, result.Account, result.Team, name)
+}
+
+// welcome runs cfg.Welcome as the signed-in user. When cloud hosted the
+// sign-in finishes on the URL setting's host, where the workspace's session
+// is refused (UserForToken), so the hook gets the request on the workspace's
+// own host.
+func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
+	token, err := NewSessionToken(result.Account, result.Team.Id)
+	if err != nil {
+		return err
+	}
+	if !h.cfg.CloudHosted {
+		return h.cfg.Welcome(e, token)
+	}
+	u, err := url.Parse(TeamURL(h.cfg, result.Team))
+	if err != nil || u.Host == "" {
+		return h.cfg.Welcome(e, token)
+	}
+	onTeam := &core.RequestEvent{App: e.App}
+	onTeam.Request = e.Request.Clone(e.Request.Context())
+	onTeam.Request.Host = u.Host
+	onTeam.Response = e.Response
+	return h.cfg.Welcome(onTeam, token)
 }
 
 // startSession sets the session cookie for the account in the workspace and

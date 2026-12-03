@@ -52,9 +52,7 @@ func newServer(cfg Config) *server {
 	if cfg.getenv == nil {
 		cfg.getenv = os.Getenv
 	}
-	if cfg.Root == "" {
-		cfg.Root = defaultRoot()
-	}
+	cfg.Root = cfg.RootDir()
 	cfg.Auth.URL = strings.TrimSuffix(cfg.Auth.URL, "/")
 
 	s := &server{
