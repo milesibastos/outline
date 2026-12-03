@@ -145,6 +145,36 @@ func ImageSources(data Data) []ImageSource {
 	return append(media, links...)
 }
 
+// Images is parseImages on parsed Markdown: the srcs of the document's
+// images, each once, named by their alt or else "image". Unlike
+// ImageSources, it leaves out videos and data: links, which
+// TextHelper.replaceImagesWithAttachments does not copy.
+func Images(data Data) []ImageSource {
+	var doc pmNode
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	var images []ImageSource
+	seen := map[string]bool{}
+	var walk func(n pmNode)
+	walk = func(n pmNode) {
+		if n.Type == "image" {
+			src, _ := n.Attrs["src"].(string)
+			if !seen[src] {
+				seen[src] = true
+				alt, _ := n.Attrs["alt"].(string)
+				images = append(images, ImageSource{src, cmp.Or(alt, "image")})
+			}
+			return
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return images
+}
+
 // ReplaceImageSources is the rewrite of replaceImagesWithAttachments: the
 // image and video srcs and the link hrefs found in urls point at their
 // replacements. As in Outline, the marks of images and videos stay.

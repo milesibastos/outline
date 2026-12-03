@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -165,6 +166,30 @@ func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config
 		return doc, nil
 	}
 	return content.Apply(doc, content.ReplaceImageSources(copies))
+}
+
+// ReplaceMarkdownImages is TextHelper.replaceImagesWithAttachments: the
+// Markdown with the files of its images copied to attachments of actor
+// (CopyToAttachments) and every occurrence of each copied URL pointing at
+// its copy. With base64Only, only data: URLs are copied, as
+// documentUpdater asks. conv parses the Markdown, as parseImages does;
+// Markdown without "![" has no image, so it is not sent to be parsed.
+func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, storage *Storage, conv content.Converter, actor *Actor, markdown string, base64Only bool) (string, error) {
+	if !strings.Contains(markdown, "![") {
+		return markdown, nil
+	}
+	doc, err := conv.MarkdownToProsemirror(ctx, markdown)
+	if err != nil {
+		return "", err
+	}
+	images := content.Images(doc)
+	if base64Only {
+		images = slices.DeleteFunc(images, func(s content.ImageSource) bool { return !hasDataScheme(s.URL) })
+	}
+	for from, to := range CopyToAttachments(ctx, app, cfg, storage, actor, images) {
+		markdown = strings.ReplaceAll(markdown, from, to)
+	}
+	return markdown, nil
 }
 
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.

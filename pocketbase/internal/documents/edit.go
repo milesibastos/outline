@@ -205,7 +205,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
-		u := content.Update{Content: content.EmptyDoc, Markdown: *f.text, EditMode: content.EditReplace}
+		text, err := h.deps.ReplaceMarkdownImages(r, *f.text, false)
+		if err != nil {
+			return err
+		}
+		u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
 		if applied, err = h.applyText(r, u); err != nil {
 			return err
 		}
@@ -569,7 +573,13 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			return err
 		}
 		base = d.Record
-		req := content.Update{Markdown: *u.text, EditMode: u.mode, FindText: u.findText}
+
+		// documentUpdater copies only the base64 images of the text.
+		text, err := h.deps.ReplaceMarkdownImages(r, *u.text, true)
+		if err != nil {
+			return err
+		}
+		req := content.Update{Markdown: text, EditMode: u.mode, FindText: u.findText}
 		switch {
 		case d.GetString("state") != "":
 			req.State = d.GetString("state")

@@ -61,7 +61,7 @@ partial server/models/validators/**                pocketbase/internal/webhooks/
 ported  server/models/helpers/AttachmentHelper.ts   pocketbase/internal/files # getKey is AttachmentKey (the name stays one key segment), presetToAcl is Config.ACL, addToArchive is Archive.Attachment
 partial server/models/helpers/HTMLHelper.ts         pocketbase/internal/documents/export.go server/sidecar/emails.ts # inlineImage; inlineCSS runs in the sidecar for emails
 ported  server/models/helpers/ImageHelper.ts        pocketbase/internal/files/creator.go # DetectImageType
-partial server/models/helpers/TextHelper.ts         pocketbase/internal/present/public.go pocketbase/internal/files/fromurl.go # attachmentsToSignedUrls is Presenter.SignText; replaceImagesWithAttachments (Markdown text, base64 images only on documents.update) is not ported, so documents.create, documents.update and comments do not copy images yet; the test file's ProsemirrorHelper.replaceImagesWithAttachments cases are files.ReplaceImagesWithAttachments, which import uses
+partial server/models/helpers/TextHelper.ts         pocketbase/internal/present/public.go pocketbase/internal/files/fromurl.go # attachmentsToSignedUrls is Presenter.SignText; replaceImagesWithAttachments is files.ReplaceMarkdownImages, which documents.create, documents.update (base64 images only) and comments.create and update run; the test file's ProsemirrorHelper.replaceImagesWithAttachments cases are files.ReplaceImagesWithAttachments, which import uses
 partial server/models/Notification.ts               pocketbase/internal/notifications pocketbase/internal/mail/email.go # emailReferences and emailMessageId are in mail
 partial server/models/FileOperation.ts              pocketbase/internal/fileoperations # createExport and getExportKey; findByPk's options are Sequelize's
 partial server/models/View.ts                       pocketbase/internal/views # incrementOrCreate and findByDocument
@@ -125,7 +125,7 @@ partial server/utils/validators.ts                  pocketbase/internal/mail/add
 partial server/utils/environment.ts                 pocketbase/internal/env # *_FILE secrets; .env files are not loaded
 partial server/utils/fs.ts                          pocketbase/internal/files/keys.go # SerializeFilename and DeserializeFilename; stringByteLength is len; the directory helpers load Node modules
 ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/installation.go # Version and versionInfo; versionInfo follows at most 10 pages of tags, on the tags URL's own host
-dropped server/utils/parseImages.ts                 # Go reads images from ProseMirror data (content.ImageSources), which the sidecar parses from Markdown; unlike parseImages it also lists videos and data: links and repeats a src (CopyToAttachments copies each URL once); its caller TextHelper.replaceImagesWithAttachments is not ported yet (see documentCreator)
+ported  server/utils/parseImages.ts                 pocketbase/internal/content/attachments.go # content.Images, on the ProseMirror data the sidecar parses from the Markdown; its tests are TestImageSourcesParseImages
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
 
@@ -200,7 +200,7 @@ dropped server/services/index.ts                    # service list of the Node p
 # --- Commands ----------------------------------------------------------------
 
 ported  server/commands/{accountProvisioner,teamProvisioner,userProvisioner}.ts pocketbase/internal/auth/provision.go pocketbase/internal/onboarding
-partial server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go server/sidecar/content.ts # tests: Go side in documents/commands_node_test.go, Markdown edits in server/sidecar/commands.test.ts; images in the text are not copied to attachments yet (TextHelper.replaceImagesWithAttachments, which copies only base64 images on update; files.CopyToAttachments can copy them)
+ported  server/commands/{documentCreator,documentUpdater}.ts pocketbase/internal/documents/edit.go server/sidecar/content.ts # tests: Go side in documents/commands_node_test.go, Markdown edits in server/sidecar/commands.test.ts; the images of the text are copied to attachments before the sidecar applies it (files.ReplaceMarkdownImages, base64 only on update)
 ported  server/commands/personalCollectionLoader.ts pocketbase/internal/collections/personal.go
 ported  server/commands/documentLoader.ts           pocketbase/internal/documents/read.go
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
