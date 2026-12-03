@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -30,8 +31,11 @@ type DetachDraftsProps struct {
 func (p DetachDraftsProps) JobKey() string { return "detach-drafts:" + p.CollectionID }
 
 // RegisterProcessors registers CollectionsProcessor,
-// DocumentArchivedProcessor and DetachDraftsFromCollectionTask on the queue.
-func RegisterProcessors(q *jobs.Queue) {
+// DocumentArchivedProcessor, DetachDraftsFromCollectionTask and
+// DuplicateCollectionDocumentsTask on the queue.
+func RegisterProcessors(q *jobs.Queue, deps service.Deps) {
+	h := &handlers{deps: deps}
+	jobs.Define(q, collections.DuplicateDocumentsTask, jobs.TaskOptions{}, h.duplicateCollectionDocuments)
 	detach := jobs.Define(q, "DetachDraftsFromCollectionTask", jobs.TaskOptions{}, DetachDrafts)
 	q.Processor("CollectionsProcessor", []string{"collections.delete", "collections.archive"}, func(ctx context.Context, app core.App, ev events.Event) error {
 		return collectionRemoved(ctx, app, detach, ev)

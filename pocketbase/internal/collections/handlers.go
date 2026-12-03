@@ -54,6 +54,29 @@ const (
 	MaxDescriptionLength = 100 * 1000
 )
 
+// DuplicateDocumentsTask is DuplicateCollectionDocumentsTask, which
+// internal/documents runs: collections.duplicate schedules it to copy the
+// original's documents into the duplicate.
+const DuplicateDocumentsTask = "DuplicateCollectionDocumentsTask"
+
+// DuplicateDocumentsProps are the props of DuplicateDocumentsTask.
+type DuplicateDocumentsProps struct {
+	// CollectionID is the collection the documents are duplicated into.
+	CollectionID string `json:"collectionId"`
+
+	// OriginalCollectionID is the collection they are duplicated from.
+	OriginalCollectionID string `json:"originalCollectionId"`
+
+	// ActorID is the user that duplicated the collection.
+	ActorID string `json:"actorId"`
+
+	// IP is the IP address the user duplicated the collection from.
+	IP string `json:"ip"`
+}
+
+// JobKey is the task's jobId: one job per collection.
+func (p DuplicateDocumentsProps) JobKey() string { return "duplicate-collection:" + p.CollectionID }
+
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
 // Pins are left out: repo.RegisterHooks audits them. So are the file
@@ -499,11 +522,11 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		duplicated = d
 
 		// The documents are copied by a background task once committed.
-		return h.deps.Jobs.Enqueue(tx, "DuplicateCollectionDocumentsTask", map[string]any{
-			"collectionId":         d.Id,
-			"originalCollectionId": c.Id,
-			"actorId":              r.Actor.ID(),
-			"ip":                   r.E.RealIP(),
+		return h.deps.Jobs.Enqueue(tx, DuplicateDocumentsTask, DuplicateDocumentsProps{
+			CollectionID:         d.Id,
+			OriginalCollectionID: c.Id,
+			ActorID:              r.Actor.ID(),
+			IP:                   r.E.RealIP(),
 		})
 	})
 	if err != nil {
