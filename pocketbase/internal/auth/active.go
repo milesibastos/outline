@@ -1,7 +1,7 @@
 package auth
 
 import (
-	"encoding/json"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -18,73 +18,74 @@ import (
 const activeInterval = 5 * time.Minute
 
 // touchActive is what the Node auth middleware runs on every authenticated
-// request: User.updateActiveAt and Team.updateActiveAt. lastActiveAt (and
-// the user's lastActiveIp) is refreshed when it is unset or older than five
-// minutes, and the user's client flags record the apps they use. Like
-// Node's save({ hooks: false }) it fires no hooks, writes only the fields
-// that changed, and bumps updatedAt when it writes. The in-memory records
-// are updated too, so the request's handler sees the new values. A failed
-// write is logged and does not fail the request (optionalWrite).
+// request: User.updateActiveAt and Team.updateActiveAt.
 func touchActive(e *core.RequestEvent, user, team *core.Record) {
+	_ = updateUserActiveAt(e, user, false)
 	now := types.NowDateTime()
-
-	fields := map[string]any{}
-	if stale(user, now) {
-		fields["lastActiveAt"] = now
-		fields["lastActiveIp"] = reqctx.NormalizeIP(e.RealIP())
-	}
-	if flag := ClientFlag(e.Request.UserAgent()); flag != "" {
-		flags := map[string]int{}
-		_ = user.UnmarshalJSONField("flags", &flags)
-		if flags == nil {
-			flags = map[string]int{}
-		}
-		if flags[flag] != 1 {
-			flags[flag] = 1
-			fields["flags"] = flags
-		}
-	}
-	saveActive(e, user, fields, now)
-
-	if stale(team, now) {
-		saveActive(e, team, map[string]any{"lastActiveAt": now}, now)
-	}
+	_ = touchLastActive(e, team, now, dbx.Params{"updatedAt": now}, false)
 }
 
-// stale reports whether a record's lastActiveAt is unset or older than
-// activeInterval.
-func stale(r *core.Record, now types.DateTime) bool {
-	last := r.GetDateTime("lastActiveAt")
-	return last.IsZero() || last.Time().Before(now.Time().Add(-activeInterval))
+// updateUserActiveAt is User.updateActiveAt: lastActiveAt and lastActiveIp
+// are refreshed (at most every activeInterval unless force), and the client
+// flag of the request's User-Agent is set. Like Node's save({ hooks: false })
+// it fires no hooks and bumps updatedAt when it writes. It returns the error
+// of the lastActiveAt write; a failed flag write is only logged.
+func updateUserActiveAt(e *core.RequestEvent, user *core.Record, force bool) error {
+	now := types.NowDateTime()
+	err := touchLastActive(e, user, now, dbx.Params{"updatedAt": now, "lastActiveIp": reqctx.NormalizeIP(e.RealIP())}, force)
+
+	flag := ClientFlag(e.Request.UserAgent())
+	if flag == "" || userFlag(user, flag) {
+		return err
+	}
+	// Only this flag is written, so flags saved since the user was loaded
+	// (markMCPUser) are kept.
+	_, flagErr := e.App.NonconcurrentDB().NewQuery(`UPDATE {{users}} SET [[updatedAt]] = {:now}, [[flags]] = json_set(
+		CASE WHEN json_valid([[flags]]) AND json_type([[flags]]) = 'object' THEN [[flags]] ELSE '{}' END,
+		{:path}, 1) WHERE [[id]] = {:id}`).
+		Bind(dbx.Params{"now": now, "path": "$." + flag, "id": user.Id}).
+		Execute()
+	if flagErr != nil {
+		e.App.Logger().Warn("Could not set the client flag", "id", user.Id, "error", flagErr)
+		return err
+	}
+	var flags map[string]int
+	_ = user.UnmarshalJSONField("flags", &flags)
+	if flags == nil {
+		flags = map[string]int{}
+	}
+	flags[flag] = 1
+	user.Set("flags", flags)
+	user.SetRaw("updatedAt", now)
+	return err
 }
 
-// saveActive writes fields and updatedAt to r without hooks, and sets them
-// on r. It does nothing when fields is empty.
-func saveActive(e *core.RequestEvent, r *core.Record, fields map[string]any, now types.DateTime) {
-	if len(fields) == 0 {
-		return
-	}
-	params := dbx.Params{"updatedAt": now.String()}
-	for k, v := range fields {
-		switch v := v.(type) {
-		case types.DateTime:
-			params[k] = v.String()
-		case map[string]int:
-			raw, _ := json.Marshal(v)
-			params[k] = string(raw)
-		default:
-			params[k] = v
+// touchLastActive sets r's lastActiveAt to now, with extra, when it is unset
+// or older than activeInterval, or always when force. The interval is
+// checked again in the update, so parallel requests write once. It is a
+// raw update, which fires no hooks and leaves updatedAt alone unless extra
+// sets it. r is updated too, so the request's handler sees the new values.
+// A failed write is logged and returned; middleware callers ignore it, so
+// it does not fail the request (optionalWrite).
+func touchLastActive(e *core.RequestEvent, r *core.Record, now types.DateTime, extra dbx.Params, force bool) error {
+	since := now.Add(-activeInterval)
+	where := dbx.Expression(dbx.HashExp{"id": r.Id})
+	if !force {
+		if last := r.GetDateTime("lastActiveAt"); !last.IsZero() && !last.Before(since) {
+			return nil
 		}
+		where = dbx.And(where, dbx.NewExp("[[lastActiveAt]] = '' OR [[lastActiveAt]] < {:since}", dbx.Params{"since": since}))
 	}
-	_, err := e.App.NonconcurrentDB().Update(r.Collection().Name, params, dbx.HashExp{"id": r.Id}).Execute()
-	if err != nil {
+	params := dbx.Params{"lastActiveAt": now}
+	maps.Copy(params, extra)
+	if _, err := e.App.NonconcurrentDB().Update(r.Collection().Name, params, where).Execute(); err != nil {
 		e.App.Logger().Warn("Could not update lastActiveAt", "collection", r.Collection().Name, "id", r.Id, "error", err)
-		return
+		return err
 	}
-	for k, v := range fields {
-		r.Set(k, v)
+	for k, v := range params {
+		r.SetRaw(k, v)
 	}
-	r.SetRaw("updatedAt", now)
+	return nil
 }
 
 // Client flags (UserFlag) that User.updateActiveAt sets from the request's
@@ -97,16 +98,31 @@ const (
 
 // ClientFlag is the client flag User.updateActiveAt sets for a request with
 // this User-Agent: FlagDesktop for the desktop app, FlagDesktopWeb or
-// FlagMobileWeb for a desktop or mobile browser, "" otherwise.
+// FlagMobileWeb for a desktop or mobile browser (isDesktop and isMobile of
+// express-useragent's parse, which the Node userAgent middleware runs), ""
+// otherwise.
 func ClientFlag(userAgent string) string {
 	if strings.Contains(userAgent, "Outline/") {
 		return FlagDesktop
 	}
-	desktop, mobile := deviceKind(userAgent)
+	source := strings.ToLower(strings.TrimSpace(userAgent))
+	var d uaDevice
+	for _, rules := range [][]uaRule{uaOS, uaPlatform} {
+		for _, r := range rules {
+			if r.matches(source) {
+				d |= r.device
+				break
+			}
+		}
+	}
+	// testMobile: a mobile OS or "mobile" wins over a desktop OS, and
+	// Samsung counts as mobile only without one.
 	switch {
-	case desktop:
+	case d&uaMobileOS != 0 || strings.Contains(source, "mobile") || strings.HasPrefix(source, "ios-"):
+		return FlagMobileWeb
+	case d&uaDesktopOS != 0:
 		return FlagDesktopWeb
-	case mobile:
+	case d&uaSamsung != 0:
 		return FlagMobileWeb
 	}
 	return ""
@@ -114,81 +130,63 @@ func ClientFlag(userAgent string) string {
 
 // uaDevice is what express-useragent's getOS and getPlatform find out about
 // a user agent that decides isDesktop and isMobile.
-type uaDevice struct {
-	desktopOS, mobileOS, androidOrSamsung bool
-}
+type uaDevice uint8
 
-// uaRule is one case of getOS or getPlatform: the first whose pattern
-// matches decides, and set (nil for a case with no flag that matters here)
-// records what it found.
+const (
+	uaDesktopOS uaDevice = 1 << iota
+	uaMobileOS
+	uaSamsung
+)
+
+// uaRule is one case of getOS or getPlatform, on the lowercased user agent:
+// the first that matches decides. Most are substrings; pattern is set for
+// those that need a regular expression.
 type uaRule struct {
-	pattern *regexp.Regexp
-	set     func(*uaDevice)
+	contains []string
+	pattern  *regexp.Regexp
+	device   uaDevice
 }
 
-// ci compiles a case-insensitive pattern, as express-useragent's are.
-func ci(pattern string) *regexp.Regexp { return regexp.MustCompile("(?i)" + pattern) }
+func (r uaRule) matches(source string) bool {
+	if r.pattern != nil {
+		return r.pattern.MatchString(source)
+	}
+	for _, s := range r.contains {
+		if strings.Contains(source, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func has(device uaDevice, s ...string) uaRule { return uaRule{contains: s, device: device} }
+
+func re(device uaDevice, pattern string) uaRule {
+	return uaRule{pattern: regexp.MustCompile(pattern), device: device}
+}
 
 var (
-	desktopOS = func(d *uaDevice) { d.desktopOS = true }
-	mobileOS  = func(d *uaDevice) { d.mobileOS = true }
-	android   = func(d *uaDevice) { d.mobileOS, d.androidOrSamsung = true, true }
-	samsung   = func(d *uaDevice) { d.androidOrSamsung = true }
-
 	// uaOS is getOS: Windows, Linux, Chrome OS and OS X are desktops; Windows
 	// Phone, iPad, iPhone, Bada and iOS mobiles.
 	uaOS = []uaRule{
-		{ci(`windows nt (6\.[0-3]|10\.0|5\.[0-2])`), desktopOS},
-		{ci(`windows phone 8\.[01]`), mobileOS},
-		{ci(`linux`), desktopOS},
-		{ci(`cros`), desktopOS},
-		{ci(`wii|playstation 3|playstation portable`), nil},
-		{ci(`os x`), desktopOS},
-		{ci(`\(ipad.*os \d+[._]\d+`), mobileOS},
-		{ci(`\(iphone.*os \d+[._]\d+`), mobileOS},
-		{ci(`bada/\d+\.\d+`), mobileOS},
-		{ci(`curl/\d+\.\d+\.\d+`), nil},
-		{ci(`ios`), mobileOS},
+		re(uaDesktopOS, `windows nt (6\.[0-3]|10\.0|5\.[0-2])`),
+		re(uaMobileOS, `windows phone 8\.[01]`),
+		has(uaDesktopOS, "linux", "cros"),
+		has(0, "wii", "playstation 3", "playstation portable"),
+		has(uaDesktopOS, "os x"),
+		re(uaMobileOS, `\((ipad|iphone).*os \d+[._]\d+|bada/\d+\.\d+`),
+		re(0, `curl/\d+\.\d+\.\d+`),
+		has(uaMobileOS, "ios"),
 	}
 
 	// uaPlatform is getPlatform.
 	uaPlatform = []uaRule{
-		{ci(`windows nt`), nil},
-		{ci(`windows phone`), mobileOS},
-		{ci(`macintosh`), nil},
-		{ci(`curl`), nil},
-		{ci(`electron`), nil},
-		{ci(`android`), android},
-		{ci(`blackberry`), mobileOS},
-		{ci(`linux`), nil},
-		{ci(`wii`), nil},
-		{ci(`playstation`), nil},
-		{ci(`ipad|ipod|iphone`), mobileOS},
-		{ci(`samsung`), samsung},
+		has(0, "windows nt"),
+		has(uaMobileOS, "windows phone"),
+		has(0, "macintosh", "curl", "electron"),
+		has(uaMobileOS, "android", "blackberry"),
+		has(0, "linux", "wii", "playstation"),
+		has(uaMobileOS, "ipad", "ipod", "iphone"),
+		has(uaSamsung, "samsung"),
 	}
-
-	uaMobile = ci(`mobile|^ios-`)
 )
-
-// deviceKind is isDesktop and isMobile of express-useragent's parse, which
-// the Node server's userAgent middleware runs (testMobile).
-func deviceKind(userAgent string) (desktop, mobile bool) {
-	source := strings.TrimSpace(userAgent)
-	var d uaDevice
-	for _, rules := range [][]uaRule{uaOS, uaPlatform} {
-		for _, r := range rules {
-			if r.pattern.MatchString(source) {
-				if r.set != nil {
-					r.set(&d)
-				}
-				break
-			}
-		}
-	}
-	desktop = d.desktopOS
-	mobile = !desktop && d.androidOrSamsung
-	if d.mobileOS || uaMobile.MatchString(source) {
-		desktop, mobile = false, true
-	}
-	return desktop, mobile
-}
