@@ -257,6 +257,9 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 		"memberCollectionCreate": true,
 		"memberTeamCreate":       true,
 		"passkeysEnabled":        true,
+		// Team.setPreferences: new workspaces let members invite.
+		"preferences":  map[string]any{"membersCanInvite": true},
+		"lastActiveAt": types.NowDateTime(),
 	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err

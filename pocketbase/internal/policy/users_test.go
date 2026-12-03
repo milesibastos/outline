@@ -9,59 +9,94 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-// server/policies/user.test.ts: readEmail on a user and on a team.
-func TestReadEmail(t *testing.T) {
+// Ports server/policies/user.test.ts.
+func TestUserPolicyCases(t *testing.T) {
 	app := testutil.App(t)
-	team := testutil.Team(t, app, "Acme")
-	admin := testutil.User(t, app, team, "admin@acme.test", "admin")
-	member := testutil.User(t, app, team, "member@acme.test", "member")
-	other := testutil.User(t, app, team, "other@acme.test", "member")
-	viewer := testutil.User(t, app, team, "viewer@acme.test", "viewer")
-	guest := testutil.User(t, app, team, "guest@acme.test", "guest")
-	stranger := testutil.User(t, app, testutil.Team(t, app, "Other"), "stranger@other.test", "admin")
 
-	withDisplay := func(display string) *core.Record {
-		t := team.Fresh()
+	// readEmail builds a team with the emailDisplay preference (unset when
+	// empty), an actor of the role and another member, and returns whether
+	// the actor reads the member's email, or their own when self is set.
+	readEmail := func(t *testing.T, display, role string, self bool) bool {
+		b := build(t, app)
+		var prefs map[string]any
 		if display != "" {
-			t.Set("preferences", map[string]any{"emailDisplay": display})
+			prefs = map[string]any{"emailDisplay": display}
 		}
-		return t
-	}
-	cases := []struct {
-		display      string
-		actor, user  *core.Record
-		onUser, team bool
-	}{
-		// The default is "members".
-		{"", member, member, true, true},
-		{"", admin, member, true, true},
-		{"", member, other, true, true},
-		{"members", member, other, true, true},
-		{"members", viewer, other, false, false},
-		{"none", member, other, false, false},
-		{"none", member, member, true, false},
-		{"none", admin, other, true, true},
-		{"none", guest, other, false, false},
-		{"", guest, guest, true, false},
-		{"none", viewer, other, false, false},
-		{"everyone", member, other, true, true},
-		{"everyone", viewer, other, true, true},
-	}
-	for _, c := range cases {
-		a := policy.NewActor(c.actor, withDisplay(c.display))
-		if got := policy.CanUser(a, "readEmail", c.user); got != c.onUser {
-			t.Errorf("emailDisplay %q: %s reading %s: got %v", c.display, c.actor.GetString("email"), c.user.GetString("email"), got)
+		team := b.team(prefs)
+		actor := b.user(team, role)
+		target := b.user(team, policy.RoleMember)
+		if self {
+			target = actor
 		}
-		if got := policy.CanReadTeamEmails(a); got != c.team {
-			t.Errorf("emailDisplay %q: %s on the team: got %v", c.display, c.actor.GetString("email"), got)
-		}
+		return policy.CanUser(b.actor(actor), "readEmail", target)
 	}
 
-	// Users of another team read neither.
-	a := policy.NewActor(stranger, nil)
-	if policy.CanUser(a, "readEmail", member) || policy.CanReadTeamEmails(policy.NewActor(stranger, team)) {
-		t.Error("expected another team's users not to read emails")
-	}
+	t.Run("readEmail", func(t *testing.T) {
+		for _, c := range []struct {
+			name, display, role string
+			self, want          bool
+		}{
+			{"should allow user to read their own email", "", policy.RoleMember, true, true},
+			{"should allow admin to read other users' emails", "", policy.RoleAdmin, false, true},
+			{"should allow members to read other members' emails when emailDisplay is 'members' (default)", "", policy.RoleMember, false, true},
+			{"should allow members to read other members' emails when emailDisplay is explicitly 'members'", "members", policy.RoleMember, false, true},
+			{"should NOT allow members to read other members' emails when emailDisplay is 'none'", "none", policy.RoleMember, false, false},
+			{"should allow user to read their own email even when emailDisplay is 'none'", "none", policy.RoleMember, true, true},
+			{"should allow admin to read other users' emails even when emailDisplay is 'none'", "none", policy.RoleAdmin, false, true},
+			{"should allow members to read other members' emails when emailDisplay is 'everyone'", "everyone", policy.RoleMember, false, true},
+			{"should NOT allow guest users to read other users' emails when emailDisplay is 'none'", "none", policy.RoleGuest, false, false},
+			{"should allow guest users to read their own email", "", policy.RoleGuest, true, true},
+			{"should NOT allow viewer users to read other users' emails when emailDisplay is 'members'", "members", policy.RoleViewer, false, false},
+			{"should NOT allow viewer users to read other users' emails when emailDisplay is 'none'", "none", policy.RoleViewer, false, false},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				if got := readEmail(t, c.display, c.role, c.self); got != c.want {
+					t.Errorf("readEmail: got %v, want %v", got, c.want)
+				}
+			})
+		}
+
+		t.Run("should NOT allow users from different teams to read each other's emails", func(t *testing.T) {
+			b := build(t, app)
+			user1 := b.user(b.team(nil), policy.RoleMember)
+			user2 := b.user(b.team(nil), policy.RoleMember)
+			if policy.CanUser(b.actor(user1), "readEmail", user2) {
+				t.Error("readEmail: got true")
+			}
+		})
+	})
+
+	t.Run("readEmail on team", func(t *testing.T) {
+		onTeam := func(b *builder, team, user *core.Record) map[string]policy.Ability {
+			return policy.TeamPolicy(policy.NewActor(user, team), false).Abilities
+		}
+		for _, c := range []struct {
+			name, display, role string
+			want                bool
+		}{
+			{"should allow members when emailDisplay is 'members'", "", policy.RoleMember, true},
+			{"should NOT allow viewers when emailDisplay is 'members'", "", policy.RoleViewer, false},
+			{"should NOT allow members when emailDisplay is 'none'", "none", policy.RoleMember, false},
+			{"should allow admins when emailDisplay is 'none'", "none", policy.RoleAdmin, true},
+			{"should allow viewers when emailDisplay is 'everyone'", "everyone", policy.RoleViewer, true},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				b := build(t, app)
+				var prefs map[string]any
+				if c.display != "" {
+					prefs = map[string]any{"emailDisplay": c.display}
+				}
+				team := b.team(prefs)
+				check(t, onTeam(b, team, b.user(team, c.role)), want{"readEmail": c.want})
+			})
+		}
+
+		t.Run("should NOT allow users from a different team", func(t *testing.T) {
+			b := build(t, app)
+			team := b.team(nil)
+			check(t, onTeam(b, team, b.user(b.team(nil), policy.RoleMember)), want{"readEmail": false})
+		})
+	})
 }
 
 func TestUserAbilities(t *testing.T) {
