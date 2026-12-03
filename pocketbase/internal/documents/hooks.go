@@ -47,7 +47,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
-		setDeletedBy(e)
+		deleted := setDeletedBy(e)
 		if d.GetBool("template") {
 			return e.Next()
 		}
@@ -57,8 +57,10 @@ func bindHooks(app core.App, deps service.Deps) {
 		if err := checkParentDocument(e.App, d, orig); err != nil {
 			return err
 		}
-		if err := onDestroy(e); err != nil {
-			return err
+		if deleted {
+			if err := removePins(e); err != nil {
+				return err
+			}
 		}
 		if err := updateStructure(e); err != nil {
 			return err
@@ -157,28 +159,26 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 
 // setDeletedBy is ParanoidModel's BeforeDestroy and BeforeRestore hooks, for
 // documents and templates: a soft delete records the actor as deletedById,
-// replacing any earlier deleter, and a restore clears it.
-func setDeletedBy(e *core.RecordEvent) {
-	deleted, wasDeleted := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
+// replacing any earlier deleter, and a restore clears it. It reports
+// whether the record was just soft-deleted.
+func setDeletedBy(e *core.RecordEvent) (deleted bool) {
+	now, before := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
 	switch {
-	case deleted && !wasDeleted:
+	case now && !before:
 		if actor, ok := reqctx.ActorFrom(e.Context); ok {
 			e.Record.Set("deletedById", actor.UserID)
 		}
-	case !deleted && wasDeleted:
+	case !now && before:
 		e.Record.Set("deletedById", "")
 	}
+	return now && !before
 }
 
-// onDestroy is Document's BeforeDestroy hook: when a document is
-// soft-deleted, its pins are removed.
-func onDestroy(e *core.RecordEvent) error {
-	d, orig := e.Record, e.Record.Original()
-	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
-		return nil
-	}
+// removePins is Document's BeforeDestroy hook: a soft-deleted document's
+// pins are removed.
+func removePins(e *core.RecordEvent) error {
 	var pins []*core.Record
-	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": d.Id}).All(&pins); err != nil {
+	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": e.Record.Id}).All(&pins); err != nil {
 		return err
 	}
 	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{})

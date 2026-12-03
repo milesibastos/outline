@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Collection is the name of the audit log collection.
@@ -333,8 +335,10 @@ func updateChanges(rec, orig *core.Record) *Changes {
 		if equal(now, before) {
 			continue
 		}
-		if a, b, ok := objects(now, before); ok {
-			now, before = changedKeys(a, b), changedKeys(b, a)
+		if _, isJSON := f.(*core.JSONField); isJSON {
+			if a, b, ok := objects(records.JSON(rec, name), records.JSON(orig, name)); ok {
+				now, before = changedKeys(a, b)
+			}
 		}
 		c.Attributes[name] = now
 		c.Previous[name] = before
@@ -342,30 +346,23 @@ func updateChanges(rec, orig *core.Record) *Changes {
 	return orNil(c)
 }
 
-// objects decodes two JSON values that are objects. null is an empty
-// object, as Outline's object columns default to {}.
-func objects(x, y any) (a, b map[string]any, ok bool) {
-	decode := func(v any) (map[string]any, bool) {
-		raw, _ := json.Marshal(v)
-		m := map[string]any{}
-		return m, string(raw) == "null" || json.Unmarshal(raw, &m) == nil
-	}
-	a, okA := decode(x)
-	b, okB := decode(y)
-	return a, b, okA && okB
+// objects decodes two stored JSON field values that are both objects, as
+// Outline's changeset compares only objects key by key.
+func objects(x, y json.RawMessage) (a, b map[string]any, ok bool) {
+	return a, b, json.Unmarshal(x, &a) == nil && a != nil && json.Unmarshal(y, &b) == nil && b != nil
 }
 
-// changedKeys is the part of object a whose keys differ from b's: as in
-// Outline's changeset, a changed object field lists only the keys that
-// changed.
-func changedKeys(a, b map[string]any) map[string]any {
-	out := map[string]any{}
+// changedKeys keeps the keys whose values differ between objects a and b:
+// as in Outline's changeset, a changed object field lists only the keys
+// that changed, on both sides.
+func changedKeys(a, b map[string]any) (map[string]any, map[string]any) {
 	for k, v := range a {
-		if w, ok := b[k]; !ok || !equal(v, w) {
-			out[k] = v
+		if w, ok := b[k]; ok && reflect.DeepEqual(v, w) {
+			delete(a, k)
+			delete(b, k)
 		}
 	}
-	return out
+	return a, b
 }
 
 // skippedChanges are the fields Outline marks @SkipChangeset, by

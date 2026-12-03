@@ -26,29 +26,26 @@ func TestParanoidModelDeletedByID(t *testing.T) {
 		}
 		return f.find(t, "documents", d.Id)
 	}
+	check := func(t *testing.T, d *core.Record, deleted bool, by string) {
+		t.Helper()
+		if (d.GetString("deletedAt") != "") != deleted || d.GetString("deletedById") != by {
+			t.Fatalf("deletedAt %q, deletedById %q", d.GetString("deletedAt"), d.GetString("deletedById"))
+		}
+	}
 
 	t.Run("should record the acting user on destroy", func(t *testing.T) {
 		for _, d := range []*core.Record{
 			f.doc(t, f.open, f.member, "Doc", nil),
 			f.doc(t, f.open, f.member, "Template", map[string]any{"template": true}),
 		} {
-			d = save(t, as(f.member), d, types.NowDateTime())
-			if d.GetString("deletedAt") == "" || d.GetString("deletedById") != f.member.Id {
-				t.Fatalf("deletedAt %q, deletedById %q", d.GetString("deletedAt"), d.GetString("deletedById"))
-			}
+			check(t, save(t, as(f.member), d, types.NowDateTime()), true, f.member.Id)
 		}
 	})
 	t.Run("should clear the recorded user on restore", func(t *testing.T) {
 		d := save(t, as(f.member), f.doc(t, f.open, f.member, "Doc", nil), types.NowDateTime())
-		d = save(t, context.Background(), d, "")
-		if d.GetString("deletedAt") != "" || d.GetString("deletedById") != "" {
-			t.Fatalf("deletedAt %q, deletedById %q", d.GetString("deletedAt"), d.GetString("deletedById"))
-		}
+		check(t, save(t, context.Background(), d, ""), false, "")
 	})
 	t.Run("should record nothing when the context is unauthenticated", func(t *testing.T) {
-		d := save(t, context.Background(), f.doc(t, f.open, f.member, "Doc", nil), types.NowDateTime())
-		if d.GetString("deletedAt") == "" || d.GetString("deletedById") != "" {
-			t.Fatalf("deletedAt %q, deletedById %q", d.GetString("deletedAt"), d.GetString("deletedById"))
-		}
+		check(t, save(t, context.Background(), f.doc(t, f.open, f.member, "Doc", nil), types.NowDateTime()), true, "")
 	})
 }

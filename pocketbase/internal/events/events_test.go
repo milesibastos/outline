@@ -60,6 +60,8 @@ func TestChangeset(t *testing.T) {
 		expect(t, a, p, `{"name":"New Name"}`, `{"name":"Test Team"}`)
 	})
 	t.Run("should return partial of objects", func(t *testing.T) {
+		// Outline's preferences start as {}; a null value is not an object.
+		testutil.Set(t, app, team, "preferences", map[string]any{})
 		a, p := update(t, team, map[string]any{"preferences": map[string]any{"commenting": "none"}})
 		expect(t, a, p, `{"preferences":{"commenting":"none"}}`, `{"preferences":{}}`)
 
@@ -74,10 +76,7 @@ func TestChangeset(t *testing.T) {
 		expect(t, a, p, `{"guestSignin":true}`, `{"guestSignin":false}`)
 	})
 	t.Run("should return full array if value changed", func(t *testing.T) {
-		doc := testutil.Save(t, app, "documents", map[string]any{
-			"title": "Doc", "urlId": "doc0000001", "teamId": team.Id, "createdById": user.Id, "lastModifiedById": user.Id,
-			"collaboratorIds": []string{user.Id},
-		})
+		doc := testutil.Document(t, app, nil, user, "Doc", map[string]any{"collaboratorIds": []string{user.Id}})
 		a, p := update(t, doc, map[string]any{"collaboratorIds": []string{user.Id, "other"}})
 		expect(t, a, p, `{"collaboratorIds":["`+user.Id+`","other"]}`, `{"collaboratorIds":["`+user.Id+`"]}`)
 	})
