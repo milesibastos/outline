@@ -46,6 +46,21 @@ func PresentTeam(e *core.RequestEvent, cfg Config, team *core.Record, domains []
 	})
 }
 
+// PresentTeamRecord is presentTeam outside a request, such as for a live
+// update or a webhook: with the workspace's configured URL and its allowed
+// domains.
+func PresentTeamRecord(app core.App, cfg Config, team *core.Record) (map[string]any, error) {
+	domains, err := AllowedDomains(app, team.Id)
+	if err != nil {
+		return nil, err
+	}
+	return present.Team(team, present.TeamInfo{
+		URL:                TeamURL(cfg, team),
+		EmailSigninEnabled: emailSigninEnabled(app, team),
+		AllowedDomains:     domains,
+	}), nil
+}
+
 // NewTransferToken is User.getTransferToken: a one-minute token that GET
 // /auth/redirect exchanges for a session of the user, once.
 func NewTransferToken(user *core.Record, service string) (string, error) {

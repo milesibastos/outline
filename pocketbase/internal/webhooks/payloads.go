@@ -89,11 +89,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 			})
 		case "add_group", "remove_group":
 			m := groupMembership(app, ev, key, parentID)
-			id := ev.ModelID
-			if m != nil {
-				id = m.GetString("groupId")
-			}
-			return related(id, m, present.GroupMembership, parentKey, "group", func(m *core.Record) (any, any, error) {
+			return related(ev.ModelID, m, present.GroupMembership, parentKey, "group", func(m *core.Record) (any, any, error) {
 				p, err := parent(false)
 				if err != nil {
 					return nil, nil, err
@@ -112,13 +108,13 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 		return model(ev.DocumentID, m)
 
 	case "revisions":
-		var data map[string]any
+		data := map[string]any{}
 		if r := find("revisions", ev.ModelID); r != nil {
-			if data, err = presentRevision(ctx, app, d.deps.Content, r); err != nil {
+			revs, err := d.presenter(app).Revisions(ctx, []*core.Record{r}, true)
+			if err != nil {
 				return nil, false, err
 			}
-		} else {
-			data = map[string]any{}
+			data = revs[0]
 		}
 		if doc := find("documents", ev.DocumentID); doc != nil {
 			data["collectionId"] = present.Nullable(doc.GetString("outlineCollectionId"))
@@ -127,7 +123,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "fileOperations":
 		return model(ev.ModelID, orNil(find("file_operations", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentFileOperation(app, r)
+			return present.FileOperationRecord(app, r)
 		}))
 
 	case "comments":
@@ -135,11 +131,10 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 		if c == nil {
 			return model(ev.ModelID, nil)
 		}
-		users, err := present.ByID(app, "users", []string{c.GetString("createdById"), c.GetString("resolvedById")})
+		m, err := present.CommentRecord(app, c)
 		if err != nil {
 			return nil, false, err
 		}
-		m := presentComment(c, users)
 		m["collectionId"] = nil
 		if doc := find("documents", ev.DocumentID); doc != nil {
 			m["collectionId"] = present.Nullable(doc.GetString("outlineCollectionId"))
@@ -148,17 +143,9 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "groups":
 		if action == "add_user" || action == "remove_user" {
-			// Node's event carries the group as modelId; the Go endpoints
-			// record the group_users row as the model.
-			m := find("group_users", ev.ModelID)
-			if m == nil {
-				m = membership(app, "group_users", dbx.HashExp{"groupId": ev.ModelID, "userId": ev.UserID})
-			}
-			id := ev.UserID + "-" + ev.ModelID
-			if m != nil {
-				id = m.GetString("userId") + "-" + m.GetString("groupId")
-			}
-			return related(id, m, presentGroupUser, "group", "user", func(m *core.Record) (any, any, error) {
+			// The event carries the group as modelId (GroupUser.modelId).
+			m := membership(app, "group_users", dbx.HashExp{"groupId": ev.ModelID, "userId": ev.UserID})
+			return related(ev.UserID+"-"+ev.ModelID, m, presentGroupUser, "group", "user", func(m *core.Record) (any, any, error) {
 				g, err := group(m)
 				return g, user(m), err
 			})
@@ -176,9 +163,15 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "teams":
 		if action == "update" {
-			return model(ev.TeamID, orNil(find("teams", ev.TeamID), func(r *core.Record) map[string]any {
-				return presentTeam(app, auth.TeamURL(d.deps.Auth, r), r)
-			}))
+			team := find("teams", ev.TeamID)
+			if team == nil {
+				return model(ev.TeamID, nil)
+			}
+			m, err := auth.PresentTeamRecord(app, d.deps.Auth, team)
+			if err != nil {
+				return nil, false, err
+			}
+			return model(ev.TeamID, m)
 		}
 
 	case "pins":
@@ -193,7 +186,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "shares":
 		return model(ev.ModelID, orNil(find("shares", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentShare(find, d.deps.Auth, r)
+			return auth.PresentShareRecord(app, d.deps.Auth, r)
 		}))
 
 	case "webhookSubscriptions":
@@ -210,7 +203,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 
 	case "views":
 		return model(ev.ModelID, orNil(find("views", ev.ModelID), func(r *core.Record) map[string]any {
-			return presentView(r, find("users", r.GetString("userId")))
+			return present.View(r, find("users", r.GetString("userId")))
 		}))
 	}
 	app.Logger().Warn("DeliverWebhookTask did not handle " + ev.Name)
@@ -252,17 +245,14 @@ func membership(app core.App, table string, where dbx.HashExp) *core.Record {
 }
 
 // groupMembership finds the group membership of a collections.*_group or
-// documents.*_group event. Node's event carries the group as modelId; the
-// Go endpoints record the membership itself as the model and its id in
-// data.membershipId, so both are looked up.
+// documents.*_group event, which carries the group as modelId
+// (GroupMembership.modelId): by data.membershipId when the event has it,
+// else by the group and the collection or document, as Node does.
 func groupMembership(app core.App, ev events.Event, key, parentID string) *core.Record {
 	if id, _ := ev.Data["membershipId"].(string); id != "" {
 		if m, err := app.FindRecordById("group_permissions", id); err == nil {
 			return m
 		}
-	}
-	if m, err := app.FindRecordById("group_permissions", ev.ModelID); err == nil {
-		return m
 	}
 	return membership(app, "group_permissions", dbx.HashExp{key: parentID, "groupId": ev.ModelID})
 }
@@ -311,4 +301,12 @@ func (d *deliverer) group(app core.App, g *core.Record) (any, error) {
 		return nil, err
 	}
 	return out[0], nil
+}
+
+// presentGroupUser is presentGroupUser without includeUser, as webhook
+// payloads present it.
+func presentGroupUser(gu *core.Record) map[string]any {
+	out := present.GroupUser(gu, nil, nil)
+	delete(out, "user")
+	return out
 }

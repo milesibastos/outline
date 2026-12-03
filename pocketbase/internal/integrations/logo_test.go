@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/tools/types"
@@ -110,5 +111,20 @@ func TestUploadLogo(t *testing.T) {
 	}
 	if n := testutil.Count(t, app, "attachments"); n != 1 {
 		t.Errorf("attachments after the integration went away = %d", n)
+	}
+
+	// A public logo, such as a Figma avatar, is downloaded without the
+	// token, by an integration that may have none.
+	public := testutil.Save(t, app, Collection, map[string]any{
+		"service": "figma", "type": policy.IntegrationTypeLinkedAccount, "teamId": team.Id, "userId": admin.Id,
+	})
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: public.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: []string{"figma", "account", "avatarUrl"}, Public: true}); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "" {
+		t.Errorf("public download headers %v", req.Header)
+	}
+	if fresh, err := app.FindRecordById(Collection, public.Id); err != nil || !strings.Contains(fresh.GetString("settings"), "avatarUrl") {
+		t.Errorf("public logo settings %v %v", fresh, err)
 	}
 }

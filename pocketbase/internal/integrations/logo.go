@@ -25,12 +25,18 @@ type LogoProps struct {
 	// SettingsPath is where in the integration's settings the copy's URL
 	// goes, such as ["linear", "workspace", "logoUrl"].
 	SettingsPath []string `json:"settingsPath"`
+
+	// Public marks a logo anyone can download, such as a Figma avatar. It
+	// is downloaded without the integration's token, which then never
+	// reaches a host the service's answer named. Node sends the token for
+	// every logo.
+	Public bool `json:"public,omitempty"`
 }
 
-// RegisterLogoTask registers UploadLogoTask. It downloads the logo with
-// the integration's token as an avatar attachment of the user who
-// connected it, and saves the attachment's URL in the integration's
-// settings.
+// RegisterLogoTask registers UploadLogoTask. It downloads the logo, with
+// the integration's token unless it is public, as an avatar attachment of
+// the user who connected it, and saves the attachment's URL in the
+// integration's settings.
 func RegisterLogoTask(q *jobs.Queue, creator *files.Creator, secretKey string) {
 	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityNormal}, func(ctx context.Context, app core.App, props LogoProps) error {
 		return uploadLogo(ctx, app, creator, secretKey, props)
@@ -45,16 +51,19 @@ func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secre
 	if err != nil || integration == nil {
 		return err
 	}
-	authn, err := IntegrationAuthentication(app, secretKey, integration)
-	if err != nil || authn == nil {
-		return err
+	var header http.Header
+	if !props.Public {
+		authn, err := IntegrationAuthentication(app, secretKey, integration)
+		if err != nil || authn == nil {
+			return err
+		}
+		header = http.Header{"Authorization": {"Bearer " + authn.Token}}
 	}
 	user, err := auth.LiveRecord(app, "users", integration.GetString("userId"))
 	if err != nil || user == nil {
 		return err
 	}
-	attachment, err := creator.CreateFromURL(ctx, &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar,
-		http.Header{"Authorization": {"Bearer " + authn.Token}})
+	attachment, err := creator.CreateFromURL(ctx, &files.Actor{ID: user.Id, TeamID: user.GetString("teamId")}, "logo", props.LogoURL, files.PresetAvatar, header)
 	if err != nil || attachment == nil {
 		return err
 	}

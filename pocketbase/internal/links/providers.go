@@ -103,27 +103,37 @@ func clearCount(teamID string) uint64 {
 	return unfurlClears.teams[teamID]
 }
 
-// clearUnfurls drops the team's cached unfurls.
-func clearUnfurls(teamID string) {
+// clearUnfurls drops the team's cached unfurls, or only the user's when
+// userID is set. Either counts as a clear of the team's.
+func clearUnfurls(teamID, userID string) {
 	unfurlClears.Lock()
 	unfurlClears.teams[teamID]++
 	unfurlClears.Unlock()
-	cache.Default.Clear(unfurlPrefix(teamID))
+	prefix := unfurlPrefix(teamID)
+	if userID != "" {
+		prefix += userID + ":"
+	}
+	cache.Default.Clear(prefix)
 }
 
-// clearUnfurlsOnChange drops a team's cached unfurls, which may be stale,
-// when an embed integration is created or deleted, as
-// IntegrationCreatedProcessor and IntegrationDeletedProcessor do, or when
-// its authentication or settings change.
+// clearUnfurlsOnChange drops cached unfurls, which may be stale, when an
+// integration is created or deleted, or its authentication or settings
+// change: the team's for an embed integration, as
+// IntegrationCreatedProcessor and IntegrationDeletedProcessor do, and the
+// user's for a linked account, such as Figma's, so that linking one shows
+// the files it opens at once. Node keeps a user's unfurls then.
 func clearUnfurlsOnChange(app core.App) {
-	clearEmbed := func(e *core.RecordEvent) error {
-		if e.Record.GetString("type") == policy.IntegrationTypeEmbed {
-			clearUnfurls(e.Record.GetString("teamId"))
+	clearStale := func(e *core.RecordEvent) error {
+		switch e.Record.GetString("type") {
+		case policy.IntegrationTypeEmbed:
+			clearUnfurls(e.Record.GetString("teamId"), "")
+		case policy.IntegrationTypeLinkedAccount:
+			clearUnfurls(e.Record.GetString("teamId"), e.Record.GetString("userId"))
 		}
 		return e.Next()
 	}
-	app.OnRecordAfterCreateSuccess(integrations.Collection).BindFunc(clearEmbed)
-	app.OnRecordAfterDeleteSuccess(integrations.Collection).BindFunc(clearEmbed)
+	app.OnRecordAfterCreateSuccess(integrations.Collection).BindFunc(clearStale)
+	app.OnRecordAfterDeleteSuccess(integrations.Collection).BindFunc(clearStale)
 	app.OnRecordAfterUpdateSuccess(integrations.Collection).BindFunc(func(e *core.RecordEvent) error {
 		// integrations.delete marks the integration deleted, and the GitLab
 		// and Gitea callbacks complete the integration their connect made
@@ -132,7 +142,7 @@ func clearUnfurlsOnChange(app core.App) {
 		was := e.Record.Original()
 		for _, field := range []string{"deletedAt", "authenticationId", "settings"} {
 			if e.Record.GetString(field) != was.GetString(field) {
-				return clearEmbed(e)
+				return clearStale(e)
 			}
 		}
 		return e.Next()
