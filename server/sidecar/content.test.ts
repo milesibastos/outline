@@ -83,6 +83,7 @@ describe("content", () => {
     expect(html).toContain('<h1 dir="ltr">Title &lt;b&gt;</h1>');
     expect(html).toContain("Hello");
     expect(html).not.toContain("c1");
+    expect(commented.content[0].content[0].marks).toHaveLength(1);
   });
 
   it("applies Markdown to content and state", () => {

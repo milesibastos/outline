@@ -70,7 +70,8 @@ type Config struct {
 	// attachments of a share's markdown, and limits imports.
 	Files files.Config
 
-	// Content converts a shared document to markdown and plain text.
+	// Content converts a shared document to markdown, plain text and the
+	// static HTML that bots get.
 	Content content.Converter
 
 	// Root is the directory holding build/app, public and

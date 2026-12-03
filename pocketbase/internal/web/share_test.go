@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -156,7 +157,11 @@ func TestSharePageRendersContentForBots(t *testing.T) {
 	expectStatus(t, res, http.StatusOK)
 	expectBody(t, res, `<div id="content"`, "<h1 dir=\"ltr\">"+doc.GetString("title")+"</h1>", "Shared content", "/api/files.get?sig=")
 	body := res.Body.String()
-	if article := body[strings.Index(body, "<article>"):]; strings.Contains(article, redirect) {
+	start := strings.Index(body, "<article>")
+	if start < 0 {
+		t.Fatal("the page has no rendered article")
+	}
+	if strings.Contains(body[start:], redirect) {
 		t.Error("the attachment link should be signed")
 	}
 
@@ -173,13 +178,23 @@ func TestSharePageRendersUpdatedContent(t *testing.T) {
 	doc := f.doc(t, map[string]any{"content": `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"First version"}]}]}`})
 	share := f.share(t, doc, nil)
 	expectBody(t, f.getAs("/s/"+share.Id, "User-Agent", botUA), "First version")
+	firstKey := "share-content:" + doc.Id + ":" + doc.GetString("updatedAt")
+	if _, ok := cache.Default.Get(firstKey); !ok {
+		t.Fatal("the first version should be cached")
+	}
 
 	doc.Set("content", `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Second version"}]}]}`)
-	doc.Set("updatedAt", types.NowDateTime().Add(time.Second))
+
+	// An autodate field ignores Set, and the save keeps a value set raw, so
+	// the new version has its own cache key even within one millisecond.
+	doc.SetRaw("updatedAt", types.NowDateTime().Add(time.Second))
 	if err := f.app.Save(doc); err != nil {
 		t.Fatal(err)
 	}
 	expectBody(t, f.getAs("/s/"+share.Id, "User-Agent", botUA), "Second version")
+	if _, ok := cache.Default.Get(firstKey); ok {
+		t.Error("the first version should leave the cache once the second is cached")
+	}
 }
 
 func TestSharePageIndexing(t *testing.T) {

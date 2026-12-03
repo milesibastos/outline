@@ -198,18 +198,37 @@ func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign 
 
 // StaticHTML is renderShareContent for a share page that a bot reads: the
 // document, or else the collection, as the static HTML article under its
-// title, cached for each version of it for an hour, with the team's
+// title, cached for its latest version for an hour, with the team's
 // attachments signed by sign on each call.
 func (p *Presenter) StaticHTML(ctx context.Context, d, c *core.Record, sign func(key string) (string, error)) (string, error) {
 	model := cmp.Or(d, c)
 	key := "share-content:" + model.Id + ":" + model.GetString("updatedAt")
+	latest := "share-content-latest:" + model.Id
+
+	// Concurrent requests for the key share the render, so it is not
+	// canceled with the request that starts it. The sidecar client's
+	// timeout bounds it.
+	fillCtx := context.WithoutCancel(ctx)
 	html, _, err := cache.GetOrSet(cache.Default, key, time.Hour, func() (string, bool, error) {
-		src, err := p.shareSource(ctx, d, c)
+		src, err := p.shareSource(fillCtx, d, c)
 		if err != nil {
 			return "", false, err
 		}
-		html, err := p.Content.ProsemirrorToStaticHTML(ctx, src.data, content.HTMLOptions{Title: src.title, HeadingPrefix: src.headingPrefix})
-		return html, html != "", err
+		html, err := p.Content.ProsemirrorToStaticHTML(fillCtx, src.data, content.HTMLOptions{Title: src.title, HeadingPrefix: src.headingPrefix})
+		if err != nil || html == "" {
+			return html, false, err
+		}
+
+		// The cache is in process memory, which Redis's eviction does not
+		// bound, so the render of an older version is dropped once a newer
+		// one is cached rather than kept for its hour.
+		if prev, ok := cache.Default.Get(latest); ok && prev != key {
+			if prevKey, ok := prev.(string); ok {
+				cache.Default.Remove(prevKey)
+			}
+		}
+		cache.Default.Set(latest, key, time.Hour)
+		return html, true, nil
 	})
 	if err != nil {
 		return "", err

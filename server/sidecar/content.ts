@@ -156,9 +156,10 @@ export function prosemirrorToStaticHTML(
   content: ProsemirrorData,
   options: Pick<HTMLOptions, "title" | "headingPrefix"> = {}
 ): Promise<string> {
+  // Marks are removed from a copy, removeMarks changes JSON it is given.
   const node = Node.fromJSON(
     schema,
-    ProsemirrorHelper.removeMarks(content, ["comment"])
+    ProsemirrorHelper.removeMarks(toNode({ content }), ["comment"])
   );
   return ProsemirrorHelper.toStaticHTML(node, options);
 }
