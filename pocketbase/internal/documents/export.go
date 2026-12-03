@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -201,11 +202,8 @@ func documentMarkdown(ctx context.Context, conv content.Converter, d *core.Recor
 // documentHTML is DocumentHelper.toHTML with centered: the document with
 // its title and heading prefix.
 func documentHTML(ctx context.Context, conv content.Converter, d *core.Record, data content.Data, includeMermaid bool) (string, error) {
-	prefs := map[string]any{}
-	_ = d.UnmarshalJSONField("preferences", &prefs)
-	prefix, _ := prefs["headingPrefix"].(string)
 	return conv.ProsemirrorToHTML(ctx, data, content.HTMLOptions{
-		Title: d.GetString("title"), Centered: true, IncludeMermaid: includeMermaid, HeadingPrefix: prefix,
+		Title: d.GetString("title"), Centered: true, IncludeMermaid: includeMermaid, HeadingPrefix: present.HeadingPrefix(d),
 	})
 }
 

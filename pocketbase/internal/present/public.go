@@ -211,14 +211,20 @@ func (p *Presenter) StaticHTML(ctx context.Context, d, c *core.Record, sign func
 		html, err := p.Content.ProsemirrorToStaticHTML(ctx, src.data, content.HTMLOptions{Title: src.title, HeadingPrefix: src.headingPrefix})
 		return html, html != "", err
 	})
-	if err != nil || html == "" {
-		return "", err
-	}
-	signed, err := p.signAttachments(content.TextAttachmentIDs(html), model.GetString("teamId"), sign)
 	if err != nil {
 		return "", err
 	}
-	return content.SignTextAttachments(html, signed), nil
+	return p.SignText(html, model.GetString("teamId"), sign)
+}
+
+// SignText is TextHelper.attachmentsToSignedUrls: the redirect URLs of the
+// team's attachments in text replaced by their URLs signed by sign.
+func (p *Presenter) SignText(text, teamID string, sign func(key string) (string, error)) (string, error) {
+	signed, err := p.signAttachments(content.TextAttachmentIDs(text), teamID, sign)
+	if err != nil {
+		return "", err
+	}
+	return content.SignTextAttachments(text, signed), nil
 }
 
 // shareSource is what a share page renders of the document, or else the
@@ -244,10 +250,15 @@ func (p *Presenter) shareSource(ctx context.Context, d, c *core.Record) (*shareS
 	if err != nil {
 		return nil, err
 	}
+	return &shareSource{data: data, title: d.GetString("title"), icon: d.GetString("icon"), teamID: d.GetString("teamId"), headingPrefix: HeadingPrefix(d)}, nil
+}
+
+// HeadingPrefix is the document's headingPrefix preference, "" for none.
+func HeadingPrefix(d *core.Record) string {
 	prefs := map[string]any{}
 	_ = d.UnmarshalJSONField("preferences", &prefs)
 	prefix, _ := prefs["headingPrefix"].(string)
-	return &shareSource{data: data, title: d.GetString("title"), icon: d.GetString("icon"), teamID: d.GetString("teamId"), headingPrefix: prefix}, nil
+	return prefix
 }
 
 // Summary is Document.getSummary: the document's summary, or else the first

@@ -158,7 +158,7 @@ export function prosemirrorToStaticHTML(
 ): Promise<string> {
   const node = Node.fromJSON(
     schema,
-    ProsemirrorHelper.removeMarks(toNode({ content }), ["comment"])
+    ProsemirrorHelper.removeMarks(content, ["comment"])
   );
   return ProsemirrorHelper.toStaticHTML(node, options);
 }

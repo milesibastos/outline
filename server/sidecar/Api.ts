@@ -89,15 +89,12 @@ export class Api {
           htmlOptions(body)
         ),
       }),
-      "prosemirror.toStaticHTML": async (body) => {
-        const { title, headingPrefix } = htmlOptions(body);
-        return {
-          html: await prosemirrorToStaticHTML(content(body, "content"), {
-            title,
-            headingPrefix,
-          }),
-        };
-      },
+      "prosemirror.toStaticHTML": async (body) => ({
+        html: await prosemirrorToStaticHTML(
+          content(body, "content"),
+          htmlOptions(body)
+        ),
+      }),
       "prosemirror.toState": (body) => ({
         state: prosemirrorToState(content(body, "content")),
       }),

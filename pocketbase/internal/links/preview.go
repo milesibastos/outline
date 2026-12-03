@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -212,26 +211,10 @@ func previewImage(n pmNode) string {
 	return ""
 }
 
-// signAttachments is TextHelper.attachmentsToSignedUrls: the redirect URLs
-// of the team's attachments in text replaced by signed URLs, valid for an
-// hour.
+// signAttachments signs the team's attachment links in text for an hour.
 func (u *unfurler) signAttachments(app core.App, text, teamID string) (string, error) {
-	ids := content.TextAttachmentIDs(text)
-	if len(ids) == 0 {
-		return text, nil
-	}
-	var attachments []*core.Record
-	err := app.RecordQuery("attachments").
-		AndWhere(dbx.In("id", list.ToInterfaceSlice(ids)...)).AndWhere(dbx.HashExp{"teamId": teamID}).
-		All(&attachments)
-	if err != nil {
-		return "", err
-	}
-	signed := make(map[string]string, len(attachments))
-	for _, a := range attachments {
-		if signed[a.Id], err = u.files.SignedURL(a.GetString("key"), time.Hour); err != nil {
-			return "", err
-		}
-	}
-	return content.SignTextAttachments(text, signed), nil
+	p := &present.Presenter{App: app}
+	return p.SignText(text, teamID, func(key string) (string, error) {
+		return u.files.SignedURL(key, time.Hour)
+	})
 }

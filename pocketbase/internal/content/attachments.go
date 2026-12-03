@@ -22,9 +22,7 @@ func AttachmentIDs(data Data) []string {
 	var ids []string
 	add := func(attrs pmAttrs, name string) {
 		url, _ := attrs[name].(string)
-		for _, m := range attachmentRedirectRe.FindAllStringSubmatch(url, -1) {
-			ids = append(ids, strings.ToLower(m[1]))
-		}
+		ids = append(ids, TextAttachmentIDs(url)...)
 	}
 	var walk func(n pmNode)
 	walk = func(n pmNode) {
