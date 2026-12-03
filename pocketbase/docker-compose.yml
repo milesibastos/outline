@@ -54,5 +54,23 @@ services:
           "fetch('http://127.0.0.1:3002/_health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
 
+  # The one-off move of the Node server's Postgres and files into
+  # outline-data. It runs only on demand, before the first start; see
+  # "Moving from the Node server" in doc.go:
+  #
+  #   docker compose run --rm import [--files-dir /node-data]
+  import:
+    <<: *image
+    profiles: [import]
+    entrypoint: ["outline-pocketbase", "import-postgres"]
+    command: []
+    # DATABASE_URL is the Node server's Postgres, which import-postgres reads.
+    env_file: .env
+    volumes:
+      - outline-data:/opt/outline/pb_data
+    # So that a Postgres on the Docker host is host.docker.internal.
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
 volumes:
   outline-data:
