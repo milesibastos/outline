@@ -730,15 +730,19 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     (default http://127.0.0.1:3002), WebSocket upgrades included, so the web
     app connects to Outline's origin as before.
   - The sidecar calls POST /internal/collaboration.authenticate, .load,
-    .initialize, .store and .view. authenticate verifies the session or
+    .initialize, .store, .view, .sessions and .scope. authenticate verifies the session or
     collaboration token and applies policy.CanReadDocument and
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
-  - The proxy counts open collaboration connections per document
-    (collaborationSessionExists). DocumentStateProcessor and
+  - The sidecar reports the documents with authenticated connections to
+    .sessions (collaborationSessionExists), and asks .scope for the members
+    of a group and the documents in a collection when it closes connections
+    after an access change. DocumentStateProcessor and
     FlattenDocumentStateTask replace large state that is mostly edit
     history once the document is idle and nobody has it open.
-  - internal/content calls the sidecar's conversion routes.
+  - internal/content calls the sidecar's conversion routes. The sidecar runs
+    imports and language detection on a worker thread, so that they do not
+    hold up collaboration.
 */
 package main

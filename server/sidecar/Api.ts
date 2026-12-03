@@ -22,9 +22,7 @@ import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
-  convertDocument,
   documentTransforms,
-  convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
@@ -33,17 +31,16 @@ import {
   prosemirrorToPlainText,
   prosemirrorToState,
   restoreRevision,
-  serializeImport,
   serializeProsemirror,
   stateToProsemirror,
 } from "./content";
 import type { NotionPage } from "plugins/notion/server/utils/NotionConverter";
-import { NotionConverter } from "plugins/notion/server/utils/NotionConverter";
 import type {
   AuthenticationExtension,
   AuthorizationScope,
 } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
+import type { TaskRunner } from "./tasks";
 
 /**
  * The HTTP API the Go server calls: ProseMirror conversions, and the
@@ -87,7 +84,8 @@ export class Api {
   constructor(
     private secret: string,
     authentication: AuthenticationExtension,
-    apiUpdates: APIUpdateExtension
+    apiUpdates: APIUpdateExtension,
+    worker: TaskRunner
   ) {
     this.routes = {
       "markdown.toProsemirror": (body) => ({
@@ -152,14 +150,19 @@ export class Api {
           title: string(body, "title"),
           user: templateUser(object(body, "user")),
         }),
+      "prosemirror.detectLanguage": async (body) => ({
+        language: await worker.run("detectLanguage", content(body, "content")),
+      }),
       "documents.convertImport": (body) =>
-        convertImport(
+        worker.run(
+          "convertImport",
           Buffer.from(string(body, "data"), "base64"),
           string(body, "fileName"),
           string(body, "mimeType")
         ),
       "documents.convert": (body) =>
-        convertDocument(
+        worker.run(
+          "convertDocument",
           Buffer.from(string(body, "data"), "base64"),
           string(body, "fileName"),
           string(body, "mimeType"),
@@ -169,9 +172,13 @@ export class Api {
           }
         ),
       "documents.serializeImport": (body) =>
-        serializeImport(content(body, "content"), string(body, "title")),
-      "notion.toProsemirror": (body) => ({
-        content: NotionConverter.page({ children: blocks(body) } as NotionPage),
+        worker.run(
+          "serializeImport",
+          content(body, "content"),
+          string(body, "title")
+        ),
+      "notion.toProsemirror": async (body) => ({
+        content: await worker.run("notionToProsemirror", blocks(body)),
       }),
       "documents.commentMarks": (body) => ({
         marks: commentMarks(source(body)),

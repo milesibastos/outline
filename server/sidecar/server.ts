@@ -1,4 +1,5 @@
 import http from "node:http";
+import path from "node:path";
 import { Throttle } from "@hocuspocus/extension-throttle";
 import { Server } from "@hocuspocus/server";
 import WebSocket from "ws";
@@ -18,6 +19,7 @@ import { AuthenticationExtension } from "./extensions/AuthenticationExtension";
 import { PersistenceExtension } from "./extensions/PersistenceExtension";
 import { SessionExtension } from "./extensions/SessionExtension";
 import { ViewsExtension } from "./extensions/ViewsExtension";
+import { WorkerPool } from "./WorkerPool";
 
 /** The path collaboration connections arrive on, as on the Node server. */
 const collaborationPath = "/collaboration";
@@ -61,7 +63,8 @@ export function createSidecar(config: SidecarEnv) {
     ],
   });
 
-  const api = new Api(config.secret, authentication, apiUpdates);
+  const worker = new WorkerPool(path.join(__dirname, "worker.js"));
+  const api = new Api(config.secret, authentication, apiUpdates, worker);
   const server = http.createServer((req, res) => void api.handle(req, res));
   const wss = new WebSocket.Server({
     noServer: true,
@@ -114,6 +117,7 @@ export function createSidecar(config: SidecarEnv) {
       await persistence.flush();
       await hocuspocus.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await worker.close();
     },
   };
 }

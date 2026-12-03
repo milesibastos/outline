@@ -4,6 +4,7 @@ import notionPage from "@server/test/fixtures/notion-page.json";
 import { Api } from "./Api";
 import type { AuthenticationExtension } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
+import { inProcess } from "./tasks";
 
 describe("Api", () => {
   const disconnect = vi.fn(() => 0);
@@ -15,7 +16,8 @@ describe("Api", () => {
     const api = new Api(
       "secret",
       { disconnect } as unknown as AuthenticationExtension,
-      { reload } as unknown as APIUpdateExtension
+      { reload } as unknown as APIUpdateExtension,
+      inProcess
     );
     server = http.createServer((req, res) => void api.handle(req, res));
     await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -189,6 +191,17 @@ describe("Api", () => {
     expect(
       (await post("documents.applyTemplate", { template: {}, title: "x" }))
         .status
+    ).toBe(400);
+  });
+
+  it("detects the language of content", async () => {
+    const markdown = (await post("markdown.toProsemirror", { markdown: "x" }))
+      .body.content;
+    expect(
+      await post("prosemirror.detectLanguage", { content: markdown })
+    ).toEqual({ status: 200, body: { language: null } });
+    expect(
+      (await post("prosemirror.detectLanguage", { content: "x" })).status
     ).toBe(400);
   });
 

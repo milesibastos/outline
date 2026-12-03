@@ -149,6 +149,9 @@ type Converter interface {
 
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
+	// DetectLanguage returns the ISO 639-1 code of the language of
+	// content, or "" when unknown, as DocumentUpdateTextTask detects it.
+	DetectLanguage(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
 	StateToProsemirror(ctx context.Context, state string) (Data, error)
 	// ProsemirrorToState encodes content as base64 Y.js state.
@@ -417,6 +420,15 @@ func (s *Sidecar) ProsemirrorToPlainText(ctx context.Context, content Data) (str
 	var out struct{ Text string }
 	err := s.call(ctx, "prosemirror.toPlainText", map[string]any{"content": content}, &out)
 	return out.Text, err
+}
+
+func (s *Sidecar) DetectLanguage(ctx context.Context, content Data) (string, error) {
+	var out struct{ Language *string }
+	err := s.call(ctx, "prosemirror.detectLanguage", map[string]any{"content": content}, &out)
+	if out.Language == nil {
+		return "", err
+	}
+	return *out.Language, err
 }
 
 func (s *Sidecar) StateToProsemirror(ctx context.Context, state string) (Data, error) {

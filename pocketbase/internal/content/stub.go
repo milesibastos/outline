@@ -20,6 +20,9 @@ type Stub struct {
 	// Snippets are the email snippets asked for.
 	Snippets []EmailSnippet
 
+	// Language is what DetectLanguage returns.
+	Language string
+
 	// ImportError, when set, is what ConvertImport fails with.
 	ImportError error
 
@@ -94,6 +97,11 @@ func (s *Stub) ProsemirrorToStaticHTML(_ context.Context, content Data, opts HTM
 	}
 	b.WriteString("</div></article>")
 	return b.String(), err
+}
+
+// DetectLanguage returns Language, set by tests.
+func (s *Stub) DetectLanguage(context.Context, Data) (string, error) {
+	return s.Language, nil
 }
 
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {

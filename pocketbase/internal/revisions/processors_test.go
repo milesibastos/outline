@@ -25,14 +25,19 @@ import (
 // queue records what the processors queue and publish.
 type queue struct {
 	mu        sync.Mutex
+	tasks     []string
 	enqueued  []events.Event
 	delays    []time.Duration
 	published []events.Event
 }
 
-func (q *queue) EnqueueWith(_ core.App, _ string, props any, opts jobs.Options) error {
+func (q *queue) EnqueueWith(_ core.App, name string, props any, opts jobs.Options) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if p, ok := props.(revisions.UpdateTextProps); ok {
+		q.tasks = append(q.tasks, name+":"+p.DocumentID)
+		return nil
+	}
 	q.enqueued = append(q.enqueued, props.(events.Event))
 	q.delays = append(q.delays, opts.Delay)
 	return nil
@@ -68,11 +73,13 @@ func commented(text string) map[string]any {
 	}}
 }
 
-func (f *fixture) run(t *testing.T, ev events.Event) {
+func (f *fixture) run(t *testing.T, ev events.Event) []string {
 	t.Helper()
-	if err := f.processors(&queue{}).Revisions(context.Background(), f.app, ev); err != nil {
+	q := &queue{}
+	if err := f.processors(q).Revisions(context.Background(), f.app, ev); err != nil {
 		t.Fatal(err)
 	}
+	return q.tasks
 }
 
 func (f *fixture) pending(t *testing.T, doc *core.Record) []string {
@@ -301,5 +308,69 @@ func TestDebounceProcessor(t *testing.T) {
 	last.CreatedAt = doc.GetDateTime("updatedAt").Time()
 	if err := p.Debounce(ctx, f.app, last); err != nil || len(q.published) != 1 {
 		t.Fatalf("expected nothing more published, got %+v %v", q.published, err)
+	}
+}
+
+// --- DocumentUpdateTextTask (RevisionsProcessor.test.ts, documents.update) --
+
+func TestRevisionsProcessorSchedulesUpdateText(t *testing.T) {
+	f := setup(t)
+
+	t.Run("should update the text of a new document", func(t *testing.T) {
+		doc := f.doc(t, f.open, f.member)
+		tasks := f.run(t, docEvent("documents.update", doc, map[string]any{"done": false}))
+		if !slices.Equal(tasks, []string{"DocumentUpdateTextTask:" + doc.Id}) {
+			t.Fatalf("scheduled %v", tasks)
+		}
+		if n := f.count(t, dbx.HashExp{"documentId": doc.Id}); n != 0 {
+			t.Fatalf("expected no revision, got %d", n)
+		}
+	})
+
+	t.Run("should not update the text of an older document", func(t *testing.T) {
+		doc := f.doc(t, f.open, f.member)
+		old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		f.save(t, doc, map[string]any{"createdAt": old, "publishedAt": old})
+		if tasks := f.run(t, docEvent("documents.update", doc, map[string]any{"done": false})); len(tasks) != 0 {
+			t.Fatalf("scheduled %v", tasks)
+		}
+	})
+
+	t.Run("with a revision, and not for an identical one", func(t *testing.T) {
+		doc := f.doc(t, f.open, f.member)
+		ev := docEvent("documents.update.debounced", doc, map[string]any{"done": true})
+		if tasks := f.run(t, ev); !slices.Equal(tasks, []string{"DocumentUpdateTextTask:" + doc.Id}) {
+			t.Fatalf("scheduled %v", tasks)
+		}
+		if tasks := f.run(t, ev); len(tasks) != 0 {
+			t.Fatalf("scheduled %v for an identical revision", tasks)
+		}
+	})
+}
+
+func TestUpdateTextStoresTheLanguage(t *testing.T) {
+	f := setup(t)
+	doc := f.doc(t, f.open, f.member)
+	updatedAt := doc.GetString("updatedAt")
+	p := f.processors(&queue{})
+	p.Deps.Content.(*content.Stub).Language = "de"
+	if err := p.UpdateText(context.Background(), f.app, revisions.UpdateTextProps{DocumentID: doc.Id}); err != nil {
+		t.Fatal(err)
+	}
+	doc = f.find(t, doc.Id)
+	if doc.GetString("language") != "de" || doc.GetString("updatedAt") != updatedAt {
+		t.Fatalf("language %q, updatedAt %q -> %q", doc.GetString("language"), updatedAt, doc.GetString("updatedAt"))
+	}
+
+	// A document without content is left alone, as is a missing one.
+	f.save(t, doc, map[string]any{"content": nil, "language": "en"})
+	if err := p.UpdateText(context.Background(), f.app, revisions.UpdateTextProps{DocumentID: doc.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.find(t, doc.Id).GetString("language"); got != "en" {
+		t.Fatalf("language %q", got)
+	}
+	if err := p.UpdateText(context.Background(), f.app, revisions.UpdateTextProps{DocumentID: "missing"}); err != nil {
+		t.Fatal(err)
 	}
 }
