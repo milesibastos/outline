@@ -359,7 +359,7 @@ func (h *handlers) fetchFile(ctx context.Context, rawURL string, maxSize int64, 
 // the rest.
 func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
-		content, err := decodeBase64(data, maxSize)
+		content, err := DecodeBase64(data, maxSize)
 		if err != nil {
 			return nil, "", err
 		}
@@ -461,11 +461,11 @@ func parseBase64URL(rawURL string) (contentType, data string, ok bool) {
 // mediaType is the media type part of isBase64Url's pattern.
 var mediaType = regexp.MustCompile(`(?i)^[a-z]+/[^;]+$`)
 
-// decodeBase64 decodes data like Buffer.from(data, "base64") in the Node
+// DecodeBase64 decodes data like Buffer.from(data, "base64") in the Node
 // server: whitespace is ignored, padding is optional and the URL-safe
 // alphabet is accepted. It fails without decoding when the result would be
 // over maxSize bytes.
-func decodeBase64(data string, maxSize int64) ([]byte, error) {
+func DecodeBase64(data string, maxSize int64) ([]byte, error) {
 	data = strings.TrimRight(strings.Map(func(r rune) rune {
 		switch r {
 		case ' ', '\t', '\n', '\v', '\f', '\r':

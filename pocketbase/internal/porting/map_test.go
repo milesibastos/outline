@@ -66,8 +66,8 @@ func alternatives(pattern string) []string {
 }
 
 // TestMap keeps map.txt in step with the tree: every Node file has a rule,
-// every rule, and every {a,b} alternative of a rule, applies to some file,
-// and every target exists.
+// every rule but a broad todo default, and every {a,b} alternative of it,
+// applies to some file, and every target exists.
 func TestMap(t *testing.T) {
 	root := repoRoot(t)
 	m, err := Default()
@@ -85,6 +85,12 @@ func TestMap(t *testing.T) {
 		used[r] = append(used[r], candidates(f)...)
 	}
 	for _, r := range m.Rules {
+		// A broad todo default (a top-level dir/**) may be left with nothing
+		// to do once every file is triaged: it waits for new upstream files.
+		// A todo rule for a subdirectory is still checked.
+		if dir, ok := strings.CutSuffix(r.Pattern, "/**"); ok && r.Status == Todo && !strings.Contains(dir, "/") {
+			continue
+		}
 		if len(used[r]) == 0 {
 			t.Errorf("map.txt:%d: %s applies to no file (renamed upstream, or overridden by later rules)", r.Line, r.Pattern)
 		}

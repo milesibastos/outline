@@ -210,6 +210,13 @@ func TestCreate(t *testing.T) {
 		admin.Post("/api/groups.create", map[string]any{"name": "Design 2", "color": "red"}).Expect(t, http.StatusBadRequest)
 	})
 
+	t.Run("not an invalid icon", func(t *testing.T) {
+		res := admin.Post("/api/groups.create", map[string]any{"name": "Design 3", "icon": "nonsRence"}).Expect(t, http.StatusBadRequest)
+		if res.JSON["message"] != "icon: Invalid input" {
+			t.Fatalf("unexpected error: %v", res.JSON)
+		}
+	})
+
 	t.Run("not by a member", func(t *testing.T) {
 		f.as(t, f.member).Post("/api/groups.create", map[string]any{"name": "Mine"}).Expect(t, http.StatusForbidden)
 	})

@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -158,9 +159,18 @@ func TestImportFromImportUpload(t *testing.T) {
 	// Another member cannot import someone else's upload.
 	f.as(t, f.member).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id}).Expect(t, http.StatusForbidden)
 
+	existing := f.doc(t, f.open, f.admin, "Existing", nil)
+	f.setStructure(t, f.open, existing)
 	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id, "publish": true}).Expect(t, http.StatusOK)
-	if data := res.Data(); data["title"] != "Notes" || data["text"] != "From an upload" || data["publishedAt"] == nil {
+	data := res.Data()
+	if data["title"] != "Notes" || data["text"] != "From an upload" || data["publishedAt"] == nil {
 		t.Fatalf("unexpected document %v", data)
+	}
+
+	// Published at the top of the collection, as Document.publish's
+	// default index is 0.
+	if nodes := documents.Structure(f.find(t, "collections", f.open.Id)); len(nodes) != 2 || nodes[0].ID != data["id"] {
+		t.Fatalf("unexpected structure %v", nodes)
 	}
 
 	// The upload's file is removed, its record stays until it expires.

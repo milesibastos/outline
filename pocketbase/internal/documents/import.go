@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -197,20 +196,81 @@ func readImportPublish(b api.Body) bool {
 	return false
 }
 
+// imported is a file converted by documentImporter, ready for
+// documentCreator.
+type imported struct {
+	applied     *content.Updated
+	title, icon string
+	state       string
+	metadata    map[string]any
+
+	// copies are the attachments the file's external images were copied
+	// to.
+	copies []string
+}
+
+// convertImport is documentImporter: it converts the file in the sidecar,
+// outside any transaction, copies its external images to attachments, and
+// builds the content from the converted text. Unlike Outline, the copies
+// are deleted when it fails after them, and the caller discards them when
+// the document is not saved, as no document points at them.
+func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (im *imported, err error) {
+	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	doc, copies, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
+	if err != nil {
+		return nil, err
+	}
+	im = &imported{
+		title: converted.Title, icon: converted.Icon, copies: copies,
+		metadata: map[string]any{"fileName": file.FileName, "mimeType": file.MimeType},
+	}
+	defer func() {
+		if err != nil {
+			im.discard(r)
+		}
+	}()
+	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
+	if err != nil {
+		return nil, err
+	}
+
+	// documentCreator builds the content from the text, and keeps the
+	// imported state.
+	im.state = serialized.State
+	if serialized.Text != "" {
+		u := content.Update{Content: content.EmptyDoc, Markdown: serialized.Text, EditMode: content.EditReplace}
+		if im.applied, err = h.applyText(r, u); err != nil {
+			return nil, err
+		}
+	}
+	return im, nil
+}
+
+// discard deletes the copies of the file's images, for a document that was
+// not saved.
+func (im *imported) discard(r *service.Request) {
+	files.DeleteAttachments(r.E.App, r.Actor.TeamID(), im.copies)
+}
+
+// fill sets the title and icon that f does not have, as documentCreator
+// takes attributes?.title ?? title.
+func (im *imported) fill(f *fields) {
+	if f.title == nil {
+		f.title = &im.title
+	}
+	if f.icon == nil && im.icon != "" {
+		f.icon = &im.icon
+	}
+}
+
 // runImport is DocumentImportTask.perform with documentImporter and
 // documentCreator: it converts the file and creates the document,
 // returning its id.
 func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (id string, err error) {
-	// The conversion runs outside the transaction.
-	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
-	if err != nil {
-		return "", err
-	}
-
-	// documentImporter copies external images to attachments in between.
-	// Unlike Outline, the copies are deleted when the import fails after
-	// them, as no document points at them.
-	doc, copies, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
+	im, err := h.convertImport(r, file)
 	if err != nil {
 		return "", err
 	}
@@ -220,33 +280,14 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	var committed bool
 	defer func() {
 		if err != nil && !committed {
-			files.DeleteAttachments(r.E.App, r.Actor.TeamID(), copies)
+			im.discard(r)
 		}
 	}()
-	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
-	if err != nil {
-		return "", err
-	}
-
-	// documentCreator builds the content from the text, and keeps the
-	// imported state.
-	var applied *content.Updated
-	if serialized.Text != "" {
-		u := content.Update{Content: content.EmptyDoc, Markdown: serialized.Text, EditMode: content.EditReplace}
-		if applied, err = h.applyText(r, u); err != nil {
-			return "", err
-		}
-	}
-	title, icon := converted.Title, converted.Icon
-	f := fields{title: &title}
-	if icon != "" {
-		f.icon = &icon
-	}
-	state := serialized.State
-	metadata := types.JSONMap[any]{"fileName": file.FileName, "mimeType": file.MimeType}
+	var f fields
+	im.fill(&f)
 
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := newDocument(tx, r, f, applied)
+		d, err := newDocument(tx, r, f, im.applied)
 		if err != nil {
 			return err
 		}
@@ -257,10 +298,14 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 		d.Load(map[string]any{
 			"outlineCollectionId": collectionID,
 			"parentDocumentId":    to.parentID,
-			"state":               state,
-			"sourceMetadata":      metadata,
+			"state":               im.state,
+			"sourceMetadata":      im.metadata,
 		})
-		if d, err = insert(r, tx, d, to.publish, nil); err != nil {
+
+		// documentCreator publishes without an index, which
+		// Document.publish defaults to 0: the top of its siblings.
+		index := 0
+		if d, err = insert(r, tx, d, to.publish, &index); err != nil {
 			return err
 		}
 		id = d.Id
@@ -268,6 +313,18 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 		return nil
 	})
 	return id, err
+}
+
+type importKey struct{}
+
+// WithImport returns ctx for a documents.create that imports file, as the
+// MCP create_document tool does for HTML with DocumentImportTask: the
+// document's content, title, icon and state come from the converted file,
+// with a sent title or icon taking precedence, and its sourceMetadata
+// names the file. A template is authorized but not used. The API's body
+// does not take a file, so only callers inside the server set it.
+func WithImport(ctx context.Context, file content.ImportFile) context.Context {
+	return context.WithValue(ctx, importKey{}, file)
 }
 
 // importTooLarge refuses a file larger than the sidecar accepts, before it

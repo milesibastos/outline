@@ -2,6 +2,8 @@ package present
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -10,23 +12,13 @@ import (
 
 // Notifications is presentNotification for each notification. It loads
 // what the Notification default scope includes, one query per kind: the
-// actor, the group and the access request, and the document when it is
-// published and not deleted, presented for the viewer (actor). Records
-// that are missing or deleted are left out of the response, as undefined
-// associations are in Node.
+// actor, the group, the access request, the comment and the file
+// operation, and the document when it is published and not deleted,
+// presented for the viewer (actor). Records that are missing or deleted
+// are left out of the response, as undefined associations are in Node.
 func (p *Presenter) Notifications(ctx context.Context, actor *policy.Actor, ns []*core.Record) ([]map[string]any, error) {
-	ids := func(field string) []string {
-		out := make([]string, len(ns))
-		for i, n := range ns {
-			out[i] = n.GetString(field)
-		}
-		return out
-	}
+	ids := func(field string) []string { return fieldValues(ns, field) }
 	users, err := liveByID(p.App, "users", ids("actorId"))
-	if err != nil {
-		return nil, err
-	}
-	groupRecs, err := liveByID(p.App, "groups", ids("groupId"))
 	if err != nil {
 		return nil, err
 	}
@@ -38,17 +30,17 @@ func (p *Presenter) Notifications(ctx context.Context, actor *policy.Actor, ns [
 	if err != nil {
 		return nil, err
 	}
-	groupList := make([]*core.Record, 0, len(groupRecs))
-	for _, g := range groupRecs {
-		groupList = append(groupList, g)
-	}
-	presentedGroups, err := Groups(p.App, groupList)
+	comments, err := presentLive(p.App, "comments", ids("commentId"), Comments)
 	if err != nil {
 		return nil, err
 	}
-	groups := make(map[string]any, len(groupList))
-	for i, g := range groupList {
-		groups[g.Id] = presentedGroups[i]
+	fileOperations, err := presentLive(p.App, "file_operations", ids("fileOperationId"), FileOperations)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := presentLive(p.App, "groups", ids("groupId"), Groups)
+	if err != nil {
+		return nil, err
 	}
 
 	out := make([]map[string]any, len(ns))
@@ -81,6 +73,12 @@ func (p *Presenter) Notifications(ctx context.Context, actor *policy.Actor, ns [
 		}
 		if g := groups[n.GetString("groupId")]; g != nil {
 			res["group"] = g
+		}
+		if c := comments[n.GetString("commentId")]; c != nil {
+			res["comment"] = c
+		}
+		if op := fileOperations[n.GetString("fileOperationId")]; op != nil {
+			res["fileOperation"] = op
 		}
 		out[i] = res
 	}
@@ -125,6 +123,34 @@ func isTrialImport(d *core.Record) bool {
 	var meta map[string]any
 	_ = d.UnmarshalJSONField("sourceMetadata", &meta)
 	return meta["trial"] != nil
+}
+
+// presentLive presents the live records of collection among ids with
+// presentAll, by id.
+func presentLive[T any](app core.App, collection string, ids []string, presentAll func(core.App, []*core.Record) ([]T, error)) (map[string]T, error) {
+	recs, err := liveByID(app, collection, ids)
+	if err != nil {
+		return nil, err
+	}
+	live := slices.Collect(maps.Values(recs))
+	presented, err := presentAll(app, live)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]T, len(live))
+	for i, r := range live {
+		out[r.Id] = presented[i]
+	}
+	return out, nil
+}
+
+// fieldValues is the field of each record.
+func fieldValues(recs []*core.Record, field string) []string {
+	out := make([]string, len(recs))
+	for i, r := range recs {
+		out[i] = r.GetString(field)
+	}
+	return out
 }
 
 // liveByID is ByID without soft-deleted records (Sequelize's paranoid

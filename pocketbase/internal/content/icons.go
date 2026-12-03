@@ -1,6 +1,11 @@
 package content
 
-import "github.com/milesibastos/outline/pocketbase/internal/urls"
+import (
+	"strings"
+	"unicode"
+
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
+)
 
 // MarkdownTitle is the title DocumentHelper.toMarkdown writes as a heading:
 // the title, after the icon when the icon is an emoji.
@@ -9,6 +14,38 @@ func MarkdownTitle(title, icon string) string {
 		return icon + " " + title
 	}
 	return title
+}
+
+// ValidIcon is zodIconType: text with an emoji in it, one of Outline's
+// icon names, or a custom emoji's uuid.
+func ValidIcon(icon string) bool {
+	if _, ok := iconNames[icon]; ok {
+		return true
+	}
+	_, isUUID := urls.CanonicalUUID(icon)
+	return isUUID || HasEmoji(icon)
+}
+
+// HasEmoji is whether s has an emoji in it, as emoji-regex finds one.
+func HasEmoji(s string) bool { return strings.ContainsFunc(s, isEmoji) }
+
+// isEmoji approximates the emoji-regex package the Node server validates
+// with: pictographs, symbols and regional indicators shown as emoji, and
+// the keycap mark of the keycap emojis (#️⃣, *️⃣, 0️⃣ to 9️⃣).
+func isEmoji(r rune) bool {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF, // pictographs, emoticons, flags
+		r >= 0x2600 && r <= 0x27BF, // miscellaneous symbols and dingbats
+		r >= 0x2300 && r <= 0x23FF, // technical (watch, hourglass)
+		r >= 0x2B00 && r <= 0x2BFF, // arrows, stars, circles
+		r == 0x00A9, r == 0x00AE, r == 0x203C, r == 0x2049, r == 0x2122, r == 0x2139,
+		r >= 0x2194 && r <= 0x21AA, r == 0x24C2, r >= 0x25AA && r <= 0x25FE,
+		r == 0x2934, r == 0x2935, // right arrow curving up and down
+		r == 0x20E3, // combining enclosing keycap
+		r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299:
+		return unicode.IsPrint(r)
+	}
+	return false
 }
 
 // isEmojiIcon is determineIconType(icon) === IconType.Emoji: an icon that

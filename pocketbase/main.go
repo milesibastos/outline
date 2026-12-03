@@ -180,6 +180,10 @@ func main() {
 	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
 
+	// HTTPS with SSL_KEY and SSL_CERT, unless serve obtains certificates
+	// itself.
+	web.RegisterSSL(app, webConfig, func() bool { return servesHTTPS(app) })
+
 	// Every request counts against RATE_LIMITER_REQUESTS per window, except
 	// on the routes with their own limit.
 	rateLimit := api.DefaultRateLimit(api.RateLimits(), auth.RateLimitIdentifiers(authConfig))
@@ -194,4 +198,15 @@ func main() {
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// servesHTTPS reports whether serve was given --https or domains, for which
+// PocketBase obtains certificates itself (Let's Encrypt).
+func servesHTTPS(app *pocketbase.PocketBase) bool {
+	cmd, _, err := app.RootCmd.Find([]string{"serve"})
+	if err != nil || cmd.Name() != "serve" {
+		return false
+	}
+	f := cmd.Flags().Lookup("https")
+	return (f != nil && f.Value.String() != "") || cmd.Flags().NArg() > 0
 }

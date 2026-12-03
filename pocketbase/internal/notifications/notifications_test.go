@@ -223,6 +223,39 @@ func TestListLeavesOutDraftsAndDeletedRecords(t *testing.T) {
 	}
 }
 
+func TestListEmbedsCommentAndFileOperation(t *testing.T) {
+	f := setup(t)
+	comment := testutil.Save(t, f.app, "comments", map[string]any{
+		"documentId": f.document.Id, "createdById": f.actor.Id, "data": `{"type":"doc"}`,
+	})
+	deleted := testutil.Save(t, f.app, "comments", map[string]any{
+		"documentId": f.document.Id, "createdById": f.actor.Id, "data": `{"type":"doc"}`, "deletedAt": types.NowDateTime(),
+	})
+	op := testutil.Save(t, f.app, "file_operations", map[string]any{
+		"type": "export", "state": "complete", "format": "outline-markdown", "teamId": f.team.Id,
+		"userId": f.user.Id, "outlineCollectionId": f.collection.Id, "key": "uploads/export.zip", "url": "", "size": 7,
+	})
+	f.notification(t, "comments.create", map[string]any{"commentId": comment.Id})
+	f.notification(t, "comments.mentioned", map[string]any{"commentId": deleted.Id})
+	f.notification(t, "emails.export_completed", map[string]any{"fileOperationId": op.Id, "documentId": ""})
+
+	byEvent := map[string]map[string]any{}
+	for _, n := range notificationsOf(f.as(t, f.user).Post("/api/notifications.list", nil).Expect(t, http.StatusOK)) {
+		byEvent[n["event"].(string)] = n
+	}
+	c, _ := byEvent["comments.create"]["comment"].(map[string]any)
+	if c["id"] != comment.Id || c["createdBy"].(map[string]any)["id"] != f.actor.Id {
+		t.Fatalf("expected the comment with its author, got %v", byEvent["comments.create"])
+	}
+	if n := byEvent["comments.mentioned"]; n["comment"] != nil || n["commentId"] != deleted.Id {
+		t.Fatalf("expected the deleted comment to be left out, got %v", n)
+	}
+	o, _ := byEvent["emails.export_completed"]["fileOperation"].(map[string]any)
+	if o["id"] != op.Id || o["name"] != "Open" || o["size"] != 7.0 || o["user"].(map[string]any)["id"] != f.user.Id {
+		t.Fatalf("expected the file operation named after its collection, got %v", byEvent["emails.export_completed"])
+	}
+}
+
 func TestPixel(t *testing.T) {
 	f := setup(t)
 	pixelURL := func(id, token string) string {

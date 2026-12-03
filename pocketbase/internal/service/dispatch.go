@@ -16,6 +16,10 @@ func Dispatch(parent *http.Request, mux http.Handler, method string, body []byte
 	req.Header = parent.Header.Clone()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Del("Content-Length")
+
+	// Callers read the answer as JSON, so an error must not come back as
+	// the error page a browser's Accept header would get (api.Envelope).
+	req.Header.Set("Accept", "application/json")
 	req.Host, req.RemoteAddr, req.TLS = parent.Host, parent.RemoteAddr, parent.TLS
 	if prepare != nil {
 		prepare(req)

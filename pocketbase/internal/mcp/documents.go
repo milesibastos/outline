@@ -6,6 +6,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
@@ -340,13 +341,20 @@ func (c *call) collectionUUID(id string) (string, error) {
 	return c.uuidOf(id, collections.Find)
 }
 
-func (c *call) createDocument(args Args) (*Result, error) {
-	if args.String("format") == "html" {
-		// Importing HTML (DocumentImportTask) comes with documents.import.
-		return nil, api.InvalidRequestError("creating a document from HTML is not supported yet")
+// withImport makes documents.create import file instead of taking text.
+func withImport(file content.ImportFile) apiOption {
+	return func(r *http.Request) {
+		*r = *r.WithContext(documents.WithImport(r.Context(), file))
 	}
+}
+
+func (c *call) createDocument(args Args) (*Result, error) {
+	html := args.String("format") == "html"
 	body := args.copyTo(map[string]any{"publish": !args.Has("publish") || args.Bool("publish")},
-		"title", "text", "icon", "color", "fullWidth", "ownerIds")
+		"title", "icon", "color", "fullWidth", "ownerIds")
+	if !html {
+		body = args.copyTo(body, "text")
+	}
 
 	// The API takes uuids, where the tool also takes urlIds. A parent
 	// decides the collection, so the collection is only resolved when there
@@ -371,7 +379,15 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		}
 	}
 	opts := []apiOption{withoutText, textAsSent}
-	if name := args.String("sourceFileName"); name != "" {
+	switch name := args.String("sourceFileName"); {
+	case html:
+		// Parsing HTML is DocumentImportTask's, which documents.create
+		// runs with the import (documents.WithImport).
+		if name == "" {
+			name = "document.html"
+		}
+		opts = append(opts, withImport(content.ImportFile{Data: []byte(args.String("text")), FileName: name, MimeType: "text/html"}))
+	case name != "":
 		opts = append(opts, withSourceMetadata(map[string]any{"fileName": name, "mimeType": "text/markdown"}))
 	}
 	var created map[string]any
