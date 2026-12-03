@@ -30,7 +30,6 @@ func TestExportMarkdownSignsAttachmentURLs(t *testing.T) {
 	const id = "0b4f1c1e-0000-4000-8000-0000000000a2"
 	conv := &markdownRecorder{}
 	cfg := files.Config{SecretKey: "secret", URL: "https://outline.test"}
-	h := &handlers{deps: service.Deps{Content: conv, Files: &cfg}}
 
 	a := core.NewRecord(core.NewBaseCollection("attachments"))
 	a.Id = id
@@ -38,7 +37,7 @@ func TestExportMarkdownSignsAttachmentURLs(t *testing.T) {
 	d := core.NewRecord(core.NewBaseCollection("documents"))
 	data := content.Data(`{"type":"doc","content":[{"type":"attachment","attrs":{"href":"` + files.RedirectURL(id) + `"}}]}`)
 
-	md, err := h.exportMarkdown(&service.Request{Ctx: context.Background()}, d, data, []*core.Record{a}, signedURLsExpiry(60))
+	md, err := exportMarkdown(&service.Request{Ctx: context.Background()}, service.Deps{Content: conv, Files: &cfg}, d, data, []*core.Record{a}, signedURLsExpiry(60))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,6 +66,11 @@ type Config struct {
 	// the time an import shares between downloading its images. Defaults to
 	// 10 seconds.
 	RequestTimeout time.Duration
+
+	// ImportTimeout is FILE_STORAGE_IMPORT_TIMEOUT, in milliseconds in the
+	// environment: how long an import may take to download one of its
+	// attachments. Defaults to 60 seconds.
+	ImportTimeout time.Duration
 }
 
 // ConfigFromEnv builds a Config from Outline's environment variables, with
@@ -87,6 +92,7 @@ func ConfigFromEnv() Config {
 		ExportMaxSize:          firstInt(0, "MAXIMUM_EXPORT_SIZE"),
 		DefaultACL:             os.Getenv("AWS_S3_ACL"),
 		RequestTimeout:         time.Duration(firstInt(0, "REQUEST_TIMEOUT")) * time.Millisecond,
+		ImportTimeout:          time.Duration(firstInt(0, "FILE_STORAGE_IMPORT_TIMEOUT")) * time.Millisecond,
 		Auth:                   auth.ConfigFromEnv(),
 	}
 	c.WithDefaults()
@@ -123,6 +129,9 @@ func (c *Config) WithDefaults() {
 	}
 	if c.RequestTimeout <= 0 {
 		c.RequestTimeout = 10 * time.Second
+	}
+	if c.ImportTimeout <= 0 {
+		c.ImportTimeout = time.Minute
 	}
 }
 

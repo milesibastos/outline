@@ -161,6 +161,21 @@ describe("Api", () => {
     ).toBe(400);
   });
 
+  it("applies a template", async () => {
+    const res = await post("documents.applyTemplate", {
+      template: { text: "By {author}" },
+      title: "Notes",
+      user: { name: "Ana", language: "en_US" },
+    });
+    expect(res.status).toEqual(200);
+    expect(res.body.title).toEqual("Notes");
+    expect(res.body.text).toEqual("By Ana");
+    expect(
+      (await post("documents.applyTemplate", { template: {}, title: "x" }))
+        .status
+    ).toBe(400);
+  });
+
   it("imports a file in two steps", async () => {
     const converted = await post("documents.convertImport", {
       data: Buffer.from("# Notes\n\nHello").toString("base64"),

@@ -45,6 +45,42 @@ const (
 	maxSignedURLSeconds = float64(math.MaxInt64 / int64(time.Second))
 )
 
+// ExportRevision is the export of revisions.export: revision rev of
+// document d as markdown, or as a file in the format the Accept header
+// asks for. It differs from documents.export as Node's does: PDF is
+// refused before Markdown, a TextBundle is preferred to Markdown,
+// attachment URLs are not signed, HTML inlines no images, and a TextBundle
+// points at the revision's history page.
+func ExportRevision(r *service.Request, deps service.Deps, d, rev *core.Record) error {
+	accept := r.E.Request.Header.Get("Accept")
+	format := exportFormat(accept)
+	if format != "html" && strings.Contains(accept, "application/pdf") {
+		return pdfUnavailable()
+	}
+
+	// Node streams a TextBundle whenever one is asked for, even along with
+	// Markdown, which documents.export prefers.
+	if format == "outline-markdown" && strings.Contains(accept, "application/x-textbundle") {
+		format = "textbundle"
+	}
+
+	// DocumentHelper.toProsemirror of a revision: its content, else its
+	// text.
+	data, err := content.DocumentData(r.Ctx, deps.Content, storedContent(rev), "", rev.GetString("text"))
+	if err != nil {
+		return err
+	}
+	return exportFile(r, deps, exported{
+		format:     format,
+		model:      rev,
+		document:   d,
+		revisionID: rev.Id,
+		data:       data,
+		fileName:   urls.Slugify(rev.GetString("title")),
+		modified:   rev.GetDateTime("updatedAt").Time(),
+	})
+}
+
 // exportFormat is the file operation format the Accept header asks for, ""
 // for none.
 func exportFormat(accept string) string {
@@ -80,7 +116,7 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	}
 	format := exportFormat(r.E.Request.Header.Get("Accept"))
 	if format == "pdf" {
-		return api.IncorrectEditionError("PDF export is not available in the community edition")
+		return pdfUnavailable()
 	}
 	if nested {
 		if format == "" {
@@ -100,41 +136,84 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	return exportFile(r, h.deps, exported{
+		format:       format,
+		model:        d.Record,
+		document:     d.Record,
+		data:         data,
+		fileName:     urls.Slugify(displayTitle(d.Record)),
+		modified:     d.GetDateTime("updatedAt").Time(),
+		signedURLs:   signedURLsExpiry(signedURLs),
+		inlineImages: true,
+	})
+}
+
+// pdfUnavailable refuses a PDF export.
+func pdfUnavailable() error {
+	return api.IncorrectEditionError("PDF export is not available in the community edition")
+}
+
+// exported is a document, or a revision of one, exported as a single file.
+type exported struct {
+	// format is the exportFormat of the Accept header, "" for markdown
+	// returned as JSON.
+	format string
+
+	// model is the document or revision whose title, icon and content are
+	// exported, and document is the document, whose preferences apply.
+	model, document *core.Record
+
+	// revisionID is the revision's id, "" for a document.
+	revisionID string
+	data       content.Data
+
+	// fileName is the file's name without its extension.
+	fileName string
+	modified time.Time
+
+	// signedURLs signs the attachment URLs in markdown for that long.
+	signedURLs time.Duration
+
+	// inlineImages inlines small images in HTML as data URIs.
+	inlineImages bool
+}
+
+// exportFile responds with x as the format asks: markdown as JSON without
+// one, else a file, or a zip of the file and its attachments.
+func exportFile(r *service.Request, deps service.Deps, x exported) error {
+	var err error
 
 	// Markdown without a format only needs the attachments to sign them.
 	var attachments []*core.Record
-	if format != "" || signedURLs > 0 {
-		if attachments, err = files.FindAttachments(r.E.App, d.GetString("teamId"), content.AttachmentIDs(data)); err != nil {
+	if x.format != "" || x.signedURLs > 0 {
+		if attachments, err = files.FindAttachments(r.E.App, x.document.GetString("teamId"), content.AttachmentIDs(x.data)); err != nil {
 			return err
 		}
 	}
 
 	var text, contentType, ext string
-	if format == "html" {
+	if x.format == "html" {
 		contentType, ext = "text/html", "html"
-		text, err = documentHTML(r.Ctx, h.deps.Content, d.Record, data, true)
+		text, err = documentHTML(r.Ctx, deps.Content, x.model.GetString("title"), x.document, x.data, true)
 	} else {
 		contentType, ext = "text/markdown", "md"
-		text, err = h.exportMarkdown(r, d.Record, data, attachments, signedURLsExpiry(signedURLs))
+		text, err = exportMarkdown(r, deps, x.model, x.data, attachments, x.signedURLs)
 	}
 	if err != nil {
 		return err
 	}
-	if format == "" {
+	if x.format == "" {
 		return api.OK(r.E, map[string]any{"data": text})
 	}
 
-	fileName := urls.Slugify(displayTitle(d.Record))
-	modified := d.GetDateTime("updatedAt").Time()
-
-	// An HTML export inlines small images that are referenced once as data
-	// URIs. The other attachments go into a zip with the document.
+	// An HTML export of a document inlines small images that are referenced
+	// once as data URIs. The other attachments go into a zip with it.
 	var external []*core.Record
 	var replacements []string
 	inlined := 0
 	for _, a := range attachments {
-		if format == "html" {
-			if uri, size, ok := inlineImage(r.Ctx, h.deps.Storage, text, a, inlined); ok {
+		if x.format == "html" && x.inlineImages {
+			if uri, size, ok := inlineImage(r.Ctx, deps.Storage, text, a, inlined); ok {
 				replacements = append(replacements, files.RedirectURL(a.Id), uri)
 				inlined += size
 				continue
@@ -143,41 +222,41 @@ func (h *handlers) export(r *service.Request, b api.Body) error {
 		external = append(external, a)
 	}
 
-	if format == "textbundle" {
-		root := fileName + ".textbundle"
+	if x.format == "textbundle" {
+		root := x.fileName + ".textbundle"
 		used := map[string]bool{}
-		return h.streamArchive(r, fileName+".textpack", external, replacements, func(a *core.Record) (string, string) {
+		return streamArchive(r, deps, x.fileName+".textpack", external, replacements, func(a *core.Record) (string, string) {
 			ref := textBundleAssetPath(files.AttachmentName(a), used)
 			return path.Join(root, ref), urls.EncodeURI(ref)
 		}, func(z *files.Archive, text string) error {
-			if err := z.File(path.Join(root, textBundleInfo), textBundleInfoJSON(h.deps.Files.URL, d.Record), modified); err != nil {
+			if err := z.File(path.Join(root, textBundleInfo), textBundleInfoJSON(deps.Files.URL, x.document, x.revisionID), x.modified); err != nil {
 				return err
 			}
-			return z.File(path.Join(root, textBundleText), []byte(text), modified)
+			return z.File(path.Join(root, textBundleText), []byte(text), x.modified)
 		}, text)
 	}
 
 	// Without external attachments the document is self-contained and is
 	// served as is.
 	if len(external) == 0 {
-		r.E.Response.Header().Set("Content-Disposition", files.ContentDisposition("attachment", fileName+"."+ext))
+		r.E.Response.Header().Set("Content-Disposition", files.ContentDisposition("attachment", x.fileName+"."+ext))
 		return r.E.Blob(http.StatusOK, contentType, []byte(strings.NewReplacer(replacements...).Replace(text)))
 	}
-	return h.streamArchive(r, fileName+".zip", external, replacements, func(a *core.Record) (string, string) {
+	return streamArchive(r, deps, x.fileName+".zip", external, replacements, func(a *core.Record) (string, string) {
 		location := path.Join("attachments", a.Id+files.Extension(a.GetString("contentType")))
 		return location, location
 	}, func(z *files.Archive, text string) error {
-		return z.File(fileName+"."+ext, []byte(text), modified)
+		return z.File(x.fileName+"."+ext, []byte(text), x.modified)
 	}, text)
 }
 
 // exportMarkdown is documentMarkdown with the attachments' URLs signed for
 // expiresIn when it is set.
-func (h *handlers) exportMarkdown(r *service.Request, d *core.Record, data content.Data, attachments []*core.Record, expiresIn time.Duration) (string, error) {
+func exportMarkdown(r *service.Request, deps service.Deps, d *core.Record, data content.Data, attachments []*core.Record, expiresIn time.Duration) (string, error) {
 	if expiresIn > 0 && len(attachments) > 0 {
 		signed := make(map[string]string, len(attachments))
 		for _, a := range attachments {
-			url, err := h.deps.Files.SignedURL(a.GetString("key"), expiresIn)
+			url, err := deps.Files.SignedURL(a.GetString("key"), expiresIn)
 			if err != nil {
 				return "", err
 			}
@@ -188,7 +267,7 @@ func (h *handlers) exportMarkdown(r *service.Request, d *core.Record, data conte
 			return "", err
 		}
 	}
-	return documentMarkdown(r.Ctx, h.deps.Content, d, data)
+	return documentMarkdown(r.Ctx, deps.Content, d, data)
 }
 
 // documentMarkdown is DocumentHelper.toMarkdown with commonMark: CommonMark
@@ -198,14 +277,15 @@ func documentMarkdown(ctx context.Context, conv content.Converter, d *core.Recor
 	return conv.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{Title: &title, CommonMark: true})
 }
 
-// documentHTML is DocumentHelper.toHTML with centered: the document with
-// its title and heading prefix.
-func documentHTML(ctx context.Context, conv content.Converter, d *core.Record, data content.Data, includeMermaid bool) (string, error) {
+// documentHTML is DocumentHelper.toHTML with centered: the document or
+// revision with its title, and the heading prefix of document d, which a
+// revision inherits.
+func documentHTML(ctx context.Context, conv content.Converter, title string, d *core.Record, data content.Data, includeMermaid bool) (string, error) {
 	prefs := map[string]any{}
 	_ = d.UnmarshalJSONField("preferences", &prefs)
 	prefix, _ := prefs["headingPrefix"].(string)
 	return conv.ProsemirrorToHTML(ctx, data, content.HTMLOptions{
-		Title: d.GetString("title"), Centered: true, IncludeMermaid: includeMermaid, HeadingPrefix: prefix,
+		Title: title, Centered: true, IncludeMermaid: includeMermaid, HeadingPrefix: prefix,
 	})
 }
 
@@ -327,8 +407,14 @@ func uniqueName(name, base, ext string, taken func(string) bool) string {
 	return name
 }
 
-// textBundleInfoJSON is TextBundleHelper.info.
-func textBundleInfoJSON(baseURL string, d *core.Record) []byte {
+// textBundleInfoJSON is TextBundleHelper.info: its source is the
+// document, or the history page of revisionID when it is set.
+func textBundleInfoJSON(baseURL string, d *core.Record, revisionID string) []byte {
+	source := baseURL + urls.DocumentPath(d.GetString("title"), d.GetString("urlId"))
+	if revisionID != "" {
+		source += "/history/" + revisionID
+	}
+
 	// A struct keeps Outline's key order.
 	info, _ := json.MarshalIndent(struct {
 		Version           int    `json:"version"`
@@ -337,7 +423,7 @@ func textBundleInfoJSON(baseURL string, d *core.Record) []byte {
 		CreatorIdentifier string `json:"creatorIdentifier"`
 		CreatorURL        string `json:"creatorURL"`
 		SourceURL         string `json:"sourceURL"`
-	}{2, "net.daringfireball.markdown", false, "com.getoutline.outline", baseURL, baseURL + urls.DocumentPath(d.GetString("title"), d.GetString("urlId"))}, "", "  ")
+	}{2, "net.daringfireball.markdown", false, "com.getoutline.outline", baseURL, source}, "", "  ")
 	return info
 }
 
@@ -346,7 +432,7 @@ func textBundleInfoJSON(baseURL string, d *core.Record) []byte {
 // in text with the reference place gives, along with replacements, and
 // lets finish add text. Once the response has started, an error can only
 // cut it short.
-func (h *handlers) streamArchive(r *service.Request, fileName string, attachments []*core.Record, replacements []string, place func(a *core.Record) (entry, ref string), finish func(z *files.Archive, text string) error, text string) error {
+func streamArchive(r *service.Request, deps service.Deps, fileName string, attachments []*core.Record, replacements []string, place func(a *core.Record) (entry, ref string), finish func(z *files.Archive, text string) error, text string) error {
 	// Large attachments can take longer to send than the server's write
 	// timeout allows. Not every ResponseWriter supports deadlines
 	// (httptest), so errors are ignored.
@@ -356,7 +442,7 @@ func (h *handlers) streamArchive(r *service.Request, fileName string, attachment
 	hdr.Set("Content-Type", "application/zip")
 	hdr.Set("Content-Disposition", files.ContentDisposition("attachment", fileName))
 	r.E.Response.WriteHeader(http.StatusOK)
-	z := files.NewArchive(r.Ctx, r.E.Response, h.deps.Storage, r.E.App.Logger())
+	z := files.NewArchive(r.Ctx, r.E.Response, deps.Storage, r.E.App.Logger())
 	err := func() error {
 		for _, a := range attachments {
 			entry, ref := place(a)
