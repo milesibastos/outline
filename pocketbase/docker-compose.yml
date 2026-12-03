@@ -54,5 +54,27 @@ services:
           "fetch('http://127.0.0.1:3002/_health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
 
+  # The one-off copy of the Node server's Postgres and files into
+  # outline-data, run with "docker compose run": see "Moving from the Node
+  # server" in doc.go.
+  import:
+    <<: *image
+    profiles: [import]
+    entrypoint: ["outline-pocketbase", "import-postgres"]
+
+    # DATABASE_URL is the Node server's Postgres, which import-postgres reads.
+    env_file: .env
+    volumes:
+      - outline-data:/opt/outline/pb_data
+
+    # So that a Postgres on the Docker host is host.docker.internal.
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
+    # The image's healthcheck asks the Go server, which an import does not
+    # start.
+    healthcheck:
+      disable: true
+
 volumes:
   outline-data:

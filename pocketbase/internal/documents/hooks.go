@@ -50,14 +50,17 @@ func bindHooks(app core.App, deps service.Deps) {
 		if d.GetBool("template") {
 			return e.Next()
 		}
+		deleted := setDeletedBy(e)
 		if err := processUpdate(e, deps.Content); err != nil {
 			return err
 		}
 		if err := checkParentDocument(e.App, d, orig); err != nil {
 			return err
 		}
-		if err := onDestroy(e); err != nil {
-			return err
+		if deleted {
+			if err := removePins(e); err != nil {
+				return err
+			}
 		}
 		if err := updateStructure(e); err != nil {
 			return err
@@ -154,19 +157,29 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 	return nil
 }
 
-// onDestroy is what ParanoidModel and Document's BeforeDestroy hooks do
-// when a document is soft-deleted: deletedById records the actor, replacing
-// any earlier deleter, and the document's pins are removed.
-func onDestroy(e *core.RecordEvent) error {
-	d, orig := e.Record, e.Record.Original()
-	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
-		return nil
+// setDeletedBy is ParanoidModel's BeforeDestroy and BeforeRestore hooks for
+// documents: a soft delete records the actor as deletedById, replacing any
+// earlier deleter, and a restore clears it. Outline's Template model has no
+// deletedById attribute, so templates are left alone. It reports whether the
+// record was just soft-deleted.
+func setDeletedBy(e *core.RecordEvent) (deleted bool) {
+	now, before := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
+	switch {
+	case now && !before:
+		if actor, ok := reqctx.ActorFrom(e.Context); ok {
+			e.Record.Set("deletedById", actor.UserID)
+		}
+	case !now && before:
+		e.Record.Set("deletedById", "")
 	}
-	if actor, ok := reqctx.ActorFrom(e.Context); ok {
-		d.Set("deletedById", actor.UserID)
-	}
+	return now && !before
+}
+
+// removePins is Document's BeforeDestroy hook: a soft-deleted document's
+// pins are removed.
+func removePins(e *core.RecordEvent) error {
 	var pins []*core.Record
-	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": d.Id}).All(&pins); err != nil {
+	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": e.Record.Id}).All(&pins); err != nil {
 		return err
 	}
 	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{})
@@ -205,11 +218,16 @@ func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []N
 // that leaves the structure (archived, deleted or unpublished) is removed
 // from it with its subtree. Moves, restores and publishing, which choose
 // the position, add documents to the structure themselves.
+//
+// An archived collection keeps the nodes of its archived documents, so a
+// deleted archived document is removed too, as Collection.deleteDocument
+// does.
 func updateStructure(e *core.RecordEvent) error {
 	d, orig := e.Record, e.Record.Original()
 	collectionID := orig.GetString("outlineCollectionId")
+	deletedArchived := orig.GetString("archivedAt") != "" && orig.GetString("deletedAt") == "" && d.GetString("deletedAt") != ""
 	switch {
-	case inStructure(orig) && !inStructure(d):
+	case (inStructure(orig) && !inStructure(d)) || (deletedArchived && collectionID != ""):
 		return editStructure(e, collectionID, func(nodes []Node) ([]Node, bool) {
 			nodes, removed, _ := removeNode(nodes, d.Id)
 			return nodes, removed != nil

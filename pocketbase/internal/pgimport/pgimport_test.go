@@ -21,6 +21,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/schema"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -565,4 +566,120 @@ func seedValue(c seedColumn, i int, enums map[string][]string, inserted map[stri
 		return time.Date(2026, 1, 2+i, 0, 0, 0, 0, time.UTC), true
 	}
 	return nil, false
+}
+
+func TestPlanTablesRefusesMissingColumns(t *testing.T) {
+	app, err := tests.NewTestAppWithConfig(core.BaseAppConfig{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+
+	// stars as an older Outline's Postgres might have it, without most of
+	// today's columns.
+	tables := map[string][]sourceColumn{"stars": {{Name: "id", DataType: "uuid"}, {Name: "userId", DataType: "uuid"}}}
+
+	r := &Report{}
+	_, err = planTables(app, tables, false, r)
+	if err == nil || !strings.Contains(err.Error(), "--allow-missing-columns") {
+		t.Fatalf("without the flag: err = %v, want a refusal naming --allow-missing-columns", err)
+	}
+
+	// Postgres's names: collectionId, not the field it lands in.
+	for _, want := range []string{"column stars.documentId", "column stars.collectionId", "table emojis"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("without the flag: err = %v, want it to name %s", err, want)
+		}
+	}
+
+	r = &Report{}
+	plans, err := planTables(app, tables, true, r)
+	if err != nil {
+		t.Fatalf("with the flag: %v", err)
+	}
+	for _, want := range []string{"column stars.documentId ", "table emojis "} {
+		if !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.HasPrefix(w, want) }) {
+			t.Errorf("with the flag: warnings %q, want one for %s", r.Warnings, want)
+		}
+	}
+	if len(plans) != 1 {
+		t.Errorf("with the flag: %d plans, want one", len(plans))
+	}
+}
+
+// A Postgres from an older Outline that only lacks a table the collections
+// have is refused too.
+func TestPlanTablesRefusesMissingTables(t *testing.T) {
+	app, err := tests.NewTestAppWithConfig(core.BaseAppConfig{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+
+	// Every table with every column, as a migrated Postgres has them,
+	// except emojis.
+	collections, err := app.FindAllCollections(core.CollectionTypeBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string][]sourceColumn{}
+	for _, c := range collections {
+		if c.System || c.Name == "emojis" {
+			continue
+		}
+		for _, f := range c.Fields {
+			if c.Name+"."+f.GetName() == "users.accountId" {
+				continue
+			}
+			tables[c.Name] = append(tables[c.Name], sourceColumn{Name: schema.ColumnName(f.GetName()), DataType: "text"})
+		}
+	}
+
+	r := &Report{}
+	_, err = planTables(app, tables, false, r)
+	if err == nil || !strings.Contains(err.Error(), "table emojis") || strings.Contains(err.Error(), "column ") {
+		t.Fatalf("without the flag: err = %v, want a refusal naming only table emojis", err)
+	}
+
+	r = &Report{}
+	if _, err := planTables(app, tables, true, r); err != nil {
+		t.Fatalf("with the flag: %v", err)
+	}
+	if len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "table emojis ") {
+		t.Errorf("with the flag: warnings %q, want one for table emojis", r.Warnings)
+	}
+}
+
+// With --allow-missing-columns, a field without a column gets its Outline
+// column's default, as the migration that added the column would have
+// written, rather than PocketBase's zero value.
+func TestPlanTablesDefaultsMissingColumns(t *testing.T) {
+	app, err := tests.NewTestAppWithConfig(core.BaseAppConfig{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Cleanup)
+
+	// shares without allowIndexing (default true) or documentId (no default).
+	tables := map[string][]sourceColumn{"shares": {{Name: "id", DataType: "uuid"}, {Name: "published", DataType: "boolean"}}}
+	r := &Report{}
+	plans, err := planTables(app, tables, true, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) != 1 {
+		t.Fatalf("%d plans, want one", len(plans))
+	}
+	if got, ok := plans[0].defaults["allowIndexing"]; !ok || got != true {
+		t.Errorf("allowIndexing default = %v, %v; want true", got, ok)
+	}
+	if _, ok := plans[0].defaults["published"]; ok {
+		t.Error("published has a column, so it must keep Postgres's values, NULL included")
+	}
+	if _, ok := plans[0].defaults["documentId"]; ok {
+		t.Error("documentId has no default")
+	}
+	if !slices.Contains(r.Warnings, "column shares.allowIndexing is not in Postgres; its values are Outline's default, true") {
+		t.Errorf("warnings %q, want one giving allowIndexing's default", r.Warnings)
+	}
 }

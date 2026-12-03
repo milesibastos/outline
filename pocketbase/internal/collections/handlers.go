@@ -342,7 +342,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	templateManagement, ok, err := b.OneOf("templateManagement", templateManagements...)
+	templateManagement, ok, err := b.Enum("templateManagement", false, templateManagements...)
 	if err != nil {
 		return err
 	}
@@ -568,7 +568,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 // --- collections.import ----------------------------------------------------
 
 func (h *handlers) importCollection(r *service.Request, b api.Body) error {
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -631,7 +631,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	permission, _, err := b.Enum("permission", false, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -792,7 +792,7 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	permission, _, err := b.Enum("permission", false, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -957,7 +957,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -973,7 +973,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	templateManagement, _, err := b.OneOf("templateManagement", templateManagements...)
+	templateManagement, _, err := b.Enum("templateManagement", false, templateManagements...)
 	if err != nil {
 		return err
 	}
@@ -1019,7 +1019,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 				return nil
 			}
 			c.Set("deprecatedReason", reason)
-			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c.Record)
+			return records.SaveSilent(tx, r.Audited(reqctx.EventOptions{}), c.Record)
 		}
 
 		// Making the collection private gives the actor the manage
@@ -1169,7 +1169,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		conds = append(conds, dbx.HashExp{"archivedAt": ""})
 	}
 	if combined != nil {
-		conds = append(conds, filter.Where(combined, listFilters))
+		exp, err := filter.Where(combined, listFilters)
+		if err != nil {
+			return err
+		}
+		conds = append(conds, exp)
 	}
 
 	// Admins can restore any archived collection, private ones included, so

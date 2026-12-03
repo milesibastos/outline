@@ -4,6 +4,7 @@
 package records
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -43,6 +44,13 @@ func New(collection *core.Collection) *core.Record {
 	return record
 }
 
+// Default returns the default of the Outline column behind field in the
+// named collection, as New sets it, and whether the column has one.
+func Default(collection, field string) (any, bool) {
+	value, ok := defaults[collection][field]
+	return value, ok
+}
+
 // NewIn is New for the collection with that name.
 func NewIn(app core.App, name string) (*core.Record, error) {
 	c, err := app.FindCachedCollectionByNameOrId(name)
@@ -62,6 +70,24 @@ func Changed(r *core.Record) bool {
 		}
 	}
 	return false
+}
+
+// SaveSilent saves the record with ctx and keeps its updatedAt, as
+// Sequelize's save({ silent: true }): PocketBase's autodate field has no
+// such switch, so updatedAt is written back after the save. Both writes run
+// in one transaction, the caller's when app is one, so a failed write-back
+// does not leave the save committed with a new updatedAt.
+func SaveSilent(app core.App, ctx context.Context, r *core.Record) error {
+	updatedAt := r.GetDateTime("updatedAt")
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := tx.SaveWithContext(ctx, r); err != nil {
+			return err
+		}
+		_, err := tx.NonconcurrentDB().Update(r.Collection().Name,
+			dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": r.Id}).Execute()
+		r.SetRaw("updatedAt", updatedAt)
+		return err
+	})
 }
 
 // IsNull reports whether a field holds Outline's NULL: PocketBase stores

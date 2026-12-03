@@ -196,13 +196,16 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		return api.AuthorizationError()
 	}
 	if where != nil {
-		conds = append(conds, filter.Where(where, listFilters))
+		exp, err := filter.Where(where, listFilters)
+		if err != nil {
+			return err
+		}
+		conds = append(conds, exp)
 	}
 	if q.query != "" {
-		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		search := []dbx.Expression{api.LikeContains("name", q.query)}
+		search := []dbx.Expression{api.UnaccentContains("name", q.query)}
 		if canReadEmails {
-			search = append(search, api.LikeContains("email", q.query))
+			search = append(search, api.UnaccentContains("email", q.query))
 		}
 		conds = append(conds, dbx.Or(search...))
 	}
