@@ -210,7 +210,7 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 			leaves = append(leaves, filter.Condition(key, "eq", id))
 		}
 	}
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +272,11 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	if _, err := shares.ReadID(b, "shareId", true); err != nil {
 		return err
 	}
+
+	// query is z.string().refine(non-blank): a string, then not blank.
+	if received := zodType(b, "query"); received != "string" {
+		return api.ValidationError("query: Invalid input: expected string, received %s", received)
+	}
 	s, err := readSearch(r, b, nil)
 	if err != nil {
 		return err
@@ -301,6 +306,28 @@ func titleContains(text string) dbx.Expression {
 		SELECT m.id FROM _documents_title_trgm JOIN _documents_search_ids m ON m.rid = _documents_title_trgm.rowid
 		WHERE _documents_title_trgm MATCH {:titleText}
 	)`, dbx.Params{"titleText": `"` + strings.ReplaceAll(text, `"`, `""`) + `"`})
+}
+
+// zodType is the type zod names as received in "Invalid input: expected
+// …, received …" for the body key: undefined when the key is missing.
+func zodType(b api.Body, key string) string {
+	if !b.Has(key) {
+		return "undefined"
+	}
+	v, _, _ := api.Get[any](b, key)
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "boolean"
+	case []any:
+		return "array"
+	}
+	return "object"
 }
 
 // --- documents.search ------------------------------------------------------
