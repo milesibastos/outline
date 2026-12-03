@@ -80,6 +80,40 @@ func TestCSRFOnlyOnRoutesThatChangeData(t *testing.T) {
 	}
 }
 
+// The pagination() middleware runs before validate(), so a paginated route
+// refuses a bad limit before the body's other fields are checked, as the
+// list endpoints of the Node server do.
+func TestPaginateBeforeValidation(t *testing.T) {
+	app := testutil.App(t)
+	deps := service.Deps{}.WithDefaults(app)
+	validate := func(r *service.Request, b api.Body) error {
+		return api.ValidationError("sort: Invalid input")
+	}
+	var page api.Pagination
+	routes := []service.Route{
+		{Name: "things.list", Fn: validate, Paginate: true},
+		{Name: "things.info", Fn: validate},
+		{Name: "things.page", Fn: func(r *service.Request, b api.Body) error {
+			page = r.Page
+			return r.E.NoContent(http.StatusOK)
+		}, Paginate: true},
+	}
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		service.Bind(se.Router, deps, routes)
+		return se.Next()
+	})
+	user := testutil.User(t, app, testutil.Team(t, app, "Acme"), "ada@acme.com", "member")
+	client := testutil.NewClient(t, app, testutil.Handler(t, app), user)
+
+	body := map[string]any{"sort": "bogus", "limit": 500}
+	client.Post("/api/things.list", body).ExpectError(t, http.StatusBadRequest, "Pagination limit is too large (max 100)")
+	client.Post("/api/things.info", body).ExpectError(t, http.StatusBadRequest, "sort: Invalid input")
+	client.Post("/api/things.page", map[string]any{"limit": 10, "offset": 20}).Expect(t, http.StatusOK)
+	if page.Limit != 10 || page.Offset != 20 {
+		t.Errorf("got %+v", page)
+	}
+}
+
 // A call dispatched from a browser's request, such as the onboarding guides
 // created at sign-in, still answers errors as JSON, which its caller reads.
 func TestDispatchAsksForJSON(t *testing.T) {

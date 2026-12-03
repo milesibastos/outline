@@ -104,10 +104,7 @@ func loadTarget(r *service.Request, b api.Body, action string) (Target, error) {
 var liveSubscriptions = dbx.HashExp{"deletedAt": ""}
 
 func (h *handlers) listSubscriptions(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	t, err := loadTarget(r, b, "read")
 	if err != nil {
 		return err

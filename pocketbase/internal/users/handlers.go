@@ -37,7 +37,7 @@ func Register(app core.App, deps service.Deps) {
 	bindHooks(app, deps)
 	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	routes := []service.Route{
-		{Name: "users.list", Fn: h.list},
+		{Name: "users.list", Fn: h.list, Paginate: true},
 		{Name: "users.info", Fn: h.info},
 		{Name: "users.update", Fn: h.update},
 		{Name: "users.updateEmail", Fn: h.requestEmailUpdate, Limit: perHour(10)},
@@ -50,7 +50,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "users.delete", Fn: h.delete, Limit: perHour(10)},
 		{Name: "users.notificationsSubscribe", Fn: h.notifications(true)},
 		{Name: "users.notificationsUnsubscribe", Fn: h.notifications(false)},
-		{Name: "userMemberships.list", Fn: h.listMemberships},
+		{Name: "userMemberships.list", Fn: h.listMemberships, Paginate: true},
 		{Name: "userMemberships.update", Fn: h.updateMembership},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
@@ -221,10 +221,7 @@ func bindConfirmEmailUpdate(se *core.ServeEvent, h *handlers) {
 		api.Envelope(),
 		auth.RequireUser(h.deps.Auth),
 		auth.RequireAppSession(),
-		api.RateLimit(10, time.Hour, func(e *core.RequestEvent) string {
-			user, _ := auth.CurrentUser(e)
-			return "user:" + user.Id
-		}),
+		api.RateLimit(10, time.Hour, auth.RateLimitIdentifiers(h.deps.Auth)),
 	)
 }
 

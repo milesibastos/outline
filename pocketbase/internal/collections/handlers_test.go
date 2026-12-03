@@ -541,3 +541,17 @@ func TestFileOperationCreateExport(t *testing.T) {
 		}
 	})
 }
+
+// The Node handler counts the body's keys after zod drops those the schema
+// does not know, so an unknown key leaves a reason-only update one.
+func TestUpdateReasonIgnoresUnknownKeys(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	user := e.user(t, nil, "member")
+	c := e.collection(t, nil, user, archived(nil))
+	body := map[string]any{"id": c.Id, "deprecatedReason": "Outdated", "foo": "bar"}
+	e.as(t, user).Post("/api/collections.update", body).Expect(t, http.StatusOK)
+	if got := e.reload(t, c).GetString("deprecatedReason"); got != "Outdated" {
+		t.Fatalf("stored reason %q", got)
+	}
+}

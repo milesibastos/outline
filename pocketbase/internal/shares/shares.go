@@ -52,7 +52,7 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 	perMinute25 := &service.Limit{Requests: 25, Window: time.Minute}
 	routes := []service.Route{
 		{Name: "shares.info", Fn: h.info, Optional: true},
-		{Name: "shares.list", Fn: h.list},
+		{Name: "shares.list", Fn: h.list, Paginate: true},
 		{Name: "shares.create", Fn: h.create, Limit: perMinute25},
 		{Name: "shares.update", Fn: h.update},
 		{Name: "shares.revoke", Fn: h.revoke},
@@ -69,15 +69,16 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 // bindPublic binds the routes besides shares.info that serve people who
 // are not signed in.
 func (h *handlers) bindPublic(r *router.Router[*core.RequestEvent]) {
+	identify := auth.RateLimitIdentifiers(h.deps.Auth)
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.deps.Auth))
-	g.GET("/shares.sitemap", h.sitemap).Bind(api.RateLimit(25, time.Minute, api.ByIP))
+	g.GET("/shares.sitemap", h.sitemap).Bind(api.RateLimit(25, time.Minute, identify))
 
 	// The subscription endpoints have no auth middleware in Node, so a
 	// session that would be refused, such as a suspended user's, does not
 	// get in their way.
 	anon := r.Group("/api").Bind(api.Envelope())
-	anon.POST("/shares.subscribe", h.anonymous(h.subscribe)).Bind(api.RateLimit(10, time.Hour, api.ByIP))
-	anon.GET("/shares.confirmSubscription", h.confirmSubscription).Bind(api.RateLimit(10, time.Minute, api.ByIP))
+	anon.POST("/shares.subscribe", h.anonymous(h.subscribe)).Bind(api.RateLimit(10, time.Hour, identify))
+	anon.GET("/shares.confirmSubscription", h.confirmSubscription).Bind(api.RateLimit(10, time.Minute, identify))
 	anon.GET("/shares.unsubscribe", h.unsubscribeLink)
 	anon.POST("/shares.unsubscribe", h.unsubscribeOneClick)
 }

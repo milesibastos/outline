@@ -131,10 +131,10 @@ func Register(app core.App, cfg Config, q Queue) {
 		se.Router.GET("/auth/{action}", h.authRoute)
 		se.Router.GET("/auth/redirect", h.transferRedirect)
 
-		// Rate limits as in the Node server, per IP address.
-		byIP := func(e *core.RequestEvent) string { return e.RealIP() }
-		se.Router.POST("/auth/email", h.emailStart).Bind(api.Envelope(), api.RateLimit(10, time.Hour, byIP))
-		callbackLimit := api.RateLimit(5, time.Minute, byIP)
+		// Rate limits as in the Node server.
+		identify := RateLimitIdentifiers(cfg)
+		se.Router.POST("/auth/email", h.emailStart).Bind(api.Envelope(), api.RateLimit(10, time.Hour, identify))
+		callbackLimit := api.RateLimit(5, time.Minute, identify)
 		se.Router.GET("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/auth/email.callback", h.emailCallback).Bind(api.Envelope(), callbackLimit)
 		se.Router.POST("/api/auth.config", h.config)
@@ -144,7 +144,7 @@ func Register(app core.App, cfg Config, q Queue) {
 		api.BindCSRFToken(se.Router, cfg.SecretKey)
 		se.Router.POST("/api/auth.delete", h.signOut).Bind(api.Envelope(), RequireUser(cfg), RequireAppSession(),
 			api.RequireCSRFToken(cfg.SecretKey, SessionCookie))
-		h.registerPasskeys(se.Router, byIP)
+		h.registerPasskeys(se.Router, identify)
 
 		// RPC routes for signed-in users. Each binds the CSRF check on the
 		// routes that change data.

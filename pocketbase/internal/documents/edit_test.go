@@ -170,6 +170,13 @@ func TestUpdate(t *testing.T) {
 	if got := f.find(t, "documents", id).GetString("updatedAt"); got != archivedAt {
 		t.Fatalf("expected updatedAt %s kept, got %s", archivedAt, got)
 	}
+
+	// zod drops keys the schema does not know, so they leave the update a
+	// reason-only one.
+	member.Post("/api/documents.update", map[string]any{"id": id, "deprecatedReason": "Older", "foo": "bar"}).Expect(t, http.StatusOK)
+	if got := f.find(t, "documents", id).GetString("deprecatedReason"); got != "Older" {
+		t.Fatalf("expected the reason saved, got %q", got)
+	}
 }
 
 func TestSourcedGroupMemberships(t *testing.T) {

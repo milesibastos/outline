@@ -77,17 +77,17 @@ func Register(app core.App, deps service.Deps) {
 	app.OnRecordDelete(membersName).BindFunc(touchGroup)
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, []service.Route{
-			{Name: "groups.list", Fn: h.list},
+			{Name: "groups.list", Fn: h.list, Paginate: true},
 			{Name: "groups.info", Fn: h.info},
 			{Name: "groups.create", Fn: h.create, Limit: &service.Limit{Requests: 10, Window: time.Minute}},
 			{Name: "groups.update", Fn: h.update},
 			{Name: "groups.delete", Fn: h.delete},
 			{Name: "groups.deleteAll", Fn: h.deleteAll, Role: policy.RoleAdmin},
-			{Name: "groups.memberships", Fn: h.memberships},
+			{Name: "groups.memberships", Fn: h.memberships, Paginate: true},
 			{Name: "groups.add_user", Fn: h.addUser},
 			{Name: "groups.remove_user", Fn: h.removeUser},
 			{Name: "groups.update_user", Fn: h.updateUser},
-			{Name: "groupMemberships.list", Fn: h.groupMemberships},
+			{Name: "groupMemberships.list", Fn: h.groupMemberships, Paginate: true},
 		})
 		return se.Next()
 	})
@@ -256,10 +256,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if !policy.CanListGroups(r.Actor) {
 		return api.AuthorizationError()
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	sort, err := b.String("sort")
 	if err != nil {
 		return err

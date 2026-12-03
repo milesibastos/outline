@@ -28,10 +28,7 @@ func (h *handlers) memberships(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	if _, err := load(r, r.E.App, id, "read"); err != nil {
 		return err
 	}

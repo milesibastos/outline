@@ -26,7 +26,7 @@ func Register(app core.App, deps service.Deps) {
 	perMinute25 := &service.Limit{Requests: 25, Window: time.Minute}
 	routes := []service.Route{
 		{Name: "stars.create", Fn: createStar, Limit: perMinute25},
-		{Name: "stars.list", Fn: listStars},
+		{Name: "stars.list", Fn: listStars, Paginate: true},
 		{Name: "stars.update", Fn: updateStar},
 		{Name: "stars.delete", Fn: deleteStar},
 		{Name: "pins.create", Fn: createPin, Limit: perMinute25},

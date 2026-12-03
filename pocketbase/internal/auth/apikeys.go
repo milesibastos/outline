@@ -125,11 +125,7 @@ func (h *handlers) registerAPIKeys(g *router.RouterGroup[*core.RequestEvent]) {
 	// only reads, so the web client sends it without one, as the Node
 	// server's verifyCSRFToken allows.
 	csrf := api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie)
-	byUser := func(e *core.RequestEvent) string {
-		user, _ := CurrentUser(e)
-		return user.Id
-	}
-	g.POST("/apiKeys.create", h.apiKeysCreate).Bind(csrf, RequireAppSession(), api.RateLimit(25, time.Minute, byUser))
+	g.POST("/apiKeys.create", h.apiKeysCreate).Bind(csrf, RequireAppSession(), api.RateLimit(25, time.Minute, RateLimitIdentifiers(h.cfg)))
 	g.POST("/apiKeys.list", h.apiKeysList)
 	g.POST("/apiKeys.delete", h.apiKeysDelete).Bind(csrf, RequireAppSession())
 }

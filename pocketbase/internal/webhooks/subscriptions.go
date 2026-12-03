@@ -64,7 +64,7 @@ var sortColumns = []string{
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	routes := []service.Route{
-		{Name: "webhookSubscriptions.list", Fn: h.list, Role: policy.RoleAdmin},
+		{Name: "webhookSubscriptions.list", Fn: h.list, Role: policy.RoleAdmin, Paginate: true},
 		{Name: "webhookSubscriptions.create", Fn: apiOrApp(h.create), Role: policy.RoleAdmin},
 		{Name: "webhookSubscriptions.update", Fn: apiOrApp(h.update), Role: policy.RoleAdmin},
 		{Name: "webhookSubscriptions.delete", Fn: apiOrApp(h.delete), Role: policy.RoleAdmin},
@@ -97,10 +97,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if !policy.CanListWebhookSubscriptions(r.Actor) {
 		return api.AuthorizationError()
 	}
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	sort, direction, err := api.ReadSort(b, "createdAt", sortColumns)
 	if err != nil {
 		return err

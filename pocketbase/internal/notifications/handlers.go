@@ -27,10 +27,7 @@ var pixel, _ = base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP///yH5BAEA
 // --- notifications.list ------------------------------------------------------
 
 func (h *handlers) list(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	eventType, _, err := b.OneOf("eventType", EventTypes...)
 	if err != nil {
 		return err

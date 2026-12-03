@@ -93,16 +93,12 @@ type searchRequest struct {
 // a query with no text, as search_titles' schema does before it validates
 // the sort and filters, and so before the filters are authorized.
 func readSearch(r *service.Request, b api.Body, share *shares.Public, requireQuery bool) (*searchRequest, error) {
-	s := &searchRequest{share: share, teamID: r.Actor.TeamID()}
+	s := &searchRequest{share: share, teamID: r.Actor.TeamID(), page: r.Page}
 	if share != nil {
 		s.teamID = share.Share.GetString("teamId")
 	}
 
-	// The pagination middleware runs before the schema is validated.
 	var err error
-	if s.page, err = api.Paginate(r.E, b); err != nil {
-		return nil, err
-	}
 	if requireQuery {
 		// query is z.string().refine(non-blank): a string, then not blank.
 		if received := zodType(b, "query"); received != "string" {

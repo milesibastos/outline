@@ -41,7 +41,7 @@ func Register(app core.App, deps service.Deps, files files.Config, providers ...
 			api.Envelope(),
 			auth.OptionalUser(deps.Auth),
 			api.RequireCSRFToken(deps.SecretKey, auth.SessionCookie),
-			api.RateLimit(1000, time.Hour, userOrIP),
+			api.RateLimit(1000, time.Hour, auth.RateLimitIdentifiers(deps.Auth)),
 		)
 		return se.Next()
 	})
@@ -52,15 +52,6 @@ var httpClient = fetch.NewClient(fetch.Options{Timeout: 3 * time.Second})
 
 // lookupCNAME resolves a custom domain's CNAME record. Tests replace it.
 var lookupCNAME = net.DefaultResolver.LookupCNAME
-
-// userOrIP keys urls.unfurl's rate limit: the user, or the address of an
-// anonymous request.
-func userOrIP(e *core.RequestEvent) string {
-	if user, _ := auth.CurrentUser(e); user != nil {
-		return "user:" + user.Id
-	}
-	return "ip:" + e.RealIP()
-}
 
 func readURL(b api.Body) (string, error) {
 	s, err := b.Required("url")

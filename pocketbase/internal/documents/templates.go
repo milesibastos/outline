@@ -264,10 +264,7 @@ func (h *handlers) listTemplates(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	app := r.E.App
 
 	// Template.accessibleWhere: workspace templates, and templates where

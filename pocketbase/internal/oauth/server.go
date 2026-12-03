@@ -44,8 +44,8 @@ var (
 // bindRoutes adds the /oauth routes and the discovery documents. The /sse
 // 404 that MCP clients probe for is internal/web's.
 func (h *handlers) bindRoutes(r *router.Router[*core.RequestEvent]) {
-	byIP := func(e *core.RequestEvent) string { return e.RealIP() }
-	perHour := func(n int) *hook.Handler[*core.RequestEvent] { return api.RateLimit(n, time.Hour, byIP) }
+	identify := auth.RateLimitIdentifiers(h.deps.Auth)
+	perHour := func(n int) *hook.Handler[*core.RequestEvent] { return api.RateLimit(n, time.Hour, identify) }
 
 	g := r.Group("/oauth").Bind(envelope(), api.RequireCSRFToken(h.deps.SecretKey, auth.SessionCookie))
 	g.POST("/authorize", h.authorize).Bind(perHour(100))

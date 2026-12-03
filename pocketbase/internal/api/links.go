@@ -11,10 +11,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
-// ByIP keys a rate limit by the client's IP, for routes served without a
-// session, such as links in emails.
-func ByIP(e *core.RequestEvent) string { return "ip:" + e.RealIP() }
-
 // RedirectOnClient is ctx.redirectOnClient(url) in the Node server with the
 // GET method: a page that sends the browser on to url, so that the request
 // carries the user's cookies.

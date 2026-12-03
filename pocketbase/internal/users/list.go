@@ -165,10 +165,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	actor := r.Actor
 	if !policy.CanListUsers(actor) {
 		return api.AuthorizationError()

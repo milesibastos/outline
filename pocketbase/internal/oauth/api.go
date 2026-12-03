@@ -32,13 +32,13 @@ type handlers struct {
 func (h *handlers) routes() []service.Route {
 	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	return []service.Route{
-		{Name: "oauthClients.list", Fn: h.listClients, Role: policy.RoleAdmin},
+		{Name: "oauthClients.list", Fn: h.listClients, Role: policy.RoleAdmin, Paginate: true},
 		{Name: "oauthClients.info", Fn: h.clientInfo, Limit: perHour(100)},
 		{Name: "oauthClients.create", Fn: h.createClient, Limit: perHour(5), Role: policy.RoleAdmin},
 		{Name: "oauthClients.update", Fn: h.updateClient, Role: policy.RoleAdmin},
 		{Name: "oauthClients.rotate_secret", Fn: h.rotateSecret, Limit: perHour(5), Role: policy.RoleAdmin},
 		{Name: "oauthClients.delete", Fn: h.deleteClient, Role: policy.RoleAdmin},
-		{Name: "oauthAuthentications.list", Fn: h.listAuthentications},
+		{Name: "oauthAuthentications.list", Fn: h.listAuthentications, Paginate: true},
 		{Name: "oauthAuthentications.delete", Fn: h.deleteAuthentications,
 			Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 	}
@@ -76,10 +76,7 @@ func canManageClients(r *service.Request) bool {
 }
 
 func (h *handlers) listClients(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	if !policy.CanListOAuthClients(r.Actor) {
 		return api.AuthorizationError()
 	}
@@ -87,7 +84,7 @@ func (h *handlers) listClients(r *service.Request, b api.Body) error {
 		dbx.Params{"team": r.Actor.TeamID()})
 
 	var records []*core.Record
-	err = r.E.App.RecordQuery(ClientsCollection).AndWhere(where).
+	err := r.E.App.RecordQuery(ClientsCollection).AndWhere(where).
 		OrderBy("createdAt DESC", "rowid DESC").
 		Offset(int64(page.Offset)).Limit(int64(page.Limit)).
 		All(&records)
@@ -359,12 +356,9 @@ func (h *handlers) deleteClient(r *service.Request, b api.Body) error {
 // as the Node server's DISTINCT ON query: the grant with the oldest
 // lastActiveAt (never active last), then the newest.
 func (h *handlers) listAuthentications(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	var records []*core.Record
-	err = r.E.App.RecordQuery(AuthenticationsCollection).
+	err := r.E.App.RecordQuery(AuthenticationsCollection).
 		AndWhere(dbx.NewExp(`[[id]] IN (
 			SELECT id FROM (
 				SELECT oa.id, ROW_NUMBER() OVER (

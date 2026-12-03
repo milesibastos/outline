@@ -348,8 +348,14 @@ func TestCreateIsRateLimited(t *testing.T) {
 	}
 	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner),
 		http.StatusTooManyRequests, "rate_limit_exceeded")
-	// Each user has their own budget.
-	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.colleague), http.StatusOK, "")
+	// Each caller has their own budget. The test's sessions are not real
+	// ones, so callers are told apart by address (auth.RateLimitIdentifiers
+	// keys real sessions by user).
+	b, _ := json.Marshal(map[string]any{"name": "a.txt", "size": 1})
+	req := httptest.NewRequest(http.MethodPost, "/api/attachments.create", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "192.0.2.99:1234"
+	expectStatus(t, e.do(req, e.colleague), http.StatusOK, "")
 }
 
 func TestUnusualFileNames(t *testing.T) {
@@ -675,6 +681,14 @@ func TestList(t *testing.T) {
 	}
 	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": e.otherDoc.Id}, e.owner), http.StatusForbidden, "authorization_error")
 	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": "nope"}, e.owner), http.StatusBadRequest, "validation_error")
+
+	// As AttachmentsListSchema: null is refused, and documentId is checked
+	// before userId.
+	expectStatus(t, e.post("/api/attachments.list", map[string]any{"userId": nil}, e.owner), http.StatusBadRequest, "validation_error")
+	res = e.post("/api/attachments.list", map[string]any{"userId": "nope", "documentId": "nope"}, e.owner)
+	if msg := res.json["message"]; msg != "documentId: Invalid UUID" {
+		t.Fatalf("message %v", msg)
+	}
 }
 
 func TestDeleteExpiredAttachments(t *testing.T) {

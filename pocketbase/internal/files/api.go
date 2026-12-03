@@ -49,9 +49,11 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.cfg.Auth))
 	csrf := api.RequireCSRFToken(h.cfg.SecretKey, auth.SessionCookie)
 	g.POST("/attachments.list", h.list)
-	// 25 requests per minute per user or IP address, as in the Node server.
-	g.POST("/attachments.create", h.create).Bind(csrf, api.RateLimit(25, time.Minute, h.rateLimitKey))
-	g.POST("/attachments.createFromUrl", h.createFromURL).Bind(csrf, api.RateLimit(25, time.Minute, h.rateLimitKey))
+	// 25 requests per minute per caller (auth.RateLimitIdentifiers), as in
+	// the Node server.
+	identify := auth.RateLimitIdentifiers(h.cfg.Auth)
+	g.POST("/attachments.create", h.create).Bind(csrf, api.RateLimit(25, time.Minute, identify))
+	g.POST("/attachments.createFromUrl", h.createFromURL).Bind(csrf, api.RateLimit(25, time.Minute, identify))
 	g.POST("/attachments.delete", h.delete).Bind(csrf)
 	g.GET("/attachments.redirect", h.redirect)
 	g.POST("/attachments.redirect", h.redirect)
@@ -65,17 +67,8 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	// authorized by their signature, not the cookie.
 	g.POST("/files.create", h.upload).Bind(
 		apis.BodyLimit(h.cfg.maxFileSize()+FormOverhead),
-		api.RateLimit(25, time.Minute, h.rateLimitKey),
+		api.RateLimit(25, time.Minute, identify),
 	)
-}
-
-// rateLimitKey identifies the caller for rate limits: the user when there is
-// one, otherwise the IP address.
-func (h *handlers) rateLimitKey(e *core.RequestEvent) string {
-	if actor, err := h.cfg.ResolveActor(e); err == nil && actor != nil {
-		return "user:" + actor.ID
-	}
-	return "ip:" + e.RealIP()
 }
 
 func (h *handlers) requireActor(e *core.RequestEvent) (*Actor, error) {
@@ -133,6 +126,15 @@ func canonicalUUID(name string, v *string) error {
 	return nil
 }
 
+// optionalUUID reads an optional uuid. Unlike Body.OptionalUUID, null is
+// refused, as z.uuid().optional() does.
+func optionalUUID(b api.Body, key string) (string, error) {
+	if b.IsNull(key) {
+		return "", api.ValidationError("%s: Invalid input: expected string, received null", key)
+	}
+	return b.OptionalUUID(key)
+}
+
 // newAttachment is an attachment to create for actor.
 type newAttachment struct {
 	ID, Key, ContentType, DocumentID string
@@ -175,43 +177,43 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	var body struct {
-		DocumentID string `json:"documentId" form:"documentId"`
-		UserID     string `json:"userId" form:"userId"`
-		Offset     int    `json:"offset" form:"offset"`
-		Limit      int    `json:"limit" form:"limit"`
+
+	// As the pagination() middleware, the limit and offset are read before
+	// the body is validated.
+	b, err := api.ReadBody(e)
+	if err != nil {
+		return err
 	}
-	if err := e.BindBody(&body); err != nil {
-		return api.ValidationError("invalid request body")
+	page, err := api.Paginate(e, b)
+	if err != nil {
+		return err
 	}
-	if body.Limit <= 0 {
-		body.Limit = 25
+
+	// In AttachmentsListSchema's order, so the same error is reported.
+	documentID, err := optionalUUID(b, "documentId")
+	if err != nil {
+		return err
 	}
-	if body.Limit > 100 {
-		return api.ValidationError("limit: must be 100 or less")
-	}
-	if body.Offset < 0 {
-		return api.ValidationError("offset: must be 0 or more")
-	}
-	if err := cmp.Or(canonicalUUID("userId", &body.UserID), canonicalUUID("documentId", &body.DocumentID)); err != nil {
+	userID, err := optionalUUID(b, "userId")
+	if err != nil {
 		return err
 	}
 
 	where := dbx.HashExp{"teamId": actor.TeamID, "userId": actor.ID}
-	if body.UserID != "" && actor.IsAdmin {
-		where["userId"] = body.UserID
+	if userID != "" && actor.IsAdmin {
+		where["userId"] = userID
 	}
-	if body.DocumentID != "" {
+	if documentID != "" {
 		// Listing only needs to read the document, as in the Node server.
-		if err := h.authorizeDocument(h.cfg.CanReadDocument, actor, body.DocumentID); err != nil {
+		if err := h.authorizeDocument(h.cfg.CanReadDocument, actor, documentID); err != nil {
 			return err
 		}
-		where["documentId"] = body.DocumentID
+		where["documentId"] = documentID
 	}
 
 	var found []*core.Record
 	q := h.app.RecordQuery(attachmentsCollection).AndWhere(where).OrderBy("createdAt DESC").
-		Offset(int64(body.Offset)).Limit(int64(body.Limit))
+		Offset(int64(page.Offset)).Limit(int64(page.Limit))
 	if err := q.All(&found); err != nil {
 		return err
 	}
@@ -231,7 +233,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 		}
 	}
 	return api.OK(e, map[string]any{
-		"pagination": map[string]any{"offset": body.Offset, "limit": body.Limit, "total": total},
+		"pagination": page.Page(total),
 		"data":       data,
 		"policies":   policies,
 	})

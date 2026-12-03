@@ -101,10 +101,10 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "collections.import", Fn: h.importCollection, Limit: perHour(10)},
 		{Name: "collections.add_group", Fn: h.addGroup},
 		{Name: "collections.remove_group", Fn: h.removeGroup},
-		{Name: "collections.group_memberships", Fn: h.groupMemberships},
+		{Name: "collections.group_memberships", Fn: h.groupMemberships, Paginate: true},
 		{Name: "collections.add_user", Fn: h.addUser, Limit: perHour(100)},
 		{Name: "collections.remove_user", Fn: h.removeUser},
-		{Name: "collections.memberships", Fn: h.memberships},
+		{Name: "collections.memberships", Fn: h.memberships, Paginate: true},
 		{Name: "collections.export", Fn: h.export, Limit: perHour(50), Role: policy.RoleMember},
 		{Name: "collections.export_all", Fn: h.exportAll, Limit: perHour(5), Role: policy.RoleAdmin},
 		{Name: "collections.update", Fn: h.update},
@@ -926,6 +926,13 @@ func (h *handlers) createExport(r *service.Request, c *core.Record, name, format
 
 // --- collections.update ----------------------------------------------------
 
+// updateFields are the fields of CollectionsUpdateSchema other than id and
+// deprecatedReason.
+var updateFields = []string{
+	"name", "description", "data", "icon", "permission", "color", "sort",
+	"sharing", "commenting", "templateManagement", "ownerIds",
+}
+
 func (h *handlers) update(r *service.Request, b api.Body) error {
 	id, err := b.ID("id")
 	if err != nil {
@@ -983,9 +990,10 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	}
 	reasonSet := b.Has("deprecatedReason")
 
-	// "id" is required, so the reason is the only change when it is the
-	// only other key.
-	onlyReason := reasonSet && len(b) == 2
+	// The reason is the only change when no other field of the schema was
+	// sent: like zod, which drops keys the schema does not know before the
+	// Node handler counts them, unknown keys do not count.
+	onlyReason := reasonSet && !slices.ContainsFunc(updateFields, b.Has)
 	contentFields, err := convertContent(r.Ctx, h.deps.Content, b, description, data)
 	if err != nil {
 		return err
@@ -1149,6 +1157,9 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if filtersSet && (b.Has("query") || b.Has("statusFilter")) {
 		return api.ValidationError("filters cannot be combined with deprecated parameters query or statusFilter")
 	}
+
+	// Node validates this route's body before pagination(), so the limit
+	// is read after it rather than with service.Route.Paginate.
 	page, err := api.Paginate(r.E, b)
 	if err != nil {
 		return err

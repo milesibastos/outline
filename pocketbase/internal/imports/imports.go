@@ -78,7 +78,7 @@ func Register(app core.App, deps service.Deps) {
 	})
 	routes := []service.Route{
 		{Name: "imports.create", Fn: create, Role: policy.RoleAdmin, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
-		{Name: "imports.list", Fn: listImports, Role: policy.RoleAdmin},
+		{Name: "imports.list", Fn: listImports, Role: policy.RoleAdmin, Paginate: true},
 		{Name: "imports.info", Fn: info, Role: policy.RoleAdmin},
 		{Name: "imports.delete", Fn: remove, Role: policy.RoleAdmin},
 		{Name: "imports.cancel", Fn: cancel, Role: policy.RoleAdmin},
@@ -431,10 +431,7 @@ func truncateWithEllipsis(s string, n int) string {
 // --- imports.list ----------------------------------------------------------
 
 func listImports(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	sort, direction, err := api.ReadSort(b, "createdAt", []string{"createdAt", "updatedAt", "service"})
 	if err != nil {
 		return err

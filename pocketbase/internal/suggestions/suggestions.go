@@ -36,7 +36,7 @@ func Register(app core.App, deps service.Deps) {
 const sectionTimeLimit = time.Second
 
 func register(app core.App, deps service.Deps, h *handlers) {
-	routes := []service.Route{{Name: "suggestions.mention", Fn: h.mention}}
+	routes := []service.Route{{Name: "suggestions.mention", Fn: h.mention, Paginate: true}}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
 		return se.Next()
@@ -55,10 +55,7 @@ type handlers struct {
 type section func(ctx context.Context) (map[string]any, error)
 
 func (h *handlers) mention(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 
 	// The query is z.string().optional(): it may be left out, but not null.
 	if b.IsNull("query") {

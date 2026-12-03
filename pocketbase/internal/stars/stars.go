@@ -84,10 +84,7 @@ func createStar(r *service.Request, b api.Body) error {
 // --- stars.list ------------------------------------------------------------
 
 func listStars(r *service.Request, b api.Body) error {
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	userID := r.Actor.ID()
 	stars, err := repo.New(r.E.App).Stars().ListByUser(r.Ctx, userID, repo.Page{Offset: p.Offset, Limit: p.Limit})
 	if err != nil {

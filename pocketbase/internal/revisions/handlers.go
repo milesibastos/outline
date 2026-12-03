@@ -22,7 +22,7 @@ func Register(app core.App, deps service.Deps) {
 		{Name: "revisions.info", Fn: h.info},
 		{Name: "revisions.update", Fn: h.update},
 		{Name: "revisions.delete", Fn: h.delete, Role: policy.RoleAdmin},
-		{Name: "revisions.list", Fn: h.list},
+		{Name: "revisions.list", Fn: h.list, Paginate: true},
 		{Name: "revisions.export", Fn: h.export, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
@@ -239,10 +239,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if direction != "ASC" {
 		direction = "DESC"
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 
 	app := r.E.App
 	d, err := LoadHistory(r, app, documentID)

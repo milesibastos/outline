@@ -134,6 +134,9 @@ type Request struct {
 
 	// Present renders responses for the actor.
 	Present *present.Presenter
+
+	// Page is the request's limit and offset on a route with Paginate.
+	Page api.Pagination
 }
 
 // NewRequest builds the Request of a route behind auth.RequireUser or
@@ -196,7 +199,8 @@ func (r *Request) Audited(opts reqctx.EventOptions) context.Context {
 // Handler serves one endpoint with the request body read.
 type Handler func(r *Request, b api.Body) error
 
-// Limit is a per-user rate limit: Requests per Window.
+// Limit is a route's rate limit: Requests per Window for each caller, as
+// auth.RateLimitIdentifiers tells them apart (see api.RateLimit).
 type Limit struct {
 	Requests int
 	Window   time.Duration
@@ -211,6 +215,10 @@ type Route struct {
 	// Role is the lowest role allowed, as auth({ role }) (member lets
 	// admins and members in).
 	Role string
+
+	// Paginate reads the limit and offset into Request.Page before the
+	// handler validates the body, as the pagination() middleware does.
+	Paginate bool
 
 	// GET serves the route on GET too, with the body read from the query
 	// string (router.register with ["get", "post"]).
@@ -237,8 +245,8 @@ type Route struct {
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
-// response envelope, a signed-in user, CSRF for cookie sessions and the
-// route's rate limit per user.
+// response envelope, the route's rate limit, a signed-in user and CSRF for
+// cookie sessions.
 //
 // A route whose path PocketBase already serves (POST /api/batch, its record
 // batch API) takes that path's requests in router middleware instead, since
@@ -248,6 +256,7 @@ type Route struct {
 func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 	envelope := api.Envelope()
 	csrf := api.RequireCSRFToken(d.SecretKey, auth.SessionCookie)
+	identify := auth.RateLimitIdentifiers(d.Auth)
 	g := r.Group("/api").Bind(envelope)
 	for _, rt := range routes {
 		session := auth.RequireUser(d.Auth)
@@ -255,12 +264,13 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			session = auth.OptionalUser(d.Auth)
 		}
 
-		// One limiter per route, so that its methods share the count, as the
-		// Node server's limiters are per path.
-		middleware := []*hook.Handler[*core.RequestEvent]{session, csrf}
+		// The route's limit runs first, before the session and CSRF checks,
+		// by its priority (see api.RateLimit).
+		var middleware []*hook.Handler[*core.RequestEvent]
 		if rt.Limit != nil {
-			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, perUser))
+			middleware = append(middleware, api.RateLimit(rt.Limit.Requests, rt.Limit.Window, identify))
 		}
+		middleware = append(middleware, session, csrf)
 		if rt.AppOnly {
 			middleware = append(middleware, auth.RequireAppSession())
 		}
@@ -285,7 +295,13 @@ func Bind(r *router.Router[*core.RequestEvent], d Deps, routes []Route) {
 			if err != nil {
 				return err
 			}
-			return rt.Fn(NewRequest(e, d), b)
+			r := NewRequest(e, d)
+			if rt.Paginate {
+				if r.Page, err = api.Paginate(e, b); err != nil {
+					return err
+				}
+			}
+			return rt.Fn(r, b)
 		}
 		if rt.GET {
 			g.GET("/"+rt.Name, action).Bind(middleware...)
@@ -355,14 +371,6 @@ func extendDeadlines(timeout time.Duration) *hook.Handler[*core.RequestEvent] {
 			return e.Next()
 		},
 	}
-}
-
-// perUser keys a rate limit by the signed-in user, or else by IP.
-func perUser(e *core.RequestEvent) string {
-	if user, _ := auth.CurrentUser(e); user != nil {
-		return "user:" + user.Id
-	}
-	return api.ByIP(e)
 }
 
 // ReplaceMarkdownImages copies the images of markdown that the request's

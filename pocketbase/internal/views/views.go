@@ -43,6 +43,9 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
+	// Node validates this route's body before pagination(), so the limit
+	// is read after it rather than with service.Route.Paginate.
 	p, err := api.PaginateDefault(r.E, b, 100)
 	if err != nil {
 		return err

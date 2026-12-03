@@ -93,10 +93,7 @@ func (h *handlers) listReactions(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	app := r.E.App
 	c, err := findComment(app, commentID)
 	if err != nil {
