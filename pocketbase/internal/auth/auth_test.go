@@ -24,6 +24,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -49,8 +50,17 @@ type fakeIdP struct {
 	// in the id_token.
 	sparse bool
 
-	// refresh is the refresh token /token returns, if any.
-	refresh string
+	// refresh is the refresh token /token returns, if any. It can be
+	// exchanged for a new access token while it is in refreshes.
+	refresh   string
+	refreshes map[string]identity
+
+	// basicOnly makes /token take the client's credentials only from the
+	// Authorization header (client_secret_basic), not from the form.
+	basicOnly bool
+
+	// onUserInfo, when set, runs while /userinfo handles a request.
+	onUserInfo func()
 
 	// fail makes a path answer with a status, as a provider that is down.
 	fail       map[string]int
@@ -61,6 +71,7 @@ type fakeIdP struct {
 
 func newIdP(t *testing.T) *fakeIdP {
 	idp := &fakeIdP{
+		refreshes:  map[string]identity{},
 		codes:      map[string]identity{},
 		challenges: map[string]string{},
 		tokens:     map[string]identity{},
@@ -90,6 +101,26 @@ func newIdP(t *testing.T) *fakeIdP {
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		idp.mu.Lock()
 		defer idp.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			secret := r.PostForm.Get("client_secret")
+			if idp.basicOnly {
+				secret = ""
+			}
+			if _, s, basic := r.BasicAuth(); basic {
+				secret = s
+			}
+			who, ok := idp.refreshes[r.PostForm.Get("refresh_token")]
+			if !ok || secret != "secret" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+				return
+			}
+			token := "refreshed-" + r.PostForm.Get("refresh_token")
+			idp.tokens[token] = who
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": 3600})
+			return
+		}
 		who, ok := idp.codes[code]
 		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != idp.challenges[code] {
 			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
@@ -105,14 +136,18 @@ func newIdP(t *testing.T) *fakeIdP {
 		}
 		if idp.refresh != "" {
 			res["refresh_token"] = idp.refresh
+			idp.refreshes[idp.refresh] = who
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		idp.mu.Lock()
 		who, ok := idp.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+		onUserInfo := idp.onUserInfo
 		idp.mu.Unlock()
+		if onUserInfo != nil {
+			onUserInfo()
+		}
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -417,6 +452,9 @@ func TestFirstSignInCreatesWorkspaceAndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if policy.TeamPreference(team, "membersCanInvite") != true || team.GetDateTime("lastActiveAt").IsZero() {
+		t.Fatalf("expected Team.setPreferences on the new workspace: %s, lastActiveAt %v", team.GetString("preferences"), team.GetDateTime("lastActiveAt"))
+	}
 	if !team.GetBool("passkeysEnabled") || len(user.GetString("jwtSecret")) != 128 || user.GetString("language") != "en_US" {
 		t.Fatalf("unexpected defaults: passkeysEnabled=%v jwtSecret=%d language=%q",
 			team.GetBool("passkeysEnabled"), len(user.GetString("jwtSecret")), user.GetString("language"))
@@ -650,7 +688,7 @@ func TestSessionIsBoundToItsWorkspace(t *testing.T) {
 		teamIDs = append(teamIDs, team.Id)
 	}
 
-	token, err := auth.NewSessionToken(account, teamIDs[0])
+	token, err := auth.NewSessionToken(account, teamIDs[0], "")
 	if err != nil {
 		t.Fatal(err)
 	}

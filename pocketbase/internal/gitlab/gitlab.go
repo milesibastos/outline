@@ -12,13 +12,13 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -48,7 +48,7 @@ type Config struct {
 
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv() Config {
-	return Config{ClientID: os.Getenv("GITLAB_CLIENT_ID"), ClientSecret: os.Getenv("GITLAB_CLIENT_SECRET")}
+	return Config{ClientID: env.Get("GITLAB_CLIENT_ID"), ClientSecret: env.Get("GITLAB_CLIENT_SECRET")}
 }
 
 // Plugin is the GitLab plugin: its routes, webhook task and hooks.

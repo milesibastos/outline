@@ -11,6 +11,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -116,7 +117,7 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 		if p, err = findProvider(r, tx, b, "update"); err != nil {
 			return err
 		}
-		if settings != nil && settings.GroupSyncEnabled != nil && *settings.GroupSyncEnabled && !groupSyncEnabled(p) {
+		if settings != nil && settings.GroupSyncEnabled != nil && *settings.GroupSyncEnabled && !groupsync.Enabled(p) {
 			if !r.Actor.CanTeam("externalGroupSync", h.cfg.CloudHosted) {
 				return api.AuthorizationError()
 			}
@@ -149,12 +150,6 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 		return err
 	}
 	return providerResponse(r, p)
-}
-
-func groupSyncEnabled(p *core.Record) bool {
-	var s providerSettings
-	_ = p.UnmarshalJSONField("settings", &s)
-	return s.GroupSyncEnabled != nil && *s.GroupSyncEnabled
 }
 
 // checkCanBeDisabled is AuthenticationProvider.checkCanBeDisabled: a
