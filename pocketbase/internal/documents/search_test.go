@@ -131,6 +131,7 @@ func TestSearchTitles(t *testing.T) {
 		t.Fatalf("expected a short query to match, got %v", got)
 	}
 
-	// Public shares are not searchable yet.
-	member.Post("/api/documents.search_titles", map[string]any{"query": "x", "shareId": "abc"}).Expect(t, http.StatusBadRequest)
+	// A shareId is validated, then left unused.
+	member.Post("/api/documents.search_titles", map[string]any{"query": "x", "shareId": "abc"}).Expect(t, http.StatusOK)
+	member.Post("/api/documents.search_titles", map[string]any{"query": "x", "shareId": "share_id"}).Expect(t, http.StatusBadRequest)
 }

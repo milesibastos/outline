@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -107,8 +108,18 @@ func ids(items []map[string]any) []string {
 	return out
 }
 
-// personal is a personal collection of user, which Outline creates on
-// first use.
+// findPersonal is the personal collection that first use created for user.
+func (f *fixture) findPersonal(t *testing.T, user *core.Record) *core.Record {
+	t.Helper()
+	c, err := f.app.FindFirstRecordByFilter("collections", "ownerId = {:user}", dbx.Params{"user": user.Id})
+	if err != nil {
+		t.Fatalf("no personal collection for %s: %v", user.Id, err)
+	}
+	return c
+}
+
+// personal seeds a personal collection of user directly, where Outline
+// creates one on first use.
 func (f *fixture) personal(t *testing.T, user *core.Record) *core.Record {
 	t.Helper()
 	c := f.collection(t, user, map[string]any{"name": "Personal"})
