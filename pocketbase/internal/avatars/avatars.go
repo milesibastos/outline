@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/userauth"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -115,10 +116,14 @@ func (u *uploader) uploadUserAvatar(ctx context.Context, app core.App, p UserPro
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if authn == nil || authn.GetString("accessToken") == "" {
+		if authn == nil {
 			return nil
 		}
-		header = http.Header{"Authorization": {"Bearer " + authn.GetString("accessToken")}}
+		accessToken, err := userauth.AccessToken(authn, u.cfg.SecretKey)
+		if accessToken == "" || err != nil {
+			return err
+		}
+		header = http.Header{"Authorization": {"Bearer " + accessToken}}
 	}
 
 	return u.copy(ctx, app, user, user, hash, p.AvatarURL, header)

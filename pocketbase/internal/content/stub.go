@@ -48,7 +48,7 @@ type node struct {
 }
 
 func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, error) {
-	return json.Marshal(paragraphs(markdown, func(p string) []node { return []node{{Type: "text", Text: p}} }))
+	return json.Marshal(paragraphs(markdown, stubInline))
 }
 
 func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts MarkdownOptions) (string, error) {
