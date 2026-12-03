@@ -109,14 +109,15 @@ var (
 
 // readableDocuments is Document.findAllWithCtx for the given ids: the live
 // documents among them that the actor can read, drafts included only with
-// includeDrafts, in the order of ids.
+// includeDrafts and only the actor's own or ones they are a member of, in
+// the order of ids.
 func readableDocuments(r *service.Request, ids []string, includeDrafts bool) ([]*policy.Document, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	scope := published
 	if includeDrafts {
-		scope = notTemplate
+		scope = dbx.And(notTemplate, policy.VisibleDrafts(r.Actor.ID()))
 	}
 	var recs []*core.Record
 	err := r.E.App.RecordQuery("documents").AndWhere(dbx.And(

@@ -122,7 +122,8 @@ type query struct {
 	where []dbx.Expression
 
 	// includeDrafts drops the default scope's published and trial
-	// conditions. Templates stay out.
+	// conditions, and shows drafts only to their creator and members
+	// (policy.VisibleDrafts). Templates stay out.
 	includeDrafts bool
 
 	// withDeleted is paranoid: false, for deleted documents and documents
@@ -141,7 +142,11 @@ type query struct {
 func (q query) conditions(actor *policy.Actor) dbx.Expression {
 	access := q.access
 	if access == nil {
+		// Document.withAccess.
 		access = policy.AccessibleDocuments(actor, q.withDeleted)
+		if q.includeDrafts {
+			access = dbx.And(access, policy.VisibleDrafts(actor.ID()))
+		}
 	}
 	conds := append([]dbx.Expression{access}, q.where...)
 	if q.includeDrafts {
@@ -221,16 +226,6 @@ func orderBy(table, column, direction string) []string {
 		return []string{col + " = '' " + direction, col + " " + direction}
 	}
 	return []string{col + " " + direction}
-}
-
-// readable is a published document, or a draft the user may see
-// (draftVisibilityClauses): their own, or one they are a member of.
-func readable(userID string) dbx.Expression {
-	return dbx.Or(isPublished, draftVisible(userID))
-}
-
-func draftVisible(userID string) dbx.Expression {
-	return dbx.Or(dbx.HashExp{"documents.createdById": userID}, policy.MembershipDocuments(userID))
 }
 
 // inValues is an expression whose text holds "{in}", each replaced by
