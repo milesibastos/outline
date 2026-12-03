@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/pocketbase/pocketbase/core"
 	pbauth "github.com/pocketbase/pocketbase/tools/auth"
 	"golang.org/x/oauth2"
 )
@@ -26,9 +27,24 @@ var azureSpec = providerSpec{
 	// As in the plugin, a person from a tenant the workspace is not
 	// connected to can still sign in to an existing user by email.
 	allowEmailMatch: true,
+	oauthClient:     true,
+	refreshURL:      azureRefreshURL,
 	authOptions:     []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
 	fetchExtra:      fetchAzureExtra,
 	shape:           shapeAzure,
+}
+
+// azureRefreshURL is the token endpoint AzureClient.rotateToken uses: on
+// premises, that of the workspace's tenant. The Node client reads the tenant
+// from the access token's "tid" claim; it is also the provider id of the
+// workspace's authentication provider, which is used here, as access tokens
+// are not always JWTs.
+func azureRefreshURL(cfg Config, provider *core.Record) string {
+	tid := provider.GetString("providerId")
+	if cfg.CloudHosted || tid == "" {
+		return ""
+	}
+	return "https://login.microsoftonline.com/" + url.PathEscape(tid) + "/oauth2/v2.0/token"
 }
 
 // Keys under which fetchAzureExtra adds to the Graph profile.

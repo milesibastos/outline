@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -192,6 +193,31 @@ func (b Body) OneOf(key string, values ...string) (string, bool, error) {
 		}
 	}
 	return "", false, ValidationError("%s: must be one of %s", key, strings.Join(values, ", "))
+}
+
+// Enum returns a string key that must be one of values when it is set, as
+// z.enum(values).optional(): null is refused too, unless nullish
+// (.nullish()). Errors carry zod's message. ok is false when the key is
+// missing or null.
+func (b Body) Enum(key string, nullish bool, values ...string) (v string, ok bool, err error) {
+	v, ok, err = Get[string](b, key)
+	if err != nil || ok && !slices.Contains(values, v) || !nullish && b.IsNull(key) {
+		return "", false, ValidationError("%s: %s", key, EnumMessage(values))
+	}
+	return v, ok, nil
+}
+
+// EnumMessage is zod's message for a value outside values. zod quotes each
+// value as is, without escaping, and words a one-value enum differently.
+func EnumMessage(values []string) string {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = `"` + v + `"`
+	}
+	if len(quoted) == 1 {
+		return "Invalid input: expected " + quoted[0]
+	}
+	return "Invalid option: expected one of " + strings.Join(quoted, "|")
 }
 
 // Pagination is the Node server's pagination middleware state.
