@@ -330,12 +330,42 @@ func updateChanges(rec, orig *core.Record) *Changes {
 		}
 		name := f.GetName()
 		now, before := rec.Get(name), orig.Get(name)
-		if !equal(now, before) {
-			c.Attributes[name] = now
-			c.Previous[name] = before
+		if equal(now, before) {
+			continue
 		}
+		if a, b, ok := objects(now, before); ok {
+			now, before = changedKeys(a, b), changedKeys(b, a)
+		}
+		c.Attributes[name] = now
+		c.Previous[name] = before
 	}
 	return orNil(c)
+}
+
+// objects decodes two JSON values that are objects. null is an empty
+// object, as Outline's object columns default to {}.
+func objects(x, y any) (a, b map[string]any, ok bool) {
+	decode := func(v any) (map[string]any, bool) {
+		raw, _ := json.Marshal(v)
+		m := map[string]any{}
+		return m, string(raw) == "null" || json.Unmarshal(raw, &m) == nil
+	}
+	a, okA := decode(x)
+	b, okB := decode(y)
+	return a, b, okA && okB
+}
+
+// changedKeys is the part of object a whose keys differ from b's: as in
+// Outline's changeset, a changed object field lists only the keys that
+// changed.
+func changedKeys(a, b map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || !equal(v, w) {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // skippedChanges are the fields Outline marks @SkipChangeset, by

@@ -47,6 +47,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
+		setDeletedBy(e)
 		if d.GetBool("template") {
 			return e.Next()
 		}
@@ -154,16 +155,27 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 	return nil
 }
 
-// onDestroy is what ParanoidModel and Document's BeforeDestroy hooks do
-// when a document is soft-deleted: deletedById records the actor, replacing
-// any earlier deleter, and the document's pins are removed.
+// setDeletedBy is ParanoidModel's BeforeDestroy and BeforeRestore hooks, for
+// documents and templates: a soft delete records the actor as deletedById,
+// replacing any earlier deleter, and a restore clears it.
+func setDeletedBy(e *core.RecordEvent) {
+	deleted, wasDeleted := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
+	switch {
+	case deleted && !wasDeleted:
+		if actor, ok := reqctx.ActorFrom(e.Context); ok {
+			e.Record.Set("deletedById", actor.UserID)
+		}
+	case !deleted && wasDeleted:
+		e.Record.Set("deletedById", "")
+	}
+}
+
+// onDestroy is Document's BeforeDestroy hook: when a document is
+// soft-deleted, its pins are removed.
 func onDestroy(e *core.RecordEvent) error {
 	d, orig := e.Record, e.Record.Original()
 	if d.GetString("deletedAt") == "" || orig.GetString("deletedAt") != "" {
 		return nil
-	}
-	if actor, ok := reqctx.ActorFrom(e.Context); ok {
-		d.Set("deletedById", actor.UserID)
 	}
 	var pins []*core.Record
 	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": d.Id}).All(&pins); err != nil {

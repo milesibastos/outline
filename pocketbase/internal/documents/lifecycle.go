@@ -474,9 +474,8 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 	}
 
 	if d.GetString("deletedAt") != "" {
-		// ParanoidModel's BeforeRestore hook clears the deleting user.
+		// The documents' update hook clears the deleting user.
 		d.Set("deletedAt", "")
-		d.Set("deletedById", "")
 		d.Set("deprecatedReason", "")
 		d.Set("outlineCollectionId", c.Id)
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d); err != nil {
