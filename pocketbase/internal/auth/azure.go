@@ -26,6 +26,7 @@ var azureSpec = providerSpec{
 	// As in the plugin, a person from a tenant the workspace is not
 	// connected to can still sign in to an existing user by email.
 	allowEmailMatch: true,
+	oauthClient:     true,
 	authOptions:     []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "select_account")},
 	fetchExtra:      fetchAzureExtra,
 	shape:           shapeAzure,

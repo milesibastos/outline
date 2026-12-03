@@ -48,8 +48,10 @@ type fakeIdP struct {
 	// in the id_token.
 	sparse bool
 
-	// refresh is the refresh token /token returns, if any.
-	refresh string
+	// refresh is the refresh token /token returns, if any. It can be
+	// exchanged for a new access token while it is in refreshes.
+	refresh   string
+	refreshes map[string]identity
 
 	// fail makes a path answer with a status, as a provider that is down.
 	fail       map[string]int
@@ -60,6 +62,7 @@ type fakeIdP struct {
 
 func newIdP(t *testing.T) *fakeIdP {
 	idp := &fakeIdP{
+		refreshes:  map[string]identity{},
 		codes:      map[string]identity{},
 		challenges: map[string]string{},
 		tokens:     map[string]identity{},
@@ -89,6 +92,19 @@ func newIdP(t *testing.T) *fakeIdP {
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		idp.mu.Lock()
 		defer idp.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			who, ok := idp.refreshes[r.PostForm.Get("refresh_token")]
+			if !ok || r.PostForm.Get("client_secret") != "secret" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+				return
+			}
+			token := "refreshed-" + r.PostForm.Get("refresh_token")
+			idp.tokens[token] = who
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": 3600})
+			return
+		}
 		who, ok := idp.codes[code]
 		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != idp.challenges[code] {
 			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
@@ -104,8 +120,8 @@ func newIdP(t *testing.T) *fakeIdP {
 		}
 		if idp.refresh != "" {
 			res["refresh_token"] = idp.refresh
+			idp.refreshes[idp.refresh] = who
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +162,12 @@ type env struct {
 
 func setup(t *testing.T, cfg auth.Config) *env {
 	t.Helper()
+	return setupWithQueue(t, cfg, nil)
+}
+
+// setupWithQueue is setup with q as the sign-ins' queue.
+func setupWithQueue(t *testing.T, cfg auth.Config, q auth.Queue) *env {
+	t.Helper()
 	if cfg.SecretKey == "" {
 		cfg.SecretKey = "test-secret"
 	}
@@ -161,7 +183,7 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	e := &env{t: t, app: app, idp: idp}
 	e.configureOIDC(nil)
 
-	auth.Register(app, cfg, nil)
+	auth.Register(app, cfg, q)
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)

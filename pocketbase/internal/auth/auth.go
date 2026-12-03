@@ -330,7 +330,7 @@ func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
 // startSession sets the session cookie for the account in the workspace and
 // sends the browser to the workspace. service names the sign-in method.
 func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record, service string) error {
-	sessionToken, err := NewSessionToken(account, team.Id)
+	sessionToken, err := newSessionToken(account, team.Id, service)
 	if err != nil {
 		return err
 	}

@@ -411,6 +411,9 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 		}
 		return err
 	}
+
+	// Revoke the session if the user also has SSO and lost access there.
+	h.scheduleSSOValidation(e.App, user.Id)
 	return h.startSession(e, account, team, "passkeys")
 }
 

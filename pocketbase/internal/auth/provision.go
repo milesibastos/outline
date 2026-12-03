@@ -17,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
@@ -155,6 +156,12 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 			}
 		}
 
+		if q != nil && !emailMatchOnly && p.AccessToken != "" && groupsync.Enabled(provider) {
+			if err := scheduleGroupSync(tx, q, user, provider, p.Subject); err != nil {
+				return err
+			}
+		}
+
 		// A user new to the workspace (just created, or an invite signing in
 		// for the first time) gets the onboarding collection when the
 		// workspace has no shared collection: always for a new workspace.
@@ -173,6 +180,19 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 		return nil, err
 	}
 	return result, nil
+}
+
+// scheduleGroupSync queues SyncUserGroupsTask for the authentication the
+// sign-in recorded, as accountProvisioner does when group sync is on for
+// the provider.
+func scheduleGroupSync(tx core.App, q Queue, user, provider *core.Record, subject string) error {
+	authentication, err := tx.FindFirstRecordByFilter("user_authentications",
+		"userId = {:user} && authenticationProviderId = {:provider} && providerId = {:subject}",
+		dbx.Params{"user": user.Id, "provider": provider.Id, "subject": subject})
+	if err != nil {
+		return err
+	}
+	return q.EnqueueWith(tx, groupsync.Task, groupsync.Props{UserAuthenticationID: authentication.Id}, jobs.Options{})
 }
 
 // provisionTeam is teamProvisioner.ts.
@@ -474,8 +494,12 @@ func signedInFields(ip string) map[string]any {
 
 // setTokens keeps the provider's tokens on the workspace's authentication,
 // as Outline uses them later (eg group sync). PocketBase itself does not
-// store them.
+// store them. A new access token counts as a validation of the person's
+// access (UserAuthentication's setValidated and updateValidated hooks).
 func setTokens(r *core.Record, p Profile) {
+	if r.IsNew() || r.GetString("accessToken") != p.AccessToken {
+		r.Set("lastValidatedAt", types.NowDateTime())
+	}
 	r.Set("accessToken", p.AccessToken)
 
 	// Providers often return a refresh token only when the person first
