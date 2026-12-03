@@ -368,12 +368,7 @@ func TestPasskeySignInWithSessionCookie(t *testing.T) {
 
 	_, options = b.csrfPost("/auth/passkeys.generateAuthenticationOptions", "{}")
 	form = a.assert(t, e.srv.URL, optionString(options, "challenge"), optionString(options, "challengeId"), handle)
-	u, _ := url.Parse(e.srv.URL)
-	for _, c := range b.Jar.Cookies(u) {
-		if c.Name == api.CSRFCookieName {
-			form.Set(api.CSRFFieldName, c.Value)
-		}
-	}
+	form.Set(api.CSRFFieldName, b.csrfToken())
 	if res, _ := b.verifyPasskey(form); res.StatusCode != http.StatusFound || !strings.HasSuffix(res.Header.Get("Location"), "/home") {
 		t.Fatalf("expected a redirect home, got %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
