@@ -178,7 +178,7 @@ func main() {
 
 	// Every request counts against RATE_LIMITER_REQUESTS per window, except
 	// on the routes with their own limit.
-	rateLimit := api.DefaultRateLimit(api.RateLimitConfigFromEnv(os.Getenv), auth.RateLimitIdentifiers(authConfig))
+	rateLimit := api.DefaultRateLimit(api.RateLimits(), auth.RateLimitIdentifiers(authConfig))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		se.Router.Bind(rateLimit)
 		return se.Next()

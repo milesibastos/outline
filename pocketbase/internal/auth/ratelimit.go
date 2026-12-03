@@ -35,14 +35,16 @@ func RateLimitIdentifiers(cfg Config) func(e *core.RequestEvent) []string {
 		case strings.HasPrefix(token, OAuthAccessTokenPrefix) || isAPIKey(token):
 			return []string{ip, CredentialRateLimitKey(token)}
 		}
-		userID, ok, err := cache.GetOrSet(users, security.SHA256(token), rateLimitUserTTL, func() (string, bool, error) {
+		// A token that does not verify is remembered for a minute, so that
+		// replaying it does not cost a lookup per request.
+		userID, _, _ := cache.GetOrSetTTL(users, security.SHA256(token), func() (string, time.Duration, bool, error) {
 			s, err := UserForToken(e.App, cfg, token, requestHost(e))
 			if err != nil {
-				return "", false, nil
+				return "", time.Minute, true, nil
 			}
-			return s.User.Id, true, nil
+			return s.User.Id, rateLimitUserTTL, true, nil
 		})
-		if err != nil || !ok {
+		if userID == "" {
 			return []string{ip}
 		}
 		return []string{userID}

@@ -51,8 +51,9 @@ func RateLimitConfigFromEnv(getenv func(string) string) RateLimitConfig {
 	return cfg
 }
 
-// rateLimitConfig is the configuration of the routes' limits.
-var rateLimitConfig = sync.OnceValue(func() RateLimitConfig { return RateLimitConfigFromEnv(os.Getenv) })
+// RateLimits is the configuration of the rate limits, read from the
+// environment once.
+var RateLimits = sync.OnceValue(func() RateLimitConfig { return RateLimitConfigFromEnv(os.Getenv) })
 
 // RateLimit returns a middleware that allows each key at most requests
 // requests per window, like the rateLimiter middleware of the Node server:
@@ -62,7 +63,7 @@ var rateLimitConfig = sync.OnceValue(func() RateLimitConfig { return RateLimitCo
 //
 // Counts are kept in memory, so each server process limits on its own.
 func RateLimit(requests int, window time.Duration, key func(e *core.RequestEvent) string) *hook.Handler[*core.RequestEvent] {
-	return routeRateLimit(rateLimitConfig(), requests, window, key)
+	return routeRateLimit(RateLimits(), requests, window, key)
 }
 
 func routeRateLimit(cfg RateLimitConfig, requests int, window time.Duration, key func(e *core.RequestEvent) string) *hook.Handler[*core.RequestEvent] {

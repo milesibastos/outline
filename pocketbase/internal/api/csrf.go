@@ -57,14 +57,7 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 			if _, err := rand.Read(raw); err != nil {
 				return err
 			}
-			e.SetCookie(&http.Cookie{
-				Name:     name,
-				Value:    hex.EncodeToString(raw) + "." + signCSRF(raw, secret),
-				Path:     "/",
-				HttpOnly: false,
-				Secure:   IsSecure(e),
-				SameSite: http.SameSiteLaxMode,
-			})
+			e.SetCookie(csrfCookie(e, hex.EncodeToString(raw)+"."+signCSRF(raw, secret)))
 			return e.Next()
 		},
 	}
@@ -74,15 +67,22 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 // CSRF cookie, so that the next safe request mints a fresh token. Call it
 // when the session changes hands, on sign-in and sign-out.
 func ClearCSRFCookie(e *core.RequestEvent) {
-	e.SetCookie(&http.Cookie{
+	c := csrfCookie(e, "")
+	c.Expires = time.Unix(0, 0)
+	e.SetCookie(c)
+}
+
+// csrfCookie is the CSRF cookie of the request with a value, readable by
+// the web client.
+func csrfCookie(e *core.RequestEvent, value string) *http.Cookie {
+	return &http.Cookie{
 		Name:     csrfCookieName(e),
-		Value:    "",
+		Value:    value,
 		Path:     "/",
-		Expires:  time.Unix(0, 0),
 		HttpOnly: false,
 		Secure:   IsSecure(e),
 		SameSite: http.SameSiteLaxMode,
-	})
+	}
 }
 
 // BindCSRFToken binds AttachCSRFToken to every route of r once, however many

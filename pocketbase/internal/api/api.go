@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"regexp"
 	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -190,17 +189,14 @@ func KnownError(err error) *Error {
 
 	// As apiErrorHandler: a missing row or file, or an error that says so,
 	// is a 404, and an error that says it is an authorization error is one.
-	case errors.Is(err, sql.ErrNoRows), errors.Is(err, fs.ErrNotExist), notFoundMessage.MatchString(err.Error()):
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, fs.ErrNotExist):
 		return NotFoundError().(*Error)
-	case authorizationMessage.MatchString(err.Error()):
+	}
+	switch msg := strings.ToLower(err.Error()); {
+	case strings.Contains(msg, "not found"):
+		return NotFoundError().(*Error)
+	case strings.Contains(msg, "authorization error"):
 		return AuthorizationError().(*Error)
 	}
 	return nil
 }
-
-// notFoundMessage and authorizationMessage match the messages of the
-// errors that apiErrorHandler turns into API errors.
-var (
-	notFoundMessage      = regexp.MustCompile(`(?i)not found`)
-	authorizationMessage = regexp.MustCompile(`(?i)authorization error`)
-)

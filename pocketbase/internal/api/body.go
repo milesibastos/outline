@@ -279,10 +279,10 @@ func paginationParam(query string, body json.RawMessage) (n int, set, ok bool) {
 		return 0, false, false
 	}
 
-	// Number() of a string: decimal, with an exponent, or a 0x, 0o or 0b
-	// integer, around whitespace.
+	// Number() of a decimal string, with an exponent, around whitespace.
+	// The 0x, 0o and 0b integers Number() also reads are refused.
 	trimmed := strings.TrimSpace(raw)
-	if _, err := strconv.ParseFloat(trimmed, 64); err != nil && !prefixedInt(trimmed) {
+	if _, err := strconv.ParseFloat(trimmed, 64); err != nil {
 		return 0, true, false
 	}
 
@@ -303,15 +303,6 @@ func paginationParam(query string, body json.RawMessage) (n int, set, ok bool) {
 		n = -n
 	}
 	return n, true, true
-}
-
-// prefixedInt reports whether s is an unsigned 0x, 0o or 0b integer.
-func prefixedInt(s string) bool {
-	if len(s) < 2 || s[0] != '0' || !strings.ContainsRune("xXoObB", rune(s[1])) {
-		return false
-	}
-	_, err := strconv.ParseUint(s, 0, 64)
-	return err == nil
 }
 
 // Page returns the pagination with the total, for a response.
