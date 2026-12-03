@@ -85,9 +85,10 @@ func TestMap(t *testing.T) {
 		used[r] = append(used[r], candidates(f)...)
 	}
 	for _, r := range m.Rules {
-		// A broad todo default (dir/**) may be left with nothing to do once
-		// every file is triaged: it waits for new upstream files.
-		if r.Status == Todo && strings.HasSuffix(r.Pattern, "/**") {
+		// A broad todo default (a top-level dir/**) may be left with nothing
+		// to do once every file is triaged: it waits for new upstream files.
+		// A todo rule for a subdirectory is still checked.
+		if dir, ok := strings.CutSuffix(r.Pattern, "/**"); ok && r.Status == Todo && !strings.Contains(dir, "/") {
 			continue
 		}
 		if len(used[r]) == 0 {

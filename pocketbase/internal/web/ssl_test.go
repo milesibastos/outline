@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,25 @@ func TestSSLCertificate(t *testing.T) {
 		other, _ := selfSigned(t)
 		if _, err := SSLCertificate(t.TempDir(), vars(map[string]string{"SSL_KEY": b64(other), "SSL_CERT": b64(cert)})); err == nil {
 			t.Fatal("expected an error")
+		}
+	})
+
+	t.Run("an error for a variable that is not base64", func(t *testing.T) {
+		// Quotes kept by an env file must not silently serve plain HTTP.
+		_, err := SSLCertificate(t.TempDir(), vars(map[string]string{"SSL_KEY": `"` + b64(key) + `"`, "SSL_CERT": b64(cert)}))
+		if err == nil || !strings.Contains(err.Error(), "SSL_KEY") {
+			t.Fatalf("expected an SSL_KEY error, got %v", err)
+		}
+	})
+
+	t.Run("names the files of a pair that does not match", func(t *testing.T) {
+		root := t.TempDir()
+		other, _ := selfSigned(t)
+		_ = os.WriteFile(filepath.Join(root, "private.key"), other, 0o600)
+		_ = os.WriteFile(filepath.Join(root, "public.cert"), cert, 0o600)
+		_, err := SSLCertificate(root, vars(nil))
+		if err == nil || strings.Contains(err.Error(), "SSL_KEY") || !strings.Contains(err.Error(), "private.key") {
+			t.Fatalf("expected an error naming the files, got %v", err)
 		}
 	})
 }

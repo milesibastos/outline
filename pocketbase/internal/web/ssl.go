@@ -27,32 +27,47 @@ var (
 // SSLCertificate is getSSLOptions: the certificate to serve HTTPS with, from
 // SSL_KEY and SSL_CERT (base64 PEM) or else the key and certificate files
 // in root. It is nil when either the key or the certificate is missing, as
-// Outline then serves HTTP.
+// Outline then serves HTTP. A variable that is set but is not base64 is an
+// error, rather than a silent fall back to plain HTTP.
 func SSLCertificate(root string, getenv func(string) string) (*tls.Certificate, error) {
-	key := sslPEM(getenv("SSL_KEY"), root, sslKeyFiles)
-	cert := sslPEM(getenv("SSL_CERT"), root, sslCertFiles)
+	key, keyFrom, err := sslPEM("SSL_KEY", getenv, root, sslKeyFiles)
+	if err != nil {
+		return nil, err
+	}
+	cert, certFrom, err := sslPEM("SSL_CERT", getenv, root, sslCertFiles)
+	if err != nil {
+		return nil, err
+	}
 	if key == nil || cert == nil {
 		return nil, nil
 	}
 	c, err := tls.X509KeyPair(cert, key)
 	if err != nil {
-		return nil, fmt.Errorf("SSL_KEY and SSL_CERT: %w", err)
+		return nil, fmt.Errorf("the SSL key (%s) and certificate (%s): %w", keyFrom, certFrom, err)
 	}
 	return &c, nil
 }
 
-// sslPEM is the PEM of encoded, a base64 value decoded as Buffer.from
-// does, or else of the first of names in root that is not empty.
-func sslPEM(encoded, root string, names []string) []byte {
-	if pem, err := files.DecodeBase64(encoded, math.MaxInt32); err == nil && len(pem) > 0 {
-		return pem
-	}
-	for _, name := range names {
-		if data, err := os.ReadFile(filepath.Join(root, name)); err == nil && len(data) > 0 {
-			return data
+// sslPEM is the PEM of the variable, a base64 value decoded as Buffer.from
+// does, or else of the first of names in root that is not empty, with where
+// it was read from.
+func sslPEM(variable string, getenv func(string) string, root string, names []string) ([]byte, string, error) {
+	if encoded := getenv(variable); encoded != "" {
+		pem, err := files.DecodeBase64(encoded, math.MaxInt32)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s is not base64: %w", variable, err)
+		}
+		if len(pem) > 0 {
+			return pem, variable, nil
 		}
 	}
-	return nil
+	for _, name := range names {
+		path := filepath.Join(root, name)
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+			return data, path, nil
+		}
+	}
+	return nil, "", nil
 }
 
 // RegisterSSL serves HTTPS on serve's --http address when SSL_KEY and

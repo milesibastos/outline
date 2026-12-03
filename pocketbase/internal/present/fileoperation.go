@@ -39,6 +39,7 @@ func FileOperations(app core.App, ops []*core.Record) ([]map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
+
 	// The document only names an operation without a named collection.
 	var documentIDs []string
 	for _, op := range ops {
@@ -68,6 +69,7 @@ func FileOperationName(op, collection, document *core.Record) string {
 	if document != nil {
 		return content.DisplayTitle(document)
 	}
+
 	// path.basename("") is "", where path.Base("") is ".".
 	if key := op.GetString("key"); key != "" {
 		return path.Base(key)

@@ -274,7 +274,11 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 			"state":               im.state,
 			"sourceMetadata":      im.metadata,
 		})
-		if d, err = insert(r, tx, d, to.publish, nil); err != nil {
+
+		// documentCreator publishes without an index, which
+		// Document.publish defaults to 0: the top of its siblings.
+		index := 0
+		if d, err = insert(r, tx, d, to.publish, &index); err != nil {
 			return err
 		}
 		id = d.Id

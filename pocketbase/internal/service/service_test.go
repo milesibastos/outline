@@ -79,3 +79,16 @@ func TestCSRFOnlyOnRoutesThatChangeData(t *testing.T) {
 		}
 	}
 }
+
+// A call dispatched from a browser's request, such as the onboarding guides
+// created at sign-in, still answers errors as JSON, which its caller reads.
+func TestDispatchAsksForJSON(t *testing.T) {
+	parent := httptest.NewRequest(http.MethodGet, "/auth/email.callback", nil)
+	parent.Header.Set("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+	var accept string
+	mux := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { accept = r.Header.Get("Accept") })
+	service.Dispatch(parent, mux, "documents.create", []byte("{}"), nil)
+	if accept != "application/json" {
+		t.Fatalf("dispatched with Accept %q", accept)
+	}
+}
