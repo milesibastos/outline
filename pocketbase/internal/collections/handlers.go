@@ -5,6 +5,7 @@ package collections
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +22,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
-	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -367,42 +367,28 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 
 	var created *core.Record
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		c, err := records.NewIn(tx, collectionsName)
-		if err != nil {
-			return err
-		}
-		c.Load(map[string]any{
+		values := map[string]any{
 			"name":               name,
 			"icon":               icon,
 			"color":              color,
-			"teamId":             r.Actor.TeamID(),
-			"createdById":        r.Actor.ID(),
 			"permission":         permission,
 			"sharing":            sharing,
 			"sort":               sort,
 			"templateManagement": templateManagement,
-			"urlId":              urls.NewURLID(),
-		})
-		c.Load(fields)
+		}
+		maps.Copy(values, fields)
 		if commentingSet {
-			c.Set("commenting", commenting)
+			values["commenting"] = commenting
 		}
 		if index != "" {
-			index, err = removeIndexCollision(tx, r.Actor.TeamID(), index, "")
-		} else {
-			var first string
-			if first, err = firstIndex(tx, r.Actor.TeamID()); err == nil {
-				index, err = fractional.Between("", first)
+			index, err := removeIndexCollision(tx, r.Actor.TeamID(), index, "")
+			if err != nil {
+				return err
 			}
+			values["index"] = index
 		}
+		c, err := insert(r, tx, values)
 		if err != nil {
-			return err
-		}
-		c.Set("index", index)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
-			return err
-		}
-		if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 
@@ -488,45 +474,26 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		if err := validateName(name); err != nil {
 			return err
 		}
-		d, err := records.NewIn(tx, collectionsName)
-		if err != nil {
-			return err
-		}
 		var meta map[string]any
 		_ = c.UnmarshalJSONField("sourceMetadata", &meta)
 		if meta == nil {
 			meta = map[string]any{}
 		}
 		meta["originalCollectionId"] = c.Id
-		d.Load(map[string]any{
+		d, err := insert(r, tx, map[string]any{
 			"name":               name,
 			"content":            c.Get("content"),
 			"description":        c.GetString("description"),
 			"icon":               c.GetString("icon"),
 			"color":              c.GetString("color"),
-			"teamId":             r.Actor.TeamID(),
-			"createdById":        r.Actor.ID(),
 			"permission":         c.GetString("permission"),
 			"sharing":            c.GetBool("sharing"),
 			"sort":               c.Get("sort"),
 			"commenting":         c.Get("commenting"),
 			"templateManagement": c.GetString("templateManagement"),
 			"sourceMetadata":     meta,
-			"urlId":              urls.NewURLID(),
 		})
-		first, err := firstIndex(tx, r.Actor.TeamID())
 		if err != nil {
-			return err
-		}
-		index, err := fractional.Between("", first)
-		if err != nil {
-			return err
-		}
-		d.Set("index", index)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
-			return err
-		}
-		if err := EnsureManager(r.Ctx, tx, d.Id, r.Actor.ID()); err != nil {
 			return err
 		}
 		duplicated = d
