@@ -160,3 +160,12 @@ func EncodeURI(s string) string {
 	}
 	return b.String()
 }
+
+// containsURLPattern is the pattern of containsUrl in shared/utils/urls.ts.
+// The negated class is JavaScript's \s, which also covers Unicode spaces;
+// Go's \s is ASCII only.
+var containsURLPattern = regexp.MustCompile(`(www\.|file:|http:|https:)[^\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+\w`)
+
+// ContainsURL is containsUrl: whether text holds something that looks like
+// a URL, which the NotContainsUrl validator rejects in names.
+func ContainsURL(text string) bool { return containsURLPattern.MatchString(text) }

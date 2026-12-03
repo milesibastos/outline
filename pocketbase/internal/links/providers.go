@@ -113,7 +113,8 @@ func clearUnfurls(teamID string) {
 
 // clearUnfurlsOnChange drops a team's cached unfurls, which may be stale,
 // when an embed integration is created or deleted, as
-// IntegrationCreatedProcessor and IntegrationDeletedProcessor do.
+// IntegrationCreatedProcessor and IntegrationDeletedProcessor do, or when
+// its authentication or settings change.
 func clearUnfurlsOnChange(app core.App) {
 	clearEmbed := func(e *core.RecordEvent) error {
 		if e.Record.GetString("type") == policy.IntegrationTypeEmbed {
@@ -124,9 +125,15 @@ func clearUnfurlsOnChange(app core.App) {
 	app.OnRecordAfterCreateSuccess(integrations.Collection).BindFunc(clearEmbed)
 	app.OnRecordAfterDeleteSuccess(integrations.Collection).BindFunc(clearEmbed)
 	app.OnRecordAfterUpdateSuccess(integrations.Collection).BindFunc(func(e *core.RecordEvent) error {
-		// integrations.delete marks the integration deleted.
-		if e.Record.GetString("deletedAt") != "" && e.Record.Original().GetString("deletedAt") == "" {
-			return clearEmbed(e)
+		// integrations.delete marks the integration deleted, and the GitLab
+		// and Gitea callbacks complete the integration their connect made
+		// (IntegrationCreatedProcessor in Node): either changes what the
+		// providers answer.
+		was := e.Record.Original()
+		for _, field := range []string{"deletedAt", "authenticationId", "settings"} {
+			if e.Record.GetString(field) != was.GetString(field) {
+				return clearEmbed(e)
+			}
 		}
 		return e.Next()
 	})

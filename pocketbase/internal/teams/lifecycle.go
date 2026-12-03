@@ -246,7 +246,7 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 
 		// The sign-in is recorded in the same transaction, as in Node, so a
 		// failed sign-in leaves no workspace that refuses a second attempt.
-		account, err = auth.RecordSignIn(tx, e, user, team, "email")
+		account, err = auth.RecordSignIn(tx, e, h.cfg, h.deps.Events, user, team, "email")
 		return err
 	})
 	if err != nil {

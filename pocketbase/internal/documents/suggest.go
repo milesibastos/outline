@@ -15,7 +15,7 @@ import (
 // updated first. The query stops when ctx is done.
 func SearchTitles(ctx context.Context, r *service.Request, text string, offset, limit int) ([]*policy.Document, error) {
 	q := query{
-		where: []dbx.Expression{dbx.HashExp{"documents.archivedAt": ""}},
+		where: []dbx.Expression{notArchived},
 		order: orderBy(documentsName, "updatedAt", "DESC"),
 	}
 	if text != "" {
