@@ -80,7 +80,7 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	webConfig := web.ConfigFromEnv(authConfig)
-	auth.Register(app, authConfig)
+	auth.Register(app, authConfig, queue)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)

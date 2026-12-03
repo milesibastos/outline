@@ -202,6 +202,49 @@ func (e *env) addInvitedBob(teamID string) {
 	}
 }
 
+// An invited user's first sign-in by email accepts the invite, as in
+// email.ts: whoever invited them is told, once.
+func TestEmailSignInAcceptsInvite(t *testing.T) {
+	e := setup(t, auth.Config{})
+	box := e.enableEmail()
+	e.browser().signIn(ada)
+	team := onlyRecord(t, e.app, "teams", nil)
+	inviter := onlyRecord(t, e.app, "users", nil)
+	e.addInvitedBob(team.Id)
+	bob := onlyRecord(t, e.app, "users", dbx.HashExp{"email": "bob@acme.com"})
+	bob.Set("invitedById", inviter.Id)
+	if err := e.app.Save(bob); err != nil {
+		t.Fatal(err)
+	}
+
+	signIn := func() {
+		t.Helper()
+		b := e.browser()
+		if status, data := b.postBody("/auth/email", `{"email":"bob@acme.com"}`); status != 200 || data["success"] != true {
+			t.Fatalf("unexpected answer %d %v", status, data)
+		}
+		link := linkPattern.FindString(box.next(t).Message.Text)
+		if loc := b.openLink(link); loc != "/home" {
+			t.Fatalf("expected /home, got %q", loc)
+		}
+	}
+	signIn()
+	sent := box.next(t)
+	if len(sent.Message.To) != 1 || sent.Message.To[0].Address != "ada@acme.com" || !strings.Contains(sent.Message.Subject, "Bob has joined") {
+		t.Fatalf("unexpected email to %v: %q", sent.Message.To, sent.Message.Subject)
+	}
+
+	// Bob is no longer an invite, so a second sign-in tells no one: the next
+	// email is the link Bob asks for next, not another InviteAcceptedEmail.
+	signIn()
+	if status, _ := e.browser().postBody("/auth/email", `{"email":"bob@acme.com"}`); status != 200 {
+		t.Fatalf("unexpected answer %d", status)
+	}
+	if sent := box.next(t); sent.Message.To[0].Address != "bob@acme.com" || linkPattern.FindString(sent.Message.Text) == "" {
+		t.Fatalf("unexpected email to %v: %q", sent.Message.To, sent.Message.Subject)
+	}
+}
+
 // postCallback posts form to the email callback, as the page the link
 // opens does, and returns where the app redirects.
 func (b *browser) postCallback(form url.Values) *http.Response {

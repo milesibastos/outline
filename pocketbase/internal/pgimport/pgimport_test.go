@@ -251,7 +251,7 @@ func TestImport(t *testing.T) {
 		}
 
 		// Ada signs in to the first workspace as before the import.
-		res, err := auth.Provision(app, auth.Config{}, ids.teams[0], auth.Profile{
+		res, err := auth.Provision(app, auth.Config{}, nil, ids.teams[0], auth.Profile{
 			Provider: "google", ProviderDisplayName: "Google", ProviderID: "example.com",
 			Subject: "g-1", Email: "Ada@Example.com", EmailVerified: true, Name: "Ada",
 		}, "127.0.0.1")
