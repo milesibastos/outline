@@ -57,6 +57,17 @@ ported  server/models/helpers/IntegrationHelper.ts  pocketbase/internal/web/work
 partial server/models/{UserMembership,GroupMembership}.ts pocketbase/internal/policy pocketbase/internal/collections pocketbase/internal/documents pocketbase/internal/users # memberships that grant access; users lists them and lowers them on demotion
 ported  server/models/IntegrationAuthentication.ts  pocketbase/internal/integrations/authentications.go # @Encrypted columns and refreshTokenIfNeeded
 partial server/models/{Group,GroupUser}.ts          pocketbase/internal/groups pocketbase/internal/events pocketbase/internal/present # validation, filterByMember (groups.list userId), memberCount (present.Groups), touching updatedAt, namespace and modelId of member events
+partial server/models/validators/**                pocketbase/internal/webhooks/subscriptions.go pocketbase/internal/oauth/model.go # IsUrl is the webhook url check, IsUrlList is validateRedirectURIs; the other validators are checks of the package that ports each model
+ported  server/models/helpers/AttachmentHelper.ts   pocketbase/internal/files # getKey is AttachmentKey (the name stays one key segment), presetToAcl is Config.ACL, addToArchive is Archive.Attachment
+partial server/models/helpers/HTMLHelper.ts         pocketbase/internal/documents/export.go server/sidecar/emails.ts # inlineImage; inlineCSS runs in the sidecar for emails
+ported  server/models/helpers/ImageHelper.ts        pocketbase/internal/files/creator.go # DetectImageType
+partial server/models/helpers/TextHelper.ts         pocketbase/internal/present/public.go pocketbase/internal/files/fromurl.go # attachmentsToSignedUrls is Presenter.SignText; images are copied to attachments on import (CopyToAttachments), not yet on documents.create, documents.update or comments
+partial server/models/Notification.ts               pocketbase/internal/notifications pocketbase/internal/mail/email.go # emailReferences and emailMessageId are in mail
+partial server/models/FileOperation.ts              pocketbase/internal/fileoperations # createExport and getExportKey; findByPk's options are Sequelize's
+partial server/models/View.ts                       pocketbase/internal/views # incrementOrCreate and findByDocument
+partial server/models/WebhookSubscription.ts        pocketbase/internal/webhooks # matchEvent, url validation, and findEnabledByTeamId without the Redis cache
+ported  server/models/SearchQuery.ts                pocketbase/internal/documents/search.go pocketbase/internal/documents/search_for_user.go # record and create
+ported  server/models/DocumentInsight.ts            pocketbase/internal/cleanup/insights.go # rollupPeriod, for all documents at once rather than by UUID range
 
 dropped server/storage/{database,redis,LockHelper,transaction,requestContext,utils}.ts # Postgres and Redis plumbing; PocketBase transactions replace it (see internal/repo)
 partial server/storage/QueryHelper.ts               pocketbase/internal/groups # likeContains (containsText); the rest is Sequelize plumbing

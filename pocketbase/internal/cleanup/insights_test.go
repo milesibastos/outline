@@ -71,6 +71,112 @@ func (f *fixture) rollup(t *testing.T) {
 	}
 }
 
+// --- DocumentInsight.test.ts ------------------------------------------------
+
+// Ports DocumentInsight.rollupPeriod's tests. Node splits each run into
+// document UUID ranges ("skips documents outside the partition UUID range"),
+// which this SQLite port has no use for: it rolls up every document at once.
+func TestDocumentInsightRollupPeriod(t *testing.T) {
+	rollup := func(t *testing.T, f *fixture, start time.Time, days int, period string) int {
+		t.Helper()
+		n, err := cleanup.RollupPeriod(f.app, start.UTC().Truncate(day), days, period)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// weekStart is the Monday (UTC) of the ISO week 60 days ago.
+	weekStart := func(f *fixture) time.Time {
+		d := f.ago(60 * day).UTC().Truncate(day)
+		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+	}
+
+	t.Run("writes nothing when no source activity exists in the window", func(t *testing.T) {
+		f := setup(t)
+		f.document(t, nil)
+		if n := rollup(t, f, f.ago(day), 1, "day"); n != 0 {
+			t.Fatalf("%d upserted", n)
+		}
+		if n, _ := f.app.CountRecords("document_insights"); n != 0 {
+			t.Fatalf("%d insights", n)
+		}
+	})
+	t.Run("respects the window boundaries and excludes events outside it", func(t *testing.T) {
+		f := setup(t)
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		target := f.ago(10 * day).UTC().Truncate(day).Add(12 * time.Hour)
+		for _, at := range []time.Time{target.Add(-day), target, target.Add(day)} {
+			f.view(t, doc, f.admin, at)
+		}
+		rollup(t, f, target, 1, "day")
+		if in := f.insight(t, doc, target); in.GetInt("viewCount") != 1 {
+			t.Fatalf("views %d", in.GetInt("viewCount"))
+		}
+	})
+	t.Run("aggregates a 7-day window into a single weekly row", func(t *testing.T) {
+		f := setup(t)
+		other := testutil.User(t, f.app, f.team, "b@example.com", "member")
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		monday := weekStart(f)
+		f.view(t, doc, f.admin, monday.AddDate(0, 0, 1))
+		f.view(t, doc, f.admin, monday.AddDate(0, 0, 3))
+		f.view(t, doc, other, monday.AddDate(0, 0, 5))
+		f.revision(t, doc, other, monday.AddDate(0, 0, 2))
+		rollup(t, f, monday, 7, "week")
+		rows := f.insights(t, doc)
+		if len(rows) != 1 {
+			t.Fatalf("%d insights", len(rows))
+		}
+		in := rows[0]
+		if in.GetString("period") != "week" || !in.GetDateTime("date").Time().Equal(monday) ||
+			in.GetInt("viewCount") != 3 || in.GetInt("viewerCount") != 2 || in.GetInt("revisionCount") != 1 || in.GetInt("editorCount") != 1 {
+			t.Fatalf("unexpected insight %v", in.FieldsData())
+		}
+	})
+	t.Run("counts reactions on older comments when the reaction is in-window", func(t *testing.T) {
+		f := setup(t)
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		target := f.ago(2 * day).UTC().Truncate(day).Add(12 * time.Hour)
+		older := f.comment(t, doc, f.admin, target.Add(-30*day))
+		f.createdAt(t, "reactions", target, map[string]any{"emoji": "🎉", "commentId": older.Id, "userId": f.admin.Id})
+		rollup(t, f, target, 1, "day")
+		if in := f.insight(t, doc, target); in.GetInt("commentCount") != 0 || in.GetInt("reactionCount") != 1 {
+			t.Fatalf("comments %d, reactions %d", in.GetInt("commentCount"), in.GetInt("reactionCount"))
+		}
+	})
+	t.Run("upserts on (documentId, date, period) and updates counts on re-run", func(t *testing.T) {
+		f := setup(t)
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		target := f.yesterdayNoon()
+		f.view(t, doc, f.admin, target)
+		rollup(t, f, target, 1, "day")
+		f.view(t, doc, f.admin, target)
+		rollup(t, f, target, 1, "day")
+		if rows := f.insights(t, doc); len(rows) != 1 || rows[0].GetInt("viewCount") != 2 {
+			t.Fatalf("unexpected insights %v", rows)
+		}
+	})
+	t.Run("stores daily and weekly rows for the same start date side-by-side", func(t *testing.T) {
+		f := setup(t)
+		doc := f.document(t, map[string]any{"publishedAt": f.now})
+		monday := weekStart(f)
+		f.view(t, doc, f.admin, monday)
+		rollup(t, f, monday, 1, "day")
+		rollup(t, f, monday, 7, "week")
+		rows := f.insights(t, doc)
+		periods := map[string]int{}
+		for _, r := range rows {
+			if !r.GetDateTime("date").Time().Equal(monday) {
+				t.Fatalf("unexpected date %v", r.GetDateTime("date"))
+			}
+			periods[r.GetString("period")] = r.GetInt("viewCount")
+		}
+		if len(rows) != 2 || periods["day"] != 1 || periods["week"] != 1 {
+			t.Fatalf("unexpected insights %v", periods)
+		}
+	})
+}
+
 // --- RollupDocumentInsightsTask.test.ts ----------------------------------------
 
 func TestRollupDocumentInsights(t *testing.T) {

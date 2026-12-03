@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -192,4 +193,77 @@ func TestViewsCreateRefusesAPIKeys(t *testing.T) {
 	client.Header.Set("Authorization", "Bearer "+secret)
 	client.Post("/api/views.list", map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusOK)
 	client.Post("/api/views.create", map[string]any{"documentId": f.doc.Id}).ExpectError(t, http.StatusForbidden, "Invalid authentication type")
+}
+
+// Ports server/models/View.test.ts through the views.* endpoints:
+// findByDocument is views.list and incrementOrCreate is views.create.
+func TestView(t *testing.T) {
+	t.Run("findByDocument", func(t *testing.T) {
+		list := func(t *testing.T, f *fixture) []map[string]any {
+			t.Helper()
+			return f.as(t, f.user).Post("/api/views.list", map[string]any{"documentId": f.doc.Id}).Expect(t, http.StatusOK).List()
+		}
+		t.Run("should return list of views", func(t *testing.T) {
+			f := setup(t)
+			f.view(t, f.user, f.doc)
+			if views := list(t, f); len(views) != 1 || views[0]["user"].(map[string]any)["id"] != f.user.Id {
+				t.Fatalf("unexpected views %v", views)
+			}
+		})
+		t.Run("should not return views for deleted users", func(t *testing.T) {
+			f := setup(t)
+			viewer := testutil.User(t, f.app, f.team, "viewer@acme.test", "member")
+			f.view(t, viewer, f.doc)
+			testutil.Set(t, f.app, viewer, "deletedAt", types.NowDateTime())
+			if views := list(t, f); len(views) != 0 {
+				t.Fatalf("expected no views, got %v", views)
+			}
+		})
+	})
+
+	t.Run("incrementOrCreate", func(t *testing.T) {
+		t.Run("should create a new view when one doesn't exist", func(t *testing.T) {
+			f := setup(t)
+			if v := f.view(t, f.user, f.doc); v["documentId"] != f.doc.Id || v["userId"] != f.user.Id || v["count"] != float64(1) {
+				t.Fatalf("unexpected view %v", v)
+			}
+		})
+		t.Run("should increment count when view already exists", func(t *testing.T) {
+			f := setup(t)
+			first := f.view(t, f.user, f.doc)
+			if second := f.view(t, f.user, f.doc); second["count"] != float64(2) || second["id"] != first["id"] {
+				t.Fatalf("first %v, second %v", first, second)
+			}
+		})
+		t.Run("should create separate views for different users", func(t *testing.T) {
+			f := setup(t)
+			other := testutil.User(t, f.app, f.team, "other@acme.test", "member")
+			v1, v2 := f.view(t, f.user, f.doc), f.view(t, other, f.doc)
+			if v1["id"] == v2["id"] || v1["userId"] != f.user.Id || v2["userId"] != other.Id || v1["count"] != float64(1) || v2["count"] != float64(1) {
+				t.Fatalf("v1 %v, v2 %v", v1, v2)
+			}
+		})
+		t.Run("should create separate views for different documents", func(t *testing.T) {
+			f := setup(t)
+			doc2 := testutil.Document(t, f.app, f.open, f.user, "Doc 2", nil)
+			v1, v2 := f.view(t, f.user, f.doc), f.view(t, f.user, doc2)
+			if v1["id"] == v2["id"] || v1["documentId"] != f.doc.Id || v2["documentId"] != doc2.Id || v1["count"] != float64(1) || v2["count"] != float64(1) {
+				t.Fatalf("v1 %v, v2 %v", v1, v2)
+			}
+		})
+		t.Run("should update lastViewedAt on increment", func(t *testing.T) {
+			f := setup(t)
+			first := f.view(t, f.user, f.doc)
+			// Move the first view a second into the past, as Node fakes the clock.
+			earlier := types.NowDateTime().Add(-time.Second)
+			if _, err := f.app.DB().Update("views", dbx.Params{"updatedAt": earlier.String()}, dbx.HashExp{"id": first["id"]}).Execute(); err != nil {
+				t.Fatal(err)
+			}
+			second := f.view(t, f.user, f.doc)
+			after, err := types.ParseDateTime(second["lastViewedAt"])
+			if err != nil || !after.After(earlier) {
+				t.Fatalf("lastViewedAt %v not after %v (%v)", second["lastViewedAt"], earlier, err)
+			}
+		})
+	})
 }

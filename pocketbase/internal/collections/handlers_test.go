@@ -512,3 +512,45 @@ func TestExportKeyKeepsNameInOneSegment(t *testing.T) {
 		t.Fatalf("unexpected name %v", all["name"])
 	}
 }
+
+// Ports the createExport cases of server/models/FileOperation.test.ts.
+func TestFileOperationCreateExport(t *testing.T) {
+	// created returns the file operation an export responded with.
+	created := func(t *testing.T, f *fixture, res map[string]any) *core.Record {
+		t.Helper()
+		rec, err := f.app.FindRecordById("file_operations", res["fileOperation"].(map[string]any)["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	options := func(t *testing.T, op *core.Record) map[string]any {
+		t.Helper()
+		var o map[string]any
+		if err := op.UnmarshalJSONField("options", &o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	t.Run("should create a team export with the requested options", func(t *testing.T) {
+		f := setup(t)
+		res := f.as(t, f.admin).Post("/api/collections.export_all", map[string]any{"includeAttachments": false, "includePrivate": false}).Expect(t, http.StatusOK).Data()
+		op := created(t, f, res)
+		o := options(t, op)
+		if op.GetString("type") != "export" || op.GetString("state") != "creating" || op.GetString("format") != "outline-markdown" ||
+			!strings.Contains(op.GetString("key"), "uploads/"+f.team.Id+"/") || op.GetString("userId") != f.admin.Id ||
+			o["includeAttachments"] != false || o["includePrivate"] != false {
+			t.Fatalf("unexpected export %v", op.FieldsData())
+		}
+	})
+	t.Run("should set the collection association for a collection export", func(t *testing.T) {
+		f := setup(t)
+		admin := f.as(t, f.admin)
+		c := f.create(t, admin, map[string]any{"name": "Docs"})
+		op := created(t, f, admin.Post("/api/collections.export", map[string]any{"id": c["id"]}).Expect(t, http.StatusOK).Data())
+		if o := options(t, op); op.GetString("outlineCollectionId") != c["id"] || o["includeAttachments"] != true || o["includePrivate"] != true {
+			t.Fatalf("unexpected export %v", op.FieldsData())
+		}
+	})
+}
