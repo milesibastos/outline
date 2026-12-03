@@ -1169,7 +1169,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		conds = append(conds, dbx.HashExp{"archivedAt": ""})
 	}
 	if combined != nil {
-		conds = append(conds, filter.Where(combined, listFilters))
+		exp, err := filter.Where(combined, listFilters)
+		if err != nil {
+			return err
+		}
+		conds = append(conds, exp)
 	}
 
 	// Admins can restore any archived collection, private ones included, so

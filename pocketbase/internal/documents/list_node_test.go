@@ -707,6 +707,31 @@ func TestListFilterDSLNode(t *testing.T) {
 		}
 	})
 
+	// Postgres refuses the dates when the query runs, so Node reports every
+	// other error first.
+	t.Run("reports an out-of-range duration only after authorization and the other checks", func(t *testing.T) {
+		f := shared
+		member := f.as(t, f.member)
+		far := leaf("createdAt", "gte", "-P999999999Y")
+		for _, endpoint := range searchEndpoints {
+			member.Post(endpoint, map[string]any{
+				"query": "test", "filters": []any{leaf("collectionId", "eq", f.closed.Id), far},
+			}).Expect(t, http.StatusForbidden)
+		}
+		for _, endpoint := range []string{"/api/documents.list", "/api/documents.search"} {
+			res := member.Post(endpoint, map[string]any{"query": "test", "userId": f.member.Id, "filters": []any{far}}).Expect(t, http.StatusBadRequest)
+			if msg, _ := res.JSON["message"].(string); !strings.HasPrefix(msg, "filters cannot be combined") {
+				t.Errorf("%s: unexpected message %q", endpoint, msg)
+			}
+		}
+		member.Post("/api/documents.deleted", map[string]any{"sort": "nope", "filters": []any{leaf("deletedAt", "gte", "-P999999999Y")}}).
+			ExpectError(t, http.StatusBadRequest, "sort: Invalid input")
+
+		// A query with no term to match still runs, with its filters.
+		member.Post("/api/documents.search", map[string]any{"query": "!!!", "filters": []any{far}}).
+			ExpectError(t, http.StatusBadRequest, outOfRange)
+	})
+
 	t.Run("must reject a filter expression over the node limit", func(t *testing.T) {
 		member := shared.as(t, shared.member)
 		for _, endpoint := range searchEndpoints {

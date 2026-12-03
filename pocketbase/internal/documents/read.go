@@ -214,7 +214,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		if err := authorizeFilterCollections(r, filters, indexed); err != nil {
 			return err
 		}
-		q.where = append(q.where, filter.Where(filters, schema))
+		exp, err := filter.Where(filters, schema)
+		if err != nil {
+			return err
+		}
+		q.where = append(q.where, exp)
 	}
 	if backlinkID != "" {
 		q.where = append(q.where, dbx.NewExp(`[[documents.id]] IN (
@@ -340,6 +344,13 @@ func sortByIDs(docs []*policy.Document, ids []string) {
 // sort columns), without a total. inCollection limits it to the body's
 // collectionId, when sent.
 func listPage(r *service.Request, b api.Body, q query, inCollection bool) error {
+	return filteredPage(r, b, q, inCollection, nil, nil)
+}
+
+// filteredPage is listPage with the filters of s, which become conditions
+// after the request is validated, as Postgres checks their dates when the
+// query runs.
+func filteredPage(r *service.Request, b api.Body, q query, inCollection bool, filters *filter.Node, s filter.Schema) error {
 	sort, direction, err := readSort(b, sortColumns)
 	if err != nil {
 		return err
@@ -356,6 +367,13 @@ func listPage(r *service.Request, b api.Body, q query, inCollection bool) error 
 		if scope != nil {
 			q.where = append(q.where, scope)
 		}
+	}
+	if filters != nil {
+		exp, err := filter.Where(filters, s)
+		if err != nil {
+			return err
+		}
+		q.where = append(q.where, exp)
 	}
 	q.order = orderBy(documentsName, sort, direction)
 	docs, err := q.find(r, page.Offset, page.Limit)
@@ -388,11 +406,7 @@ func (h *handlers) deleted(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	q := trash(r.Actor.ID())
-	if filters != nil {
-		q.where = append(q.where, filter.Where(filters, deletedFilters))
-	}
-	return listPage(r, b, q, false)
+	return filteredPage(r, b, trash(r.Actor.ID()), false, filters, deletedFilters)
 }
 
 func (h *handlers) viewed(r *service.Request, b api.Body) error {
