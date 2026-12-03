@@ -1,6 +1,7 @@
 package present
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
 
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -168,29 +170,16 @@ func (p *Presenter) signAttachments(ids []string, teamID string, sign func(strin
 // CommonMark under its title (after its emoji icon), with the team's
 // attachments signed by sign.
 func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign func(key string) (string, error)) (string, error) {
-	if p.Content == nil {
-		return "", errors.New("present: no content converter")
-	}
-	var data content.Data
-	var title, icon, teamID string
-	if d != nil {
-		var err error
-		if data, err = content.DocumentData(ctx, p.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text")); err != nil {
-			return "", err
-		}
-		title, icon, teamID = d.GetString("title"), d.GetString("icon"), d.GetString("teamId")
-	} else {
-		raw, err := p.collectionData(ctx, c)
-		if err != nil {
-			return "", err
-		}
-		data, title, icon, teamID = raw.(content.Data), c.GetString("name"), c.GetString("icon"), c.GetString("teamId")
-	}
-	signed, err := p.signAttachments(content.AttachmentIDs(data), teamID, sign)
+	src, err := p.shareSource(ctx, d, c)
 	if err != nil {
 		return "", err
 	}
-	if data, err = content.Public(data, content.PublicOptions{SignedURLs: signed}); err != nil {
+	signed, err := p.signAttachments(content.AttachmentIDs(src.data), src.teamID, sign)
+	if err != nil {
+		return "", err
+	}
+	data, err := content.Public(src.data, content.PublicOptions{SignedURLs: signed})
+	if err != nil {
 		return "", err
 	}
 	text, err := p.Content.ProsemirrorToMarkdown(ctx, data, content.MarkdownOptions{CommonMark: true})
@@ -200,10 +189,95 @@ func (p *Presenter) PublicMarkdown(ctx context.Context, d, c *core.Record, sign 
 
 	// The heading is written here rather than by the converter, which leaves
 	// out an empty title that toMarkdown still heads the markdown with.
-	if isEmojiIcon(icon) {
-		title = icon + " " + title
+	title := src.title
+	if isEmojiIcon(src.icon) {
+		title = src.icon + " " + title
 	}
 	return "# " + title + "\n\n" + text, nil
+}
+
+// StaticHTML is renderShareContent for a share page that a bot reads: the
+// document, or else the collection, as the static HTML article under its
+// title, cached for its latest version for an hour, with the team's
+// attachments signed by sign on each call.
+func (p *Presenter) StaticHTML(ctx context.Context, d, c *core.Record, sign func(key string) (string, error)) (string, error) {
+	model := cmp.Or(d, c)
+	key := "share-content:" + model.Id + ":" + model.GetString("updatedAt")
+	latest := "share-content-latest:" + model.Id
+
+	// Concurrent requests for the key share the render, so it is not
+	// canceled with the request that starts it. The sidecar client's
+	// timeout bounds it.
+	fillCtx := context.WithoutCancel(ctx)
+	html, _, err := cache.GetOrSet(cache.Default, key, time.Hour, func() (string, bool, error) {
+		src, err := p.shareSource(fillCtx, d, c)
+		if err != nil {
+			return "", false, err
+		}
+		html, err := p.Content.ProsemirrorToStaticHTML(fillCtx, src.data, content.HTMLOptions{Title: src.title, HeadingPrefix: src.headingPrefix})
+		if err != nil || html == "" {
+			return html, false, err
+		}
+
+		// The cache is in process memory, which Redis's eviction does not
+		// bound, so the render of an older version is dropped once a newer
+		// one is cached rather than kept for its hour.
+		if prev, ok := cache.Default.Get(latest); ok && prev != key {
+			if prevKey, ok := prev.(string); ok {
+				cache.Default.Remove(prevKey)
+			}
+		}
+		cache.Default.Set(latest, key, time.Hour)
+		return html, true, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return p.SignText(html, model.GetString("teamId"), sign)
+}
+
+// SignText is TextHelper.attachmentsToSignedUrls: the redirect URLs of the
+// team's attachments in text replaced by their URLs signed by sign.
+func (p *Presenter) SignText(text, teamID string, sign func(key string) (string, error)) (string, error) {
+	signed, err := p.signAttachments(content.TextAttachmentIDs(text), teamID, sign)
+	if err != nil {
+		return "", err
+	}
+	return content.SignTextAttachments(text, signed), nil
+}
+
+// shareSource is what a share page renders of the document, or else the
+// collection: its content (DocumentHelper.toProsemirror), title, icon,
+// team and, for a document, heading prefix preference.
+type shareSource struct {
+	data                               content.Data
+	title, icon, teamID, headingPrefix string
+}
+
+func (p *Presenter) shareSource(ctx context.Context, d, c *core.Record) (*shareSource, error) {
+	if p.Content == nil {
+		return nil, errors.New("present: no content converter")
+	}
+	if d == nil {
+		raw, err := p.collectionData(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		return &shareSource{data: raw.(content.Data), title: c.GetString("name"), icon: c.GetString("icon"), teamID: c.GetString("teamId")}, nil
+	}
+	data, err := content.DocumentData(ctx, p.Content, records.JSON(d, "content"), d.GetString("state"), d.GetString("text"))
+	if err != nil {
+		return nil, err
+	}
+	return &shareSource{data: data, title: d.GetString("title"), icon: d.GetString("icon"), teamID: d.GetString("teamId"), headingPrefix: HeadingPrefix(d)}, nil
+}
+
+// HeadingPrefix is the document's headingPrefix preference, "" for none.
+func HeadingPrefix(d *core.Record) string {
+	prefs := map[string]any{}
+	_ = d.UnmarshalJSONField("preferences", &prefs)
+	prefix, _ := prefs["headingPrefix"].(string)
+	return prefix
 }
 
 // Summary is Document.getSummary: the document's summary, or else the first

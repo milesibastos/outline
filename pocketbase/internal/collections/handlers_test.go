@@ -94,6 +94,11 @@ func TestCreateAndInfo(t *testing.T) {
 	if data["index"] == "" || data["urlId"] == "" || data["url"] == "" {
 		t.Fatalf("expected index, urlId and url, got %v", data)
 	}
+
+	// "should create collection": sorted by index unless asked otherwise.
+	if sort, _ := data["sort"].(map[string]any); sort["field"] != "index" || sort["direction"] != "asc" {
+		t.Fatalf("sort = %v, want index asc", data["sort"])
+	}
 	if _, ok := data["data"].(map[string]any); !ok {
 		t.Fatalf("expected ProseMirror data for API version 3, got %v", data["data"])
 	}
