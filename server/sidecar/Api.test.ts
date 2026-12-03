@@ -88,6 +88,8 @@ describe("Api", () => {
     expect(marks.body.marks).toMatchObject([{ id: "c1", text: "world" }]);
   });
 
+  // The first snippet loads JSDOM and the CSS inliner's WebAssembly, which
+  // can take longer than the default timeout on a busy machine.
   it("serves email snippets", async () => {
     const { body } = await post("markdown.toProsemirror", { markdown: "Hi" });
     const snippet = await post("emails.snippet", {
@@ -116,7 +118,7 @@ describe("Api", () => {
       mention: { type: "nope" },
     });
     expect(invalidMention.status).toEqual(400);
-  });
+  }, 60_000);
 
   it("applies an empty editMode as replace", async () => {
     const res = await post("documents.applyUpdate", {
