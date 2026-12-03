@@ -20,6 +20,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -199,7 +200,7 @@ func readImportPublish(b api.Body) bool {
 // runImport is DocumentImportTask.perform with documentImporter and
 // documentCreator: it converts the file and creates the document,
 // returning its id.
-func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (string, error) {
+func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (id string, err error) {
 	// The conversion runs outside the transaction.
 	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
 	if err != nil {
@@ -207,10 +208,21 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	}
 
 	// documentImporter copies external images to attachments in between.
-	doc, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
+	// Unlike Outline, the copies are deleted when the import fails after
+	// them, as no document points at them.
+	doc, copies, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
 	if err != nil {
 		return "", err
 	}
+
+	// The copies stay once the document committed, even when an
+	// after-commit callback fails the transaction's result.
+	var committed bool
+	defer func() {
+		if err != nil && !committed {
+			files.DeleteAttachments(r.E.App, r.Actor.TeamID(), copies)
+		}
+	}()
 	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
 	if err != nil {
 		return "", err
@@ -233,7 +245,6 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	state := serialized.State
 	metadata := types.JSONMap[any]{"fileName": file.FileName, "mimeType": file.MimeType}
 
-	var id string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
 		d, err := newDocument(tx, r, f, applied)
 		if err != nil {
@@ -253,6 +264,7 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 			return err
 		}
 		id = d.Id
+		events.AfterCommit(tx, func() { committed = true })
 		return nil
 	})
 	return id, err

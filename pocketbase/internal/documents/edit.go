@@ -374,6 +374,23 @@ func personalCollection(r *service.Request, tx core.App, collectionID string) (s
 // when publishNow, with a documents.publish event unless it has no title.
 // It returns the saved document.
 func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, index *int) (*core.Record, error) {
+	d, err := insertDraft(r, tx, d)
+	if err != nil || !publishNow {
+		return d, err
+	}
+	c, err := publishTarget(tx, d)
+	if err != nil {
+		return nil, err
+	}
+	if err := publish(r, tx, d, c, index); err != nil {
+		return nil, err
+	}
+	return d, savePublished(r, tx, d)
+}
+
+// insertDraft saves the new document d with its create event, and returns
+// it read again.
+func insertDraft(r *service.Request, tx core.App, d *core.Record) (*core.Record, error) {
 	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
 		return nil, err
 	}
@@ -381,10 +398,12 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 	// A saved record keeps the blank original of a new one, so reload it:
 	// the next save then compares to the stored draft, as Sequelize does
 	// after a save, and its event and hooks see only what changed.
-	d, err := tx.FindRecordById(documentsName, d.Id)
-	if err != nil || !publishNow {
-		return d, err
-	}
+	return tx.FindRecordById(documentsName, d.Id)
+}
+
+// publishTarget is the collection that the new document d is published
+// into.
+func publishTarget(tx core.App, d *core.Record) (*core.Record, error) {
 	collectionID := d.GetString("outlineCollectionId")
 	if collectionID == "" {
 		return nil, api.InvalidRequestError("collectionId is required to publish")
@@ -398,14 +417,17 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 	if c == nil {
 		return nil, api.AuthorizationError()
 	}
-	if err := publish(r, tx, d, c, index); err != nil {
-		return nil, err
-	}
+	return c, nil
+}
+
+// savePublished saves the document that insert published, with the
+// publish event when it has a title.
+func savePublished(r *service.Request, tx core.App, d *core.Record) error {
 	ctx := r.Ctx
 	if d.GetString("title") != "" {
 		ctx = r.Audited(reqctx.EventOptions{Name: "publish"})
 	}
-	return d, tx.SaveWithContext(ctx, d)
+	return tx.SaveWithContext(ctx, d)
 }
 
 // readCreatedAt reads createdAt, which must be in the past.

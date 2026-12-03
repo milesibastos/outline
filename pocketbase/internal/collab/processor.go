@@ -129,11 +129,7 @@ func DisconnectTargetFor(app core.App, ev events.Event) (content.DisconnectTarge
 // carry no data.
 func affectsAccess(ev events.Event) bool {
 	if isNew, ok := ev.Data["isNew"].(bool); ok && !isNew {
-		if ev.Changes == nil {
-			return false
-		}
-		_, changed := ev.Changes.Attributes["permission"]
-		return changed
+		return ev.Changes.Has("permission")
 	}
 	return true
 }
