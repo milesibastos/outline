@@ -241,27 +241,36 @@ func (s *session) set(e *core.RequestEvent) {
 	}
 }
 
-func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
-	token, fromCookie := "", false
+// requestToken is parseAuthentication: the token of the Authorization
+// header, or else of the session cookie.
+func requestToken(e *core.RequestEvent) (token string, fromCookie bool, err error) {
 	if header := e.Request.Header.Get("Authorization"); header != "" {
-		// As parseAuthentication: the header has two parts, and only the
-		// Bearer scheme gives a token.
+		// The header has two parts, and only the Bearer scheme gives a token.
 		parts := strings.Split(header, " ")
 		if len(parts) != 2 {
-			return nil, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
+			return "", false, errAuthentication(`Bad Authorization header format. Format is "Authorization: Bearer <token>"`)
 		}
 		if strings.EqualFold(parts[0], "Bearer") {
-			token = parts[1]
+			return parts[1], false, nil
 		}
-	} else if c, err := e.Request.Cookie(SessionCookie); err == nil {
-		token, fromCookie = c.Value, true
+		return "", false, nil
+	}
+	if c, err := e.Request.Cookie(SessionCookie); err == nil {
+		return c.Value, true, nil
+	}
+	return "", false, nil
+}
+
+func sessionUser(e *core.RequestEvent, cfg Config) (*session, error) {
+	token, fromCookie, err := requestToken(e)
+	if err != nil {
+		return nil, err
 	}
 	if token == "" {
 		return nil, errAuthenticationRequired()
 	}
 
 	var s *session
-	var err error
 	if strings.HasPrefix(token, OAuthAccessTokenPrefix) {
 		s, err = oauthSession(e, token, fromCookie)
 	} else if isAPIKey(token) {

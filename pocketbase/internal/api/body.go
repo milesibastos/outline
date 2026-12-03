@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"strconv"
 	"strings"
@@ -212,18 +213,14 @@ func Paginate(e *core.RequestEvent, b Body) (Pagination, error) {
 func PaginateDefault(e *core.RequestEvent, b Body, defaultLimit int) (Pagination, error) {
 	q := e.Request.URL.Query()
 	read := func(key string, fallback int) (int, error) {
-		raw := q.Get(key)
-		if raw == "" && b.Set(key) {
-			raw = strings.Trim(string(b[key]), `"`)
-		}
-		if raw == "" {
+		n, set, ok := paginationParam(q.Get(key), b[key])
+		switch {
+		case !set:
 			return fallback, nil
-		}
-		n, err := strconv.ParseFloat(raw, 64)
-		if err != nil {
+		case !ok:
 			return 0, InvalidRequestError(fmt.Sprintf("Pagination %s must be a valid number", key))
 		}
-		return int(n), nil
+		return n, nil
 	}
 	limit, err := read("limit", defaultLimit)
 	if err != nil {
@@ -248,6 +245,73 @@ func PaginateDefault(e *core.RequestEvent, b Body, defaultLimit int) (Pagination
 		Limit:    limit,
 		NextPath: e.Request.URL.Path + "?" + q.Encode(),
 	}, nil
+}
+
+// paginationParam reads a limit or offset as the pagination middleware does:
+// from the query string, or else the body, unset when empty (or a falsy JSON
+// value), and valid when Number() reads it as a number. Its value is then
+// parseInt(value, 10), the integer it starts with, so "1e2" is 1 and "2.9"
+// is 2.
+func paginationParam(query string, body json.RawMessage) (n int, set, ok bool) {
+	raw := query
+	if raw == "" && len(body) > 0 {
+		var v any
+		if json.Unmarshal(body, &v) != nil {
+			return 0, true, false
+		}
+		switch v := v.(type) {
+		case nil:
+		case string:
+			raw = v
+		case float64:
+			if v == 0 {
+				return 0, false, false
+			}
+			raw = strconv.FormatFloat(v, 'f', -1, 64)
+		case bool:
+			// Number(true) is 1, but parseInt(true) is NaN.
+			return 0, v, false
+		default:
+			return 0, true, false
+		}
+	}
+	if raw == "" {
+		return 0, false, false
+	}
+
+	// Number() of a string: decimal, with an exponent, or a 0x, 0o or 0b
+	// integer, around whitespace.
+	trimmed := strings.TrimSpace(raw)
+	if _, err := strconv.ParseFloat(trimmed, 64); err != nil && !prefixedInt(trimmed) {
+		return 0, true, false
+	}
+
+	// parseInt(value, 10): the sign and the digits it starts with.
+	digits := strings.TrimLeft(trimmed, "+-")
+	end := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' })
+	if end == -1 {
+		end = len(digits)
+	}
+	if end == 0 {
+		return 0, true, false
+	}
+	n, err := strconv.Atoi(digits[:end])
+	if err != nil {
+		n = math.MaxInt32 // past any limit
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		n = -n
+	}
+	return n, true, true
+}
+
+// prefixedInt reports whether s is an unsigned 0x, 0o or 0b integer.
+func prefixedInt(s string) bool {
+	if len(s) < 2 || s[0] != '0' || !strings.ContainsRune("xXoObB", rune(s[1])) {
+		return false
+	}
+	_, err := strconv.ParseUint(s, 0, 64)
+	return err == nil
 }
 
 // Page returns the pagination with the total, for a response.

@@ -9,7 +9,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -83,7 +82,7 @@ func credentialRateLimitKey(e *core.RequestEvent) string {
 	scheme, token, _ := strings.Cut(e.Request.Header.Get("Authorization"), " ")
 	if strings.EqualFold(scheme, "Bearer") &&
 		(strings.HasPrefix(token, auth.APIKeyPrefix) || strings.HasPrefix(token, auth.OAuthAccessTokenPrefix)) {
-		return "mcp:credential:" + security.SHA256(token)
+		return "mcp:" + auth.CredentialRateLimitKey(token)
 	}
 	return ipRateLimitKey(e)
 }

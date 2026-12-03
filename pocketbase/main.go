@@ -6,12 +6,14 @@ import (
 	"slices"
 
 	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 	"github.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/activity"
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/avatars"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
@@ -173,6 +175,14 @@ func main() {
 	mcp.Register(app, deps, filesConfig)
 	webConfig.Content = deps.Content
 	web.Register(app, webConfig)
+
+	// Every request counts against RATE_LIMITER_REQUESTS per window, except
+	// on the routes with their own limit.
+	rateLimit := api.DefaultRateLimit(api.RateLimitConfigFromEnv(os.Getenv), auth.RateLimitIdentifiers(authConfig))
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		se.Router.Bind(rateLimit)
+		return se.Next()
+	})
 
 	// Copies an existing Outline Postgres database into this one.
 	app.RootCmd.AddCommand(pgimport.NewCommand(app))

@@ -3,9 +3,12 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 
 	validation "github.com/pocketbase/ozzo-validation/v4"
@@ -114,6 +117,12 @@ func Envelope() *hook.Handler[*core.RequestEvent] {
 				return err
 			}
 			ae := ToError(e, err)
+
+			// RFC 6750 §3: a 401 carries a challenge for the Bearer scheme,
+			// unless the route set its own.
+			if ae.Status == http.StatusUnauthorized && e.Response.Header().Get("WWW-Authenticate") == "" {
+				e.Response.Header().Set("WWW-Authenticate", "Bearer")
+			}
 			if jsonErr := e.JSON(ae.Status, map[string]any{
 				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
 			}); jsonErr != nil {
@@ -178,6 +187,20 @@ func KnownError(err error) *Error {
 			id = "internal_server_error"
 		}
 		return &Error{re.Status, id, re.Message}
+
+	// As apiErrorHandler: a missing row or file, or an error that says so,
+	// is a 404, and an error that says it is an authorization error is one.
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, fs.ErrNotExist), notFoundMessage.MatchString(err.Error()):
+		return NotFoundError().(*Error)
+	case authorizationMessage.MatchString(err.Error()):
+		return AuthorizationError().(*Error)
 	}
 	return nil
 }
+
+// notFoundMessage and authorizationMessage match the messages of the
+// errors that apiErrorHandler turns into API errors.
+var (
+	notFoundMessage      = regexp.MustCompile(`(?i)not found`)
+	authorizationMessage = regexp.MustCompile(`(?i)authorization error`)
+)

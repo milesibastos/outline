@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -67,6 +68,21 @@ func AttachCSRFToken(secret string) *hook.Handler[*core.RequestEvent] {
 			return e.Next()
 		},
 	}
+}
+
+// ClearCSRFCookie is clearCSRFCookie (server/utils/csrf.ts): it expires the
+// CSRF cookie, so that the next safe request mints a fresh token. Call it
+// when the session changes hands, on sign-in and sign-out.
+func ClearCSRFCookie(e *core.RequestEvent) {
+	e.SetCookie(&http.Cookie{
+		Name:     csrfCookieName(e),
+		Value:    "",
+		Path:     "/",
+		Expires:  time.Unix(0, 0),
+		HttpOnly: false,
+		Secure:   IsSecure(e),
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // BindCSRFToken binds AttachCSRFToken to every route of r once, however many
