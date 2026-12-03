@@ -59,6 +59,7 @@ func FirstIndex(app core.App, userID string) (string, error) {
 	if err != nil || first == nil {
 		return "", err
 	}
+
 	// Unindexed collections sort last, so the first has none only when
 	// no collection has one.
 	return first.GetString("index"), nil

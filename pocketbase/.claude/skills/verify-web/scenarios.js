@@ -50,8 +50,8 @@ async function command(p, text) {
   }
   await step('Ana lands on the welcome collection\'s recent documents, as on the Node server', async () => {
     if (!/^\/collection\/welcome-[^/]+\/recent$/.test(new URL(a.url()).pathname)) throw new Error(`landed on ${a.url()}`);
-    await a.goto(B + '/home');
   });
+  await a.goto(B + '/home');
   await shot(a, '01-home');
   b = await A.ctx.newPage(); watch(b, 'Ana-tab2');
   await b.goto(B + '/home'); await b.waitForLoadState('networkidle');
@@ -189,7 +189,7 @@ async function command(p, text) {
     bruno = await signIn(browser, 'Bruno', BRUNO);
     await bruno.page.getByText('Bruno').first().waitFor();
   });
-  await shot(bruno.page, '11-bruno-home');
+  await shot(bruno.page, '11-bruno-signed-in');
   await step('Ana adds Bruno to the collection, it appears live for Bruno', async () => {
     const [cols, users] = await Promise.all([api(A.ctx, 'collections.list', {}), api(A.ctx, 'users.list', {})]);
     engineering = cols.data.find(c => c.name === 'Engineering');

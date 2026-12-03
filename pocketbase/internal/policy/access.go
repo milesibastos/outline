@@ -64,15 +64,6 @@ func AccessibleDocuments(actor *Actor, withDeleted bool) dbx.Expression {
 	)
 }
 
-// inCollections matches documents whose collection matches a condition on
-// the collections table.
-type inCollections struct{ where dbx.Expression }
-
-// Build is the IN condition with the collections subquery.
-func (e inCollections) Build(db *dbx.DB, params dbx.Params) string {
-	return "[[documents.outlineCollectionId]] IN (SELECT [[collections.id]] FROM {{collections}} WHERE " + e.where.Build(db, params) + ")"
-}
-
 // FirstCollection is Collection.findFirstCollectionForUser: the first
 // collection in the actor's sidebar (by index, unindexed ones last, then
 // the most recently updated), personal collections left out. It is nil
@@ -88,4 +79,13 @@ func FirstCollection(app core.App, actor *Actor) (*core.Record, error) {
 		return nil, nil
 	}
 	return collection, err
+}
+
+// inCollections matches documents whose collection matches a condition on
+// the collections table.
+type inCollections struct{ where dbx.Expression }
+
+// Build is the IN condition with the collections subquery.
+func (e inCollections) Build(db *dbx.DB, params dbx.Params) string {
+	return "[[documents.outlineCollectionId]] IN (SELECT [[collections.id]] FROM {{collections}} WHERE " + e.where.Build(db, params) + ")"
 }

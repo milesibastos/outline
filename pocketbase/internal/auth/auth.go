@@ -376,7 +376,10 @@ func (h *handlers) startSession(e *core.RequestEvent, account, user, team *core.
 	}
 	landing, err := landingPath(e.App, user, team)
 	if err != nil {
-		return err
+		// The session cookie is already set, so a failed lookup still sends
+		// the signed-in user into the workspace instead of an error page.
+		e.App.Logger().Error("Failed to find the sign-in landing page", "userId", user.Id, "error", err)
+		landing = "/home"
 	}
 	return e.Redirect(http.StatusFound, target+landing)
 }
