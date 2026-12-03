@@ -51,6 +51,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -140,6 +141,9 @@ func Register(app core.App, cfg Config) {
 		get("/locales/{file}", s.locale)
 		get("/share/{path...}", legacyShare)
 		get("/s/{path...}", s.sharePage)
+		for _, path := range embedPaths {
+			se.Router.GET(path, s.embed).Bind(headers, api.Envelope())
+		}
 		get("/robots.txt", s.robots)
 		get("/opensearch.xml", s.opensearch)
 		get("/sse", notFound)

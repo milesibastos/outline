@@ -13,14 +13,14 @@ import (
 )
 
 // cspPolicy is the Content Security Policy of createCSPMiddleware in
-// server/middlewares/csp.ts. Only script-src varies by request, so the
-// directives around it are joined once.
+// server/middlewares/csp.ts. Only style-src and script-src vary by
+// request, so the directives around them are joined once.
 type cspPolicy struct {
-	// head ends with "script-src", tail starts after its sources.
+	// head ends before style-src, tail starts after script-src.
 	head, tail string
 
-	// scriptSrc are the configured script sources.
-	scriptSrc []string
+	// styleSrc and scriptSrc are the configured style and script sources.
+	styleSrc, scriptSrc []string
 
 	// unsafeInline replaces the nonce (DEVELOPMENT_UNSAFE_INLINE_CSP).
 	unsafeInline bool
@@ -63,8 +63,6 @@ func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
 		head: strings.Join([]string{
 			directive("base-uri", "'none'"),
 			directive("default-src", defaultSrc...),
-			directive("style-src", styleSrc...),
-			"script-src",
 		}, ";"),
 		tail: ";" + strings.Join([]string{
 			directive("media-src", "*", "data:", "blob:"),
@@ -77,6 +75,7 @@ func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
 			// (https://bugs.webkit.org/show_bug.cgi?id=201591).
 			directive("connect-src", "*"),
 		}, ";"),
+		styleSrc:     styleSrc,
 		scriptSrc:    scriptSrc,
 		unsafeInline: envBool(getenv, "DEVELOPMENT_UNSAFE_INLINE_CSP", false),
 	}
@@ -109,19 +108,27 @@ func bucketOrigins(getenv func(string) string) []string {
 	return origins
 }
 
-// header is the policy for a request on host, allowing the extra script
-// sources (allowScriptSrc) and scripts carrying nonce. Unless framable
-// (allowFraming), only the same origin may embed the page.
-func (p cspPolicy) header(host, nonce string, extra []string, framable bool) string {
+// cspSources are the sources a response allows on top of the policy's
+// (allowScriptSrc and allowStyleSrc).
+type cspSources struct {
+	script, style []string
+}
+
+// header is the policy for a request on host, allowing the extra sources
+// and scripts carrying nonce. Unless framable (allowFraming), only the same
+// origin may embed the page.
+func (p cspPolicy) header(host, nonce string, extra cspSources, framable bool) string {
 	// The service worker imports the workbox runtime from /static on the
 	// document's host, which may be a custom domain.
-	scripts := slices.Concat(p.scriptSrc, []string{host + "/static/"}, extra)
+	scripts := slices.Concat(p.scriptSrc, []string{host + "/static/"}, extra.script)
 	if p.unsafeInline {
 		scripts = append(scripts, "'unsafe-inline'")
 	} else {
 		scripts = append(scripts, "'nonce-"+nonce+"'")
 	}
-	policy := p.head + " " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
+	policy := p.head +
+		";style-src " + strings.Join(list.NonzeroUniques(slices.Concat(p.styleSrc, extra.style)), " ") +
+		";script-src " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
 	if !framable {
 		policy += ";frame-ancestors 'self'"
 	}
@@ -142,7 +149,7 @@ func (s *server) headers() *hook.Handler[*core.RequestEvent] {
 			e.Set(nonceKey, nonce)
 
 			h := e.Response.Header()
-			s.writeCSP(e, nil, false)
+			s.writeCSP(e, cspSources{}, false)
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("X-DNS-Prefetch-Control", "on")
 			h.Set("Timing-Allow-Origin", s.timingAllowOrigin)
@@ -159,9 +166,9 @@ func cspNonce(e *core.RequestEvent) string {
 	return nonce
 }
 
-// writeCSP sets the Content-Security-Policy header, allowing scriptSrc in
-// addition to the configured script sources, and any site to embed the
-// page when framable.
-func (s *server) writeCSP(e *core.RequestEvent, scriptSrc []string, framable bool) {
-	e.Response.Header().Set("Content-Security-Policy", s.csp.header(e.Request.Host, cspNonce(e), scriptSrc, framable))
+// writeCSP sets the Content-Security-Policy header, allowing extra in
+// addition to the configured sources, and any site to embed the page when
+// framable.
+func (s *server) writeCSP(e *core.RequestEvent, extra cspSources, framable bool) {
+	e.Response.Header().Set("Content-Security-Policy", s.csp.header(e.Request.Host, cspNonce(e), extra, framable))
 }

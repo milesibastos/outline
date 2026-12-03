@@ -189,7 +189,7 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 	}
 
 	if len(opts.scriptSrc) > 0 || opts.framable {
-		s.writeCSP(e, opts.scriptSrc, opts.framable)
+		s.writeCSP(e, cspSources{script: opts.scriptSrc}, opts.framable)
 	}
 	if opts.framable {
 		e.Response.Header().Del("X-Frame-Options")

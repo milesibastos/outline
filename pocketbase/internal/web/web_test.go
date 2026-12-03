@@ -345,7 +345,7 @@ func TestPolicyBooleans(t *testing.T) {
 	}
 	cfg := configFromLookup(auth.Config{URL: "https://outline.example.com"}, files.Config{},
 		func(k string) string { return env[k] })
-	csp := newServer(cfg).csp.header("outline.example.com", "abc", nil, false)
+	csp := newServer(cfg).csp.header("outline.example.com", "abc", cspSources{}, false)
 	if strings.Contains(csp, "'nonce-abc'") || !strings.Contains(csp, "outline.example.com/static/ 'unsafe-inline'") {
 		t.Errorf("policy %q should allow inline scripts", csp)
 	}
