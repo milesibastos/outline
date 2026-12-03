@@ -59,10 +59,14 @@ storage, search and collaboration follow.
     context (actor, audited writes, presenter).
   - internal/collections/, internal/documents/: the collections.* and
     documents.* endpoints; see API endpoints below.
-  - internal/imports/: the imports.* endpoints and the Import model's rule
-    of one running import per workspace.
+  - internal/imports/: the imports.* endpoints, the Import model's rule
+    of one running import per workspace, and the processor and tasks that
+    read an import's source a few pages at a time and save it (JSON
+    exports so far).
   - internal/views/, internal/searches/, internal/relationships/: the
-    views.*, searches.* and relationships.* endpoints.
+    views.*, searches.* and relationships.* endpoints, and
+    BacklinksProcessor, which stores a published document's links and
+    mentions of other documents of its team as backlinks.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and
@@ -392,7 +396,9 @@ events are named templates.* and carry no documentId (events.Record).
 
 Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
-UserMembership and GroupMembership do.
+UserMembership and GroupMembership do. DocumentMovedProcessor
+(internal/documents/moved.go) rebuilds those copies when a move, a
+restore or an unarchive changes a document's place.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
@@ -406,9 +412,12 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl. The
-collectionId "personal" names the actor's personal collection, which
+commit. Creating from a template (templateId, which the actor must be able
+to read) fills in its {date}, {time}, {datetime} and {author} variables in
+the sidecar (content.Converter.ApplyTemplate), which formats dates with
+Intl in the user's language and its own time zone, as Outline's server
+does; sent text, title, icon, color and fullWidth win over the template's.
+The collectionId "personal" names the actor's personal collection, which
 collections.LoadPersonal (personalCollectionLoader) creates on first use,
 inside the new document's transaction, when the workspace allows personal
 documents. It is audited as collections.create and managed by its owner,
@@ -477,6 +486,10 @@ attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
 file operation (fileoperations.CreateExport) like collections.export.
+revisions.export (internal/revisions) shares this code through
+documents.ExportRevision. As in Outline, it needs listRevisions and
+download on a document that is not deleted, signs no URLs, inlines no
+images in HTML, and its TextBundle points at the revision's history page.
 
 internal/fileoperations ports fileOperations.info, list, redirect (GET and
 POST) and delete, and FileOperation.createExport. policy.FileOperation

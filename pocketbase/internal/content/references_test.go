@@ -73,3 +73,86 @@ func TestReplaceDocumentReferences(t *testing.T) {
 		t.Fatalf("unexpected link texts %s", out)
 	}
 }
+
+// linkDoc is a document with a text node for each href, linked to it.
+func linkDoc(t *testing.T, hrefs ...string) content.Data {
+	t.Helper()
+	var nodes []any
+	for _, href := range hrefs {
+		nodes = append(nodes, map[string]any{"type": "text", "text": "x", "marks": []any{
+			map[string]any{"type": "link", "attrs": map[string]any{"href": href}},
+		}})
+	}
+	doc, err := json.Marshal(map[string]any{"type": "doc", "content": []any{
+		map[string]any{"type": "paragraph", "content": nodes},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// TestDocumentIDs ports parseDocumentSlug.test.ts through the link of a
+// document, one href at a time.
+func TestDocumentIDs(t *testing.T) {
+	const slug = "my-doc-y4j4tR4UuV"
+	cases := []struct {
+		name, href, want string
+	}{
+		{"should work with fully qualified url", "http://example.com/doc/" + slug, slug},
+		{"should work with paths after document slug", "http://mywiki.getoutline.com/doc/" + slug + "/edit", slug},
+		{"should work with hash", "http://mywiki.getoutline.com/doc/" + slug + "#state", slug},
+		{"should work with subdomain qualified url", "http://mywiki.getoutline.com/doc/" + slug, slug},
+		{"should work with path", "/doc/" + slug, slug},
+		{"should work with path and hash", "/doc/" + slug + "#my-heading-hash", slug},
+		{"a hash that is not a valid escape", "/doc/" + slug + "#50%-off", slug},
+		{"surrounding spaces", " http://example.com/doc/" + slug + " \n", slug},
+		{"a newline inside", "http://example.com/doc/my-doc-\ny4j4tR4UuV", slug},
+		{"a path with a leading space is not a URL", " /doc/" + slug, ""},
+		{"not a document", "https://example.com/collection/abc", ""},
+		{"no slug", "/doc/", ""},
+		{"not a URL", "not a url", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := content.DocumentIDs(linkDoc(t, tc.href))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{}
+			if tc.want != "" {
+				want = append(want, tc.want)
+			}
+			if strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Fatalf("expected %v, got %v", want, got)
+			}
+		})
+	}
+}
+
+// TestDocumentIDsMentions ports ProsemirrorHelper.parseDocumentIds: document
+// mentions and links, each once, in document order.
+func TestDocumentIDsMentions(t *testing.T) {
+	doc := content.Data(`{"type":"doc","content":[{"type":"paragraph","content":[
+		{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"/doc/my-doc-y4j4tR4UuV"}}]},
+		{"type":"mention","attrs":{"type":"document","modelId":"7f3a5c1e-0000-4000-8000-000000000001"}},
+		{"type":"mention","attrs":{"type":"user","modelId":"7f3a5c1e-0000-4000-8000-000000000002"}},
+		{"type":"text","text":"y","marks":[{"type":"link","attrs":{"href":"http://example.com/doc/my-doc-y4j4tR4UuV"}}]},
+		{"type":"mention","attrs":{"type":"document","modelId":"7f3a5c1e-0000-4000-8000-000000000001"}},
+		{"type":"text","text":"z","marks":[{"type":"link","attrs":{"href":"/doc/other-a1b2c3d4e5"}}]}
+	]}]}`)
+	got, err := content.DocumentIDs(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"my-doc-y4j4tR4UuV", "7f3a5c1e-0000-4000-8000-000000000001", "other-a1b2c3d4e5"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+
+	// Content that is not a document is an error, not a document without
+	// references.
+	if _, err := content.DocumentIDs(content.Data(`{"type":"doc","content":[{"type":"paragraph","attrs":"x"}]}`)); err == nil {
+		t.Fatal("expected an error for invalid content")
+	}
+}
