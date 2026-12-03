@@ -123,7 +123,7 @@ type query struct {
 
 	// includeDrafts drops the default scope's published and trial
 	// conditions, and shows drafts only to their creator and members
-	// (policy.VisibleDrafts). Templates stay out.
+	// (policy.VisibleDrafts), unless access is set. Templates stay out.
 	includeDrafts bool
 
 	// withDeleted is paranoid: false, for deleted documents and documents
@@ -135,7 +135,9 @@ type query struct {
 
 	// access is which documents the query may see: by default those the
 	// actor can access, else such as a team's for a search of a public
-	// share that was authorized before (searchForTeam).
+	// share that was authorized before (searchForTeam). It replaces all of
+	// withAccess, the draft rule of includeDrafts too, so where must leave
+	// out the drafts the actor may not see.
 	access dbx.Expression
 }
 
