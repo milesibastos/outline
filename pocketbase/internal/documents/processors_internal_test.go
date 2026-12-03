@@ -384,3 +384,69 @@ func TestDuplicateCollectionDocumentsQueued(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(f.documentsIn(t, c)) == 1 }, func() string { return "expected the document duplicated by the queued task" })
 }
+
+// Go-only: a retry after a run that finished, for a process killed before
+// its job was deleted, duplicates nothing again.
+func TestDuplicateCollectionDocumentsRetryIsIdempotent(t *testing.T) {
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	parent := f.doc(t, original, "Parent", "text")
+	child := f.doc(t, original, "Child", "text")
+	f.set(t, child, "parentDocumentId", parent.Id)
+	f.structure(t, original, node(parent, node(child)))
+
+	first := f.duplicateInto(t, original, c)
+	structure := Structure(f.reload(t, c))
+	if again := f.duplicateInto(t, original, c); len(again) != len(first) || len(first) != 2 {
+		t.Fatalf("expected the 2 duplicates kept, got %d then %d", len(first), len(again))
+	}
+	if got := Structure(f.reload(t, c)); len(got) != 1 || len(structure) != 1 || got[0].ID != structure[0].ID || len(got[0].Children) != 1 {
+		t.Fatalf("expected the structure unchanged, got %v", got)
+	}
+}
+
+// Go-only: a retry after a run stopped between transactions duplicates
+// only the trees left, with the ids that links in the trees already
+// written point at.
+func TestDuplicateCollectionDocumentsResumes(t *testing.T) {
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	second := f.doc(t, original, "second", "text")
+	path := urls.DocumentPath("second", second.GetString("urlId"))
+	first := f.doc(t, original, "first")
+	f.set(t, first, "content", map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{
+		"type": "text", "text": "second",
+		"marks": []any{map[string]any{"type": "link", "attrs": map[string]any{"href": path}}},
+	}}}}})
+	f.structure(t, original, node(second), node(first))
+
+	// As if the first run had stopped once the tree of first, written
+	// first, committed: first's copy already links to the id second's copy
+	// was to have.
+	docs := f.duplicateInto(t, original, c)
+	dupFirst, dupSecond := duplicateOf(t, docs, first), duplicateOf(t, docs, second)
+	if _, err := f.app.DB().Delete(documentsName, dbx.HashExp{"id": dupSecond.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	f.structure(t, c, node(dupFirst))
+
+	docs = f.duplicateInto(t, original, c)
+	resumed := duplicateOf(t, docs, second)
+	if len(docs) != 2 || duplicateOf(t, docs, first).Id != dupFirst.Id {
+		t.Fatalf("expected only second duplicated again, got %d documents", len(docs))
+	}
+	if resumed.Id != dupSecond.Id || resumed.GetString("urlId") != dupSecond.GetString("urlId") {
+		t.Fatalf("expected the copy of second to get the same id and urlId, got %s and %s", resumed.Id, resumed.GetString("urlId"))
+	}
+	raw, err := json.Marshal(dupFirst.Get("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPath := urls.DocumentPath(resumed.GetString("title"), resumed.GetString("urlId"))
+	if !strings.Contains(string(raw), `"href":"`+newPath+`"`) {
+		t.Fatalf("expected first's link to point at the copy %s, got %s", newPath, raw)
+	}
+	if nodes := Structure(f.reload(t, c)); len(nodes) != 2 || nodes[0].ID != resumed.Id || nodes[1].ID != dupFirst.Id {
+		t.Fatalf("expected both copies in the original's order, got %v", nodes)
+	}
+}

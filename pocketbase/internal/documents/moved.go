@@ -18,7 +18,14 @@ import (
 // sources) reach it and its published descendants, unless it is a draft,
 // and the memberships granted on it or its descendants reach their own
 // published descendants again. Copies of anything else go.
+//
+// Unlike Outline, a move that changed neither the document's parent nor
+// whether it is published, such as a reorder among its siblings, rebuilds
+// nothing: the copies depend only on those.
 func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
+	if !changesPlace(nil, ev) {
+		return nil
+	}
 	return app.RunInTransaction(func(tx core.App) error {
 		d, err := Find(tx, ev.DocumentID, false)
 		if err != nil || d == nil || d.GetBool("template") {
@@ -110,6 +117,12 @@ func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
 		}
 		return nil
 	})
+}
+
+// changesPlace is false for a documents.move whose changeset changes none
+// of the fields the sourced memberships depend on, which needs no job.
+func changesPlace(_ core.App, ev events.Event) bool {
+	return ev.Name != "documents.move" || ev.Changes.Has("parentDocumentId") || ev.Changes.Has("publishedAt")
 }
 
 // rootMemberships is findRootMembershipsForDocument: the live memberships

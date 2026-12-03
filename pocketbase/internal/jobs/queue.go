@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"math"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -288,42 +289,73 @@ func (q *Queue) EnqueueWith(app core.App, name string, props any, opts Options) 
 	if err != nil {
 		return fmt.Errorf("jobs: encode %s: %w", name, err)
 	}
-	queue, priority := QueueTasks, PriorityNormal
+	if err := q.insert(app, q.newRow(name, string(payload), opts)); err != nil {
+		return fmt.Errorf("jobs: enqueue %s: %w", name, err)
+	}
+	return nil
+}
+
+// row is a job to insert.
+type row struct {
+	queue, name, payload, key string
+	priority                  int
+	delay                     time.Duration
+}
+
+// newRow is the job of the task called name, on its handler's queue with
+// its priority unless opts sets one.
+func (q *Queue) newRow(name, payload string, opts Options) row {
+	r := row{queue: QueueTasks, name: name, payload: payload, priority: PriorityNormal, key: opts.Key, delay: opts.Delay}
 	if d, ok := q.definition(name); ok {
-		queue, priority = d.opts.Queue, d.opts.Priority
+		r.queue, r.priority = d.opts.Queue, d.opts.Priority
 	} else {
 		q.app.Logger().Warn("Queued a job with no handler; it waits until one is registered", "job", name)
 	}
 	if opts.Priority != 0 {
-		priority = opts.Priority
+		r.priority = opts.Priority
 	}
-	return q.insert(app, queue, name, payload, priority, opts)
+	return r
 }
 
-func (q *Queue) insert(app core.App, queue, name string, payload []byte, priority int, opts Options) error {
+// insert inserts rows with one statement and wakes their queues once the
+// transaction of app commits.
+func (q *Queue) insert(app core.App, rows ...row) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	now := types.NowDateTime()
+	params := dbx.Params{"status": StatusPending, "now": now}
+	values := make([]string, len(rows))
+	var queues []string
+	for i, r := range rows {
+		p := func(field string, v any) string {
+			key := field + strconv.Itoa(i)
+			params[key] = v
+			return "{:" + key + "}"
+		}
+		values[i] = "(" + p("id", core.GenerateDefaultRandomId()) + ", " + p("queue", r.queue) + ", " + p("name", r.name) + ", " +
+			p("payload", r.payload) + ", {:status}, " + p("priority", r.priority) + ", " + p("key", r.key) + ", 0, " +
+			p("runAt", now.Add(r.delay)) + ", '', {:now}, {:now})"
+		if !slices.Contains(queues, r.queue) {
+			queues = append(queues, r.queue)
+		}
+	}
 	// OR IGNORE skips a job whose key is taken by a pending or running job
-	// (the partial unique index on name and key).
+	// (the partial unique index on name and key), row by row.
 	_, err := app.NonconcurrentDB().NewQuery(
 		"INSERT OR IGNORE INTO {{" + Collection + "}} " +
 			"([[id]], [[queue]], [[name]], [[payload]], [[status]], [[priority]], [[key]], [[attempts]], [[runAt]], [[lastError]], [[created]], [[updated]]) " +
-			"VALUES ({:id}, {:queue}, {:name}, {:payload}, {:status}, {:priority}, {:key}, 0, {:runAt}, '', {:now}, {:now})",
-	).Bind(dbx.Params{
-		"id":       core.GenerateDefaultRandomId(),
-		"queue":    queue,
-		"name":     name,
-		"payload":  string(payload),
-		"status":   StatusPending,
-		"priority": priority,
-		"key":      opts.Key,
-		"runAt":    now.Add(opts.Delay),
-		"now":      now,
-	}).Execute()
+			"VALUES " + strings.Join(values, ", "),
+	).Bind(params).Execute()
 	if err != nil {
-		return fmt.Errorf("jobs: enqueue %s: %w", name, err)
+		return err
 	}
 	// A delayed job also wakes the queue, so it can sleep until it is due.
-	events.AfterCommit(app, func() { q.notify(queue) })
+	events.AfterCommit(app, func() {
+		for _, queue := range queues {
+			q.notify(queue)
+		}
+	})
 	return nil
 }
 

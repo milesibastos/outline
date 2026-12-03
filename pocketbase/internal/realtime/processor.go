@@ -806,11 +806,7 @@ func changed(ev events.Event, attributes bool, field string) any {
 }
 
 func hasChange(ev events.Event, field string) bool {
-	if ev.Changes == nil {
-		return false
-	}
-	_, ok := ev.Changes.Attributes[field]
-	return ok
+	return ev.Changes.Has(field)
 }
 
 // timeValue presents a date from a changeset, which holds PocketBase's

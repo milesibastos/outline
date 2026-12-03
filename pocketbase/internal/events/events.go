@@ -55,6 +55,15 @@ type Changes struct {
 	Previous   map[string]any `json:"previous"`
 }
 
+// Has reports whether the changeset lists field, on a nil one too.
+func (c *Changes) Has(field string) bool {
+	if c == nil {
+		return false
+	}
+	_, ok := c.Attributes[field]
+	return ok
+}
+
 // Event is an audit event, as stored and as published.
 type Event struct {
 	ID           string         `json:"id,omitempty"`

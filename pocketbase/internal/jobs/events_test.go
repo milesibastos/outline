@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -90,5 +91,35 @@ func TestProcessorShouldQueueFiltersEvents(t *testing.T) {
 	}
 	if seen.Load() != 2 || count("PickyProcessor") != 1 || count("AllProcessor") != 2 {
 		t.Fatalf("shouldQueue ran %d times; jobs: picky %d, all %d", seen.Load(), count("PickyProcessor"), count("AllProcessor"))
+	}
+}
+
+// Every processor of an event gets its own job, inserted together, and runs
+// with the whole event.
+func TestPublishQueuesEveryProcessor(t *testing.T) {
+	app := newApp(t)
+	q := newQueue(t, app)
+	names := []string{"FirstProcessor", "SecondProcessor", "ThirdProcessor"}
+	var got sync.Map
+	for _, name := range names {
+		q.Processor(name, []string{"documents.update"}, func(_ context.Context, _ core.App, ev events.Event) error {
+			got.Store(name, ev)
+			return nil
+		})
+	}
+	ev := events.Event{Name: "documents.update", DocumentID: "doc", Data: map[string]any{"done": true}}
+	if err := q.Publish(app, ev); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := app.CountRecords(jobs.Collection, dbx.HashExp{"queue": jobs.QueueEvents}); n != 3 {
+		t.Fatalf("expected 3 jobs on the events queue, got %d", n)
+	}
+	start(t, q)
+	for _, name := range names {
+		eventually(t, name+" to run", func() bool { _, ok := got.Load(name); return ok })
+		v, _ := got.Load(name)
+		if e := v.(events.Event); e.DocumentID != "doc" || e.Data["done"] != true {
+			t.Fatalf("%s got %+v", name, e)
+		}
 	}
 }

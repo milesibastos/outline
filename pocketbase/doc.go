@@ -422,7 +422,9 @@ Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
 UserMembership and GroupMembership do. DocumentMovedProcessor
 (internal/documents/moved.go) rebuilds those copies when a move, a
-restore or an unarchive changes a document's place.
+restore or an unarchive changes a document's place. Unlike Outline, it
+skips a move whose changeset changes neither the parent nor publishedAt,
+such as a reorder among siblings.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
@@ -511,7 +513,10 @@ Archiving a document runs DocumentArchivedProcessor, which unstars it for
 the actor. collections.duplicate schedules DuplicateCollectionDocumentsTask
 (collections.DuplicateDocumentsProps), which runs documentDuplicator once
 for all the original's published top-level documents, recursively, so that
-links between their trees point at the copies.
+links between their trees point at the copies. Unlike Outline, whole trees
+are written in transactions of about 100 documents, each saving the
+collection's structure once, and the copies' ids derive from the job key,
+so a retry makes only the copies that are missing.
 
 documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as

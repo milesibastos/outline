@@ -732,6 +732,17 @@ func Move(r *service.Request, tx core.App, d, c *core.Record, parentID string) e
 // collection c at index (appended when nil), under its parent when the
 // parent is in c, and gets the parent's memberships. The caller saves it.
 func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) error {
+	nodes, added, err := publishInto(r, tx, d, c, Structure(c), index)
+	if err != nil || !added {
+		return err
+	}
+	return saveStructure(r.Ctx, tx, c, nodes)
+}
+
+// publishInto is publish into the structure nodes of c, which it returns
+// with the document added, and whether it was added, without saving c:
+// a caller publishing many documents into c saves the structure once.
+func publishInto(r *service.Request, tx core.App, d, c *core.Record, nodes []Node, index *int) ([]Node, bool, error) {
 	if d.GetString("outlineCollectionId") == "" {
 		d.Set("outlineCollectionId", c.Id)
 	}
@@ -742,28 +753,26 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 		err := tx.DB().Select("outlineCollectionId").From(documentsName).
 			Where(dbx.HashExp{"id": parentID, "deletedAt": ""}).Limit(1).Row(&parentCollection)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return nil, false, err
 		}
 		if parentCollection != c.Id {
 			parentID = ""
 			d.Set("parentDocumentId", "")
 		}
 	}
-	nodes := Structure(c)
-	if findNode(nodes, d.Id) == nil {
+	added := findNode(nodes, d.Id) == nil
+	if added {
 		node, err := navigationNode(tx, d, false)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
-		if err := saveStructure(r.Ctx, tx, c, insertNode(nodes, parentID, node, index)); err != nil {
-			return err
-		}
+		nodes = insertNode(nodes, parentID, node, index)
 	}
 	if parentID != "" {
 		if err := CopyMemberships(r.Ctx, tx, parentID, d.Id); err != nil {
-			return err
+			return nil, false, err
 		}
 	}
 	d.Set("publishedAt", now())
-	return nil
+	return nodes, added, nil
 }

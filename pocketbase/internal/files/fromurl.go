@@ -158,13 +158,36 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 // ReplaceImagesWithAttachments is ProsemirrorHelper.replaceImagesWithAttachments:
 // the document with the files that its images, videos and data: links
 // point at copied to attachments of actor (CopyToAttachments), and pointing
-// at the copies.
-func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, error) {
+// at the copies. It also returns the ids of the copies, for the caller to
+// delete with DeleteAttachments when the work they were made for fails.
+// On error no copy is left.
+func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, []string, error) {
 	copies := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
 	if len(copies) == 0 {
-		return doc, nil
+		return doc, nil, nil
 	}
-	return content.Apply(doc, content.ReplaceImageSources(copies))
+	ids := make([]string, 0, len(copies))
+	for _, u := range copies {
+		ids = append(ids, RedirectID(u))
+	}
+	out, err := content.Apply(doc, content.ReplaceImageSources(copies))
+	if err != nil {
+		DeleteAttachments(app, actor.TeamID, ids)
+		return nil, nil, err
+	}
+	return out, ids, nil
+}
+
+// DeleteAttachments deletes the attachments ids of the team teamID, with
+// their files (DeleteAttachment). It cleans up the copies of an import that
+// failed after copying its images, which Outline leaves behind. Failures
+// are logged.
+func DeleteAttachments(app core.App, teamID string, ids []string) {
+	for _, id := range ids {
+		if err := DeleteAttachment(app, DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}); err != nil {
+			app.Logger().Warn("Failed to delete an unused attachment", "id", id, "error", err)
+		}
+	}
 }
 
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.
