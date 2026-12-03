@@ -44,6 +44,13 @@ func New(collection *core.Collection) *core.Record {
 	return record
 }
 
+// Default returns the default of the Outline column behind field in the
+// named collection, as New sets it, and whether the column has one.
+func Default(collection, field string) (any, bool) {
+	value, ok := defaults[collection][field]
+	return value, ok
+}
+
 // NewIn is New for the collection with that name.
 func NewIn(app core.App, name string) (*core.Record, error) {
 	c, err := app.FindCachedCollectionByNameOrId(name)

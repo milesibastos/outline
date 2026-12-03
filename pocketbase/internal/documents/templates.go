@@ -282,7 +282,7 @@ func (h *handlers) listTemplates(r *service.Request, b api.Body) error {
 		where = append(where, scope)
 	}
 	if text != "" {
-		where = append(where, titleContains(text))
+		where = append(where, api.UnaccentContains("documents.title", text))
 	}
 	if sort == "collectionId" {
 		sort = "outlineCollectionId"

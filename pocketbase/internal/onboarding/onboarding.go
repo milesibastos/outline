@@ -6,7 +6,9 @@
 // The collection and documents are made through the collections.create and
 // documents.create routes, as the signed-in user, so they get the routes'
 // memberships, structure, events and search index. The documents' markdown
-// is server/onboarding/<title>.md in the web app's files (WEB_ROOT).
+// is server/onboarding/<title>.md in the web app's files (WEB_ROOT), stored
+// as written (documents.WithTextAsSent): Node saves the guides with
+// Document.createWithCtx, without the route's text preprocessing.
 package onboarding
 
 import (
@@ -22,6 +24,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
 
@@ -124,6 +127,10 @@ func call(parent *http.Request, mux http.Handler, sessionToken, method string, b
 		// is, without converting it to markdown in the sidecar after the
 		// record is saved, where a failure would hide a created record.
 		r.Header.Set("x-api-version", "3")
+
+		// The guides are stored as written, as Node creates them without
+		// the documents.create route.
+		*r = *r.WithContext(documents.WithTextAsSent(r.Context()))
 	})
 	var res struct {
 		Data struct {

@@ -270,6 +270,14 @@ func TestCreateDocument(t *testing.T) {
 		t.Fatalf("sourceMetadata %v, %v", meta, err)
 	}
 
+	// The tool converts the text as sent: documentCreator does not make bare
+	// embed URLs links, as the documents.create route does.
+	const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	data = f.callTool(t, token, "create_document", map[string]any{"title": "Video", "text": video, "collectionId": c.Id}).object(t)
+	if got := f.record(t, "documents", data["id"].(string)).GetString("text"); got != video {
+		t.Fatalf("text %q", got)
+	}
+
 	// Nested under a parent referenced by id or urlId.
 	for _, id := range []string{doc.Id, doc.GetString("urlId")} {
 		data := f.callTool(t, token, "create_document", map[string]any{"title": "Child", "text": "Nested", "parentDocumentId": id}).object(t)

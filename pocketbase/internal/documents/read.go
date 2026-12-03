@@ -445,8 +445,22 @@ func (h *handlers) viewed(r *service.Request, b api.Body) error {
 // dateFilters are DURATION_BY_DATE_FILTER.
 var dateFilters = map[string]string{"day": "-P1D", "week": "-P1W", "month": "-P1M", "year": "-P1Y"}
 
+// readDateFilter reads DateFilterSchema's dateFilter, an optional union of
+// literals: only a missing key is no filter, and zod refuses any other
+// value, null and "" included, with "Invalid input".
+func readDateFilter(b api.Body) (string, error) {
+	if !b.Has("dateFilter") {
+		return "", nil
+	}
+	v, _, err := api.Get[string](b, "dateFilter")
+	if _, ok := dateFilters[v]; err != nil || !ok {
+		return "", api.ValidationError("dateFilter: Invalid input")
+	}
+	return v, nil
+}
+
 func (h *handlers) drafts(r *service.Request, b api.Body) error {
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return err
 	}
@@ -639,10 +653,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	}
 	where := dbx.And(dbx.HashExp{"users.teamId": d.GetString("teamId"), "users.suspendedAt": "", "users.deletedAt": ""}, members)
 	if query != "" {
-		// instr rather than LIKE: SQLite's LIKE has no escape character
-		// unless one is declared, so a query with % or _ would not match.
-		// lower() folds ASCII, as LIKE does.
-		where = dbx.And(where, dbx.NewExp("instr(lower([[users.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
+		where = dbx.And(where, api.UnaccentContains("users.name", query))
 	}
 	if userID != "" {
 		where = dbx.And(where, dbx.HashExp{"users.id": userID})
@@ -681,11 +692,15 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var tree *Node
+
+	// Node answers { data: undefined }, which JSON leaves out.
+	body := map[string]any{}
 	if d.Collection != nil {
-		tree = documentTree(d.Collection.Record, d.Id)
+		if tree := documentTree(d.Collection.Record, d.Id); tree != nil {
+			body["data"] = tree
+		}
 	}
-	return api.OK(r.E, map[string]any{"data": tree})
+	return api.OK(r.E, body)
 }
 
 // documentTree is Collection.getDocumentTree: the document's node in the

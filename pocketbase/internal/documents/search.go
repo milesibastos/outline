@@ -2,6 +2,7 @@ package documents
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -101,6 +102,12 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public, requireQue
 	var err error
 	if s.page, err = api.Paginate(r.E, b); err != nil {
 		return nil, err
+	}
+	if requireQuery {
+		// query is z.string().refine(non-blank): a string, then not blank.
+		if received := zodType(b, "query"); received != "string" {
+			return nil, api.ValidationError("query: Invalid input: expected string, received %s", received)
+		}
 	}
 	if s.query, err = b.String("query"); err != nil {
 		return nil, err
@@ -217,7 +224,7 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 			leaves = append(leaves, filter.Condition(key, "eq", id))
 		}
 	}
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +319,28 @@ func titleContains(text string) dbx.Expression {
 		SELECT m.id FROM _documents_title_trgm JOIN _documents_search_ids m ON m.rid = _documents_title_trgm.rowid
 		WHERE _documents_title_trgm MATCH {:titleText}
 	)`, dbx.Params{"titleText": `"` + strings.ReplaceAll(text, `"`, `""`) + `"`})
+}
+
+// zodType is the type zod names as received in "Invalid input: expected
+// …, received …" for the body key: undefined when the key is missing.
+func zodType(b api.Body, key string) string {
+	if !b.Has(key) {
+		return "undefined"
+	}
+	v, _, _ := api.Get[any](b, key)
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "boolean"
+	case []any:
+		return "array"
+	}
+	return "object"
 }
 
 // --- documents.search ------------------------------------------------------
@@ -411,9 +440,9 @@ type searchResult struct {
 
 // ranked is PostgresSearchProvider.rankedSearch: a page of the documents
 // matching the query, best first, and how many match. A query that matches
-// nothing is tried again as a phrase, which matches it as literal text. An
-// empty page past the first still follows earlier matches, so it is not
-// retried.
+// nothing is tried again as a phrase, which matches it as literal text,
+// unless it is shorter than two characters or only stop words. An empty
+// page past the first still follows earlier matches, so it is not retried.
 func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) {
 	text := parseQuery(s.query)
 	results, total, err := s.run(r, text)
@@ -425,7 +454,7 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 	// quoted.
 	rest := strings.Join(strings.Fields(removeURLs(s.query, text.urls)), " ")
 	rest = strings.TrimSpace(truncate(rest, maxQueryLength-2))
-	if utf8.RuneCountInString(rest) < 2 {
+	if utf8.RuneCountInString(rest) < 2 || onlyStopWords(rest) {
 		return results, total, nil
 	}
 	return s.run(r, parseQuery(strings.Join(append([]string{`"` + rest + `"`}, text.urls...), " ")))
@@ -637,6 +666,10 @@ func ftsQuery(q string) string {
 
 	// last is the index of the last term in out when it is a word.
 	last := -1
+
+	// stop is the first stop word left out, which exclusions with no other
+	// term to follow can follow instead.
+	stop := ""
 	for _, tok := range tokenRe.FindAllString(q, -1) {
 		phrase := isQuoted(tok)
 		text, not := strings.Trim(tok, `"`), false
@@ -648,6 +681,16 @@ func ftsQuery(q string) string {
 			}
 			if len(text) > 1 && strings.HasPrefix(text, "-") {
 				text, not = text[1:], true
+			}
+
+			// to_tsquery drops stop words, even as a prefix, and the prefix
+			// with them.
+			if isStopTerm(text) {
+				if stop == "" && !not {
+					stop = `"` + text + `"`
+				}
+				last = -1
+				continue
 			}
 		}
 		if !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
@@ -686,6 +729,16 @@ func ftsQuery(q string) string {
 	if prefix && last >= 0 {
 		out[last] += "*"
 	}
+
+	// FTS5 cannot match exclusions alone, as tsquery does. When stop words
+	// were all they had to follow, as in "the -draft", they follow the
+	// first, which matches nearly every document.
+	if len(out) == 0 && len(before) > 0 && stop != "" {
+		out = append(out, stop)
+		for _, n := range before {
+			out = append(out, "NOT", n)
+		}
+	}
 	return strings.Join(out, " ")
 }
 
@@ -702,21 +755,66 @@ func truncate(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// postgresStopWords are the stop words of Postgres's english text search
+// configuration (snowball's english.stop), which to_tsquery drops from a
+// query.
+var postgresStopWords = wordSet(`i me my myself we our ours ourselves you your yours yourself yourselves
+	he him his himself she her hers herself it its itself they them their theirs
+	themselves what which who whom this that these those am is are was were be
+	been being have has had having do does did doing a an the and but if or
+	because as until while of at by for with about against between into through
+	during before after above below to from up down in out on off over under
+	again further then once here there when where why how all any both each few
+	more most other some such no nor not only own same so than too very s t can
+	will just don should now`)
+
+func wordSet(words string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		m[w] = true
+	}
+	return m
+}
+
+// isStopTerm reports whether to_tsquery keeps nothing of an unquoted term:
+// without the punctuation around it, and split at apostrophes as
+// webSearchQuery splits it, its words are all stop words, as in "the," or
+// "what's". Other punctuation keeps a term whole, as in "how-to".
+func isStopTerm(text string) bool {
+	text = strings.TrimFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	if text == "" {
+		return false
+	}
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return r == '\'' || r == '’' }) {
+		if !postgresStopWords[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyStopWords is isOnlyStopWords for unquoted text: whether to_tsquery
+// keeps none of its terms, as it drops stop words and punctuation. An
+// exclusion is a term there, though ftsQuery leaves out one that no other
+// term can follow.
+func onlyStopWords(text string) bool {
+	for _, w := range strings.Fields(text) {
+		if ftsQuery(strings.TrimLeft(w, "-")) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // --- Result context --------------------------------------------------------
 
-// stopWords are Postgres's English stop words, which are not highlighted.
+// stopWords are the words buildResultContext does not highlight: Node's
+// STOP_WORDS, postgresStopWords without some of them.
 var stopWords = func() map[string]bool {
-	m := map[string]bool{}
-	for _, w := range strings.Fields(`i me my myself we our ours ourselves you your yours yourself
-		yourselves he him his himself she her hers herself it its itself they
-		them their theirs themselves what which who whom this that these
-		those am is are was were be been being have has had having do does
-		did doing a an the and but if or because as until of at by for with
-		about against into through during before after above below from down
-		off over under again then once here there when where why any both
-		each few other some such nor only same so than too very s t don
-		should`) {
-		m[w] = true
+	m := maps.Clone(postgresStopWords)
+	for _, w := range strings.Fields(`while between to up in out on further how all more most no not own
+		can will just now`) {
+		delete(m, w)
 	}
 	return m
 }()

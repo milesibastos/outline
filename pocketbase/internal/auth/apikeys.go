@@ -258,7 +258,7 @@ func (h *handlers) apiKeysList(e *core.RequestEvent) error {
 		q = q.AndWhere(dbx.HashExp{"users.id": actor.Id})
 	}
 	if body.Query != "" {
-		q = q.AndWhere(api.LikeContains("apiKeys.name", body.Query))
+		q = q.AndWhere(api.UnaccentContains("apiKeys.name", body.Query))
 	}
 
 	var keys []*core.Record
