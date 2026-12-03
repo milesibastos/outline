@@ -47,10 +47,10 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
-		deleted := setDeletedBy(e)
 		if d.GetBool("template") {
 			return e.Next()
 		}
+		deleted := setDeletedBy(e)
 		if err := processUpdate(e, deps.Content); err != nil {
 			return err
 		}
@@ -157,10 +157,11 @@ func checkParentDocument(app core.App, d, orig *core.Record) error {
 	return nil
 }
 
-// setDeletedBy is ParanoidModel's BeforeDestroy and BeforeRestore hooks, for
-// documents and templates: a soft delete records the actor as deletedById,
-// replacing any earlier deleter, and a restore clears it. It reports
-// whether the record was just soft-deleted.
+// setDeletedBy is ParanoidModel's BeforeDestroy and BeforeRestore hooks for
+// documents: a soft delete records the actor as deletedById, replacing any
+// earlier deleter, and a restore clears it. Outline's Template model has no
+// deletedById attribute, so templates are left alone. It reports whether the
+// record was just soft-deleted.
 func setDeletedBy(e *core.RecordEvent) (deleted bool) {
 	now, before := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
 	switch {
