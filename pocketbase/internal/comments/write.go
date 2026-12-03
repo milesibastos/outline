@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -38,15 +37,6 @@ func commentInput(b api.Body) (content.Data, string, error) {
 func (h *handlers) prepare(r *service.Request, data content.Data, text string) (content.Data, error) {
 	out, err := h.conv.PrepareComment(r.Ctx, data, text)
 	return out, sidecarError(err)
-}
-
-// keepUpdatedAt writes updatedAt back after a save that Outline makes
-// silently: PocketBase's autodate field has no such switch.
-func keepUpdatedAt(tx core.App, rec *core.Record, updatedAt types.DateTime) error {
-	_, err := tx.NonconcurrentDB().Update(rec.Collection().Name,
-		dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": rec.Id}).Execute()
-	rec.SetRaw("updatedAt", updatedAt)
-	return err
 }
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
@@ -203,7 +193,7 @@ func saveAnchored(r *service.Request, tx core.App, read *core.Record, a *content
 	if err := tx.SaveWithContext(r.Ctx, d); err != nil {
 		return err
 	}
-	return keepUpdatedAt(tx, d, updatedAt)
+	return records.KeepUpdatedAt(tx, d, updatedAt)
 }
 
 func (h *handlers) update(r *service.Request, b api.Body) error {
@@ -339,7 +329,7 @@ func (h *handlers) setResolved(r *service.Request, b api.Body, action string, ch
 		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
 			return err
 		}
-		return keepUpdatedAt(tx, c, updatedAt)
+		return records.KeepUpdatedAt(tx, c, updatedAt)
 	})
 	if err != nil {
 		return err

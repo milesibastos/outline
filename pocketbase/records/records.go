@@ -64,6 +64,16 @@ func Changed(r *core.Record) bool {
 	return false
 }
 
+// KeepUpdatedAt writes updatedAt back after a save that Outline makes
+// silently ({ silent: true }): PocketBase's autodate field has no such
+// switch.
+func KeepUpdatedAt(app core.App, r *core.Record, updatedAt types.DateTime) error {
+	_, err := app.NonconcurrentDB().Update(r.Collection().Name,
+		dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": r.Id}).Execute()
+	r.SetRaw("updatedAt", updatedAt)
+	return err
+}
+
 // IsNull reports whether a field holds Outline's NULL: PocketBase stores
 // it as "" in text and date fields, and as "" or null in JSON fields.
 func IsNull(r *core.Record, field string) bool {
