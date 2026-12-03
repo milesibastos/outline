@@ -2,7 +2,6 @@ package main
 
 import (
 	"log"
-	"os"
 	"slices"
 
 	"github.com/pocketbase/pocketbase"
@@ -22,6 +21,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/developer"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/figma"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
@@ -107,7 +107,7 @@ func main() {
 	// The API endpoint groups share one sidecar client, job queue and event
 	// publisher, and their writes are audited once.
 	deps := service.Deps{
-		Auth: authConfig, SecretKey: os.Getenv("SECRET_KEY"), Jobs: queue, Events: queue,
+		Auth: authConfig, SecretKey: env.Get("SECRET_KEY"), Jobs: queue, Events: queue,
 		Files: &filesConfig, Storage: storage,
 	}.WithDefaults(app)
 	events.Register(app, deps.Events, slices.Concat(collections.Audited, documents.Audited, fileoperations.Audited, views.Audited, emojis.Audited, groups.Audited, comments.Audited, integrations.Audited, webhooks.Audited, notifications.Audited, oauth.Audited, auth.Audited)...)
@@ -159,7 +159,7 @@ func main() {
 	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations(), linearPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
-	developer.Register(app, deps, os.Getenv("NODE_ENV"))
+	developer.Register(app, deps, env.Get("NODE_ENV"))
 	stars.Register(app, deps)
 	shares.Register(app, deps, shares.ConfigFromEnv())
 	shares.RegisterTasks(queue, deps.Auth)

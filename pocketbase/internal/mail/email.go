@@ -15,7 +15,6 @@ import (
 	"io"
 	"maps"
 	netmail "net/mail"
-	"os"
 	"reflect"
 	"regexp"
 	"runtime/debug"
@@ -28,6 +27,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -60,15 +60,28 @@ type Config struct {
 // looked up under WEB_ROOT, or else from the working directory and its parent.
 func ConfigFromEnv() Config {
 	return Config{
-		URL:             strings.TrimRight(os.Getenv("URL"), "/"),
-		CDNURL:          strings.TrimRight(os.Getenv("CDN_URL"), "/"),
-		AppName:         os.Getenv("APP_NAME"),
-		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
-		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
-		SecretKey:       os.Getenv("SECRET_KEY"),
-		ReplyTo:         os.Getenv("SMTP_REPLY_EMAIL"),
+		URL:             strings.TrimRight(env.Get("URL"), "/"),
+		CDNURL:          strings.TrimRight(env.Get("CDN_URL"), "/"),
+		AppName:         env.Get("APP_NAME"),
+		CloudHosted:     env.Get("DEPLOYMENT") == "hosted",
+		DefaultLanguage: env.Get("DEFAULT_LANGUAGE"),
+		SecretKey:       env.Get("SECRET_KEY"),
+		ReplyTo:         replyToHeader(env.Get("SMTP_REPLY_EMAIL")),
 		LocalesDir:      findLocalesDir(),
 	}
+}
+
+// replyToHeader is SMTP_REPLY_EMAIL as a Reply-To header. A display name is
+// quoted or encoded as nodemailer writes it, so that "Company, Inc.
+// <reply@example.com>" is one address and a non-ASCII name leaves the
+// address readable. A value without a name, or one ParseMailbox refuses,
+// which ConfigureFromEnv reports, is kept as it is.
+func replyToHeader(value string) string {
+	addr, err := ParseMailbox(value)
+	if err != nil || addr.Name == "" {
+		return value
+	}
+	return addr.String()
 }
 
 func (c Config) withDefaults() Config {

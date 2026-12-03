@@ -2,9 +2,10 @@ package mail
 
 import (
 	"cmp"
-	"os"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // Translator translates server strings outside emails, such as replies to
@@ -24,7 +25,7 @@ func NewTranslator(localesDir, defaultLanguage string) *Translator {
 // TranslatorFromEnv finds the translations as ConfigFromEnv does, with
 // DEFAULT_LANGUAGE.
 func TranslatorFromEnv() *Translator {
-	return NewTranslator(findLocalesDir(), os.Getenv("DEFAULT_LANGUAGE"))
+	return NewTranslator(findLocalesDir(), env.Get("DEFAULT_LANGUAGE"))
 }
 
 // T translates key into the user's language, or the default language when
