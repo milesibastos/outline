@@ -143,8 +143,12 @@ func (r Response) Data() map[string]any {
 }
 
 // List returns the response's data list.
-func (r Response) List() []map[string]any {
-	items, _ := r.JSON["data"].([]any)
+func (r Response) List() []map[string]any { return List(r.JSON["data"]) }
+
+// List returns the objects of a decoded JSON array, or none when v is not
+// one.
+func List(v any) []map[string]any {
+	items, _ := v.([]any)
 	out := make([]map[string]any, len(items))
 	for i, it := range items {
 		out[i], _ = it.(map[string]any)

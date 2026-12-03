@@ -10,11 +10,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
-	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
-	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
-	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -36,29 +32,22 @@ func (p *published) has(name string) bool {
 	return slices.Contains(p.events, name)
 }
 
+// fixture is an env with a workspace of four users.
 type fixture struct {
-	app                          core.App
-	collab                       *content.Stub
-	jobs                         *testutil.Jobs
-	published                    *published
+	*env
 	team                         *core.Record
 	admin, member, other, viewer *core.Record
-	handler                      http.Handler
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	app := testutil.App(t)
-	f := &fixture{app: app, collab: &content.Stub{}, jobs: &testutil.Jobs{}, published: &published{}}
-	deps := service.Deps{Content: f.collab, Collab: f.collab, Jobs: f.jobs, Events: f.published}
-	events.Register(app, deps.Events, slices.Concat(collections.Audited, fileoperations.Audited)...)
-	collections.Register(app, deps)
+	f := &fixture{env: newEnv(t)}
+	app := f.app
 	f.team = testutil.Team(t, app, "Acme")
 	f.admin = testutil.User(t, app, f.team, "admin@acme.test", "admin")
 	f.member = testutil.User(t, app, f.team, "member@acme.test", "member")
 	f.other = testutil.User(t, app, f.team, "other@acme.test", "member")
 	f.viewer = testutil.User(t, app, f.team, "viewer@acme.test", "viewer")
-	f.handler = testutil.Handler(t, app)
 	return f
 }
 

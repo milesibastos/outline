@@ -69,7 +69,7 @@ var TeamActions = []string{
 	"createShare", "listShares", "read", "readTemplate", "share", "createTeam",
 	"update", "delete", "audit", "externalGroupSync", "setDefaultShareExpiry",
 	"createTemplate", "updateTemplate", "listUsers", "inviteUser", "addGuest",
-	"createUserPasskey", "createWebhookSubscription", "listWebhookSubscription",
+	"readEmail", "createUserPasskey", "createWebhookSubscription", "listWebhookSubscription",
 }
 
 // TeamPolicy serializes the actor's abilities on their workspace.
@@ -132,6 +132,8 @@ func (a *Actor) CanTeam(action string, cloudHosted bool) bool {
 		return member && (a.IsAdmin() || truthy(a.Preference("membersCanInvite")))
 	case "addGuest":
 		return inTeam && a.Entitled(FeatureGuests)
+	case "readEmail":
+		return CanReadTeamEmails(a)
 	case "createUserPasskey":
 		return inTeam && team.GetBool("passkeysEnabled")
 	case "createWebhookSubscription":
