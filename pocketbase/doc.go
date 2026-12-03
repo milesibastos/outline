@@ -742,7 +742,6 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     FlattenDocumentStateTask replace large state that is mostly edit
     history once the document is idle and nobody has it open.
   - internal/content calls the sidecar's conversion routes. The sidecar runs
-    imports and language detection on a worker thread, so that they do not
-    hold up collaboration.
+    imports on a worker thread, so that they do not hold up collaboration.
 */
 package main

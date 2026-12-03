@@ -22,6 +22,7 @@ import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
+  detectLanguage,
   documentTransforms,
   markdownToProsemirror,
   prosemirrorDiff,
@@ -151,19 +152,19 @@ export class Api {
           user: templateUser(object(body, "user")),
         }),
       "prosemirror.detectLanguage": async (body) => ({
-        language: await worker.run("detectLanguage", content(body, "content")),
+        language: await detectLanguage(content(body, "content")),
       }),
       "documents.convertImport": (body) =>
         worker.run(
           "convertImport",
-          Buffer.from(string(body, "data"), "base64"),
+          string(body, "data"),
           string(body, "fileName"),
           string(body, "mimeType")
         ),
       "documents.convert": (body) =>
         worker.run(
           "convertDocument",
-          Buffer.from(string(body, "data"), "base64"),
+          string(body, "data"),
           string(body, "fileName"),
           string(body, "mimeType"),
           {

@@ -4,7 +4,7 @@ import {
   DocumentReset,
   EditorUpdateError,
 } from "@shared/collaboration/CloseEvents";
-import type { Authentication, Backend } from "../Backend";
+import type { Authentication, Backend, ScopeRequest } from "../Backend";
 import { BackendError } from "../Backend";
 import { AuthenticationExtension } from "./AuthenticationExtension";
 
@@ -83,23 +83,16 @@ describe("AuthenticationExtension", () => {
      * and that document one is in collection a.
      */
     const configure = async (connections: Record<string, object[]>) => {
-      const scope = vi.fn(
-        async (request: {
-          groupId?: string;
-          userIds: string[];
-          collectionId?: string;
-          documentIds: string[];
-        }) => ({
-          userIds: request.groupId
-            ? request.userIds.filter((id) => id === "ada")
-            : request.userIds,
-          documentIds: request.collectionId
-            ? request.documentIds.filter(
-                (id) => request.collectionId === "a" && id === "one"
-              )
-            : request.documentIds,
-        })
-      );
+      const scope = vi.fn(async (request: ScopeRequest) => ({
+        userIds: request.groupId
+          ? request.userIds.filter((id) => id === "ada")
+          : request.userIds,
+        documentIds: request.collectionId
+          ? request.documentIds.filter(
+              (id) => request.collectionId === "a" && id === "one"
+            )
+          : request.documentIds,
+      }));
       const instance = {
         documents: new Map(
           Object.entries(connections).map(([documentId, forDocument]) => [

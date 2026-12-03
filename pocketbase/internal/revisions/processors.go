@@ -92,16 +92,16 @@ func (p Processors) Debounce(_ context.Context, app core.App, ev events.Event) e
 // revision, and on every edit of a new document, it schedules
 // DocumentUpdateTextTask.
 func (p Processors) Revisions(ctx context.Context, app core.App, ev events.Event) error {
+	if ev.Name == eventUpdate && ev.Data["done"] != true {
+		// Ensure new documents are detected immediately.
+		if recent, err := isNew(app, ev.DocumentID); err != nil || !recent {
+			return err
+		}
+		return p.scheduleUpdateText(app, ev.DocumentID)
+	}
 	doc, err := documents.Find(app, ev.DocumentID, true)
 	if err != nil || doc == nil {
 		return err
-	}
-	if ev.Name == eventUpdate && ev.Data["done"] != true {
-		// Ensure new documents are detected immediately.
-		if isNew(doc) {
-			return p.scheduleUpdateText(app, doc.Id)
-		}
-		return nil
 	}
 
 	// Only a collaborative save carries the sequence of its last edit. Other

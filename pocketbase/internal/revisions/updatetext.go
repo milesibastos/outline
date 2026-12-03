@@ -2,15 +2,16 @@ package revisions
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
-	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
-	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // This file ports DocumentUpdateTextTask. The collaboration store and the
@@ -29,30 +30,49 @@ type UpdateTextProps struct {
 // UpdateText is DocumentUpdateTextTask: it stores the language the sidecar
 // detects in the document's content.
 func (p Processors) UpdateText(ctx context.Context, app core.App, props UpdateTextProps) error {
-	doc, err := documents.Find(app, props.DocumentID, false)
-	if err != nil || doc == nil || records.IsNull(doc, "content") {
+	var doc struct {
+		Content  string `db:"content"`
+		Language string `db:"language"`
+	}
+	err := app.DB().Select("COALESCE(content, '') AS content", "language").From("documents").
+		Where(dbx.HashExp{"id": props.DocumentID, "deletedAt": ""}).One(&doc)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (doc.Content == "" || doc.Content == "null") {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	language, err := p.Deps.Content.DetectLanguage(ctx, content.Data(doc.GetString("content")))
-	if err != nil {
+	language, err := p.Deps.Content.DetectLanguage(ctx, content.Data(doc.Content))
+	if err != nil || language == doc.Language {
 		return err
 	}
 
 	// Only the derived column, without hooks, so that concurrent
 	// collaborative saves are not overwritten and updatedAt keeps its
 	// value.
-	_, err = app.DB().Update("documents", dbx.Params{"language": language}, dbx.HashExp{"id": doc.Id}).Execute()
+	_, err = app.DB().Update("documents", dbx.Params{"language": language}, dbx.HashExp{"id": props.DocumentID}).Execute()
 	return err
 }
 
-// scheduleUpdateText queues DocumentUpdateTextTask for a document.
+// scheduleUpdateText queues DocumentUpdateTextTask for a document, once:
+// the task reads the content when it runs.
 func (p Processors) scheduleUpdateText(app core.App, documentID string) error {
-	return p.Queue.EnqueueWith(app, updateTextTask, UpdateTextProps{DocumentID: documentID}, jobs.Options{})
+	return p.Queue.EnqueueWith(app, updateTextTask, UpdateTextProps{DocumentID: documentID},
+		jobs.Options{Key: "document-update-text:" + documentID})
 }
 
 // isNew reports whether the document was created or published in the last
 // five minutes.
-func isNew(doc *core.Record) bool {
+func isNew(app core.App, documentID string) (bool, error) {
+	var doc struct {
+		CreatedAt   types.DateTime `db:"createdAt"`
+		PublishedAt types.DateTime `db:"publishedAt"`
+	}
+	err := app.DB().Select("createdAt", "publishedAt").From("documents").
+		Where(dbx.HashExp{"id": documentID}).One(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	since := time.Now().Add(-5 * time.Minute)
-	return doc.GetDateTime("createdAt").Time().After(since) || doc.GetDateTime("publishedAt").Time().After(since)
+	return doc.CreatedAt.Time().After(since) || doc.PublishedAt.Time().After(since), err
 }

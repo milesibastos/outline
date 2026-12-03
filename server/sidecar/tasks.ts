@@ -3,23 +3,25 @@ import type { ProsemirrorData } from "@shared/types";
 import { toError } from "@shared/utils/error";
 import type { NotionPage } from "plugins/notion/server/utils/NotionConverter";
 import { NotionConverter } from "plugins/notion/server/utils/NotionConverter";
-import {
-  convertDocument,
-  convertImport,
-  detectLanguage,
-  serializeImport,
-} from "./content";
+import type { ConvertOptions } from "./content";
+import { convertDocument, convertImport, serializeImport } from "./content";
 
 /**
  * The conversions that run in a worker thread rather than on the event loop
- * that serves collaboration, as the Node server runs them in its worker
- * process: importing files and detecting a document's language.
+ * that serves collaboration, as the Node server runs imports in its worker
+ * process. Files travel base64 encoded and are decoded in the worker.
  */
 export const tasks = {
-  convertImport,
-  convertDocument,
+  convertImport: (data: string, fileName: string, mimeType: string) =>
+    convertImport(Buffer.from(data, "base64"), fileName, mimeType),
+  convertDocument: (
+    data: string,
+    fileName: string,
+    mimeType: string,
+    options: ConvertOptions
+  ) =>
+    convertDocument(Buffer.from(data, "base64"), fileName, mimeType, options),
   serializeImport,
-  detectLanguage,
   notionToProsemirror: (blocks: NotionPage["children"]): ProsemirrorData =>
     NotionConverter.page({ children: blocks } as NotionPage),
 };
@@ -66,14 +68,8 @@ export function serveTasks(port: MessagePort) {
   port.on("message", async ({ id, name, args }: TaskRequest) => {
     let response: TaskResponse;
     try {
-      // A Buffer arrives as a Uint8Array.
-      const values = args.map((arg) =>
-        arg instanceof Uint8Array
-          ? Buffer.from(arg.buffer, arg.byteOffset, arg.byteLength)
-          : arg
-      );
       // @ts-expect-error the pool sends the arguments of the task.
-      response = { id, result: await tasks[name](...values) };
+      response = { id, result: await tasks[name](...args) };
     } catch (err) {
       const error = toError(err) as Error & { status?: number; id?: string };
       response = {

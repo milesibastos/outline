@@ -26,26 +26,26 @@ func (h *handlers) scope(e *core.RequestEvent) error {
 	if err := e.BindBody(&req); err != nil {
 		return fail(e, http.StatusBadRequest, "validation_error", "The body must be a scope")
 	}
-	userIDs, err := narrow(e.App, req.UserIDs, "userId", "group_users", dbx.HashExp{"groupId": req.GroupID}, req.GroupID != "")
+	userIDs, err := narrow(e.App, req.UserIDs, "userId", "group_users", "groupId", req.GroupID)
 	if err != nil {
 		return err
 	}
-	documentIDs, err := narrow(e.App, req.DocumentIDs, "id", "documents", dbx.HashExp{"outlineCollectionId": req.CollectionID}, req.CollectionID != "")
+	documentIDs, err := narrow(e.App, req.DocumentIDs, "id", "documents", "outlineCollectionId", req.CollectionID)
 	if err != nil {
 		return err
 	}
 	return e.JSON(http.StatusOK, map[string]any{"userIds": userIDs, "documentIds": documentIDs})
 }
 
-// narrow returns the ids that have a row of table matching where in column,
-// or ids unchanged when apply is false.
-func narrow(app core.App, ids []string, column, table string, where dbx.HashExp, apply bool) ([]string, error) {
-	if !apply || len(ids) == 0 {
+// narrow returns the ids in column of the rows of table whose filter column
+// is value, or ids unchanged when value is empty.
+func narrow(app core.App, ids []string, column, table, filter, value string) ([]string, error) {
+	if value == "" || len(ids) == 0 {
 		return append([]string{}, ids...), nil
 	}
 	found := []string{}
 	err := app.DB().Select(column).Distinct(true).From(table).
-		Where(where).AndWhere(dbx.In(column, list.ToInterfaceSlice(ids)...)).
+		Where(dbx.HashExp{filter: value}).AndWhere(dbx.In(column, list.ToInterfaceSlice(ids)...)).
 		Column(&found)
 	return found, err
 }

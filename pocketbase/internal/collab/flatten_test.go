@@ -149,7 +149,7 @@ func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced right after the last session closed")
 	}
-	s.closed[e.doc.Id] = time.Now().Add(-closeGrace)
+	s.close(e.app, e.doc.Id, time.Now().Add(-closeGrace))
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
 	}

@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import httpErrors from "http-errors";
 import { toError } from "@shared/utils/error";
 import Logger from "@server/logging/Logger";
 import type {
@@ -8,17 +9,6 @@ import type {
   TaskRunner,
   tasks,
 } from "./tasks";
-
-/** An error a task threw, with its HTTP status and Outline's error id. */
-class TaskError extends Error {
-  constructor(
-    message: string,
-    public status?: number,
-    public id?: string
-  ) {
-    super(message);
-  }
-}
 
 /**
  * Runs tasks in a worker thread, started when the first task arrives and
@@ -68,7 +58,10 @@ export class WorkerPool implements TaskRunner {
       const task = this.pending.get(id);
       this.pending.delete(id);
       if (error) {
-        task?.reject(new TaskError(error.message, error.status, error.errorId));
+        // The shape of Outline's errors, which Api answers with.
+        task?.reject(
+          httpErrors(error.status ?? 500, error.message, { id: error.errorId })
+        );
       } else {
         task?.resolve(result);
       }

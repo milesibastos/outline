@@ -34,8 +34,8 @@
  * (pocketbase/internal/collab). Without Redis there is one sidecar process, and
  * the editors of a room are tracked in memory until the room is saved.
  *
- * Imports and language detection run on a worker thread (worker.ts), so that
- * a large file does not hold up collaboration, as the Node server runs them in
+ * Imports run on a worker thread (worker.ts), so that a large file does not
+ * hold up collaboration, as the Node server runs them in
  * its worker process.
  *
  * Conversion API: every route is POST /<route> with a JSON body and the secret

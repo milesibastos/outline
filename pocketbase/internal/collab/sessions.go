@@ -36,7 +36,7 @@ func SessionExists(app core.App, documentID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	return now.Before(s.expires[documentID]) || now.Before(s.reconnecting) || now.Before(s.closed[documentID].Add(closeGrace))
+	return now.Before(s.expires[documentID]) || now.Before(s.reconnecting)
 }
 
 // sessionsKey is where an app keeps its open sessions.
@@ -62,22 +62,21 @@ const closeGrace = 30 * time.Second
 type sessions struct {
 	mu sync.Mutex
 
-	// expires holds when the record of each open document expires.
+	// expires holds when the record of each document expires: sessionTTL
+	// after its last refresh, or closeGrace after its last connection
+	// closed.
 	expires map[string]time.Time
 
 	// reconnecting is when clients connected to an earlier process are
 	// expected to have connected again.
 	reconnecting time.Time
 
-	// closed holds when the last connection to a document closed, for
-	// closeGrace.
-	closed  map[string]time.Time
 	onClose func(app core.App, documentID string)
 }
 
 func sessionsOf(app core.App) *sessions {
 	return app.Store().GetOrSet(sessionsKey, func() any {
-		return &sessions{expires: map[string]time.Time{}, closed: map[string]time.Time{}}
+		return &sessions{expires: map[string]time.Time{}}
 	}).(*sessions)
 }
 
@@ -95,9 +94,8 @@ func (s *sessions) open(documentIDs []string, now time.Time) {
 // now, and calls the onClosed function.
 func (s *sessions) close(app core.App, documentID string, now time.Time) {
 	s.mu.Lock()
-	delete(s.expires, documentID)
 	s.prune(now)
-	s.closed[documentID] = now
+	s.expires[documentID] = now.Add(closeGrace)
 	onClose := s.onClose
 	s.mu.Unlock()
 	if onClose != nil {
@@ -111,11 +109,6 @@ func (s *sessions) prune(now time.Time) {
 	for id, at := range s.expires {
 		if !now.Before(at) {
 			delete(s.expires, id)
-		}
-	}
-	for id, at := range s.closed {
-		if !now.Before(at.Add(closeGrace)) {
-			delete(s.closed, id)
 		}
 	}
 }

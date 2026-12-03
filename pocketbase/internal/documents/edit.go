@@ -575,17 +575,15 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	// meanwhile, such as the collaboration server creating its first
 	// state, the text is applied again over the new state, as Node waits
 	// for the row lock. Like Node, a later state generation is refused.
-	for range maxRestoreAttempts {
-		docID, err := h.tryUpdate(r, u)
-		if errors.Is(err, errDocumentChanged) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		return respondDocument(r, docID, u.reasonOnly)
+	var docID string
+	err = retryWhileChanged("Document was modified during the update", func() (err error) {
+		docID, err = h.tryUpdate(r, u)
+		return err
+	})
+	if err != nil {
+		return err
 	}
-	return api.DocumentConflictError("Document was modified during the update")
+	return respondDocument(r, docID, u.reasonOnly)
 }
 
 // tryUpdate runs documents.update once and returns the document's id. It

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
@@ -39,13 +38,6 @@ func upgradeEcho(t *testing.T, headers chan<- http.Header) *httptest.Server {
 // given client address headers like PocketBase's trusted proxy settings.
 func proxyServer(t *testing.T, backendURL string, trustedHeaders ...string) *httptest.Server {
 	t.Helper()
-	srv, _ := proxyApp(t, backendURL, trustedHeaders...)
-	return srv
-}
-
-// proxyApp is proxyServer, and the app that serves it.
-func proxyApp(t *testing.T, backendURL string, trustedHeaders ...string) (*httptest.Server, core.App) {
-	t.Helper()
 	app := testutil.App(t)
 	app.Settings().TrustedProxy.Headers = trustedHeaders
 	r, err := apis.NewRouter(app)
@@ -63,23 +55,19 @@ func proxyApp(t *testing.T, backendURL string, trustedHeaders ...string) (*httpt
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, app
+	return srv
 }
 
+// dialUpgrade opens a connection to a room, switching to a test protocol,
+// with extra headers.
 func dialUpgrade(t *testing.T, srv *httptest.Server, extra string) {
-	t.Helper()
-	dialRoom(t, srv, "document.abc", "test", extra)
-}
-
-// dialRoom opens a connection to the room, switching to the protocol.
-func dialRoom(t *testing.T, srv *httptest.Server, room, protocol, extra string) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	_, _ = io.WriteString(conn, "GET /collaboration/"+room+" HTTP/1.1\r\nHost: outline.test\r\nUpgrade: "+protocol+"\r\nConnection: Upgrade\r\n"+extra+"\r\n")
+	_, _ = io.WriteString(conn, "GET /collaboration/document.abc HTTP/1.1\r\nHost: outline.test\r\nUpgrade: test\r\nConnection: Upgrade\r\n"+extra+"\r\n")
 	br := bufio.NewReader(conn)
 	res, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -88,7 +76,6 @@ func dialRoom(t *testing.T, srv *httptest.Server, room, protocol, extra string) 
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("status = %d, want 101", res.StatusCode)
 	}
-	return conn
 }
 
 func TestProxyForwardsTheClientAddressOnly(t *testing.T) {

@@ -60,6 +60,17 @@ export interface StoreRequest {
   done: boolean;
 }
 
+/**
+ * An access change to narrow: its group and collection, and the users and
+ * documents of the open connections.
+ */
+export interface ScopeRequest {
+  groupId?: string;
+  userIds: string[];
+  collectionId?: string;
+  documentIds: string[];
+}
+
 /** A refusal from the Go server. */
 export class BackendError extends Error {
   constructor(
@@ -185,12 +196,7 @@ export class Backend {
    * documents among documentIds that are in the collection. Without a group
    * or collection, the ids are returned unchanged.
    */
-  scope(scope: {
-    groupId?: string;
-    userIds: string[];
-    collectionId?: string;
-    documentIds: string[];
-  }) {
+  scope(scope: ScopeRequest) {
     return this.post<{ userIds: string[]; documentIds: string[] }>(
       "collaboration.scope",
       scope

@@ -155,9 +155,9 @@ ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports
 ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
 ported  server/queues/processors/{MarkdownImportsProcessor,OKFImportsProcessor}.ts pocketbase/internal/imports/markdown.go
 ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go
-ported  server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/revisions/updatetext.go server/sidecar/content.ts # detects the language only (franc, in the sidecar's worker thread): the collaboration store and the documents.* endpoints save the Markdown text with the content
+ported  server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/revisions/updatetext.go server/sidecar/content.ts # detects the language only (franc, in the sidecar): the collaboration store and the documents.* endpoints save the Markdown text with the content
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
-ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
+ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the sidecar reports that the last connection closed
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
 ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go
 ported  server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts pocketbase/internal/documents/processors.go

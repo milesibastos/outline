@@ -305,7 +305,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 	// meanwhile, such as the collaboration server creating its first
 	// state, the restore starts again from the new state, as Node waits
 	// for the row lock and reads the state under it.
-	for range maxRestoreAttempts {
+	return retryWhileChanged("Document was modified during the restore", func() error {
 		var restored *restoredRevision
 		if revisionID != "" {
 			if restored, err = h.restoreRevision(r, id, revisionID); err != nil {
@@ -316,7 +316,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 				id = restored.base.Id
 			}
 		}
-		err = writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
+		return writeDocument(r, id, "read", true, func(tx core.App, d *policy.Document) error {
 			if d.IsActive() {
 				if !policy.CanDocument(r.Actor, "update", d) {
 					return api.AuthorizationError()
@@ -332,20 +332,27 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 			}
 			return restore(r, tx, d, collectionID)
 		})
-		if !errors.Is(err, errDocumentChanged) {
-			return err
-		}
-	}
-	return api.DocumentConflictError("Document was modified during the restore")
+	})
 }
 
-// maxRestoreAttempts bounds how often documents.restore and
-// documents.update start again when the document changes while the sidecar
-// restores a revision or applies text.
-const maxRestoreAttempts = 3
+// maxAttempts bounds how often documents.restore and documents.update
+// start again when the document changes while the sidecar restores a
+// revision or applies text.
+const maxAttempts = 3
 
 // errDocumentChanged starts a restore or update again.
 var errDocumentChanged = errors.New("document changed while the sidecar ran")
+
+// retryWhileChanged runs attempt again while it returns errDocumentChanged,
+// up to maxAttempts times, then refuses with a conflict.
+func retryWhileChanged(conflict string, attempt func() error) error {
+	for range maxAttempts {
+		if err := attempt(); !errors.Is(err, errDocumentChanged) {
+			return err
+		}
+	}
+	return api.DocumentConflictError(conflict)
+}
 
 // restoredRevision is a document restored to a revision, as
 // Document.restoreFromRevision builds it, and the document it was built

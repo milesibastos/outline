@@ -4,7 +4,7 @@ import type { TaskResponse } from "./tasks";
 import { serveTasks } from "./tasks";
 
 /**
- * A worker that answers detectLanguage with its first argument, fails
+ * A worker that answers other tasks with their name and first argument, fails
  * convertImport with a status, and exits on serializeImport.
  */
 const fakeWorker = `
@@ -30,18 +30,20 @@ describe("WorkerPool", () => {
 
   it("runs tasks on the worker", async () => {
     const results = await Promise.all([
-      pool.run("detectLanguage", { type: "doc" }),
-      pool.run("detectLanguage", { type: "other" }),
+      pool.run("notionToProsemirror", []),
+      pool.run("convertDocument", "eA==", "a.md", "text/markdown", {
+        extractTitle: true,
+      }),
     ]);
     expect(results).toEqual([
-      { name: "detectLanguage", first: { type: "doc" } },
-      { name: "detectLanguage", first: { type: "other" } },
+      { name: "notionToProsemirror", first: [] },
+      { name: "convertDocument", first: "eA==" },
     ]);
   });
 
   it("keeps the status and id of a task's error", async () => {
     await expect(
-      pool.run("convertImport", Buffer.from(""), "a.md", "text/markdown")
+      pool.run("convertImport", "", "a.md", "text/markdown")
     ).rejects.toMatchObject({
       message: "Nope",
       status: 400,
@@ -53,9 +55,9 @@ describe("WorkerPool", () => {
     await expect(
       pool.run("serializeImport", { type: "doc" }, "Title")
     ).rejects.toThrow("The worker exited with code 3");
-    await expect(pool.run("detectLanguage", { type: "doc" })).resolves.toEqual({
-      name: "detectLanguage",
-      first: { type: "doc" },
+    await expect(pool.run("notionToProsemirror", [])).resolves.toEqual({
+      name: "notionToProsemirror",
+      first: [],
     });
   });
 });
@@ -74,9 +76,8 @@ describe("serveTasks", () => {
   };
 
   it("answers with the result of the task", async () => {
-    const data = new Uint8Array(Buffer.from("# Notes\n\nHello"));
     const response = await call("convertImport", [
-      data,
+      Buffer.from("# Notes\n\nHello").toString("base64"),
       "notes.md",
       "text/markdown",
     ]);
@@ -86,7 +87,7 @@ describe("serveTasks", () => {
 
   it("answers with the error of the task", async () => {
     const response = await call("convertImport", [
-      new Uint8Array(),
+      "",
       "file.exe",
       "executable/zip",
     ]);
