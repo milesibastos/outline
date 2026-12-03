@@ -51,6 +51,17 @@ func TestDocumentCollaborativeUpdaterNode(t *testing.T) {
 		if got.GetInt("revisionCount") != doc.GetInt("revisionCount")+1 {
 			t.Errorf("revisionCount %d, want %d", got.GetInt("revisionCount"), doc.GetInt("revisionCount")+1)
 		}
+		var saved struct {
+			Content []struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"content"`
+		}
+		if err := got.UnmarshalJSONField("content", &saved); err != nil || len(saved.Content) == 0 ||
+			len(saved.Content[0].Content) == 0 || saved.Content[0].Content[0].Text != "Updated" {
+			t.Errorf("content %s (%v)", got.GetString("content"), err)
+		}
 		if len(stub.Reloaded) != 0 {
 			t.Errorf("collaboration server reloaded %v", stub.Reloaded)
 		}

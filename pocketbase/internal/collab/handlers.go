@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -228,6 +229,12 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		return fail(e, http.StatusBadRequest, "validation_error", "content must be JSON")
 	}
 
+	// The save skips the Document hooks, which would build missing content
+	// from the text, so the content must be a document.
+	if c := bytes.TrimSpace(req.Content); len(c) == 0 || c[0] != '{' {
+		return fail(e, http.StatusBadRequest, "validation_error", "content must be a JSON object")
+	}
+
 	reset := false
 	err := e.App.RunInTransaction(func(tx core.App) error {
 		doc, err := tx.FindRecordById("documents", req.DocumentID)
@@ -260,6 +267,12 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			if id != "" && !slices.Contains(collaboratorIDs, id) {
 				collaboratorIDs = append(collaboratorIDs, id)
 			}
+		}
+
+		// Stored as an empty list rather than null, as the Document hooks
+		// would, since they do not run on this save.
+		if collaboratorIDs == nil {
+			collaboratorIDs = []string{}
 		}
 
 		generation := doc.GetInt("stateGeneration")

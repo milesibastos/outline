@@ -375,6 +375,24 @@ func TestStoreDoesNotAttributeToPermanentUsers(t *testing.T) {
 	}
 }
 
+// TestStoreRefusesContentThatIsNotADocument covers content the Document
+// hooks would have rebuilt from the text: the save skips them, so it is
+// refused rather than stored as null.
+func TestStoreRefusesContentThatIsNotADocument(t *testing.T) {
+	e := newEnv(t)
+	state := base64.StdEncoding.EncodeToString([]byte("state"))
+	for _, c := range []any{nil, []any{}, "doc"} {
+		if status, data := e.post("collaboration.store", map[string]any{
+			"documentId": e.doc.Id, "stateGeneration": 0, "state": state, "content": c,
+		}, secret); status != http.StatusBadRequest {
+			t.Fatalf("store %v: %d %v", c, status, data)
+		}
+	}
+	if got := e.reload(e.doc); got.GetString("state") != "" || got.GetInt("revisionCount") != e.doc.GetInt("revisionCount") {
+		t.Fatalf("saved %v", got.PublicExport())
+	}
+}
+
 // TestStoreSavesWhenAttributionFails covers PersistenceExtension's rule that
 // attribution failures must not prevent the document from being persisted.
 func TestStoreSavesWhenAttributionFails(t *testing.T) {
