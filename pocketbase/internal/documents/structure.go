@@ -105,6 +105,29 @@ func saveStructure(ctx context.Context, app core.App, c *core.Record, nodes []No
 	return app.SaveWithContext(reqctx.WithoutEvent(ctx), c)
 }
 
+// AppendToStructure is Collection.addDocumentToStructure with insertOrder
+// "append" for each of docs in turn, without saving c: a document, with its
+// published subtree, goes last at the root of c's structure, or under its
+// parent. Documents already in the structure are left where they are.
+func AppendToStructure(app core.App, c *core.Record, docs []*core.Record) error {
+	nodes := Structure(c)
+	for _, d := range docs {
+		if findNode(nodes, d.Id) != nil {
+			continue
+		}
+		node, err := navigationNode(app, d, false)
+		if err != nil {
+			return err
+		}
+		nodes = insertNode(nodes, d.GetString("parentDocumentId"), node, nil)
+	}
+	if nodes == nil {
+		nodes = []Node{}
+	}
+	c.Set("documentStructure", nodes)
+	return nil
+}
+
 // findNode returns the node of a document in the structure, or nil
 // (Collection.getDocumentTree).
 func findNode(nodes []Node, id string) *Node {

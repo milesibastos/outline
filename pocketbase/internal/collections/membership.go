@@ -183,10 +183,10 @@ func GrantOwnerAccess(ctx context.Context, app core.App, s Scope, userIDs []stri
 	return nil
 }
 
-// ensureManager gives a user the manage permission when they have no
+// EnsureManager gives a user the manage permission when they have no
 // membership, without an event: the creator of a collection
 // (Collection.onAfterCreate), or the user who makes it private.
-func ensureManager(ctx context.Context, app core.App, collectionID, userID string) error {
+func EnsureManager(ctx context.Context, app core.App, collectionID, userID string) error {
 	existing, err := FindMembership(app, UserMember, CollectionScope(collectionID), userID)
 	if err != nil || existing != nil {
 		return err

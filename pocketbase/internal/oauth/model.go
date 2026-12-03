@@ -10,6 +10,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/internal/vault"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -190,7 +191,7 @@ func validateClient(c Client, changed func(field string) bool) error {
 	name := c.GetString("name")
 
 	// MCP clients often include their endpoint in the name.
-	if changed("name") && !c.IsMCP() && ContainsURL(name) {
+	if changed("name") && !c.IsMCP() && urls.ContainsURL(name) {
 		return invalid("name", "Must not contain a URL")
 	}
 	for _, f := range []struct {
@@ -209,7 +210,7 @@ func validateClient(c Client, changed func(field string) bool) error {
 			continue
 		}
 		value := c.GetString(f.name)
-		if f.noURL && ContainsURL(value) {
+		if f.noURL && urls.ContainsURL(value) {
 			return invalid(f.name, "Must not contain a URL")
 		}
 		if f.urlOrPath && !IsURLOrRelativePath(value) {
