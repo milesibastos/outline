@@ -5,12 +5,9 @@ package documents_test
 // checks (signed URLs, missing files, PDF) after them.
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -71,30 +68,6 @@ func (f *fixture) export(t *testing.T, accept string, body map[string]any) testu
 	}
 	return c.Post("/api/documents.export", body)
 }
-
-// unzip returns the entries of a zip response.
-func unzip(t *testing.T, res testutil.Response) map[string]string {
-	t.Helper()
-	if ct := res.Header().Get("Content-Type"); ct != "application/zip" {
-		t.Fatalf("expected a zip, got %q: %s", ct, res.Body.String())
-	}
-	z, err := zip.NewReader(bytes.NewReader(res.Body.Bytes()), int64(res.Body.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, file := range z.File {
-		r, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(r)
-		out[file.Name] = string(b)
-	}
-	return out
-}
-
-func entryNames(entries map[string]string) []string { return slices.Sorted(maps.Keys(entries)) }
 
 func TestExportNested(t *testing.T) {
 	f := setup(t)
@@ -230,8 +203,8 @@ func TestExportZip(t *testing.T) {
 		t.Fatalf("unexpected disposition %q", got)
 	}
 	location := "attachments/" + imageID + ".png"
-	entries := unzip(t, res)
-	if got := entryNames(entries); !slices.Equal(got, []string{location, "export-test.md"}) {
+	entries := testutil.Unzip(t, res)
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{location, "export-test.md"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	md := entries["export-test.md"]
@@ -248,8 +221,8 @@ func TestExportHTMLInlinesSmallImages(t *testing.T) {
 	d := f.doc(t, f.open, f.member, "Export Test", map[string]any{"content": referencing(imageID, fileID)})
 
 	location := "attachments/" + fileID + ".png"
-	entries := unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
-	if got := entryNames(entries); !slices.Equal(got, []string{location, "export-test.html"}) {
+	entries := testutil.Unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{location, "export-test.html"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	html := entries["export-test.html"]
@@ -275,8 +248,8 @@ func TestExportHTMLInlineChecks(t *testing.T) {
 	}
 	d := f.doc(t, f.open, f.member, "Export Test", map[string]any{"content": referencing(imageID, oddID, emptyID)})
 
-	entries := unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
-	if got := entryNames(entries); !slices.Equal(got, []string{"attachments/" + oddID, "attachments/" + emptyID + ".png", "export-test.html"}) {
+	entries := testutil.Unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{"attachments/" + oddID, "attachments/" + emptyID + ".png", "export-test.html"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	if html := entries["export-test.html"]; !strings.Contains(html, "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte("small-data"))) {
@@ -296,7 +269,7 @@ func TestExportHTMLInlineLimit(t *testing.T) {
 	d := f.doc(t, f.open, f.member, "Export Test", map[string]any{"content": referencing(ids...)})
 
 	// The last image does not fit in the limit, so it goes into the zip.
-	entries := unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
+	entries := testutil.Unzip(t, f.export(t, "text/html", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
 	external := 0
 	for name := range entries {
 		if strings.HasPrefix(name, "attachments/") {
@@ -304,7 +277,7 @@ func TestExportHTMLInlineLimit(t *testing.T) {
 		}
 	}
 	if external != 1 {
-		t.Fatalf("expected one attachment in the zip, got %v", entryNames(entries))
+		t.Fatalf("expected one attachment in the zip, got %v", testutil.EntryNames(entries))
 	}
 }
 
@@ -320,9 +293,9 @@ func TestExportTextBundle(t *testing.T) {
 		t.Fatalf("unexpected disposition %q", got)
 	}
 	const bundle = "export-test.textbundle"
-	entries := unzip(t, res)
+	entries := testutil.Unzip(t, res)
 	want := []string{bundle + "/assets/notes v1.pdf", bundle + "/assets/photo.png", bundle + "/info.json", bundle + "/text.markdown"}
-	if got := entryNames(entries); !slices.Equal(got, want) {
+	if got := testutil.EntryNames(entries); !slices.Equal(got, want) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 	text := entries[bundle+"/text.markdown"]
@@ -341,8 +314,8 @@ func TestExportTextBundle(t *testing.T) {
 	// should stream a textpack when TextBundle is requested for a document
 	// with no attachments
 	plain := f.doc(t, f.open, f.member, "Plain Export", nil)
-	entries = unzip(t, f.export(t, "application/x-textbundle", map[string]any{"id": plain.Id}).Expect(t, http.StatusOK))
-	if got := entryNames(entries); !slices.Equal(got, []string{"plain-export.textbundle/info.json", "plain-export.textbundle/text.markdown"}) {
+	entries = testutil.Unzip(t, f.export(t, "application/x-textbundle", map[string]any{"id": plain.Id}).Expect(t, http.StatusOK))
+	if got := testutil.EntryNames(entries); !slices.Equal(got, []string{"plain-export.textbundle/info.json", "plain-export.textbundle/text.markdown"}) {
 		t.Fatalf("unexpected entries %v", got)
 	}
 }
@@ -353,7 +326,7 @@ func TestExportMissingAttachment(t *testing.T) {
 	f := setup(t)
 	f.storedAttachment(t, fileID, "gone.pdf", "application/pdf", nil)
 	d := f.doc(t, f.open, f.member, "Plan", map[string]any{"content": referencing(fileID)})
-	entries := unzip(t, f.export(t, "text/markdown", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
+	entries := testutil.Unzip(t, f.export(t, "text/markdown", map[string]any{"id": d.Id}).Expect(t, http.StatusOK))
 	if got, ok := entries["attachments/"+fileID+".pdf"]; !ok || got != "" {
 		t.Fatalf("expected an empty entry, got %v", entries)
 	}
