@@ -26,6 +26,7 @@ import {
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
+  prosemirrorToStaticHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
@@ -34,6 +35,8 @@ import {
   serializeProsemirror,
   stateToProsemirror,
 } from "./content";
+import type { NotionPage } from "plugins/notion/server/utils/NotionConverter";
+import { NotionConverter } from "plugins/notion/server/utils/NotionConverter";
 import type {
   AuthenticationExtension,
   AuthorizationScope,
@@ -73,6 +76,9 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   names an importer's transformDocument, such as slab.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
+ * - notion.toProsemirror is NotionConverter.page, for the Notion import:
+ *   blocks are a page's blocks as Notion's API returns them, each with the
+ *   blocks it holds under children.
  */
 export class Api {
   constructor(
@@ -98,6 +104,12 @@ export class Api {
       }),
       "prosemirror.toHTML": async (body) => ({
         html: await prosemirrorToHTML(
+          content(body, "content"),
+          htmlOptions(body)
+        ),
+      }),
+      "prosemirror.toStaticHTML": async (body) => ({
+        html: await prosemirrorToStaticHTML(
           content(body, "content"),
           htmlOptions(body)
         ),
@@ -145,6 +157,9 @@ export class Api {
         ),
       "documents.serializeImport": (body) =>
         serializeImport(content(body, "content"), string(body, "title")),
+      "notion.toProsemirror": (body) => ({
+        content: NotionConverter.page({ children: blocks(body) } as NotionPage),
+      }),
       "documents.commentMarks": (body) => ({
         marks: commentMarks(source(body)),
       }),
@@ -312,6 +327,13 @@ function htmlOptions(body: Body): HTMLOptions {
       | HTMLOptions["headingPrefix"]
       | undefined,
   };
+}
+
+function blocks(body: Body): NotionPage["children"] {
+  if (!Array.isArray(body.blocks) || !body.blocks.every(isBody)) {
+    throw ValidationError("blocks must be an array of objects");
+  }
+  return body.blocks as NotionPage["children"];
 }
 
 function isBody(value: unknown): value is Body {

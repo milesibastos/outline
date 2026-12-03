@@ -73,6 +73,23 @@ func (s *Stub) ProsemirrorToHTML(_ context.Context, content Data, opts HTMLOptio
 	return b.String(), err
 }
 
+// ProsemirrorToStaticHTML renders the text of content as paragraphs in an
+// article, with the title as a heading.
+func (s *Stub) ProsemirrorToStaticHTML(_ context.Context, content Data, opts HTMLOptions) (string, error) {
+	text, err := plainText(content)
+	var b strings.Builder
+	b.WriteString("<article>")
+	if opts.Title != "" {
+		b.WriteString(`<h1 dir="ltr">` + html.EscapeString(opts.Title) + "</h1>")
+	}
+	b.WriteString(`<div id="content" class="ProseMirror exported">`)
+	for _, p := range strings.Split(text, "\n\n") {
+		b.WriteString("<p>" + html.EscapeString(p) + "</p>")
+	}
+	b.WriteString("</div></article>")
+	return b.String(), err
+}
+
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {
 	return plainText(content)
 }
@@ -255,6 +272,46 @@ func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*Se
 	}
 	state, _ := s.ProsemirrorToState(ctx, content)
 	return &SerializedImport{Text: text, State: state}, nil
+}
+
+// NotionToProsemirror makes a paragraph of the text of each block, and an
+// image of each image block.
+func (s *Stub) NotionToProsemirror(_ context.Context, blocks any) (Data, error) {
+	raw, err := json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	var list []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	doc := map[string]any{"type": "doc", "content": []any{}}
+	for _, block := range list {
+		var typ string
+		_ = json.Unmarshal(block["type"], &typ)
+		var body struct {
+			RichText []struct {
+				PlainText string `json:"plain_text"`
+			} `json:"rich_text"`
+			File     struct{ URL string } `json:"file"`
+			External struct{ URL string } `json:"external"`
+		}
+		_ = json.Unmarshal(block[typ], &body)
+		if typ == "image" {
+			doc["content"] = append(doc["content"].([]any), map[string]any{"type": "image", "attrs": map[string]any{"src": body.File.URL + body.External.URL, "alt": ""}})
+			continue
+		}
+		var text strings.Builder
+		for _, t := range body.RichText {
+			text.WriteString(t.PlainText)
+		}
+		para := map[string]any{"type": "paragraph"}
+		if text.Len() > 0 {
+			para["content"] = []any{map[string]any{"type": "text", "text": text.String()}}
+		}
+		doc["content"] = append(doc["content"].([]any), para)
+	}
+	return json.Marshal(doc)
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {

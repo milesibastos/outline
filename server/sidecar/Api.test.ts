@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import http from "node:http";
+import notionPage from "@server/test/fixtures/notion-page.json";
 import { Api } from "./Api";
 import type { AuthenticationExtension } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
@@ -59,6 +60,25 @@ describe("Api", () => {
         .status
     ).toBe(400);
     expect((await post("nope", {})).status).toBe(404);
+  });
+
+  it("converts Notion blocks", async () => {
+    const res = await post("notion.toProsemirror", { blocks: notionPage });
+    expect(res.status).toEqual(200);
+    expect(res.body.content.type).toEqual("doc");
+    expect(res.body.content.content.length).toBeGreaterThan(0);
+
+    // The result is a document of the editor's schema.
+    const md = await post("prosemirror.toMarkdown", {
+      content: res.body.content,
+    });
+    expect(md.status).toEqual(200);
+    expect(md.body.markdown).toContain("Bulleted list item");
+
+    expect((await post("notion.toProsemirror", {})).status).toBe(400);
+    expect((await post("notion.toProsemirror", { blocks: [1] })).status).toBe(
+      400
+    );
   });
 
   it("serves the comment routes", async () => {

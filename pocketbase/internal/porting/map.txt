@@ -79,7 +79,7 @@ ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plu
 ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
 partial server/utils/oauth.ts                     pocketbase/internal/auth/plugins.go # generateOAuthStateNonce, verifyOAuthStateNonce; OAuthClient is the sign-in providers
 ported  server/middlewares/appHeaders.ts            pocketbase/internal/web/csp.go pocketbase/internal/web/shell.go
-partial server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # the policy and allowFraming; allowStyleSrc waits for embeds (F8.2)
+ported  server/middlewares/csp.ts                   pocketbase/internal/web/csp.go # allowScriptSrc and allowStyleSrc are cspSources
 ported  server/routes/api/middlewares/**            pocketbase/internal/api # envelope, errors, pagination
 partial server/routes/api/middlewares/editor.ts     pocketbase/internal/documents pocketbase/internal/collab # editor version checks
 partial server/routes/api/index.ts                  pocketbase/main.go pocketbase/internal/service # each ported group registers in main.go
@@ -125,7 +125,7 @@ ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/int
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
-todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
+ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go
 ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
 ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
 ported  server/queues/tasks/{MarkdownAPIImportTask,OKFAPIImportTask}.ts pocketbase/internal/imports/markdown.go server/sidecar/content.ts # each page converts with DocumentConverter in the sidecar (documents.convert)
@@ -140,10 +140,10 @@ todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
 ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
-todo    server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts # F4.3
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
 ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go
-todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
+ported  server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts pocketbase/internal/documents/processors.go
+ported  server/queues/tasks/DetachDraftsFromCollectionTask.ts pocketbase/internal/documents/processors.go
 ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
 ported  server/queues/processors/ApiKeyCleanupProcessor.ts pocketbase/internal/teams/processors.go
 ported  server/queues/{processors/AvatarProcessor,tasks/UploadUserAvatarTask,tasks/UploadTeamAvatarTask}.ts pocketbase/internal/avatars
@@ -283,12 +283,12 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
 todo    server/routes/errors.ts                     # F8.1
-partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: the content renderShare renders for bots (toStaticHTML), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors and embeds routers in index.ts
+partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # renderShareContent is present.StaticHTML (toStaticHTML in the sidecar); not ported: the cloud sessions-cookie redirect, and the apexRedirect and test-only errors routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
 partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
 ported  server/routes/shares.ts                     pocketbase/internal/web/share.go pocketbase/internal/shares/page.go
-todo    server/routes/embeds.ts                     # F8.2
+ported  server/routes/embeds.ts                     pocketbase/internal/web/embeds.go # errors are answered as JSON, as for the API: the Koa error page is not ported
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 ported  server/mcp/**                               pocketbase/internal/mcp # README.md is the package doc (doc.go)
 ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses
@@ -353,10 +353,11 @@ ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab p
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
 ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env
-todo    plugins/{notion,diagrams}/server/**      # F7.3
-partial plugins/notion/server/index.ts             pocketbase/internal/imports # the Hook.ImportSchema body of imports.create; the processors and tasks are F2.11
+todo    plugins/diagrams/server/**                  # F7.3
 ported  plugins/slab/server/**                      pocketbase/internal/imports/slab.go server/sidecar/slab.ts # convertSlabFileLinks runs in the sidecar as the slab transform of documents.convert, copied without the task's database imports
+ported  plugins/notion/server/**                    pocketbase/internal/notion pocketbase/internal/imports/notion.go pocketbase/internal/web/env.go # client and notion.callback in internal/notion, the importer with the others; NOTION_CLIENT_ID is also public in window.env
+kept    plugins/notion/server/utils/NotionConverter.ts server/sidecar/Api.ts # the sidecar serves it as notion.toProsemirror
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
-partial plugins/{github,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
+partial plugins/github/server/env.ts          pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

@@ -148,6 +148,27 @@ export function prosemirrorToHTML(
 }
 
 /**
+ * Renders content as the static HTML article that share pages give bots,
+ * as DocumentHelper.toStaticHTML: without comment marks, under the title
+ * and with the heading prefix applied.
+ *
+ * @param content the ProseMirror content.
+ * @param options the title and heading prefix.
+ * @returns the HTML.
+ */
+export function prosemirrorToStaticHTML(
+  content: ProsemirrorData,
+  options: Pick<HTMLOptions, "title" | "headingPrefix"> = {}
+): Promise<string> {
+  // Marks are removed from a copy, removeMarks changes JSON it is given.
+  const node = Node.fromJSON(
+    schema,
+    ProsemirrorHelper.removeMarks(toNode({ content }), ["comment"])
+  );
+  return ProsemirrorHelper.toStaticHTML(node, options);
+}
+
+/**
  * Builds the collaborative state of a document that has none yet.
  *
  * @param content the ProseMirror content.
