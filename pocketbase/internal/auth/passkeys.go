@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -41,6 +43,11 @@ import (
 // A passkey's credential ID and public key (COSE) are stored base64url
 // encoded without padding. Sign-in is offered when the workspace has
 // passkeysEnabled and at least one passkey.
+
+// Audited are the collections whose writes this package records as events
+// (UserPasskey's createWithCtx, updateWithCtx and destroyWithCtx), for
+// events.Register.
+var Audited = []string{passkeysCollection}
 
 const (
 	passkeysCollection  = "user_passkeys"
@@ -260,7 +267,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 				return api.ValidationError("Passkey already registered to another user")
 			}
 			passkey.Load(fields)
-			return tx.Save(passkey)
+			return tx.SaveWithContext(audited(e, user, team, nil), passkey)
 		}
 
 		if isUniqueAuthenticator(aaguid) {
@@ -273,7 +280,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 			return err
 		}
 		passkey.Load(newFields)
-		return tx.Save(passkey)
+		return tx.SaveWithContext(audited(e, user, team, nil), passkey)
 	})
 	if err != nil {
 		return err
@@ -542,7 +549,7 @@ func (h *handlers) passkeysList(e *core.RequestEvent) error {
 }
 
 func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
-	user, _ := CurrentUser(e)
+	user, team := CurrentUser(e)
 	var body struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -564,7 +571,7 @@ func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
 			return err
 		}
 		passkey.Set("name", body.Name)
-		return tx.Save(passkey)
+		return tx.SaveWithContext(audited(e, user, team, nil), passkey)
 	})
 	if err != nil {
 		return err
@@ -573,7 +580,7 @@ func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
 }
 
 func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
-	user, _ := CurrentUser(e)
+	user, team := CurrentUser(e)
 	var body struct {
 		ID string `json:"id"`
 	}
@@ -585,12 +592,19 @@ func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		return tx.Delete(passkey)
+		return tx.DeleteWithContext(audited(e, user, team, map[string]any{"name": passkey.GetString("name")}), passkey)
 	})
 	if err != nil {
 		return err
 	}
 	return api.OK(e, map[string]any{"success": true})
+}
+
+// audited is the context of a passkey write by the signed-in user, so the
+// events hooks record it with data.
+func audited(e *core.RequestEvent, user, team *core.Record, data map[string]any) context.Context {
+	actor := reqctx.Actor{UserID: user.Id, TeamID: team.Id, AuthType: CurrentAuthType(e), IP: e.RealIP()}
+	return reqctx.WithEvent(reqctx.WithActor(e.Request.Context(), actor), reqctx.EventOptions{Data: data})
 }
 
 // ownPasskey finds a passkey the user may read, update and delete: their own.
