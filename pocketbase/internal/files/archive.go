@@ -97,13 +97,15 @@ func Extension(contentType string) string {
 }
 
 // contentTypeOverrides are the content types mime-types gives the
-// extensions that several types of commonExtensions share, and other
-// common extensions.
+// extensions that several types of commonExtensions share, the extensions
+// whose type in commonExtensions is not the one mime-types prefers (.js,
+// .aac), and other common extensions.
 var contentTypeOverrides = map[string]string{
 	".xml": "application/xml", ".ico": "image/vnd.microsoft.icon", ".m4a": "audio/mp4",
 	".wav": "audio/wav", ".rar": "application/vnd.rar", ".rtf": "application/rtf",
 	".jpg": "image/jpeg", ".jpe": "image/jpeg", ".tiff": "image/tiff", ".htm": "text/html",
 	".markdown": "text/markdown", ".mp3": "audio/mpeg", ".mpg": "video/mpeg", ".ogg": "audio/ogg",
+	".js": "text/javascript", ".aac": "audio/aac",
 }
 
 // contentTypes is the content type of each extension: commonExtensions

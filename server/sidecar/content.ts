@@ -352,7 +352,7 @@ export async function convertDocument(
     { extractTitle }
   );
   const transformed = transform ? documentTransforms[transform](doc) : doc;
-  return { content: transformed.toJSON() as ProsemirrorData, title, icon };
+  return { content: transformed.toJSON(), title, icon };
 }
 
 /**

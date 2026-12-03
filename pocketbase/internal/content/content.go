@@ -161,9 +161,11 @@ type Converter interface {
 	// SerializeImport returns the text and state of imported content, the
 	// second half of documentImporter, once its images are copied.
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+
 	// ConvertDocument is DocumentConverter.convert, which the Markdown
-	// importer runs on each page: the title is a leading heading's, or ""
-	// without one or ExtractTitle. A Transform then reshapes the document.
+	// importer runs on each page: the title is the YAML frontmatter's, or
+	// with ExtractTitle a leading heading's, or "" without either. A
+	// Transform then reshapes the document.
 	ConvertDocument(ctx context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error)
 }
 
