@@ -1,6 +1,7 @@
 package vault_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -62,5 +63,38 @@ func TestReadsNodeValues(t *testing.T) {
 	var got string
 	if err := vault.Decrypt(key, string(out), &got); err != nil || got != "ol_whs_abc" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestTokens(t *testing.T) {
+	enc := vault.EncryptToken(key, "access")
+	if got, err := vault.DecryptToken(key, enc); enc == "access" || got != "access" || err != nil {
+		t.Fatalf("encrypted %q, decrypted %q, %v", enc, got, err)
+	}
+
+	// Without a usable key, and for no token, the value is kept as it is.
+	for _, c := range []struct{ key, token string }{{"", "access"}, {"short", "access"}, {key, ""}} {
+		if got := vault.EncryptToken(c.key, c.token); got != c.token {
+			t.Fatalf("EncryptToken(%q, %q) = %q", c.key, c.token, got)
+		}
+		if got, err := vault.DecryptToken(c.key, c.token); got != c.token || err != nil {
+			t.Fatalf("DecryptToken(%q, %q) = %q, %v", c.key, c.token, got, err)
+		}
+	}
+
+	// A value that is not encrypted text was written in plain text, but
+	// encrypted text under another key is never read as a token.
+	if got, err := vault.DecryptToken(key, "plain-token"); got != "plain-token" || err != nil {
+		t.Fatalf("plain text read as %q, %v", got, err)
+	}
+
+	// 64 hex digits (a GitLab token) are valid base64 of 48 bytes, the
+	// shape of encrypted text, but still plain text.
+	hexToken := strings.Repeat("de6780bc", 8)
+	if got, err := vault.DecryptToken(key, hexToken); got != hexToken || err != nil {
+		t.Fatalf("hex token read as %q, %v", got, err)
+	}
+	if got, err := vault.DecryptToken(strings.Repeat("ab", 32), enc); got != "" || !errors.Is(err, vault.ErrBadDecrypt) {
+		t.Fatalf("decrypted with another key: %q, %v", got, err)
 	}
 }
