@@ -13,7 +13,6 @@ import (
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -78,21 +77,10 @@ func (h *handlers) createTeam(ctx context.Context, tx core.App, name string, pro
 	if err != nil {
 		return nil, err
 	}
-	team, err := records.NewIn(tx, "teams")
+	team, err := auth.NewTeam(tx, name, subdomain)
 	if err != nil {
 		return nil, err
 	}
-
-	// The Team model's defaults, which differ from the columns' for these,
-	// and its setPreferences hook.
-	team.Load(map[string]any{
-		"name":            name,
-		"subdomain":       subdomain,
-		"guestSignin":     true,
-		"passkeysEnabled": true,
-		"preferences":     map[string]any{"membersCanInvite": true},
-		"lastActiveAt":    types.NowDateTime(),
-	})
 	if err := h.validateTeam(team); err != nil {
 		return nil, err
 	}
@@ -127,7 +115,7 @@ func (h *handlers) createAdmin(ctx context.Context, tx core.App, team *core.Reco
 		"role":      "admin",
 		"language":  language,
 		"accountId": accountID,
-		"jwtSecret": security.RandomStringWithAlphabet(128, "0123456789abcdef"),
+		"jwtSecret": auth.NewJWTSecret(),
 	})
 	if err := tx.Save(user); err != nil {
 		return nil, err
