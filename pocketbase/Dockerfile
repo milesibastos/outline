@@ -1,5 +1,9 @@
+# syntax=docker/dockerfile:1
+
 # The image of the Go PocketBase server and the Node collaboration sidecar,
-# built from the repository root. See "Deploying" in doc.go.
+# built from the repository root. See "Deploying" in doc.go. The syntax line
+# above fetches a frontend with COPY --exclude (Dockerfile 1.19), which the
+# one built into older Docker Engines lacks.
 
 ARG APP_PATH=/opt/outline
 
@@ -45,8 +49,9 @@ ENV NODE_ENV=production
 # See Dockerfile: fewer glibc malloc arenas for the Node process.
 ENV MALLOC_ARENA_MAX=2
 
-# The same user and group (1001) as the Node server's image. PocketBase keeps
-# its data in pb_data next to its binary.
+# The same user and group (1001) as the Node server's image. Run by name from
+# PATH, PocketBase keeps its data in pb_data under the working directory,
+# which is this one.
 RUN groupadd --gid 1001 nodejs && \
     useradd --uid 1001 --gid nodejs --no-create-home --shell /usr/sbin/nologin nodejs && \
     mkdir pb_data && \

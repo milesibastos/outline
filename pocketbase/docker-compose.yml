@@ -14,22 +14,37 @@ services:
     ports:
       - "${OUTLINE_PORT:-3000}:3000"
     env_file: .env
+    # The secrets are set here too, so that both services get the same
+    # SIDECAR_SECRET when the shell also has one, and a blank SECRET_KEY stops
+    # the deploy rather than leaving uploads and signed links broken.
     environment:
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      SIDECAR_SECRET: ${SIDECAR_SECRET:?set SIDECAR_SECRET in .env}
       SIDECAR_URL: http://sidecar:3002
     volumes:
       - outline-data:/opt/outline/pb_data
     depends_on:
-      - sidecar
+      sidecar:
+        condition: service_healthy
 
   sidecar:
     <<: *image
     restart: unless-stopped
     command: ["node", "build/server/sidecar/index.js"]
-    # Only the Go server reaches the sidecar, on this project's network.
+    # The connection limits and logging settings are read from .env too.
+    env_file: .env
+    # Only the Go server reaches the sidecar, on this project's network. The
+    # port is pinned so that a SIDECAR_PORT in .env cannot move it away from
+    # SIDECAR_URL and the healthcheck.
     environment:
       SIDECAR_SECRET: ${SIDECAR_SECRET:?set SIDECAR_SECRET in .env}
       SIDECAR_HOST: 0.0.0.0
+      SIDECAR_PORT: 3002
       POCKETBASE_URL: http://outline:3000
+    # The sidecar keeps no data: this stops the image's pb_data volume from
+    # leaving an anonymous volume behind.
+    tmpfs:
+      - /opt/outline/pb_data
     healthcheck:
       test:
         [

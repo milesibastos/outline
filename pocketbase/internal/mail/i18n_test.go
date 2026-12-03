@@ -84,3 +84,18 @@ func TestFindLocalesDirUnderWebRoot(t *testing.T) {
 		t.Fatalf("build: got %q, want %q", got, build)
 	}
 }
+
+func TestFindLocalesDirFallsBackToWorkingDirectory(t *testing.T) {
+	t.Setenv("WEB_ROOT", t.TempDir())
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("shared", "i18n", "locales"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs(filepath.Join("shared", "i18n", "locales"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findLocalesDir(); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

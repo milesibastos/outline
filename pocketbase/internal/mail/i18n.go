@@ -91,18 +91,19 @@ func interpolate(s string, vars []any) string {
 }
 
 // findLocalesDir finds the translations where the web app does
-// (internal/web): under WEB_ROOT, the build's copy before the sources, or
-// else from the working directory or its parent (the repository root, or its
-// pocketbase directory). It returns "" when there is none, and emails are
-// then in English.
+// (internal/web): under WEB_ROOT, the build's copy before the sources. When
+// WEB_ROOT is unset or has neither, it looks in the working directory or its
+// parent (the repository root, or its pocketbase directory). It returns ""
+// when there is none, and emails are then in English.
 func findLocalesDir() string {
-	dirs := []string{"shared/i18n/locales", "../shared/i18n/locales"}
+	var dirs []string
 	if root := os.Getenv("WEB_ROOT"); root != "" {
-		dirs = []string{
+		dirs = append(dirs,
 			filepath.Join(root, "build", "shared", "i18n", "locales"),
 			filepath.Join(root, "shared", "i18n", "locales"),
-		}
+		)
 	}
+	dirs = append(dirs, "shared/i18n/locales", "../shared/i18n/locales")
 	for _, dir := range dirs {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			abs, err := filepath.Abs(dir)

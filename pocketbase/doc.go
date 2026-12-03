@@ -604,16 +604,24 @@ build/server/sidecar/index.js), with no Postgres or Redis:
 
 What the deploy needs to know:
 
-  - Settings are the Node server's variable names, read from .env: URL,
-    SECRET_KEY, SIDECAR_SECRET, a sign-in provider or SMTP, and the
-    optional ones in the sections above. S3 storage, like the other
-    PocketBase settings, is set in the dashboard at /_/.
+  - Settings are the Node server's variable names, read from .env by both
+    services: URL, SECRET_KEY, SIDECAR_SECRET, a sign-in provider or SMTP,
+    and the optional ones in the sections above, with the sidecar's
+    connection limits. S3 storage, like the other PocketBase settings, is
+    set in the dashboard at /_/.
   - The Go server listens on port 3000. The sidecar is only on the compose
     network: the Go server proxies /collaboration to it at SIDECAR_URL. A
     reverse proxy in front of Outline must pass WebSocket upgrades for
     /collaboration and must not buffer /api/realtime (SSE).
+  - Behind a reverse proxy, set the header it sends the client's address in
+    (such as X-Forwarded-For) as a trusted proxy header in the dashboard's
+    application settings, and do not publish port 3000 past the proxy.
+    Without it every request comes from the proxy's address, so all users
+    share the sign-in rate limits and the sidecar's collaboration throttle,
+    which bans the address for five minutes once it opens more than
+    RATE_LIMITER_COLLABORATION_REQUESTS connections (50) a minute.
   - Everything the server keeps is in the outline-data volume, PocketBase's
-    pb_data next to the binary (/opt/outline/pb_data): data.db and
+    pb_data under the working directory (/opt/outline/pb_data): data.db and
     auxiliary.db (SQLite) and storage/ (files, when stored locally). Back it
     up with PocketBase's backups (dashboard, or its backup API) or by
     copying the volume while the server is stopped.
@@ -624,8 +632,10 @@ What the deploy needs to know:
     DSN and, for local storage, its files mounted for --files-dir, before the
     first start.
 
-The binary is on the image's PATH and finds pb_data itself, so commands run
-in the container need no --dir. A superuser opens the dashboard at /_/:
+The binary is on the image's PATH. Run by name, it uses pb_data under the
+working directory, so commands run in the container's default working
+directory (/opt/outline) need no --dir; with another one, pass
+--dir=/opt/outline/pb_data. A superuser opens the dashboard at /_/:
 
 	docker compose exec outline outline-pocketbase superuser upsert EMAIL PASSWORD
 
