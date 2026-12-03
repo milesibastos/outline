@@ -648,10 +648,6 @@ What the deploy needs to know:
     copying the volume while the server is stopped.
   - Run one replica of each service: one process owns the SQLite database,
     and the sidecar keeps a document's editors in memory.
-  - Moving from the Node server: stop it, then run import-postgres (see
-    Importing from Postgres) in the outline service with the old database's
-    DSN and, for local storage, its files mounted for --files-dir, before the
-    first start.
 
 The binary is on the image's PATH. Run by name, it uses pb_data under the
 working directory, so commands run in the container's default working
@@ -662,6 +658,50 @@ directory (/opt/outline) need no --dir; with another one, pass
 
 The PocketBase workflow (.github/workflows/pocketbase.yml) checks the Go
 server, the sidecar without a database and the image under docker compose.
+The Publish PocketBase image workflow (pocketbase-publish.yml) publishes the
+image for amd64 and arm64 to ghcr.io/milesibastos/outline on v* tags, in
+place of the Node server's image, which only outline/outline publishes; set
+OUTLINE_IMAGE to it to deploy without building.
+
+# Moving from the Node server
+
+A deploy of the Node server moves with its data in one cutover. Postgres is
+only read, so going back is starting the Node server again:
+
+ 1. Bring the Node server to this repository's version, so that its
+    Postgres has the migrations the collections were generated from (the
+    import refuses another schema). Then stop it (web and worker), so that
+    nothing changes during the copy, and back up Postgres (pg_dump) and its
+    files.
+ 2. Write .env from the Node server's settings. Keep URL, SECRET_KEY (it
+    decrypts the integration secrets the import copies) and the sign-in
+    providers, add SIDECAR_SECRET, and set DATABASE_URL to the Node
+    server's Postgres, reachable from a container: a Postgres on the Docker
+    host is host.docker.internal, if it listens on the Docker bridge
+    (listen_addresses) and pg_hba.conf lets the containers' addresses in.
+    For S3 storage, also set FILE_STORAGE_PREFIX to empty, and after the
+    import set the bucket in the dashboard before people sign in.
+ 3. Build this version's image with docker compose build (with
+    OUTLINE_IMAGE, pull it with docker compose pull instead), as the import
+    service reuses an image built or pulled before. Then copy the data into
+    the outline-data volume with the import service, as shown below. For
+    local storage, mount the Node server's files
+    (FILE_STORAGE_LOCAL_ROOT_DIR, or its volume's directory on the host).
+    It verifies the copy (see Importing from Postgres); after a failure,
+    start again from an empty volume (docker compose down -v).
+ 4. Remove DATABASE_URL from .env, which every service reads, so that the
+    Node server's Postgres password does not stay in the running
+    containers. Start it with docker compose up -d, sign in and open a few
+    documents and files. Redirect the domain once it works.
+ 5. To go back, stop this deploy and start the Node server: it still has
+    every record from before the cutover, and changes made here since are
+    not carried back. Retire Postgres and Redis once the cutover holds,
+    keeping the backup.
+
+The import, with local storage and then with S3:
+
+	docker compose run --rm -v /srv/outline/data:/node-data:ro import --files-dir /node-data
+	docker compose run --rm import
 
 # Importing from Postgres
 

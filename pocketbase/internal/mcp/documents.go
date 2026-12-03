@@ -322,6 +322,11 @@ func withSourceMetadata(meta map[string]any) apiOption {
 	}
 }
 
+// textAsSent sets documents.WithTextAsSent.
+func textAsSent(r *http.Request) {
+	*r = *r.WithContext(documents.WithTextAsSent(r.Context()))
+}
+
 // collectionUUID is the uuid of the collection id names, or of the actor's
 // personal collection for "personal".
 func (c *call) collectionUUID(id string) (string, error) {
@@ -365,7 +370,7 @@ func (c *call) createDocument(args Args) (*Result, error) {
 			return nil, err
 		}
 	}
-	opts := []apiOption{withoutText}
+	opts := []apiOption{withoutText, textAsSent}
 	if name := args.String("sourceFileName"); name != "" {
 		opts = append(opts, withSourceMetadata(map[string]any{"fileName": name, "mimeType": "text/markdown"}))
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // embed is an EmbedDescriptor of shared/editor/embeds as the server sees it:
@@ -148,6 +149,33 @@ func matchingEmbed(url string) string {
 		return ""
 	}
 	return list[i].id
+}
+
+// ConvertBareEmbedURLs is convertBareUrlsToEmbedMarkdown: each line that is
+// only the URL of a known embed becomes the link [url](url). The generic
+// iframe embed, which matches any URL, is not one (matchOnInput: false). As
+// in Node, the Markdown parser keeps the line a link: no rule makes embed
+// nodes from Markdown (see shared/editor/nodes/Embed.test.ts).
+func ConvertBareEmbedURLs(text string) string {
+	if !strings.Contains(text, "://") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if url := strings.TrimFunc(line, urls.IsJSSpace); isBareURL(url) && matchingEmbed(url) != "embed" {
+			lines[i] = line[:strings.Index(line, url)] + "[" + url + "](" + url + ")"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// isBareURL is bareUrlPattern (/^https?:\/\/\S+$/) on a trimmed line.
+func isBareURL(s string) bool {
+	rest, ok := strings.CutPrefix(s, "https://")
+	if !ok {
+		rest, ok = strings.CutPrefix(s, "http://")
+	}
+	return ok && rest != "" && !strings.ContainsFunc(rest, urls.IsJSSpace)
 }
 
 // embedCheck is EmbedCheckResult.
