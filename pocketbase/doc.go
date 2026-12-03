@@ -133,6 +133,8 @@ instance: SECRET_KEY_FILE=/run/secrets/secret_key stands in for SECRET_KEY
     memberships from their sign-in provider, for providers that implement
     groupsync.Provider. ValidateSSOAccessTask, which re-checks a session's
     access with the providers and schedules it, is in internal/auth.
+  - internal/userauth/: the encrypted provider tokens of
+    user_authentications; read and write them only through it.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
     processors that create notifications and subscriptions from events
@@ -576,7 +578,10 @@ the details.
     hold the same email twice. auth.Provision checks which workspace a
     sign-in belongs to, allowed domains, invites, roles and disabled
     providers. It also keeps authentication_providers and
-    user_authentications as the Node server does.
+    user_authentications as the Node server does, with the provider's access
+    and refresh tokens encrypted under SECRET_KEY: internal/userauth reads
+    and writes them. Without a usable SECRET_KEY they are stored in plain
+    text.
   - The session is a PocketBase token. After sign-in, the accessToken cookie
     holds the account's PocketBase auth token with a teamId claim, so a
     session only opens the workspace it was issued for. Signing out rotates

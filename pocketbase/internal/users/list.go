@@ -196,7 +196,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		return api.AuthorizationError()
 	}
 	if where != nil {
-		conds = append(conds, filter.Where(where, listFilters))
+		exp, err := filter.Where(where, listFilters)
+		if err != nil {
+			return err
+		}
+		conds = append(conds, exp)
 	}
 	if q.query != "" {
 		search := []dbx.Expression{api.UnaccentContains("name", q.query)}
