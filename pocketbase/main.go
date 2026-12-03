@@ -90,7 +90,7 @@ func main() {
 	auth.RegisterTasks(queue, authConfig)
 
 	// No sign-in provider here supports group sync yet (GroupSyncProvider).
-	groupsync.RegisterTasks(queue, nil)
+	groupsync.RegisterTasks(queue, authConfig.SecretKey, nil)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)

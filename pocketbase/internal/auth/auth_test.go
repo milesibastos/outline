@@ -58,6 +58,10 @@ type fakeIdP struct {
 	// Authorization header (client_secret_basic), not from the form.
 	basicOnly bool
 
+	// rejectClient makes /token refuse refreshes with invalid_client, as a
+	// provider whose client secret was rotated.
+	rejectClient bool
+
 	// onUserInfo, when set, runs while /userinfo handles a request.
 	onUserInfo func()
 
@@ -108,6 +112,11 @@ func newIdP(t *testing.T) *fakeIdP {
 			}
 			if _, s, basic := r.BasicAuth(); basic {
 				secret = s
+			}
+			if idp.rejectClient {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"error":"invalid_client"}`)
+				return
 			}
 			who, ok := idp.refreshes[r.PostForm.Get("refresh_token")]
 			if !ok || secret != "secret" {

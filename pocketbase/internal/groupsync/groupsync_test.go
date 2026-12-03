@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 )
 
 // These tests port server/commands/groupsSyncer.test.ts and
@@ -298,7 +299,7 @@ func entitle(t *testing.T) {
 
 func (f *fixture) perform(t *testing.T, p *fakeProvider) error {
 	t.Helper()
-	return groupsync.SyncUserGroups(context.Background(), f.app, map[string]groupsync.Provider{"oidc": p}, f.authentication.Id)
+	return groupsync.SyncUserGroups(context.Background(), f.app, "", map[string]groupsync.Provider{"oidc": p}, f.authentication.Id)
 }
 
 func TestTaskJobKeyIsUniqueToTheAuthentication(t *testing.T) {
@@ -314,7 +315,7 @@ func TestTaskSyncsGroupsWithTheStoredAccessToken(t *testing.T) {
 
 	// Through the queue, as scheduled.
 	q := jobs.New(f.app, jobs.Config{PollInterval: 10 * time.Millisecond})
-	groupsync.RegisterTasks(q, map[string]groupsync.Provider{"oidc": provider})
+	groupsync.RegisterTasks(q, "", map[string]groupsync.Provider{"oidc": provider})
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +331,21 @@ func TestTaskSyncsGroupsWithTheStoredAccessToken(t *testing.T) {
 	group := f.group(t, "Engineering")
 	if n := testutil.Count(t, f.app, "group_users", dbx.HashExp{"groupId": group.Id, "userId": f.user.Id}); n != 1 {
 		t.Fatalf("expected a membership")
+	}
+}
+
+func TestTaskDecryptsTheAccessToken(t *testing.T) {
+	const key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	entitle(t)
+	f := setup(t, policy.RoleMember)
+	testutil.Set(t, f.app, f.authentication, "accessToken", vault.EncryptToken(key, "access-token"))
+
+	provider := &fakeProvider{}
+	if err := groupsync.SyncUserGroups(context.Background(), f.app, key, map[string]groupsync.Provider{"oidc": provider}, f.authentication.Id); err != nil {
+		t.Fatal(err)
+	}
+	if provider.token != "access-token" {
+		t.Fatalf("provider called with %q", provider.token)
 	}
 }
 
@@ -366,7 +382,7 @@ func TestTaskSkips(t *testing.T) {
 func TestTaskSkipsProvidersWithoutGroupSync(t *testing.T) {
 	entitle(t)
 	f := setup(t, policy.RoleMember)
-	if err := groupsync.SyncUserGroups(context.Background(), f.app, nil, f.authentication.Id); err != nil {
+	if err := groupsync.SyncUserGroups(context.Background(), f.app, "", nil, f.authentication.Id); err != nil {
 		t.Fatal(err)
 	}
 }

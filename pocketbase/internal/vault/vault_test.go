@@ -64,3 +64,29 @@ func TestReadsNodeValues(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestTokens(t *testing.T) {
+	enc := vault.EncryptToken(key, "access")
+	if got, err := vault.DecryptToken(key, enc); enc == "access" || got != "access" || err != nil {
+		t.Fatalf("encrypted %q, decrypted %q, %v", enc, got, err)
+	}
+
+	// Without a usable key, and for no token, the value is kept as it is.
+	for _, c := range []struct{ key, token string }{{"", "access"}, {"short", "access"}, {key, ""}} {
+		if got := vault.EncryptToken(c.key, c.token); got != c.token {
+			t.Fatalf("EncryptToken(%q, %q) = %q", c.key, c.token, got)
+		}
+		if got, err := vault.DecryptToken(c.key, c.token); got != c.token || err != nil {
+			t.Fatalf("DecryptToken(%q, %q) = %q, %v", c.key, c.token, got, err)
+		}
+	}
+
+	// A value that is not encrypted text was written in plain text, but
+	// encrypted text under another key is never read as a token.
+	if got, err := vault.DecryptToken(key, "plain-token"); got != "plain-token" || err != nil {
+		t.Fatalf("plain text read as %q, %v", got, err)
+	}
+	if got, err := vault.DecryptToken(strings.Repeat("ab", 32), enc); got != "" || err != vault.ErrBadDecrypt {
+		t.Fatalf("decrypted with another key: %q, %v", got, err)
+	}
+}

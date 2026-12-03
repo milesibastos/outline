@@ -2,8 +2,10 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 
 type ssoEnv struct {
 	*env
+	cfg   auth.Config
 	queue *signInQueue
 	b     *browser
 	user  *core.Record
@@ -33,8 +36,14 @@ type ssoEnv struct {
 // token it hands out.
 func setupSSO(t *testing.T, refresh string) *ssoEnv {
 	t.Helper()
+	return setupSSOWith(t, auth.Config{}, refresh)
+}
+
+// setupSSOWith is setupSSO with cfg as the server's configuration.
+func setupSSOWith(t *testing.T, cfg auth.Config, refresh string) *ssoEnv {
+	t.Helper()
 	q := &signInQueue{}
-	e := &ssoEnv{env: setupWithQueue(t, auth.Config{}, q), queue: q}
+	e := &ssoEnv{env: setupWithQueue(t, cfg, q), cfg: cfg, queue: q}
 	e.idp.refresh = refresh
 	e.b = e.browser()
 	e.b.signIn(ada)
@@ -65,7 +74,7 @@ func (e *ssoEnv) enableGroupSync() {
 }
 
 func (e *ssoEnv) validate() error {
-	return auth.ValidateSSOAccess(context.Background(), e.app, auth.Config{}, e.queue, e.user.Id)
+	return auth.ValidateSSOAccess(context.Background(), e.app, e.cfg, e.queue, e.user.Id)
 }
 
 // failIdP makes a path of the fake IdP answer with status.
@@ -224,40 +233,91 @@ func TestValidateSSOAccessRefreshesWithBasicAuth(t *testing.T) {
 	}
 }
 
-func TestValidateSSOAccessReadsTokensCopiedFromNode(t *testing.T) {
-	const key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	e := setupSSO(t, "refresh-1")
-	encrypt := func(s string) string {
-		t.Helper()
-		v, err := vault.Encrypt(key, s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
+// testKey is a SECRET_KEY that can encrypt.
+const testKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestSSOTokensAreEncrypted(t *testing.T) {
+	e := setupSSOWith(t, auth.Config{SecretKey: testKey}, "refresh-1")
 	validate := func() {
 		t.Helper()
-		if err := auth.ValidateSSOAccess(context.Background(), e.app, auth.Config{SecretKey: key}, e.queue, e.user.Id); err != nil {
+		if err := e.validate(); err != nil {
 			t.Fatal(err)
 		}
 		if e.queue.Events.Has("users.signout") {
-			t.Fatal("signed out with tokens import-postgres copied")
+			t.Fatal("signed out with encrypted tokens")
 		}
 	}
+	// tokens reads the stored tokens, which must not be plain text.
+	tokens := func() (access, refresh string) {
+		t.Helper()
+		a := e.authentication()
+		var plain [2]string
+		for i, field := range []string{"accessToken", "refreshToken"} {
+			stored := a.GetString(field)
+			var err error
+			if plain[i], err = vault.DecryptToken(testKey, stored); err != nil || plain[i] == stored {
+				t.Fatalf("%s stored as %q: %v", field, stored, err)
+			}
+		}
+		return plain[0], plain[1]
+	}
 
-	// A new access token counts as validated, so the check is made due after.
-	e.set(map[string]any{"accessToken": encrypt(e.authentication().GetString("accessToken"))})
+	// Sign-in encrypts them, as UserAuthentication's @Encrypted columns.
+	access, refresh := tokens()
+	if !strings.HasPrefix(access, "token-") || refresh != "refresh-1" {
+		t.Fatalf("signed in with tokens %q %q", access, refresh)
+	}
 	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
 	validate()
 
-	e.set(map[string]any{
-		"refreshToken": encrypt("refresh-1"), "lastValidatedAt": ago(10 * time.Minute),
-		"expiresAt": types.NowDateTime().Add(time.Minute),
-	})
+	// So does a refresh.
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
 	validate()
-	a := e.authentication()
-	if a.GetString("accessToken") != "refreshed-refresh-1" || a.GetString("refreshToken") != "refresh-1" {
-		t.Fatalf("tokens %q %q", a.GetString("accessToken"), a.GetString("refreshToken"))
+	if access, refresh := tokens(); access != "refreshed-refresh-1" || refresh != "refresh-1" {
+		t.Fatalf("refreshed tokens %q %q", access, refresh)
+	}
+
+	// Tokens written in plain text, before they were encrypted, still read.
+	e.set(map[string]any{"refreshToken": "refresh-1", "lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
+	validate()
+	if access, _ := tokens(); access != "refreshed-refresh-1" {
+		t.Fatalf("access token %q", access)
+	}
+}
+
+func TestValidateSSOAccessKeepsAccessWhenTokensDoNotDecrypt(t *testing.T) {
+	e := setupSSOWith(t, auth.Config{SecretKey: testKey}, "")
+	// Encrypted under another SECRET_KEY: never sent to the provider, nor
+	// taken for a revoked access.
+	other := strings.Repeat("ab", 32)
+	e.set(map[string]any{"accessToken": vault.EncryptToken(other, "token")})
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
+
+	if err := e.validate(); !errors.Is(err, vault.ErrBadDecrypt) {
+		t.Fatalf("validate: %v", err)
+	}
+	if e.queue.Events.Has("users.signout") {
+		t.Fatal("signed out over a SECRET_KEY change")
+	}
+}
+
+func TestValidateSSOAccessKeepsAccessWhenTheClientIsRefused(t *testing.T) {
+	e := setupSSO(t, "refresh-1")
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
+	e.idp.mu.Lock()
+	e.idp.rejectClient = true
+	e.idp.mu.Unlock()
+
+	// A refused client secret is this server's misconfiguration: the task
+	// fails, to be retried, and nobody is signed out.
+	if err := e.validate(); err == nil || !strings.Contains(err.Error(), "invalid_client") {
+		t.Fatalf("validate: %v", err)
+	}
+	if e.queue.Events.Has("users.signout") {
+		t.Fatal("signed out after the provider refused the client")
+	}
+	if status, _ := e.b.info(); status != http.StatusOK {
+		t.Fatalf("auth.info: %d", status)
 	}
 }
 
