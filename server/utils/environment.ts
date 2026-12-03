@@ -48,7 +48,8 @@ process.env = {
  * corresponding `<NAME>_FILE` variable is set, the referenced file is read and
  * its contents – trimmed of leading/trailing whitespace – are cached on the
  * underlying record and returned. If the base variable is already set, the
- * file is not read.
+ * file is not read. An SSL_CERT_FILE that holds PEM is OpenSSL's CA bundle,
+ * not a secret, so it does not set SSL_CERT.
  *
  * @param env - the environment record to wrap.
  * @returns a proxy over the record that resolves `_FILE` secrets on read.
@@ -73,7 +74,11 @@ export function withFileSecrets(
       }
 
       try {
-        target[prop] = fs.readFileSync(filePath, "utf8").trim();
+        const contents = fs.readFileSync(filePath, "utf8").trim();
+        if (caBundles.has(prop) && contents.includes("-----BEGIN")) {
+          return undefined;
+        }
+        target[prop] = contents;
       } catch (err) {
         // oxlint-disable-next-line no-console
         console.error(
@@ -84,5 +89,14 @@ export function withFileSecrets(
     },
   });
 }
+
+/**
+ * Variables whose `<NAME>_FILE` is also another program's CA bundle:
+ * SSL_CERT_FILE is the bundle OpenSSL reads, which many images and proxies
+ * set. A CA bundle is PEM while SSL_CERT is base64, so a file that holds PEM
+ * is left to OpenSSL and a base64 secret still sets SSL_CERT. This diverges
+ * from upstream Outline.
+ */
+const caBundles = new Set(["SSL_CERT"]);
 
 export default withFileSecrets(process.env);

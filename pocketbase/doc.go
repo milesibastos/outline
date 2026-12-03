@@ -10,7 +10,8 @@ storage, search and collaboration follow.
 The server reads Outline's environment variables. As in Outline, a
 variable that is not set can be read from a file, a Docker secret for
 instance: SECRET_KEY_FILE=/run/secrets/secret_key stands in for SECRET_KEY
-(internal/env).
+(internal/env). An SSL_CERT_FILE that holds PEM is OpenSSL's CA bundle and
+does not set SSL_CERT.
 
 # Layout
 

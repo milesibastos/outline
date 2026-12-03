@@ -123,7 +123,7 @@ ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/me
 ported  server/utils/sitemap.ts                     pocketbase/internal/shares/sitemap.go
 ported  server/utils/ip.ts                          pocketbase/internal/reqctx/ip.go # applied to events.ip (events.Record), the users' sign-in IPs and share subscriptions' ipAddress
 partial server/utils/validators.ts                  pocketbase/internal/mail/address.go # isMailboxAddress is ParseMailbox (SMTP_FROM_EMAIL, SMTP_REPLY_EMAIL); isDatabaseUrl checks DATABASE_URL, which PocketBase does not use; the other decorators validate env.ts
-partial server/utils/environment.ts                 pocketbase/internal/env # *_FILE secrets; .env files are not loaded
+partial server/utils/environment.ts                 pocketbase/internal/env # *_FILE secrets, a PEM SSL_CERT_FILE (OpenSSL's CA bundle) does not set SSL_CERT (fixed in Node too); .env files are not loaded
 partial server/utils/fs.ts                          pocketbase/internal/files/keys.go # SerializeFilename and DeserializeFilename; stringByteLength is len; the directory helpers load Node modules
 ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/installation.go # Version and versionInfo; versionInfo follows at most 10 pages of tags, on the tags URL's own host
 ported  server/utils/parseImages.ts                 pocketbase/internal/content/attachments.go # content.Images, on the ProseMirror data the sidecar parses from the Markdown; its tests are TestImageSourcesParseImages

@@ -89,6 +89,11 @@ func RegisterSSL(app core.App, cfg Config, httpsFlag func() bool) {
 			return err
 		}
 		if cert == nil {
+			// Outline exits when only one of SSL_KEY and SSL_CERT is set: say
+			// why HTTPS is not served rather than fall back to HTTP silently.
+			if getenv("SSL_KEY") != "" || getenv("SSL_CERT") != "" {
+				se.App.Logger().Warn("Serving HTTP: SSL_KEY or SSL_CERT is set without the other, and the root directory's files do not provide it. An SSL_CERT_FILE that holds PEM is OpenSSL's CA bundle and does not set SSL_CERT", "root", cfg.RootDir())
+			}
 			return se.Next()
 		}
 		l, err := net.Listen("tcp", cmp.Or(se.Server.Addr, ":http"))
