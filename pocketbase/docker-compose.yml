@@ -1,0 +1,52 @@
+# Outline on the Go PocketBase server, with no Postgres or Redis: the Go server
+# and the Node collaboration sidecar, from one image (Dockerfile). Run it from
+# this directory with the settings in a .env file next to it:
+#
+#   docker compose up -d --build
+#
+# The "Deploying" section of doc.go lists the settings and explains backups.
+
+x-image: &image
+  image: ${OUTLINE_IMAGE:-outline-pocketbase}
+  build:
+    context: ..
+    dockerfile: pocketbase/Dockerfile
+
+services:
+  outline:
+    <<: *image
+    restart: unless-stopped
+    ports:
+      - "${OUTLINE_PORT:-3000}:3000"
+    env_file: .env
+    environment:
+      SIDECAR_URL: http://sidecar:3002
+    volumes:
+      - outline-data:/var/lib/outline/data
+    depends_on:
+      - sidecar
+
+  sidecar:
+    <<: *image
+    restart: unless-stopped
+    command: ["node", "build/server/sidecar/index.js"]
+    # Only the Go server reaches the sidecar, on this project's network.
+    environment:
+      SIDECAR_SECRET: ${SIDECAR_SECRET:?set SIDECAR_SECRET in .env}
+      SIDECAR_HOST: 0.0.0.0
+      SIDECAR_PORT: 3002
+      POCKETBASE_URL: http://outline:3000
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/_health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 1m
+      start_period: 1m
+      start_interval: 2s
+
+volumes:
+  outline-data:

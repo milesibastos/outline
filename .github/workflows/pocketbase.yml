@@ -1,0 +1,90 @@
+name: PocketBase
+
+# The Go PocketBase server (pocketbase/), the Node collaboration sidecar
+# (server/sidecar) and the image that deploys them (pocketbase/Dockerfile).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "pocketbase/**"
+      - "server/**"
+      - "shared/**"
+      - "app/**"
+      - "plugins/**"
+      - "public/**"
+      - "package.json"
+      - "yarn.lock"
+      - ".dockerignore"
+      - ".github/workflows/pocketbase.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pocketbase
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pocketbase/go.mod
+          cache-dependency-path: pocketbase/go.sum
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt -w these files: $unformatted"
+            exit 1
+          fi
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
+  sidecar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/install
+      # No Postgres or Redis here: the tests also check that nothing the
+      # sidecar imports needs them.
+      - run: yarn vitest run --project server-sidecar
+        env:
+          TZ: UTC
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: pocketbase/Dockerfile
+          tags: outline-pocketbase
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test with docker compose
+        working-directory: pocketbase
+        run: |
+          {
+            echo "URL=http://localhost:3000"
+            echo "SECRET_KEY=$(openssl rand -hex 32)"
+            echo "SIDECAR_SECRET=$(openssl rand -hex 32)"
+          } > .env
+          docker compose up -d --no-build --wait --wait-timeout 120
+          curl -fsS http://localhost:3000/api/health
+          curl -fsS http://localhost:3000/ | grep -q 'window.env'
+          # The Go server reaches the sidecar.
+          docker compose exec -T outline sh -c \
+            'node -e "fetch(process.env.SIDECAR_URL+\"/_health\").then(r=>r.json()).then(j=>{if(!j.ok)process.exit(1)})"'
+      - name: Logs
+        if: always()
+        working-directory: pocketbase
+        run: docker compose logs
