@@ -85,9 +85,11 @@ type markdownPageTree struct {
 }
 
 // discoveredDoc is DiscoveredDocument: a markdown file or folder of the
-// archive, as a document.
+// archive, as a document. folder is set while the document has only a
+// folder's path, before the file of the same name is found.
 type discoveredDoc struct {
 	id, title, pathInZip, rootID, parentID, markdown string
+	folder                                           bool
 	children                                         []*discoveredDoc
 }
 
@@ -341,23 +343,39 @@ func convertMarkdownPage(ctx context.Context, run *Run, item markdownPageItem, d
 
 var (
 	// placeholderLink is a link that rewriteInternalLinks pointed at a
-	// document of the import.
-	placeholderLink = regexp.MustCompile(`\[([^\]]+)\]\(<<([^>]+)>>\)`)
+	// document of the import, with the link's title if it has one.
+	placeholderLink = regexp.MustCompile(`\[([^\]]+)\]\(<<([^<>]+)>>[^)]*\)`)
 
-	// attachmentRef is an attachment that rewriteAttachmentPaths found.
-	attachmentRef = regexp.MustCompile(`<<([^>]+)>>`)
+	// attachmentRef is an attachment that rewriteAttachmentPaths found. The
+	// id holds no "<", so that a "<<" of the text itself does not hide a
+	// placeholder after it.
+	attachmentRef = regexp.MustCompile(`<<([^<>]+)>>`)
 )
 
 // rewriteMarkdown is MarkdownAPIImportTask.rewriteMarkdown: links to other
 // files of the archive become mentions of their documents, and paths of
-// its attachments their redirect URLs.
+// its attachments their redirect URLs. Only the placeholders this page's
+// rewrites made are replaced, so that text such as "a << b >> c" is kept.
 func rewriteMarkdown(item markdownPageItem, docMap map[string]string) string {
-	text := rewriteInternalLinks(item.MarkdownText, item.Path, docMap)
+	text, linked := linkDocuments(item.MarkdownText, item.Path, docMap)
 	text = replaceSubmatches(placeholderLink, text, func(sub []string) string {
+		if !linked[sub[2]] {
+			return sub[0]
+		}
 		return fmt.Sprintf("@[%s](mention://%s/document/%s)", sub[1], uuid.NewString(), sub[2])
 	})
 	text = rewriteAttachmentPaths(text, item.AttachmentMap)
+
+	// A link without a label stays a placeholder, which becomes a redirect
+	// URL as it does in Outline.
+	placeholders := linked
+	for _, a := range item.AttachmentMap {
+		placeholders[a.ID] = true
+	}
 	return replaceSubmatches(attachmentRef, text, func(sub []string) string {
+		if !placeholders[sub[1]] {
+			return sub[0]
+		}
 		return files.RedirectURL(sub[1])
 	})
 }
@@ -492,12 +510,18 @@ func (d *discovery) collectDocuments(children []*zipNode, rootID, parentID strin
 			if sibling.markdown == "" && markdown != "" {
 				sibling.markdown = markdown
 			}
+
+			// A folder that comes before its file takes the file's path,
+			// which links point at, as when the file comes first.
+			if !isFolder && sibling.folder {
+				sibling.pathInZip, sibling.folder = c.PathInZip, false
+			}
 			if isFolder {
 				d.collectDocuments(c.Children, rootID, sibling.id, &sibling.children)
 			}
 			continue
 		}
-		doc := &discoveredDoc{id: uuid.NewString(), title: c.Title, pathInZip: c.PathInZip, rootID: rootID, parentID: parentID, markdown: markdown}
+		doc := &discoveredDoc{id: uuid.NewString(), title: c.Title, pathInZip: c.PathInZip, rootID: rootID, parentID: parentID, markdown: markdown, folder: isFolder}
 		*out = append(*out, doc)
 		byTitle[doc.title] = doc
 		if isFolder {
@@ -546,8 +570,17 @@ var (
 // the archive, relative to the file at documentPath, become "<<id>>"
 // placeholders of their documents.
 func rewriteInternalLinks(markdown, documentPath string, docMap map[string]string) string {
-	base := path.Dir(documentPath)
-	return replaceMarkdownLinks(markdown, func(href, _ string) (string, bool) {
+	text, _ := linkDocuments(markdown, documentPath, docMap)
+	return text
+}
+
+// linkDocuments is rewriteInternalLinks, which also returns the ids of the
+// documents it linked. Only the links are decoded: documentPath is a path
+// of the zip, as the keys of docMap are, so a "%" in it is kept.
+func linkDocuments(markdown, documentPath string, docMap map[string]string) (string, map[string]bool) {
+	base := strings.ReplaceAll(path.Dir(documentPath), "%", "%25")
+	linked := map[string]bool{}
+	text := replaceMarkdownLinks(markdown, func(href, _ string) (string, bool) {
 		target, err := urls.DecodeURI(path.Clean(base + "/" + href))
 		if err != nil {
 			return "", false
@@ -556,8 +589,10 @@ func rewriteInternalLinks(markdown, documentPath string, docMap map[string]strin
 		if !ok {
 			return "", false
 		}
+		linked[id] = true
 		return "<<" + id + ">>", true
 	})
+	return text, linked
 }
 
 // markdownLink is a markdown link or image, with its label and the text

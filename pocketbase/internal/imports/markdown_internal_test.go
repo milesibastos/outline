@@ -79,6 +79,70 @@ func TestRewriteInternalLinks(t *testing.T) {
 	}
 }
 
+// Beyond the Node tests: the folder of a linking document may hold a "%".
+func TestRewriteInternalLinksKeepsThePercentOfTheDocumentPath(t *testing.T) {
+	docMap := map[string]string{"50%25 off/other.md": "doc-1"}
+	if got := rewriteInternalLinks("see [other](./other.md)", "50%25 off/parent.md", docMap); got != "see [other](<<doc-1>>)" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// Beyond the Node tests: only the placeholders of the page's links and
+// attachments are replaced, and a link with a title becomes a mention.
+func TestRewriteMarkdownReplacesOnlyItsOwnPlaceholders(t *testing.T) {
+	code := "```\ncat <<EOF\nx\nEOF\necho y >> log\n```"
+	item := markdownPageItem{
+		Path:          "C/a.md",
+		MarkdownText:  code + "\n\n[b](./b.md \"B\") ![pic](./attachments/pic.png) a << [c](<<x>>)",
+		AttachmentMap: []manifestItem{{ID: "att-1", PathInZip: "C/attachments/pic.png"}},
+	}
+	got := rewriteMarkdown(item, map[string]string{"C/b.md": "doc-b"})
+	if !strings.HasPrefix(got, code) {
+		t.Fatalf("the code changed: %q", got)
+	}
+	if !strings.Contains(got, "@[b](mention://") || !strings.Contains(got, "/document/doc-b)") {
+		t.Fatalf("no mention: %q", got)
+	}
+	if !strings.Contains(got, "![pic](/api/attachments.redirect?id=att-1)") || !strings.Contains(got, "a << [c](<<x>>)") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// Beyond the Node tests: a "name/" folder before its "name.md" makes the
+// same document as the file before the folder.
+func TestMarkdownDocumentKeepsTheFilePathOfAFolderBeforeIt(t *testing.T) {
+	d := discovery{markdown: map[*zipNode]string{}}
+	file := &zipNode{Name: "Parent.md", Title: "Parent", PathInZip: "C/Parent.md"}
+	d.markdown[file] = "# Parent"
+	child := &zipNode{Name: "Child.md", Title: "Child", PathInZip: "C/Parent/Child.md"}
+	folder := &zipNode{Name: "Parent", Title: "Parent", PathInZip: "C/Parent", Children: []*zipNode{child}}
+	roots := d.discoverRoots([]*zipNode{{Name: "C", Title: "C", PathInZip: "C", Children: []*zipNode{folder, file}}}, false)
+	docs := roots[0].children
+	if len(docs) != 1 || docs[0].pathInZip != "C/Parent.md" || docs[0].markdown != "# Parent" || len(docs[0].children) != 1 {
+		t.Fatalf("documents = %+v", docs)
+	}
+	if paths := documentPaths(roots); paths["C/Parent.md"] != docs[0].id {
+		t.Fatalf("paths = %v", paths)
+	}
+}
+
+// Beyond the Node tests: a folder keeps the dots of its name, so that it
+// pairs with its file.
+func TestMarkdownMergesADottedDocumentWithItsFolder(t *testing.T) {
+	f := newTaskFixture(t)
+	dest := testutil.Collection(t, f.app, f.admin, "Destination", policy.PermissionReadWrite)
+	imp := f.runArchive(t, mdImporter, markdownZip(t,
+		[2]string{"Release 1.2/Notes.md", "# Notes\n\nNotes body"},
+		[2]string{"Release 1.2.md", "Release body"},
+	), importOptions{collectionID: dest.Id})
+
+	docs := f.imported(t, imp)
+	release, notes := docs["Release 1.2"], docs["Notes"]
+	if len(docs) != 2 || release == nil || notes == nil || notes.GetString("parentDocumentId") != release.Id {
+		t.Fatalf("documents = %v", docs)
+	}
+}
+
 // processMarkdown runs the Markdown processor's imports.processed.
 func (f *taskFixture) processMarkdown(t *testing.T, imp *core.Record) {
 	t.Helper()
