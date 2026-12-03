@@ -18,6 +18,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/userauth"
 )
 
@@ -472,7 +473,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 // signedInFields are the user fields a sign-in from ip updates
 // (User.updateSignedIn).
 func signedInFields(ip string) map[string]any {
-	now := types.NowDateTime()
+	now, ip := types.NowDateTime(), reqctx.NormalizeIP(ip)
 	return map[string]any{
 		"lastActiveAt":   now,
 		"lastActiveIp":   ip,

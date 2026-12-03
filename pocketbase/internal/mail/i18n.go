@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // translations translates email strings from the web app's locale files
@@ -97,7 +99,7 @@ func interpolate(s string, vars []any) string {
 // when there is none, and emails are then in English.
 func findLocalesDir() string {
 	var dirs []string
-	if root := os.Getenv("WEB_ROOT"); root != "" {
+	if root := env.Get("WEB_ROOT"); root != "" {
 		dirs = append(dirs,
 			filepath.Join(root, "build", "shared", "i18n", "locales"),
 			filepath.Join(root, "shared", "i18n", "locales"),

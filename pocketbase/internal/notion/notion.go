@@ -16,11 +16,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -66,7 +66,7 @@ type Config struct {
 
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv() Config {
-	return Config{ClientID: os.Getenv("NOTION_CLIENT_ID"), ClientSecret: os.Getenv("NOTION_CLIENT_SECRET")}
+	return Config{ClientID: env.Get("NOTION_CLIENT_ID"), ClientSecret: env.Get("NOTION_CLIENT_SECRET")}
 }
 
 // Enabled reports whether the plugin is on.
