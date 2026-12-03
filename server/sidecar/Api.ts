@@ -15,6 +15,7 @@ import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
 import {
   applyMarkdownUpdate,
   convertDocument,
+  documentTransforms,
   convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
@@ -59,7 +60,8 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
  * - documents.convert is DocumentConverter.convert, which the Markdown
- *   importer runs on each page; extractTitle defaults to true.
+ *   importer runs on each page; extractTitle defaults to true. transform
+ *   names an importer's transformDocument, such as slab.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
  */
@@ -121,7 +123,10 @@ export class Api {
           Buffer.from(string(body, "data"), "base64"),
           string(body, "fileName"),
           string(body, "mimeType"),
-          body.extractTitle !== false
+          {
+            extractTitle: body.extractTitle !== false,
+            transform: transform(body),
+          }
         ),
       "documents.serializeImport": (body) =>
         serializeImport(content(body, "content"), string(body, "title")),
@@ -313,6 +318,16 @@ function source(body: Body): DocumentSource {
     content: body.content ? content(body, "content") : undefined,
     text: optionalString(body, "text"),
   };
+}
+
+function transform(body: Body): string | undefined {
+  const value = optionalString(body, "transform");
+  if (value !== undefined && !Object.hasOwn(documentTransforms, value)) {
+    throw ValidationError(
+      `transform must be one of ${Object.keys(documentTransforms).join(", ")}`
+    );
+  }
+  return value;
 }
 
 function update(body: Body): MarkdownUpdate {

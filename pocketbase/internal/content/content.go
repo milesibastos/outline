@@ -160,8 +160,17 @@ type Converter interface {
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
 	// ConvertDocument is DocumentConverter.convert, which the Markdown
 	// importer runs on each page: the title is a leading heading's, or ""
-	// without one or extractTitle.
-	ConvertDocument(ctx context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error)
+	// without one or ExtractTitle. A Transform then reshapes the document.
+	ConvertDocument(ctx context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error)
+}
+
+// ConvertOptions are the options of ConvertDocument.
+type ConvertOptions struct {
+	// ExtractTitle lifts a leading heading out as the title.
+	ExtractTitle bool `json:"extractTitle"`
+	// Transform is the name of an importer's transformDocument, which
+	// the sidecar applies, or "" for none.
+	Transform string `json:"transform,omitempty"`
 }
 
 // RevisionRestore is a document's state, if it has any, and the revision
@@ -398,11 +407,11 @@ func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedIm
 	return out, nil
 }
 
-func (s *Sidecar) ConvertDocument(ctx context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error) {
+func (s *Sidecar) ConvertDocument(ctx context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error) {
 	in := struct {
 		ImportFile
-		ExtractTitle bool `json:"extractTitle"`
-	}{f, extractTitle}
+		ConvertOptions
+	}{f, opts}
 	out := &ConvertedImport{}
 	if err := s.callImport(ctx, "documents.convert", in, out); err != nil {
 		return nil, err

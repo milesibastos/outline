@@ -156,6 +156,29 @@ describe("Api", () => {
     expect(serialized.body.state).toEqual(expect.any(String));
   });
 
+  it("converts a page with an importer's transform", async () => {
+    const file = "https://slabstatic.com/prod/uploads/x/posts/files/AbC123.pdf";
+    const page = {
+      data: Buffer.from(`# Page\n\n[Report](${file})`).toString("base64"),
+      fileName: "Page.md",
+      mimeType: "text/markdown",
+      extractTitle: false,
+    };
+    const converted = await post("documents.convert", {
+      ...page,
+      transform: "slab",
+    });
+    expect(converted.status).toEqual(200);
+    expect(converted.body.title).toEqual("");
+    expect(
+      converted.body.content.content.map((n: { type: string }) => n.type)
+    ).toEqual(["heading", "attachment"]);
+
+    expect(
+      (await post("documents.convert", { ...page, transform: "notion" })).status
+    ).toBe(400);
+  });
+
   it("answers unsupported files as import errors", async () => {
     const res = await post("documents.convertImport", {
       data: "",

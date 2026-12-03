@@ -73,7 +73,7 @@ func TestRewriteInternalLinks(t *testing.T) {
 		{"rewrites a link carrying a title, keeping the title", `see [other](./other.md "The other one")`,
 			map[string]string{"Collection/other.md": "doc-5"}, `see [other](<<doc-5>> "The other one")`},
 	} {
-		if got := rewriteInternalLinks(c.markdown, "Collection/parent.md", c.docMap); got != c.want {
+		if got := rewriteInternalLinks(c.markdown, "Collection/parent.md", c.docMap, nil); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
