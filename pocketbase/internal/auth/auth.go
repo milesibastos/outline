@@ -34,6 +34,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/env"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 )
 
 // Config holds the deployment settings sign-in depends on.
@@ -52,7 +53,8 @@ type Config struct {
 	// Defaults to "en_US".
 	DefaultLanguage string
 	// SecretKey signs CSRF tokens (SECRET_KEY), which cookie requests that
-	// change data through the API routes here must carry.
+	// change data through the API routes here must carry. It also encrypts
+	// the provider tokens kept on user_authentications (internal/userauth).
 	SecretKey string
 
 	// Welcome, when set, creates the onboarding collection of a sign-in
@@ -121,6 +123,9 @@ func Register(app core.App, cfg Config, q Queue) {
 		}
 		if cfg.SecretKey == "" {
 			se.App.Logger().Warn("SECRET_KEY is not set: signing out with a session cookie will fail the CSRF check")
+		}
+		if err := vault.CheckKey(cfg.SecretKey); err != nil {
+			se.App.Logger().Warn("SECRET_KEY is not 64 hex characters: sign-in providers' access and refresh tokens are stored in plain text")
 		}
 
 		se.Router.GET("/auth/{action}", h.authRoute)

@@ -93,8 +93,10 @@ func TestImageSourcesParseImages(t *testing.T) {
 			if !json.Valid([]byte(doc)) {
 				t.Fatalf("invalid JSON %s", doc)
 			}
-			if got := content.ImageSources(content.Data(doc)); !slices.Equal(got, want) {
-				t.Fatalf("got %v, want %v", got, want)
+			for _, find := range []func(content.Data) []content.ImageSource{content.ImageSources, content.Images} {
+				if got := find(content.Data(doc)); !slices.Equal(got, want) {
+					t.Fatalf("got %v, want %v", got, want)
+				}
 			}
 		})
 	}
@@ -143,5 +145,23 @@ func TestMarkdownTitle(t *testing.T) {
 		if got := content.MarkdownTitle("Plan", icon); got != want {
 			t.Errorf("MarkdownTitle(%q) = %q, want %q", icon, got, want)
 		}
+	}
+}
+
+// Images leaves out the videos and data: links that ImageSources lists,
+// and lists a src once, with the name of its first image, as parseImages
+// does.
+func TestImages(t *testing.T) {
+	doc := content.Data(`{"type":"doc","content":[
+		{"type":"paragraph","content":[
+			{"type":"image","attrs":{"src":"https://x.test/a.png","alt":"A"}},
+			{"type":"text","text":"spec","marks":[{"type":"link","attrs":{"href":"data:application/pdf;base64,eA=="}}]},
+			{"type":"image","attrs":{"src":"https://x.test/a.png","alt":"again"}}
+		]},
+		{"type":"video","attrs":{"src":"https://x.test/v.mp4"}}
+	]}`)
+	want := []content.ImageSource{{URL: "https://x.test/a.png", Name: "A"}}
+	if got := content.Images(doc); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
