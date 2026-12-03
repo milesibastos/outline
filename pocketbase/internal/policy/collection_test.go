@@ -50,6 +50,7 @@ func TestCollectionPolicyCases(t *testing.T) {
 		t.Run("should have correct permissions in view only collection", func(t *testing.T) {
 			check(t, withMember(t, policy.RoleAdmin, read, "", nil), want{
 				"readDocument": true, "share": true, "read": true, "update": true, "archive": true,
+
 				// Admins cannot update documents when everyone has view only access.
 				"updateDocument": false, "createDocument": false,
 			})

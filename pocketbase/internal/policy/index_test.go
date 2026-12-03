@@ -29,8 +29,9 @@ func TestSerializeCases(t *testing.T) {
 	})
 }
 
-// The Go evaluator lives for one call, so nothing is cached between calls
-// to reuse. The Node cases about thrown policies and cancan's per-class
+// The Go evaluator keeps no results between calls. An Actor memoizes only
+// its team's preferences (Actor.Preference), so a preference change needs
+// a new Actor. The Node cases about thrown policies and cancan's per-class
 // cache have no Go counterpart: a policy cannot throw, and there is no
 // cache keyed by model class.
 func TestMemoizationCases(t *testing.T) {

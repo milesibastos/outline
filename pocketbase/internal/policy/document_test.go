@@ -270,7 +270,10 @@ func TestDocumentPolicyCases(t *testing.T) {
 	t.Run("read_write document", func(t *testing.T) {
 		readWriteAbilities := all(true, "read", "download", "update", "delete", "subscribe", "unsubscribe",
 			"comment", "createChildDocument", "move")
-		for _, role := range roles[1:] {
+		for _, role := range roles {
+			if role == policy.RoleAdmin {
+				continue
+			}
 			t.Run("should allow write permissions for "+role, func(t *testing.T) {
 				b, user, doc := withDocumentMembership(t, commentingEveryone, role, readWrite)
 				w := maps.Clone(readWriteAbilities)

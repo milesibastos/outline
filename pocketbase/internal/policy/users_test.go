@@ -44,6 +44,9 @@ func TestUserPolicyCases(t *testing.T) {
 			{"should allow guest users to read their own email", "", policy.RoleGuest, true, true},
 			{"should NOT allow viewer users to read other users' emails when emailDisplay is 'members'", "members", policy.RoleViewer, false, false},
 			{"should NOT allow viewer users to read other users' emails when emailDisplay is 'none'", "none", policy.RoleViewer, false, false},
+
+			// Kept from the earlier Go test; the Node file has no such case.
+			{"should allow viewer users to read other users' emails when emailDisplay is 'everyone'", "everyone", policy.RoleViewer, false, true},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				if got := readEmail(t, c.display, c.role, c.self); got != c.want {
@@ -75,6 +78,12 @@ func TestUserPolicyCases(t *testing.T) {
 			{"should NOT allow members when emailDisplay is 'none'", "none", policy.RoleMember, false},
 			{"should allow admins when emailDisplay is 'none'", "none", policy.RoleAdmin, true},
 			{"should allow viewers when emailDisplay is 'everyone'", "everyone", policy.RoleViewer, true},
+
+			// Kept from the earlier Go test; the Node file has no such cases.
+			{"should allow admins when emailDisplay is 'members'", "", policy.RoleAdmin, true},
+			{"should NOT allow guests when emailDisplay is 'members'", "", policy.RoleGuest, false},
+			{"should NOT allow guests when emailDisplay is 'none'", "none", policy.RoleGuest, false},
+			{"should NOT allow viewers when emailDisplay is 'none'", "none", policy.RoleViewer, false},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				b := build(t, app)

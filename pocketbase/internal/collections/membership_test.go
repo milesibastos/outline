@@ -19,7 +19,11 @@ import (
 
 // grantConcurrently saves two memberships of the same member and scope at
 // once, with different permissions, each in its own transaction, as two
-// requests would.
+// requests would. PocketBase runs write transactions on one connection, so
+// they never overlap: this checks that the second grant updates the first
+// membership, not that SaveMembership locks. The Node case's uppercase ids
+// have no counterpart, as api.Body.UUID canonicalizes ids before they get
+// here.
 func grantConcurrently(t *testing.T, app core.App, k collections.MemberKind, s collections.Scope, memberID, actorID string) {
 	t.Helper()
 	errs := make([]error, 2)
