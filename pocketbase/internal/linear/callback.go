@@ -75,7 +75,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		// The logo copy is optional, so failing to queue it does not undo the
 		// install, as the Node server schedules it after the commit.
 		if err := p.deps.Jobs.Enqueue(tx, integrations.UploadLogoTask, integrations.LogoProps{
-			IntegrationID: rec.Id, LogoURL: ws.LogoURL, SettingsPath: []string{"linear", "workspace", "logoUrl"},
+			IntegrationID: rec.Id, LogoURL: ws.LogoURL, SettingsPath: []string{"linear", "workspace", "logoUrl"}, TokenDomain: "linear.app",
 		}); err != nil {
 			tx.Logger().Warn("Failed to queue the Linear workspace logo copy", "integrationId", rec.Id, "error", err)
 		}

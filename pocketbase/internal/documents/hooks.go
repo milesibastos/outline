@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
@@ -87,6 +88,8 @@ func bindHooks(app core.App, deps service.Deps) {
 		}
 		return nil
 	})
+	app.OnRecordValidate(documentsName).BindFunc(validateText)
+
 	// notifyCollaborationServer: after the commit, editors load state the
 	// actor changed.
 	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
@@ -138,6 +141,32 @@ func processUpdate(e *core.RecordEvent, conv content.Converter) error {
 		d.Set("content", converted)
 	}
 	return nil
+}
+
+// validateText is the Document model's length validator on text, which
+// Sequelize runs on each save that changes it. The text saved is the
+// Markdown serialized from the content, which can be longer than the text
+// sent (converted embed links, for example), so the request's own check
+// does not cover it. Saves without validation skip it, as Node's
+// collaborative updates, which do not write text, never meet it. Outline's
+// Template model has no such validator.
+func validateText(e *core.RecordEvent) error {
+	d := e.Record
+	text := d.GetString("text")
+
+	// A text has at least as many bytes as characters: shorter ones fit.
+	if len(text) > maxTextLength && !d.GetBool("template") && (d.IsNew() || text != d.Original().GetString("text")) &&
+		textLength(text) > maxTextLength {
+		return api.ValidationError("Document text content must be %d characters or less (text)", maxTextLength)
+	}
+	return e.Next()
+}
+
+// textLength is the length that Sequelize's len validator (validator.js's
+// isLength) gives s: its code points, less the variation selectors U+FE0E
+// and U+FE0F that follow emoji.
+func textLength(s string) int {
+	return utf8.RuneCountInString(s) - strings.Count(s, "\ufe0e") - strings.Count(s, "\ufe0f")
 }
 
 // checkParentDocument refuses to nest a document inside itself or one of

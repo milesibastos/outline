@@ -308,7 +308,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		}
 	}
 
-	return h.startSession(e, result.Account, result.Team, name)
+	return h.startSession(e, result.Account, result.User, result.Team, name)
 }
 
 // welcome runs cfg.Welcome as the signed-in user. When cloud hosted the
@@ -335,8 +335,9 @@ func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
 }
 
 // startSession sets the session cookie for the account in the workspace and
-// sends the browser to the workspace. service names the sign-in method.
-func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record, service string) error {
+// sends the browser to the landing page of user, the account's user in the
+// workspace. service names the sign-in method.
+func (h *handlers) startSession(e *core.RequestEvent, account, user, team *core.Record, service string) error {
 	sessionToken, err := NewSessionToken(account, team.Id, service)
 	if err != nil {
 		return err
@@ -373,7 +374,14 @@ func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record
 	if domain := team.GetString("domain"); domain != "" && !strings.EqualFold(domain, requestHost(e)) {
 		target = subdomainURL(h.cfg, team)
 	}
-	return e.Redirect(http.StatusFound, target+"/home")
+	landing, err := landingPath(e.App, user, team)
+	if err != nil {
+		// The session cookie is already set, so a failed lookup still sends
+		// the signed-in user into the workspace instead of an error page.
+		e.App.Logger().Error("Failed to find the sign-in landing page", "userId", user.Id, "error", err)
+		landing = "/home"
+	}
+	return e.Redirect(http.StatusFound, target+landing)
 }
 
 func (h *handlers) fail(e *core.RequestEvent, err error) error {
@@ -466,7 +474,7 @@ func (h *handlers) config(e *core.RequestEvent) error {
 		}
 		list = append(list, providerConfig{ID: p.Name, Name: p.DisplayName, AuthURL: "/auth/" + p.Name})
 	}
-	if emailSigninEnabled(e.App, team) {
+	if EmailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
 	}
 	if team != nil && team.GetBool("passkeysEnabled") {
