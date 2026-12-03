@@ -11,9 +11,15 @@ import {
 import Logger from "@server/logging/Logger";
 import { safeEqual } from "@server/utils/crypto";
 import { anchorComment, commentMarks, prepareComment } from "./comments";
-import type { DocumentSource, HTMLOptions, MarkdownUpdate } from "./content";
+import type {
+  DocumentSource,
+  HTMLOptions,
+  MarkdownUpdate,
+  TemplateApplication,
+} from "./content";
 import {
   applyMarkdownUpdate,
+  applyTemplate,
   convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
@@ -56,6 +62,9 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   (content, or text for old revisions) applied to the document's state as
  *   one change, which the Go server saves and then calls
  *   collaboration.reload for.
+ * - documents.applyTemplate fills in a template's variables for a new
+ *   document, as documentCreator does, formatting dates in the user's
+ *   language.
  * - documents.convertImport and documents.serializeImport are the two halves
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
@@ -110,7 +119,13 @@ export class Api {
       "documents.restoreRevision": (body) =>
         restoreRevision({
           state: optionalString(body, "state"),
-          revision: revision(body),
+          revision: source(object(body, "revision")),
+        }),
+      "documents.applyTemplate": (body) =>
+        applyTemplate({
+          template: source(object(body, "template")),
+          title: string(body, "title"),
+          user: templateUser(object(body, "user")),
         }),
       "documents.convertImport": (body) =>
         convertImport(
@@ -303,12 +318,20 @@ function isBody(value: unknown): value is Body {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function revision(body: Body): DocumentSource {
-  const value = body.revision;
+function object(body: Body, key: string): Body {
+  const value = body[key];
   if (!isBody(value)) {
-    throw ValidationError("revision must be an object");
+    throw ValidationError(`${key} must be an object`);
   }
-  return source(value);
+  return value;
+}
+
+/** Reads the user a template is applied for. */
+function templateUser(body: Body): TemplateApplication["user"] {
+  return {
+    name: string(body, "name"),
+    language: optionalString(body, "language") ?? null,
+  };
 }
 
 /** Reads a document's state, content and text. */
