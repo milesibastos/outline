@@ -274,7 +274,7 @@ ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections # collections.test.ts is the *_node_test.go files
 partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not convert bare embed URLs to links yet (convertBareUrlsToEmbedMarkdown)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
-ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
+ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list matches names and emails ignoring case and accents with api.UnaccentContains; the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups
 ported  server/routes/api/shares/**                 pocketbase/internal/shares
 ported  server/routes/api/{comments,reactions}/**  pocketbase/internal/comments server/sidecar/comments.ts # F3.4
