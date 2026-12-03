@@ -76,6 +76,19 @@ func TestSignAttachmentURLs(t *testing.T) {
 	}
 }
 
+func TestSignTextAttachments(t *testing.T) {
+	const id = "0b4f1c1e-0000-4000-8000-0000000000a1"
+	const other = "0b4f1c1e-0000-4000-8000-0000000000a2"
+	text := `<img src="/api/attachments.redirect?id=` + strings.ToUpper(id) + `"><a href="/api/attachments.redirect?id=` + other + `">`
+	if got := content.TextAttachmentIDs(text); !slices.Equal(got, []string{id, other}) {
+		t.Fatalf("ids = %v", got)
+	}
+	want := `<img src="SIGNED"><a href="/api/attachments.redirect?id=` + other + `">`
+	if got := content.SignTextAttachments(text, map[string]string{id: "SIGNED"}); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
 func TestMarkdownTitle(t *testing.T) {
 	for icon, want := range map[string]string{"🗺️": "🗺️ Plan", "": "Plan", "bookmark": "Plan", "face-laugh": "Plan", "0b4f1c1e-0000-4000-8000-0000000000a1": "Plan"} {
 		if got := content.MarkdownTitle("Plan", icon); got != want {

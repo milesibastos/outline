@@ -283,7 +283,7 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
 todo    server/routes/errors.ts                     # F8.1
-partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # not ported: the content renderShare renders for bots (toStaticHTML), the cloud sessions-cookie redirect, and the apexRedirect, test-only errors and embeds routers in index.ts
+partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # renderShareContent is present.StaticHTML (toStaticHTML in the sidecar); not ported: the cloud sessions-cookie redirect, and the apexRedirect, test-only errors and embeds routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
 partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go

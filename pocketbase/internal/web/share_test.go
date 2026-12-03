@@ -7,16 +7,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // These tests port the /s/:id tests of server/routes/index.test.ts and the
-// share cases of its content security policy tests. The ones about the
-// content rendered for bots wait for that rendering.
+// share cases of its content security policy tests.
 
 const botUA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
 
@@ -138,6 +139,62 @@ func TestSharePage(t *testing.T) {
 	res = f.get("/s/" + share.Id + "/doc/" + doc.GetString("urlId"))
 	expectStatus(t, res, http.StatusOK)
 	expectBody(t, res, "<title>"+doc.GetString("title")+"</title>")
+}
+
+func TestSharePageRendersContentForBots(t *testing.T) {
+	f := newShareFixture(t)
+	attachment := testutil.Save(t, f.app, "attachments", map[string]any{
+		"teamId": f.team.Id, "userId": f.user.Id, "key": "uploads/" + f.user.Id + "/a.png",
+		"contentType": "image/png", "size": 1, "acl": "private",
+	})
+	redirect := "/api/attachments.redirect?id=" + attachment.Id
+	doc := f.doc(t, map[string]any{
+		"content": `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Shared content"}]},{"type":"paragraph","content":[{"type":"text","text":"` + redirect + `"}]}]}`,
+	})
+	share := f.share(t, doc, nil)
+
+	res := f.getAs("/s/"+share.Id, "User-Agent", botUA)
+	expectStatus(t, res, http.StatusOK)
+	expectBody(t, res, `<div id="content"`, "<h1 dir=\"ltr\">"+doc.GetString("title")+"</h1>", "Shared content", "/api/files.get?sig=")
+	body := res.Body.String()
+	start := strings.Index(body, "<article>")
+	if start < 0 {
+		t.Fatal("the page has no rendered article")
+	}
+	if strings.Contains(body[start:], redirect) {
+		t.Error("the attachment link should be signed")
+	}
+
+	browser := f.getAs("/s/"+share.Id, "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+	expectStatus(t, browser, http.StatusOK)
+	expectBody(t, browser, "<title>"+doc.GetString("title")+"</title>")
+	if strings.Contains(browser.Body.String(), `<div id="content"`) {
+		t.Error("browsers should not get the rendered content")
+	}
+}
+
+func TestSharePageRendersUpdatedContent(t *testing.T) {
+	f := newShareFixture(t)
+	doc := f.doc(t, map[string]any{"content": `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"First version"}]}]}`})
+	share := f.share(t, doc, nil)
+	expectBody(t, f.getAs("/s/"+share.Id, "User-Agent", botUA), "First version")
+	firstKey := "share-content:" + doc.Id + ":" + doc.GetString("updatedAt")
+	if _, ok := cache.Default.Get(firstKey); !ok {
+		t.Fatal("the first version should be cached")
+	}
+
+	doc.Set("content", `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Second version"}]}]}`)
+
+	// An autodate field ignores Set, and the save keeps a value set raw, so
+	// the new version has its own cache key even within one millisecond.
+	doc.SetRaw("updatedAt", types.NowDateTime().Add(time.Second))
+	if err := f.app.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+	expectBody(t, f.getAs("/s/"+share.Id, "User-Agent", botUA), "Second version")
+	if _, ok := cache.Default.Get(firstKey); ok {
+		t.Error("the first version should leave the cache once the second is cached")
+	}
 }
 
 func TestSharePageIndexing(t *testing.T) {
