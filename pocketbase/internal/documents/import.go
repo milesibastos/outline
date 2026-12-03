@@ -20,6 +20,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 )
@@ -213,8 +214,12 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	if err != nil {
 		return "", err
 	}
+
+	// The copies stay once the document committed, even when an
+	// after-commit callback fails the transaction's result.
+	var committed bool
 	defer func() {
-		if err != nil {
+		if err != nil && !committed {
 			files.DeleteAttachments(r.E.App, r.Actor.TeamID(), copies)
 		}
 	}()
@@ -259,6 +264,7 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 			return err
 		}
 		id = d.Id
+		events.AfterCommit(tx, func() { committed = true })
 		return nil
 	})
 	return id, err

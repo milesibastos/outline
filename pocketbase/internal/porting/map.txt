@@ -143,7 +143,7 @@ ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/int
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
-ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go # whole trees in transactions of about 100 documents, structure saved once per transaction, ids derived from the job key so a retry only makes missing copies
+ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go # whole trees in transactions of about 100 documents, structure saved once per transaction, ids derived from the job key and SECRET_KEY so a retry only makes missing copies, BacklinksProcessor queued again for copies from earlier transactions
 ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
 ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
 ported  server/queues/tasks/{MarkdownAPIImportTask,OKFAPIImportTask}.ts pocketbase/internal/imports/markdown.go server/sidecar/content.ts # each page converts with DocumentConverter in the sidecar (documents.convert)

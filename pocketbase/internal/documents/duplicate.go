@@ -2,10 +2,13 @@ package documents
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/dbx"
@@ -14,8 +17,10 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
+	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -176,7 +181,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 	add = func(d *core.Record, title, parentID string, publish bool, siblings []Node) error {
 		item := &duplicateItem{original: d, id: uuid.NewString(), urlID: urls.NewURLID(), title: title, parentID: parentID, publish: publish}
 		if opts.seed != "" {
-			item.id, item.urlID = stableIDs(opts.seed, d.Id)
+			item.id, item.urlID = stableIDs(h.deps.SecretKey, opts.seed, d.Id)
 		}
 		ref := content.DocumentReference{ID: item.id, Path: urls.DocumentPath(title, item.urlID)}
 		refs[d.Id] = ref
@@ -243,6 +248,16 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 	// memory at a time.
 	var created, batch []*core.Record
 	var pending []*duplicateItem
+
+	// relink are the published duplicates written in an earlier
+	// transaction than the last, from a previous run too, and written those
+	// of the last one so far.
+	var relink, written []string
+	for _, item := range items {
+		if done[item.id] && item.publish {
+			relink = append(relink, item.id)
+		}
+	}
 	for i, start := range starts {
 		end := len(items)
 		if i+1 < len(starts) {
@@ -260,9 +275,41 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 		if batch, err = h.writeDuplicates(r, app, pending, refs, opts.collectionID); err != nil {
 			return nil, err
 		}
+		relink, written = append(relink, written...), nil
+		for _, item := range pending {
+			if item.publish {
+				written = append(written, item.id)
+			}
+		}
 		created, pending = append(created, batch...), nil
 	}
+	if err := h.relinkDuplicates(r, app, relink, opts.collectionID); err != nil {
+		return nil, err
+	}
 	return created, nil
+}
+
+// relinkDuplicates queues BacklinksProcessor again for the published
+// duplicates ids, which were written before the last transaction: when
+// their documents.publish job ran, the duplicates they link to in a later
+// transaction may not have existed yet, so their backlinks were not
+// created. Only that processor runs, as the documents did not change.
+func (h *handlers) relinkDuplicates(r *service.Request, app core.App, ids []string, collectionID string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		for _, id := range ids {
+			ev := events.Event{
+				Name: "documents.publish", DocumentID: id, CollectionID: collectionID,
+				TeamID: r.Actor.TeamID(), ActorID: r.Actor.ID(), CreatedAt: time.Now(),
+			}
+			if err := h.deps.Jobs.Enqueue(tx, relationships.BacklinksProcessor, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // duplicateBatchSize is about how many duplicates duplicateDocuments
@@ -374,15 +421,17 @@ func (h *handlers) duplicateContent(ctx context.Context, app core.App, items []*
 	for i, item := range items {
 		ids[i] = item.original.Id
 	}
-	var originals []*core.Record
-	err := app.RecordQuery(documentsName).Select("documents.id", "documents.content", "documents.state", "documents.text").
-		AndWhere(dbx.In("documents.id", ids...)).All(&originals)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[string]*core.Record, len(originals))
-	for _, o := range originals {
-		byID[o.Id] = o
+	byID := make(map[string]*core.Record, len(items))
+	for chunk := range slices.Chunk(ids, maxInValues) {
+		var originals []*core.Record
+		err := app.RecordQuery(documentsName).Select("documents.id", "documents.content", "documents.state", "documents.text").
+			AndWhere(dbx.In("documents.id", chunk...)).All(&originals)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range originals {
+			byID[o.Id] = o
+		}
 	}
 
 	rewrites := []content.Rewrite{content.RemoveMarks("comment"), content.ReplaceDocumentReferences(refs)}
@@ -481,9 +530,12 @@ func (h *handlers) duplicateCollectionDocuments(ctx context.Context, app core.Ap
 }
 
 // stableIDs are the id and urlId of the duplicate of the document
-// originalID in a run seeded with seed: the same in every such run.
-func stableIDs(seed, originalID string) (string, string) {
-	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(seed+"/"+originalID)).String()
+// originalID in a run seeded with seed: the same in every such run. They
+// are keyed with the server's secret, as documents.create accepts an id: a
+// user who could work them out could create a document with one first,
+// which the run would then take for its duplicate.
+func stableIDs(secret, seed, originalID string) (string, string) {
+	id := uuid.NewHash(hmac.New(sha256.New, []byte(secret)), uuid.NameSpaceURL, []byte(seed+"/"+originalID), 5).String()
 	return id, urls.URLIDFrom(id)
 }
 
@@ -494,13 +546,20 @@ func existingIDs(app core.App, items []*duplicateItem) (map[string]bool, error) 
 	for i, item := range items {
 		ids[i] = item.id
 	}
-	var existing []string
-	if err := app.DB().Select("id").From(documentsName).Where(dbx.In("id", ids...)).Column(&existing); err != nil {
-		return nil, err
-	}
-	done := make(map[string]bool, len(existing))
-	for _, id := range existing {
-		done[id] = true
+	done := map[string]bool{}
+	for chunk := range slices.Chunk(ids, maxInValues) {
+		var existing []string
+		if err := app.DB().Select("id").From(documentsName).Where(dbx.In("id", chunk...)).Column(&existing); err != nil {
+			return nil, err
+		}
+		for _, id := range existing {
+			done[id] = true
+		}
 	}
 	return done, nil
 }
+
+// maxInValues is the most values one IN list of the duplicator binds, well
+// under SQLite's limit of 32766 variables a statement, which a collection
+// with more documents would pass.
+const maxInValues = 1000

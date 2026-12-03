@@ -340,6 +340,7 @@ func (q *Queue) insert(app core.App, rows ...row) error {
 			queues = append(queues, r.queue)
 		}
 	}
+
 	// OR IGNORE skips a job whose key is taken by a pending or running job
 	// (the partial unique index on name and key), row by row.
 	_, err := app.NonconcurrentDB().NewQuery(

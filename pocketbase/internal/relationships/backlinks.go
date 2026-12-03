@@ -23,10 +23,14 @@ type Backlinks struct {
 	Content content.Converter
 }
 
+// BacklinksProcessor is the name of the processor's jobs. Their payload is
+// the event.
+const BacklinksProcessor = "BacklinksProcessor"
+
 // RegisterTasks registers BacklinksProcessor on the queue.
 func RegisterTasks(q *jobs.Queue, deps service.Deps) {
 	b := Backlinks{Content: deps.Content}
-	q.Processor("BacklinksProcessor", []string{"documents.publish", "documents.update", "documents.delete"}, b.Perform)
+	q.Processor(BacklinksProcessor, []string{"documents.publish", "documents.update", "documents.delete"}, b.Perform)
 }
 
 // Perform handles one event.

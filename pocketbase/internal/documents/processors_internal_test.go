@@ -20,6 +20,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
+	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -287,6 +288,13 @@ func TestDuplicateCollectionDocumentsRemapsLinks(t *testing.T) {
 
 	docs := f.duplicateInto(t, original, c)
 	dupFirst, dupSecond := duplicateOf(t, docs, first), duplicateOf(t, docs, second)
+	queued, ok := f.deps.Jobs.(*testutil.Jobs)
+	if !ok {
+		t.Fatal("expected the fixture's jobs to be recorded")
+	}
+	if n := len(queued.Named(relationships.BacklinksProcessor)); n != 0 {
+		t.Fatalf("expected no backlinks queued again for a run in one transaction, got %d", n)
+	}
 
 	// The duplicates keep the original's order.
 	if nodes := Structure(f.reload(t, c)); len(nodes) != 2 || nodes[0].ID != dupSecond.Id || nodes[1].ID != dupFirst.Id {
@@ -425,6 +433,13 @@ func TestDuplicateCollectionDocumentsResumes(t *testing.T) {
 	// was to have.
 	docs := f.duplicateInto(t, original, c)
 	dupFirst, dupSecond := duplicateOf(t, docs, first), duplicateOf(t, docs, second)
+	queued, ok := f.deps.Jobs.(*testutil.Jobs)
+	if !ok {
+		t.Fatal("expected the fixture's jobs to be recorded")
+	}
+	if n := len(queued.Named(relationships.BacklinksProcessor)); n != 0 {
+		t.Fatalf("expected no backlinks queued again for a run in one transaction, got %d", n)
+	}
 	if _, err := f.app.DB().Delete(documentsName, dbx.HashExp{"id": dupSecond.Id}).Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -448,5 +463,23 @@ func TestDuplicateCollectionDocumentsResumes(t *testing.T) {
 	}
 	if nodes := Structure(f.reload(t, c)); len(nodes) != 2 || nodes[0].ID != resumed.Id || nodes[1].ID != dupFirst.Id {
 		t.Fatalf("expected both copies in the original's order, got %v", nodes)
+	}
+
+	// first's copy was published before second's copy existed, so its
+	// backlinks are made again once the run ends.
+	relinked := queued.Named(relationships.BacklinksProcessor)
+	if len(relinked) != 1 {
+		t.Fatalf("expected backlinks queued again for first's copy only, got %v", relinked)
+	}
+	ev, ok := relinked[0].(events.Event)
+	if !ok || ev.Name != "documents.publish" || ev.DocumentID != dupFirst.Id {
+		t.Fatalf("expected a documents.publish event for first's copy, got %v", relinked[0])
+	}
+	if err := (relationships.Backlinks{Content: f.deps.Content}).Perform(context.Background(), f.app, ev); err != nil {
+		t.Fatal(err)
+	}
+	backlink, err := f.app.FindFirstRecordByFilter("relationships", "type = 'backlink' && documentId = {:to} && reverseDocumentId = {:from}", dbx.Params{"to": resumed.Id, "from": dupFirst.Id})
+	if err != nil || backlink == nil {
+		t.Fatalf("expected a backlink from first's copy to second's, got %v", err)
 	}
 }

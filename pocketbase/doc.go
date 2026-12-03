@@ -515,8 +515,10 @@ the actor. collections.duplicate schedules DuplicateCollectionDocumentsTask
 for all the original's published top-level documents, recursively, so that
 links between their trees point at the copies. Unlike Outline, whole trees
 are written in transactions of about 100 documents, each saving the
-collection's structure once, and the copies' ids derive from the job key,
-so a retry makes only the copies that are missing.
+collection's structure once, and the copies' ids derive from the job key
+and SECRET_KEY, so a retry makes only the copies that are missing. Copies
+written before the last transaction get BacklinksProcessor again at the
+end, for links to copies written after their own publish job ran.
 
 documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as
