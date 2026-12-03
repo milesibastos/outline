@@ -103,7 +103,11 @@ func RegisterTasks(q *jobs.Queue) {
 }
 
 // DeleteAttachment deletes the team's attachment and its file, if it still
-// exists.
+// exists and is not the avatar of the team or one of its users.
+//
+// Unlike Node, the avatar check runs when the job does: an avatar that was
+// replaced and then restored, or written back by a stale save, before the
+// job ran is still shown, so it is kept.
 func DeleteAttachment(app core.App, props DeleteAttachmentProps) error {
 	rec, err := app.FindFirstRecordByFilter(attachmentsCollection, "id = {:id} && teamId = {:team}",
 		dbx.Params{"id": props.AttachmentID, "team": props.TeamID})
@@ -113,7 +117,21 @@ func DeleteAttachment(app core.App, props DeleteAttachmentProps) error {
 	if err != nil {
 		return err
 	}
+	if inUse, err := isAvatar(app, props.TeamID, rec.Id); err != nil || inUse {
+		return err
+	}
 	return app.Delete(rec)
+}
+
+// isAvatar reports whether the avatarUrl of the team teamID, or of one of its
+// users, points at the attachment id.
+func isAvatar(app core.App, teamID, id string) (bool, error) {
+	n, err := app.CountRecords("teams", dbx.HashExp{"id": teamID}, dbx.Like("avatarUrl", id))
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	n, err = app.CountRecords("users", dbx.HashExp{"teamId": teamID}, dbx.Like("avatarUrl", id))
+	return n > 0, err
 }
 
 // DeleteExpiredAttachments deletes up to limit attachments whose expiresAt is

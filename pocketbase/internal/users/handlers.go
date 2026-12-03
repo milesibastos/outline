@@ -1,7 +1,7 @@
 // Package users ports the users.* and userMemberships.* endpoints
 // (server/routes/api/users, server/routes/api/userMemberships), the User
-// model's hooks that guard role changes, and the invites of
-// server/commands/userInviter.ts.
+// model's hooks that guard role changes and delete a replaced avatar, and
+// the invites of server/commands/userInviter.ts.
 //
 // Emails (invites, email change and account deletion confirmations) are
 // scheduled as Outline's EmailTask jobs, {templateName, props}, which the

@@ -754,6 +754,7 @@ func TestReplacedAvatarIsDeleted(t *testing.T) {
 		})
 	}
 	own, others := attachment(ada), attachment(bob)
+
 	// Each update loads ada again, as requests do, so Original holds the
 	// stored avatar.
 	set := func(field string, value any) {
@@ -778,5 +779,34 @@ func TestReplacedAvatarIsDeleted(t *testing.T) {
 	set("avatarUrl", "")
 	if n := len(f.jobs.Named(files.DeleteAttachmentTask)); n != 1 {
 		t.Fatalf("%d attachment deletions", n)
+	}
+
+	// Not the same attachment under another URL, nor an image of a
+	// document.
+	same := attachment(ada)
+	set("avatarUrl", files.RedirectURL(same.Id))
+	set("avatarUrl", "https://docs.example.com"+files.RedirectURL(strings.ToUpper(same.Id)))
+	if n := len(f.jobs.Named(files.DeleteAttachmentTask)); n != 1 {
+		t.Fatalf("%d attachment deletions after a new URL for the same avatar", n)
+	}
+	doc := testutil.Document(t, f.app, nil, ada, "Doc", nil)
+	image := testutil.Save(t, f.app, "attachments", map[string]any{
+		"teamId": f.team.Id, "userId": ada.Id, "documentId": doc.Id, "key": "uploads/" + ada.Id + "/b/image.png", "contentType": "image/png", "size": 1, "acl": "private",
+	})
+	set("avatarUrl", files.RedirectURL(image.Id))
+	set("avatarUrl", "")
+	jobs = f.jobs.Named(files.DeleteAttachmentTask)
+	if len(jobs) != 2 || jobs[1].(files.DeleteAttachmentProps).AttachmentID != same.Id {
+		t.Fatalf("expected only the replaced avatar to be deleted, got %v", jobs)
+	}
+
+	// Unlike Node, deleting the account deletes its avatar too.
+	last := attachment(ada)
+	set("avatarUrl", files.RedirectURL(last.Id))
+	admin := f.user(t, "admin", nil)
+	f.as(t, admin).Post("/api/users.delete", map[string]any{"id": ada.Id}).Expect(t, http.StatusOK)
+	jobs = f.jobs.Named(files.DeleteAttachmentTask)
+	if len(jobs) != 3 || jobs[2].(files.DeleteAttachmentProps).AttachmentID != last.Id {
+		t.Fatalf("expected the deleted user's avatar to be deleted, got %v", jobs)
 	}
 }
