@@ -67,7 +67,7 @@ ported  plugins/search-postgres/server/**           pocketbase/internal/document
 # --- Middleware and shared server code --------------------------------------
 
 ported  server/errors.ts                            pocketbase/internal/api pocketbase/internal/auth/errors.go # error ids and status codes
-ported  server/middlewares/{csrf,rateLimiter}.ts    pocketbase/internal/api
+ported  server/middlewares/{csrf,rateLimiter}.ts    pocketbase/internal/api pocketbase/internal/auth/ratelimit.go # the default limit (api.DefaultRateLimit) is bound in main.go; its keys are auth.RateLimitIdentifiers
 ported  server/middlewares/{authentication,passport,userAgent}.ts pocketbase/internal/auth
 ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketbase/internal/files
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
@@ -96,9 +96,9 @@ ported  server/utils/jwt.ts                         pocketbase/internal/auth poc
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go pocketbase/internal/fetch # isInvalidAppPath is scannerPath in internal/web; validateUrlNotPrivate is fetch.CheckURL
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
-ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go
+ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
 ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
-ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go
+ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory; the router matches paths exactly, so normalizePath has no port
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
 ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/documents/search.go
