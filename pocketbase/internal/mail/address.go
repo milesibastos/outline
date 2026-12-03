@@ -48,7 +48,8 @@ var (
 
 // isEmail is validator's isEmail with allow_ip_domain on the address that
 // net/mail parsed: the domain is an IP address or a name with a top-level
-// domain.
+// domain. It ports validator.js rather than use govalidator, whose
+// checks differ.
 func isEmail(address string) bool {
 	at := strings.LastIndex(address, "@")
 	if at <= 0 {
