@@ -23,6 +23,21 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
+// onApplyUpdate runs fn first in each of the stub sidecar's ApplyUpdate
+// calls until the test ends.
+func (f *fixture) onApplyUpdate(t *testing.T, fn func(content.Update)) {
+	f.stub.OnApplyUpdate = fn
+	t.Cleanup(func() { f.stub.OnApplyUpdate = nil })
+}
+
+// sidecarActors records the actor of each text update sent to the
+// sidecar, who it attributes new mentions to.
+func (f *fixture) sidecarActors(t *testing.T) *[]string {
+	actors := &[]string{}
+	f.onApplyUpdate(t, func(u content.Update) { *actors = append(*actors, u.ActorID) })
+	return actors
+}
+
 func TestNodeDocumentCreator(t *testing.T) {
 	f := setup(t)
 	create := func(t *testing.T, body map[string]any) map[string]any {
@@ -31,12 +46,10 @@ func TestNodeDocumentCreator(t *testing.T) {
 	}
 
 	t.Run("should attribute Markdown mentions to the authenticated writer", func(t *testing.T) {
-		var actors []string
-		f.stub.OnApplyUpdate = func(u content.Update) { actors = append(actors, u.ActorID) }
-		t.Cleanup(func() { f.stub.OnApplyUpdate = nil })
+		actors := f.sidecarActors(t)
 		create(t, map[string]any{"title": "Mentions", "text": "@[Other](mention://user/" + f.other.Id + ")"})
-		if !slices.Equal(actors, []string{f.member.Id}) {
-			t.Fatalf("sidecar actors = %v, want the writer", actors)
+		if !slices.Equal(*actors, []string{f.member.Id}) {
+			t.Fatalf("sidecar actors = %v, want the writer", *actors)
 		}
 	})
 
@@ -139,19 +152,19 @@ func TestNodeDocumentUpdater(t *testing.T) {
 		return f.as(t, user).Post("/api/documents.update", body).Expect(t, http.StatusOK).Data()
 	}
 
+	// The sidecar attributes the mentions; Go sends it the writer in every
+	// mode.
 	for _, mode := range []string{"replace", "append", "prepend", "patch"} {
 		t.Run("should attribute new mentions and preserve existing actors in "+mode+" mode", func(t *testing.T) {
 			d := f.doc(t, f.open, f.admin, "Mentions", map[string]any{"text": "replace me", "content": nil})
-			var actors []string
-			f.stub.OnApplyUpdate = func(u content.Update) { actors = append(actors, u.ActorID) }
-			t.Cleanup(func() { f.stub.OnApplyUpdate = nil })
+			actors := f.sidecarActors(t)
 			body := map[string]any{"id": d.Id, "text": "@[Writer](mention://user/" + f.member.Id + ")", "editMode": mode}
 			if mode == "patch" {
 				body["findText"] = "replace me"
 			}
 			update(t, f.member, body)
-			if !slices.Equal(actors, []string{f.member.Id}) {
-				t.Fatalf("sidecar actors = %v, want the writer", actors)
+			if !slices.Equal(*actors, []string{f.member.Id}) {
+				t.Fatalf("sidecar actors = %v, want the writer", *actors)
 			}
 		})
 	}
@@ -162,14 +175,8 @@ func TestNodeDocumentUpdater(t *testing.T) {
 		if got := f.find(t, "documents", d.Id).GetString("lastModifiedById"); got != f.member.Id {
 			t.Fatalf("lastModifiedById = %s", got)
 		}
-		var latest []struct {
-			Name       string `db:"name"`
-			DocumentID string `db:"documentId"`
-		}
-		err := f.app.DB().Select("name", "documentId").From("events").
-			Where(dbx.HashExp{"teamId": f.team.Id}).OrderBy("createdAt DESC", "rowid DESC").Limit(1).All(&latest)
-		if err != nil || len(latest) != 1 || latest[0].Name != "documents.update" || latest[0].DocumentID != d.Id {
-			t.Fatalf("latest event = %v (%v)", latest, err)
+		if n := f.events(t, "documents.update", d.Id); n != 1 {
+			t.Fatalf("documents.update events = %d, want 1", n)
 		}
 	})
 
@@ -193,24 +200,8 @@ func TestNodeDocumentUpdater(t *testing.T) {
 		}
 	})
 
-	// withState gives the document collaborative state, as an editing
-	// session does.
-	withState := func(t *testing.T, d *core.Record) {
-		t.Helper()
-		state, err := f.stub.ProsemirrorToState(t.Context(), []byte(d.GetString("content")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d = f.find(t, "documents", d.Id)
-		d.Set("state", state)
-		if err := f.app.Save(d); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	t.Run("should notify collaboration server when text changes", func(t *testing.T) {
-		d := f.doc(t, f.open, f.admin, "Doc", map[string]any{"text": "Initial text", "content": nil})
-		withState(t, d)
+		d := f.doc(t, f.open, f.admin, "Doc", map[string]any{"text": "Initial text", "state": stubState(t, "Initial text")})
 		f.stub.Reloaded = nil
 		update(t, f.member, map[string]any{"id": d.Id, "text": "Changed content"})
 		if !slices.Equal(f.stub.Reloaded, []string{d.Id}) {
@@ -219,8 +210,7 @@ func TestNodeDocumentUpdater(t *testing.T) {
 	})
 
 	t.Run("should not notify collaboration server when only title changes", func(t *testing.T) {
-		d := f.doc(t, f.open, f.admin, "Doc", nil)
-		withState(t, d)
+		d := f.doc(t, f.open, f.admin, "Doc", map[string]any{"state": stubState(t, "")})
 		f.stub.Reloaded = nil
 		update(t, f.member, map[string]any{"id": d.Id, "title": "New Title"})
 		if len(f.stub.Reloaded) != 0 {
@@ -229,8 +219,7 @@ func TestNodeDocumentUpdater(t *testing.T) {
 	})
 
 	t.Run("should keep the loaded collection when the title changes", func(t *testing.T) {
-		c := f.as(t, f.member).Post("/api/collections.create", map[string]any{"name": "Titles", "permission": "read_write"}).Expect(t, http.StatusOK).Data()
-		collection := f.find(t, "collections", c["id"].(string))
+		collection := f.buildCollection(t, f.member, "read_write", "")
 		d := f.doc(t, collection, f.member, "Doc", nil)
 		update(t, f.member, map[string]any{"id": d.Id, "title": "New Title"})
 		if nodes := f.tree(t, collection); len(nodes) != 1 || nodes[0].Title != "New Title" {
@@ -256,12 +245,11 @@ func TestNodeDocumentUpdater(t *testing.T) {
 
 		// The collaboration server writes a new generation while the
 		// sidecar applies the edit.
-		f.stub.OnApplyUpdate = func(content.Update) {
+		f.onApplyUpdate(t, func(content.Update) {
 			if _, err := f.app.DB().Update("documents", dbx.Params{"stateGeneration": 1}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
 				t.Error(err)
 			}
-		}
-		t.Cleanup(func() { f.stub.OnApplyUpdate = nil })
+		})
 		f.as(t, f.member).Post("/api/documents.update", map[string]any{"id": d.Id, "text": "Stale edit"}).
 			ExpectError(t, http.StatusConflict, "Document was modified during the update")
 		if got := f.find(t, "documents", d.Id).GetString("text"); got != "Original" {

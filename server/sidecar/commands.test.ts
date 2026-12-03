@@ -24,7 +24,12 @@ import {
   ProsemirrorHelper,
   type MentionAttrs,
 } from "@server/models/helpers/ProsemirrorHelper";
-import { applyMarkdownUpdate, prosemirrorToMarkdown, toNode } from "./content";
+import {
+  applyMarkdownUpdate,
+  markdownToProsemirror,
+  prosemirrorToMarkdown,
+  toNode,
+} from "./content";
 
 /** A stored document, as far as the commands read and write it. */
 interface Document {
@@ -67,8 +72,7 @@ const buildDocument = async (
     id: randomUUID(),
     teamId: overrides.teamId ?? randomUUID(),
     text,
-    content:
-      overrides.content ?? (parser.parse(text)?.toJSON() as ProsemirrorData),
+    content: overrides.content ?? markdownToProsemirror(text),
     state: overrides.state ?? null,
     save: async () => document,
     reload: async () => document,
@@ -103,7 +107,10 @@ const DocumentHelper = {
       options
     ),
 
-  /** What the Go server asks of the sidecar for a text update. */
+  /**
+   * What the Go server asks of the sidecar for a text update: the document
+   * goes as its state, else its content, else its text, as edit.go sends it.
+   */
   applyMarkdownToDocument(
     document: Document,
     text: string,
@@ -112,9 +119,11 @@ const DocumentHelper = {
     actorId?: string
   ) {
     const result = applyMarkdownUpdate({
-      content: document.content,
-      state: document.state?.toString("base64"),
-      text: document.text,
+      ...(document.state
+        ? { state: document.state.toString("base64") }
+        : document.content
+          ? { content: document.content }
+          : { text: document.text }),
       markdown: text,
       editMode,
       findText,
@@ -157,21 +166,18 @@ const Document = {
   },
 };
 
-/** documentCreator with text, as documents.create runs it. */
+/** documentCreator with text, as documents.create runs it: a replace of an empty document. */
 const documentCreator = async (
   ctx: { user: User },
   options: { title: string; text: string; collectionId?: string }
 ) =>
-  DocumentHelper.applyMarkdownToDocument(
-    await buildDocument({
+  documentUpdater(ctx, {
+    document: await buildDocument({
       teamId: ctx.user.teamId,
       content: { type: "doc", content: [{ type: "paragraph" }] },
     }),
-    options.text,
-    TextEditMode.Replace,
-    undefined,
-    ctx.user.id
-  );
+    text: options.text,
+  });
 
 const buildCollection = async (overrides: {
   userId: string;
