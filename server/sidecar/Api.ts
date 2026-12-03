@@ -18,6 +18,7 @@ import {
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
+  prosemirrorToStaticHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
@@ -88,6 +89,15 @@ export class Api {
           htmlOptions(body)
         ),
       }),
+      "prosemirror.toStaticHTML": async (body) => {
+        const { title, headingPrefix } = htmlOptions(body);
+        return {
+          html: await prosemirrorToStaticHTML(content(body, "content"), {
+            title,
+            headingPrefix,
+          }),
+        };
+      },
       "prosemirror.toState": (body) => ({
         state: prosemirrorToState(content(body, "content")),
       }),

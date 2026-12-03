@@ -47,6 +47,32 @@ func AttachmentIDs(data Data) []string {
 	return ids
 }
 
+// TextAttachmentIDs are the attachments whose redirect URLs text holds,
+// lowercase and possibly repeated.
+func TextAttachmentIDs(text string) []string {
+	var ids []string
+	for _, m := range attachmentRedirectRe.FindAllStringSubmatch(text, -1) {
+		ids = append(ids, strings.ToLower(m[1]))
+	}
+	return ids
+}
+
+// SignTextAttachments is the replacement of
+// TextHelper.attachmentsToSignedUrls: each redirect URL in text of an
+// attachment in signed, by id, becomes its signed URL.
+func SignTextAttachments(text string, signed map[string]string) string {
+	if len(signed) == 0 {
+		return text
+	}
+	return attachmentRedirectRe.ReplaceAllStringFunc(text, func(m string) string {
+		id := strings.ToLower(attachmentRedirectRe.FindStringSubmatch(m)[1])
+		if url, ok := signed[id]; ok {
+			return url
+		}
+		return m
+	})
+}
+
 // pmNode is the part of a ProseMirror node that holds links and text.
 type pmNode struct {
 	Type    string   `json:"type"`

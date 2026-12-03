@@ -114,6 +114,10 @@ type renderOptions struct {
 	// markdownURL is the page's markdown form, advertised when set.
 	markdownURL string
 
+	// content is server-rendered HTML for the page's body, which only bots
+	// get on share pages.
+	content string
+
 	// siteName and image are the workspace's on a share page with public
 	// branding.
 	siteName, image string
@@ -226,7 +230,7 @@ func (s *server) render(e *core.RequestEvent, opts renderOptions) error {
 		"{lang}", s.lang,
 		"{title}", html.EscapeString(title),
 		"{description}", html.EscapeString(description),
-		"{content}", "",
+		"{content}", opts.content,
 		"{cdn-url}", s.cfg.CDNURL,
 		"{head-tags}", s.headTags(cmp.Or(opts.shortcutIcon, s.cfg.CDNURL+"/images/favicon-32.png"), title, description, opts),
 		"{slack-app-id}", s.slackAppID,
