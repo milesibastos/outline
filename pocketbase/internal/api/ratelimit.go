@@ -3,13 +3,14 @@ package api
 import (
 	"math"
 	"net/http"
-	"os"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // RateLimitExceededError is the error for a request over a route's rate
@@ -53,7 +54,7 @@ func RateLimitConfigFromEnv(getenv func(string) string) RateLimitConfig {
 
 // RateLimits is the configuration of the rate limits, read from the
 // environment once.
-var RateLimits = sync.OnceValue(func() RateLimitConfig { return RateLimitConfigFromEnv(os.Getenv) })
+var RateLimits = sync.OnceValue(func() RateLimitConfig { return RateLimitConfigFromEnv(env.Get) })
 
 // RateLimit returns a middleware that allows each key at most requests
 // requests per window, like the rateLimiter middleware of the Node server:
