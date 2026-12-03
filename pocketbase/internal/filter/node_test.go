@@ -89,9 +89,8 @@ func newTable(t *testing.T) table {
 // match returns the ids of the rows the filter list matches, sorted.
 func (tb table) match(t *testing.T, filters string) []string {
 	t.Helper()
-	n := parse(t, filters)
 	var ids []string
-	if err := tb.Select("id").From("docs").Where(filter.Where(n, schema)).OrderBy("id").Column(&ids); err != nil {
+	if err := tb.Select("id").From("docs").Where(where(t, parse(t, filters), schema)).OrderBy("id").Column(&ids); err != nil {
 		t.Fatalf("%s: %v", filters, err)
 	}
 	return ids
@@ -473,7 +472,7 @@ func TestMapFilterFields(t *testing.T) {
 
 	t.Run("renames fields inside nested groups", func(t *testing.T) {
 		var got []string
-		if err := db.Select("id").From("docs").Where(filter.Where(filter.Combine(nodes), s)).Column(&got); err != nil {
+		if err := db.Select("id").From("docs").Where(where(t, filter.Combine(nodes), s)).Column(&got); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(got, []string{"a"}) {
@@ -593,23 +592,45 @@ func TestDurationRange(t *testing.T) {
 	})
 	t.Run("must reject an out-of-range duration rather than fail at the database", func(t *testing.T) {
 		for _, v := range []string{"-P999999999Y", "P999999999Y", "-PT99999999999999999S"} {
-			rejectsWith(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`, "Date value in request is out of range")
+			outOfRange(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`)
 		}
 	})
 	t.Run("rejects absolute dates before year 1 in UTC, which Postgres has not", func(t *testing.T) {
 		for _, v := range []string{"0000-01-01", "0000-06-01T00:00:00Z", "0001-01-01T00:30:00+01:00"} {
-			rejectsWith(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`, "Date value in request is out of range")
-			rejectsWith(t, `[{"field":"createdAt","operator":"in","value":["2024-01-01","`+v+`"]}]`, "Date value in request is out of range")
+			outOfRange(t, `[{"field":"createdAt","operator":"gte","value":"`+v+`"}]`)
+			outOfRange(t, `[{"field":"createdAt","operator":"in","value":["2024-01-01","`+v+`"]}]`)
 		}
-		parse(t, `{"field":"createdAt","operator":"gte","value":"0001-01-01"}`)
+		where(t, parse(t, `{"field":"createdAt","operator":"gte","value":"0001-01-01"}`), schema)
+	})
+	t.Run("checks the dates of a field that builds its own condition", func(t *testing.T) {
+		s := filter.Schema{"createdAt": {Kind: filter.Date, Operators: []string{"eq", "in"}, Match: func([]string) dbx.Expression {
+			return dbx.NewExp("1 = 1")
+		}}}
+		nodes, err := filter.Parse(json.RawMessage(`[{"field":"createdAt","operator":"in","value":["2024-01-01","0000-01-01"]}]`), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := filter.Where(filter.Combine(nodes), s); err == nil {
+			t.Error("accepted a date before year 1")
+		}
 	})
 }
 
-// rejectsWith checks that Parse refuses filters with message.
-func rejectsWith(t *testing.T, filters, message string) {
+// where is filter.Where for filters that must be in range.
+func where(t *testing.T, n *filter.Node, s filter.Schema) dbx.Expression {
 	t.Helper()
-	_, err := filter.Parse(json.RawMessage(filters), schema)
-	if err == nil || !strings.Contains(err.Error(), message) {
-		t.Errorf("%s: got error %v, want %q", filters, err, message)
+	exp, err := filter.Where(n, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exp
+}
+
+// outOfRange checks that Parse accepts filters and Where refuses them with
+// Postgres's out of range error.
+func outOfRange(t *testing.T, filters string) {
+	t.Helper()
+	if _, err := filter.Where(parse(t, filters), schema); err == nil || !strings.Contains(err.Error(), "Date value in request is out of range") {
+		t.Errorf("%s: got error %v", filters, err)
 	}
 }

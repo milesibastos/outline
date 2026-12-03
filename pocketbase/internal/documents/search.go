@@ -89,15 +89,31 @@ type searchRequest struct {
 }
 
 // readSearch reads a search of what the actor can read, or of share when
-// set, which a caller who is not signed in may search.
-func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRequest, error) {
+// set, which a caller who is not signed in may search. requireQuery refuses
+// a query with no text, as search_titles' schema does before it validates
+// the sort and filters, and so before the filters are authorized.
+func readSearch(r *service.Request, b api.Body, share *shares.Public, requireQuery bool) (*searchRequest, error) {
 	s := &searchRequest{share: share, teamID: r.Actor.TeamID()}
 	if share != nil {
 		s.teamID = share.Share.GetString("teamId")
 	}
+
+	// The pagination middleware runs before the schema is validated.
 	var err error
+	if s.page, err = api.Paginate(r.E, b); err != nil {
+		return nil, err
+	}
+	if requireQuery {
+		// query is z.string().refine(non-blank): a string, then not blank.
+		if received := zodType(b, "query"); received != "string" {
+			return nil, api.ValidationError("query: Invalid input: expected string, received %s", received)
+		}
+	}
 	if s.query, err = b.String("query"); err != nil {
 		return nil, err
+	}
+	if requireQuery && strings.TrimSpace(s.query) == "" {
+		return nil, api.ValidationError("query: Invalid input")
 	}
 	if s.sort, _, err = b.OneOf("sort", searchSortColumns...); err != nil {
 		return nil, err
@@ -113,9 +129,6 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRe
 		if _, _, err := api.Get[float64](b, key); err != nil {
 			return nil, err
 		}
-	}
-	if s.page, err = api.Paginate(r.E, b); err != nil {
-		return nil, err
 	}
 
 	subtrees := map[string][]string{}
@@ -248,7 +261,7 @@ func legacySearchFilters(b api.Body) ([]filter.Node, error) {
 // scope is PostgresSearchProvider.buildWhere for the actor, with extra
 // conditions: documents they can read, drafts only their own or ones they
 // are a member of, without templates and trial imports.
-func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) query {
+func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) (query, error) {
 	var q query
 	if s.share != nil {
 		q = s.shareScope()
@@ -256,9 +269,13 @@ func (s *searchRequest) scope(actor *policy.Actor, extra ...filter.Node) query {
 		q = query{includeDrafts: true, where: []dbx.Expression{listable, readable(actor.ID())}}
 	}
 	if n := filter.Combine(slices.Concat(s.filters, extra)); n != nil {
-		q.where = append(q.where, filter.Where(n, s.schema))
+		exp, err := filter.Where(n, s.schema)
+		if err != nil {
+			return q, err
+		}
+		q.where = append(q.where, exp)
 	}
-	return q
+	return q, nil
 }
 
 // order is the requested sort, by updatedAt when none was sent.
@@ -273,19 +290,14 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	if _, err := shares.ReadID(b, "shareId", true); err != nil {
 		return err
 	}
-
-	// query is z.string().refine(non-blank): a string, then not blank.
-	if received := zodType(b, "query"); received != "string" {
-		return api.ValidationError("query: Invalid input: expected string, received %s", received)
-	}
-	s, err := readSearch(r, b, nil)
+	s, err := readSearch(r, b, nil, true)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(s.query) == "" {
-		return api.ValidationError("query: Invalid input")
+	q, err := s.scope(r.Actor)
+	if err != nil {
+		return err
 	}
-	q := s.scope(r.Actor)
 	q.where = append(q.where, titleContains(s.query))
 	q.order = s.order()
 	docs, err := q.find(r, s.page.Offset, s.page.Limit)
@@ -351,7 +363,7 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	} else if r.Actor == nil {
 		return api.AuthenticationError("Authentication error")
 	}
-	s, err := readSearch(r, b, share)
+	s, err := readSearch(r, b, share, false)
 	if err != nil {
 		return err
 	}
@@ -450,18 +462,25 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 
 // run is runRankedSearch and countResults.
 func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult, int, error) {
-	if s.query != "" && text.fullText && text.match == "" {
-		// No term to match, as to_tsquery gives for punctuation alone.
-		return nil, 0, nil
-	}
 	var contains []filter.Node
 	for _, phrase := range text.contains {
 		contains = append(contains, filter.Group("OR",
 			filter.Condition("title", "contains", phrase), filter.Condition("text", "contains", phrase)))
 	}
+
+	// Node still runs the query when there is nothing to match, so its
+	// filters can fail.
+	scope, err := s.scope(r.Actor, contains...)
+	if err != nil {
+		return nil, 0, err
+	}
+	if s.query != "" && text.fullText && text.match == "" {
+		// No term to match, as to_tsquery gives for punctuation alone.
+		return nil, 0, nil
+	}
 	app := r.E.App
 	cols := []string{"documents.id AS id", "count(*) OVER () AS total"}
-	q := app.DB().Select().From(documentsName).Where(s.scope(r.Actor, contains...).conditions(r.Actor))
+	q := app.DB().Select().From(documentsName).Where(scope.conditions(r.Actor))
 	order := s.order()
 	if s.query != "" && s.sort == "" {
 		// buildFindOptions: a query without a sort orders by relevance, then
@@ -501,7 +520,7 @@ func (s *searchRequest) run(r *service.Request, text textQuery) ([]searchResult,
 		Total   int     `db:"total"`
 		Ranking float64 `db:"ranking"`
 	}
-	err := q.Select(cols...).OrderBy(order...).Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&rows)
+	err = q.Select(cols...).OrderBy(order...).Offset(int64(s.page.Offset)).Limit(int64(s.page.Limit)).All(&rows)
 	if err != nil {
 		return nil, 0, searchError(err)
 	}

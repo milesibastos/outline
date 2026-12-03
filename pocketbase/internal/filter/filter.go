@@ -152,41 +152,7 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 	if total > maxNodes {
 		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
 	}
-
-	// Postgres refuses these when it runs the query, after every filter
-	// was validated.
-	now := time.Now().UTC()
-	for i := range nodes {
-		if !s.inRange(&nodes[i], now) {
-			return nil, api.ValidationError("Date value in request is out of range")
-		}
-	}
 	return nodes, nil
-}
-
-// inRange reports whether Postgres can compare every date of n: relative
-// dates must be InRange, and absolute ones, which Sequelize sends in UTC,
-// must not fall before year 1, as Postgres has no year 0.
-func (s Schema) inRange(n *Node, now time.Time) bool {
-	if n.group {
-		return !slices.ContainsFunc(n.Filters, func(f Node) bool { return !s.inRange(&f, now) })
-	}
-	var value any
-	if s[n.Field].Kind != Date || json.Unmarshal(n.Value, &value) != nil {
-		return true
-	}
-	for _, v := range stringValues(value) {
-		if isRelative(n.Operator, v) {
-			if !InRange(now, v) {
-				return false
-			}
-			continue
-		}
-		if t, ok := parseDate(v); ok && t.UTC().Year() < 1 {
-			return false
-		}
-	}
-	return true
 }
 
 // canonicalize rewrites the values of uuid fields in the lowercase form ids
@@ -610,15 +576,26 @@ func HasField(n *Node, field string) bool {
 
 // Where is buildWhere for an expression Parse validated against s. Values
 // are converted to what the column stores by the field's kind.
-func Where(n *Node, s Schema) dbx.Expression {
+//
+// Dates Postgres cannot compare get "Date value in request is out of range"
+// (apiErrorHandler) here rather than in Parse: Postgres refuses them when
+// the query runs, so endpoints must call Where after authorizing the request.
+func Where(n *Node, s Schema) (dbx.Expression, error) {
 	b := &builder{schema: s, now: time.Now().UTC()}
-	return b.where(n)
+	exp := b.where(n)
+	if b.outOfRange {
+		return nil, api.ValidationError("Date value in request is out of range")
+	}
+	return exp, nil
 }
 
 type builder struct {
 	schema Schema
 	now    time.Time
 	n      int
+
+	// outOfRange is set by a date Postgres cannot compare.
+	outOfRange bool
 }
 
 func (b *builder) where(n *Node) dbx.Expression {
@@ -650,7 +627,15 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 	var value any
 	_ = json.Unmarshal(n.Value, &value)
 	if spec.Match != nil {
-		return spec.Match(stringValues(value))
+		values := stringValues(value)
+		if kind == Date {
+			// Match builds its own condition, but Postgres still compares
+			// the dates.
+			for _, v := range values {
+				b.scalar(kind, n.Operator, v)
+			}
+		}
+		return spec.Match(values)
 	}
 
 	switch n.Operator {
@@ -695,11 +680,15 @@ func (b *builder) scalar(kind Kind, operator string, v any) any {
 		}
 		return 0
 	case Date:
+		// Relative dates must be InRange, and absolute ones, which Sequelize
+		// sends in UTC, must not fall before year 1, as Postgres has no year 0.
 		s := v.(string)
 		if isRelative(operator, s) {
+			b.outOfRange = b.outOfRange || !InRange(b.now, s)
 			return storedDate(FromDuration(b.now, s))
 		}
 		if t, ok := parseDate(s); ok {
+			b.outOfRange = b.outOfRange || t.UTC().Year() < 1
 			return storedDate(t)
 		}
 		return s
