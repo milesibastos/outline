@@ -33,21 +33,14 @@ func FileOperation(op *core.Record, name string, user *core.Record) map[string]a
 // included. The name is the collection's name, the document's display
 // title, or the file's base name.
 func FileOperationRecord(app core.App, op *core.Record) map[string]any {
-	find := func(collection, id string) *core.Record {
-		if id == "" {
-			return nil
-		}
-		rec, _ := app.FindRecordById(collection, id)
-		return rec
-	}
 	var name string
-	if c := find("collections", op.GetString("outlineCollectionId")); c != nil && c.GetString("name") != "" {
+	if c := Find(app, "collections", op.GetString("outlineCollectionId")); c != nil && c.GetString("name") != "" {
 		name = c.GetString("name")
-	} else if d := find("documents", op.GetString("documentId")); d != nil {
+	} else if d := Find(app, "documents", op.GetString("documentId")); d != nil {
 		name = content.DisplayTitle(d)
 	} else if key := op.GetString("key"); key != "" {
 		// path.basename("") is "", where path.Base("") is ".".
 		name = path.Base(key)
 	}
-	return FileOperation(op, name, find("users", op.GetString("userId")))
+	return FileOperation(op, name, Find(app, "users", op.GetString("userId")))
 }

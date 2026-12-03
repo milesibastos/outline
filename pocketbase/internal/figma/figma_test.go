@@ -191,7 +191,7 @@ func TestCallbackLinksAccount(t *testing.T) {
 	if !reflect.DeepEqual(got, scopes) {
 		t.Errorf("scopes %v", got)
 	}
-	want := integrations.LogoProps{IntegrationID: i.Id, LogoURL: "https://s3.figma.test/ada.png", SettingsPath: []string{"figma", "account", "avatarUrl"}, Public: true}
+	want := integrations.LogoProps{IntegrationID: i.Id, LogoURL: "https://s3.figma.test/ada.png", SettingsPath: []string{"figma", "account", "avatarUrl"}}
 	if jobs := f.jobs.Named(integrations.UploadLogoTask); len(jobs) != 1 || !reflect.DeepEqual(jobs[0], want) {
 		t.Errorf("logo jobs %#v", jobs)
 	}

@@ -531,7 +531,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, present.GroupUser(gu, findUser(app, gu.GetString("userId")), findUser(app, gu.GetString("createdById")))); err != nil {
+		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, present.GroupUser(gu, present.Find(app, "users", gu.GetString("userId")), present.Find(app, "users", gu.GetString("createdById")))); err != nil {
 			return err
 		}
 		// The user gains the group's collection and document memberships.

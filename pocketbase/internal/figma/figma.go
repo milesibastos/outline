@@ -134,8 +134,8 @@ func parseKey(raw string) string {
 
 // unfurl is Figma.unfurl: the file's metadata, read with the first of the
 // user's linked Figma accounts that can open it. Without one, the link falls
-// through to the next provider. When Figma itself fails instead, by rate
-// limiting or with a server error, the failure is cached for a minute.
+// through to the next provider. When Figma itself fails instead
+// (StatusError.Transient, or no answer), the failure is cached for a minute.
 // Node falls through then too, so Iframely's preview of a file the user can
 // open would be cached for a day.
 func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *policy.Actor) (links.Unfurl, error) {
@@ -177,7 +177,7 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 }
 
 // errUnavailable marks a failure of Figma rather than of the account: a
-// rate limit, a server error, or no answer.
+// timeout, a rate limit, a server error, or no answer.
 var errUnavailable = errors.New("Figma is unavailable")
 
 // file is the metadata of a Figma file.
@@ -203,7 +203,7 @@ func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *co
 	_, err = p.api.Get(ctx, p.cfg.APIURL, "/v1/files/"+url.PathEscape(key)+"/meta", token, &meta)
 	statusErr := (*integrations.StatusError)(nil)
 	switch {
-	case errors.As(err, &statusErr) && statusErr.Status != http.StatusTooManyRequests && statusErr.Status < 500:
+	case errors.As(err, &statusErr) && !statusErr.Transient():
 		// Another client error means the account cannot open the file,
 		// which Node does not log.
 		return nil, nil

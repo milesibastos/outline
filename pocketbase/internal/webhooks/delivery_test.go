@@ -830,17 +830,13 @@ func TestDeliveryThroughTheQueue(t *testing.T) {
 func TestDeliveryOfGroupMembershipEvents(t *testing.T) {
 	r := receive(t, nil)
 	f := setupDelivery(t, r.Client())
-	sub := f.subscription(t, map[string]any{"url": r.URL})
 	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Eng", "teamId": f.team.Id, "createdById": f.admin.Id})
 	testutil.Save(t, f.app, "group_users", map[string]any{
 		"groupId": group.Id, "userId": f.member.Id, "createdById": f.admin.Id, "permission": "member",
 	})
+
 	// GroupUser.modelId is the group.
-	ev := events.Event{Name: "groups.add_user", ModelID: group.Id, UserID: f.member.Id, TeamID: f.team.Id, ActorID: f.admin.Id}
-	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := r.body(t)["payload"].(map[string]any)
+	payload := deliver(t, f, r, events.Event{Name: "groups.add_user", ModelID: group.Id, UserID: f.member.Id, TeamID: f.team.Id, ActorID: f.admin.Id})
 	g, _ := payload["group"].(map[string]any)
 	u, _ := payload["user"].(map[string]any)
 	m, _ := payload["model"].(map[string]any)
@@ -924,10 +920,7 @@ func TestDeliveryOfAFileOperation(t *testing.T) {
 	r := receive(t, nil)
 	f := setupDelivery(t, r.Client())
 	c := f.collection(t, f.member, false)
-	doc := testutil.Save(t, f.app, "documents", map[string]any{
-		"urlId": core.GenerateDefaultRandomId()[:10], "teamId": f.team.Id, "createdById": f.member.Id,
-		"lastModifiedById": f.member.Id, "outlineCollectionId": c.Id, "content": content.EmptyDoc,
-	})
+	doc := testutil.Document(t, f.app, c, f.member, "", nil)
 	for _, tc := range []struct {
 		fields map[string]any
 		name   string

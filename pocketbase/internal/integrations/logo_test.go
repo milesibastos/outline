@@ -63,7 +63,7 @@ func TestUploadLogo(t *testing.T) {
 		t.Errorf("attachments without a path = %d", n)
 	}
 
-	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path}); err != nil {
+	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: integration.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: path, TokenDomain: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "Bearer token" {
@@ -113,18 +113,39 @@ func TestUploadLogo(t *testing.T) {
 		t.Errorf("attachments after the integration went away = %d", n)
 	}
 
-	// A public logo, such as a Figma avatar, is downloaded without the
-	// token, by an integration that may have none.
+	// A logo off the service's domain, or of a service without one such as
+	// Figma's public avatars, is downloaded without the token, by an
+	// integration that may have none.
 	public := testutil.Save(t, app, Collection, map[string]any{
 		"service": "figma", "type": policy.IntegrationTypeLinkedAccount, "teamId": team.Id, "userId": admin.Id,
 	})
-	if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: public.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: []string{"figma", "account", "avatarUrl"}, Public: true}); err != nil {
-		t.Fatal(err)
-	}
-	if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "" {
-		t.Errorf("public download headers %v", req.Header)
+	for _, domain := range []string{"", "linear.app", "cdn.test.evil"} {
+		if err := uploadLogo(context.Background(), app, creator, secretKey, LogoProps{IntegrationID: public.Id, LogoURL: "https://cdn.test/logo.png", SettingsPath: []string{"figma", "account", "avatarUrl"}, TokenDomain: domain}); err != nil {
+			t.Fatal(err)
+		}
+		if req, _ := remote.Last("GET cdn.test/logo.png"); req.Header.Get("Authorization") != "" {
+			t.Errorf("domain %q: download headers %v", domain, req.Header)
+		}
 	}
 	if fresh, err := app.FindRecordById(Collection, public.Id); err != nil || !strings.Contains(fresh.GetString("settings"), "avatarUrl") {
 		t.Errorf("public logo settings %v %v", fresh, err)
+	}
+}
+
+func TestOnDomain(t *testing.T) {
+	for _, tc := range []struct {
+		url, domain string
+		want        bool
+	}{
+		{"https://public.linear.app/logo.png", "linear.app", true},
+		{"https://LINEAR.app/logo.png", "linear.app", true},
+		{"https://evillinear.app/logo.png", "linear.app", false},
+		{"https://linear.app.evil.test/logo.png", "linear.app", false},
+		{"http://public.linear.app/logo.png", "linear.app", false},
+		{"https://public.linear.app/logo.png", "", false},
+	} {
+		if got := onDomain(tc.url, tc.domain); got != tc.want {
+			t.Errorf("onDomain(%q, %q) = %v", tc.url, tc.domain, got)
+		}
 	}
 }

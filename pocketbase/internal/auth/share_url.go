@@ -22,20 +22,13 @@ func ShareURL(cfg Config, team, share *core.Record) string {
 // lastAccessedAt, with the share's collection, document and creator read
 // from the database, deleted ones included.
 func PresentShareRecord(app core.App, cfg Config, share *core.Record) map[string]any {
-	find := func(collection, id string) *core.Record {
-		if id == "" {
-			return nil
-		}
-		rec, _ := app.FindRecordById(collection, id)
-		return rec
-	}
 	m := present.ShareModels{
 		Share:      share,
-		Collection: find("collections", share.GetString("outlineCollectionId")),
-		Document:   find("documents", share.GetString("documentId")),
-		User:       find("users", share.GetString("userId")),
+		Collection: present.Find(app, "collections", share.GetString("outlineCollectionId")),
+		Document:   present.Find(app, "documents", share.GetString("documentId")),
+		User:       present.Find(app, "users", share.GetString("userId")),
 	}
-	if team := find("teams", share.GetString("teamId")); team != nil {
+	if team := present.Find(app, "teams", share.GetString("teamId")); team != nil {
 		m.URL = ShareURL(cfg, team, share)
 	}
 	return present.Share(m, present.ShareOptions{})

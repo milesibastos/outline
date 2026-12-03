@@ -21,12 +21,6 @@ func TeamBaseURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
 
-// EmailSigninEnabled is Team.emailSigninEnabled: the workspace allows email
-// sign-in and the deployment can send email.
-func EmailSigninEnabled(app core.App, team *core.Record) bool {
-	return emailSigninEnabled(app, team)
-}
-
 // AllowedDomains returns the names of the workspace's allowed domains, oldest
 // first (Team.allowedDomains).
 func AllowedDomains(app core.App, teamID string) ([]string, error) {
@@ -41,7 +35,7 @@ func AllowedDomains(app core.App, teamID string) ([]string, error) {
 func PresentTeam(e *core.RequestEvent, cfg Config, team *core.Record, domains []string) map[string]any {
 	return present.Team(team, present.TeamInfo{
 		URL:                TeamBaseURL(e, cfg, team),
-		EmailSigninEnabled: emailSigninEnabled(e.App, team),
+		EmailSigninEnabled: EmailSigninEnabled(e.App, team),
 		AllowedDomains:     domains,
 	})
 }
@@ -56,7 +50,7 @@ func PresentTeamRecord(app core.App, cfg Config, team *core.Record) (map[string]
 	}
 	return present.Team(team, present.TeamInfo{
 		URL:                TeamURL(cfg, team),
-		EmailSigninEnabled: emailSigninEnabled(app, team),
+		EmailSigninEnabled: EmailSigninEnabled(app, team),
 		AllowedDomains:     domains,
 	}), nil
 }

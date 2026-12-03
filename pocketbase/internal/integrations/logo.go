@@ -3,6 +3,8 @@ package integrations
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -26,17 +28,18 @@ type LogoProps struct {
 	// goes, such as ["linear", "workspace", "logoUrl"].
 	SettingsPath []string `json:"settingsPath"`
 
-	// Public marks a logo anyone can download, such as a Figma avatar. It
-	// is downloaded without the integration's token, which then never
-	// reaches a host the service's answer named. Node sends the token for
-	// every logo.
-	Public bool `json:"public,omitempty"`
+	// TokenDomain is the service's domain, such as "linear.app": the
+	// integration's token goes with the download only to that domain or its
+	// subdomains, so that it never reaches another host the service's answer
+	// named. Empty, as for Figma's public avatars, sends no token. Node sends
+	// the token for every logo.
+	TokenDomain string `json:"tokenDomain,omitempty"`
 }
 
 // RegisterLogoTask registers UploadLogoTask. It downloads the logo, with
-// the integration's token unless it is public, as an avatar attachment of
-// the user who connected it, and saves the attachment's URL in the
-// integration's settings.
+// the integration's token when it is on the service's domain, as an avatar
+// attachment of the user who connected it, and saves the attachment's URL in
+// the integration's settings.
 func RegisterLogoTask(q *jobs.Queue, creator *files.Creator, secretKey string) {
 	jobs.Define(q, UploadLogoTask, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityNormal}, func(ctx context.Context, app core.App, props LogoProps) error {
 		return uploadLogo(ctx, app, creator, secretKey, props)
@@ -52,7 +55,7 @@ func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secre
 		return err
 	}
 	var header http.Header
-	if !props.Public {
+	if onDomain(props.LogoURL, props.TokenDomain) {
 		authn, err := IntegrationAuthentication(app, secretKey, integration)
 		if err != nil || authn == nil {
 			return err
@@ -94,6 +97,17 @@ func uploadLogo(ctx context.Context, app core.App, creator *files.Creator, secre
 		}
 	}
 	return err
+}
+
+// onDomain reports whether rawURL is on an https host that is domain or one
+// of its subdomains.
+func onDomain(rawURL, domain string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || domain == "" || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
 // setPath sets the value at path in m, making the maps on the way, as

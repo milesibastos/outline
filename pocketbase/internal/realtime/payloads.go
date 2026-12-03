@@ -45,15 +45,6 @@ func presentSubscription(s *core.Record) map[string]any {
 	}
 }
 
-// findUser returns a user by id, or nil.
-func findUser(app core.App, id string) *core.Record {
-	if id == "" {
-		return nil
-	}
-	u, _ := app.FindRecordById("users", id)
-	return u
-}
-
 // presentImport is server/presenters/import.ts.
 func presentImport(app core.App, imp *core.Record) map[string]any {
 	return map[string]any{
@@ -65,7 +56,7 @@ func presentImport(app core.App, imp *core.Record) map[string]any {
 		"collectionId":  present.Nullable(imp.GetString("outlineCollectionId")),
 		"documentId":    present.Nullable(imp.GetString("documentId")),
 		"error":         present.Nullable(imp.GetString("error")),
-		"createdBy":     present.User(findUser(app, imp.GetString("createdById"))),
+		"createdBy":     present.User(present.Find(app, "users", imp.GetString("createdById"))),
 		"createdById":   imp.GetString("createdById"),
 		"createdAt":     present.Time(imp.GetDateTime("createdAt")),
 		"updatedAt":     present.Time(imp.GetDateTime("updatedAt")),
@@ -97,7 +88,7 @@ func (p *Processor) presentNotification(ctx context.Context, app core.App, n *co
 			out["accessRequestStatus"] = r.GetString("status")
 		}
 	}
-	if u := findUser(app, n.GetString("actorId")); u != nil {
+	if u := present.Find(app, "users", n.GetString("actorId")); u != nil {
 		out["actor"] = present.User(u)
 	}
 	if id := n.GetString("commentId"); id != "" {

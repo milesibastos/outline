@@ -47,13 +47,7 @@ func (d *deliverer) payload(ctx context.Context, app core.App, ev events.Event) 
 	if ignored[ev.Name] {
 		return nil, false, nil
 	}
-	find := func(collection, id string) *core.Record {
-		if id == "" {
-			return nil
-		}
-		rec, _ := app.FindRecordById(collection, id)
-		return rec
-	}
+	find := func(collection, id string) *core.Record { return present.Find(app, collection, id) }
 	model := func(id string, m any) (map[string]any, bool, error) {
 		return map[string]any{"id": id, "model": m}, true, nil
 	}

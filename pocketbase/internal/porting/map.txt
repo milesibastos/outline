@@ -181,7 +181,7 @@ ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/inter
 ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
-ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go # LogoProps.Public downloads without the token (Figma avatars); Node always sends it
+ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go # the token goes only to LogoProps.TokenDomain (none for Figma's public avatars); Node always sends it
 ported  server/queues/tasks/SyncUserGroupsTask.ts   pocketbase/internal/groupsync/task.go # providers are passed to groupsync.RegisterTasks; none implements group sync yet
 ported  server/queues/tasks/ValidateSSOAccessTask.ts pocketbase/internal/auth/sso.go # the job key stands in for the mutex; revoking rotates the account's token key, so every workspace's session ends
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
@@ -370,7 +370,7 @@ ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase
 ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab pocketbase/internal/web/env.go # the mention provider is the editor's, in the sidecar
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
-ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env; a 429 or 5xx from Figma is cached as an unfurl error for a minute where Node falls through to Iframely
+ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env; a transient Figma failure (408, 429, 5xx) is cached as an unfurl error for a minute where Node falls through to Iframely
 ported  plugins/diagrams/server/**                  pocketbase/internal/integrations/settings.go pocketbase/internal/present/integration.go # the settings schema is in pluginSchemas, guest visibility in present.IntegrationPlugins; diagrams.test.ts is internal/integrations/diagrams_test.go
 ported  plugins/slab/server/**                      pocketbase/internal/imports/slab.go server/sidecar/slab.ts # convertSlabFileLinks runs in the sidecar as the slab transform of documents.convert, copied without the task's database imports
 ported  plugins/notion/server/**                    pocketbase/internal/notion pocketbase/internal/imports/notion.go pocketbase/internal/web/env.go # client and notion.callback in internal/notion, the importer with the others; NOTION_CLIENT_ID is also public in window.env

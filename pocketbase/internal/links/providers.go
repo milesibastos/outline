@@ -139,8 +139,15 @@ func clearUnfurlsOnChange(app core.App) {
 		// and Gitea callbacks complete the integration their connect made
 		// (IntegrationCreatedProcessor in Node): either changes what the
 		// providers answer.
+		//
+		// A linked account's settings only describe the account, such as
+		// its avatar, which the copy of it rewrites.
+		fields := []string{"deletedAt", "authenticationId", "settings"}
+		if e.Record.GetString("type") == policy.IntegrationTypeLinkedAccount {
+			fields = fields[:2]
+		}
 		was := e.Record.Original()
-		for _, field := range []string{"deletedAt", "authenticationId", "settings"} {
+		for _, field := range fields {
 			if e.Record.GetString(field) != was.GetString(field) {
 				return clearStale(e)
 			}
