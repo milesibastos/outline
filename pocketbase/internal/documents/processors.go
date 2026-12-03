@@ -43,6 +43,42 @@ func RegisterProcessors(q *jobs.Queue, deps service.Deps) {
 	q.Processor("DocumentArchivedProcessor", []string{"documents.archive"}, documentArchived)
 }
 
+// DetachDrafts is DetachDraftsFromCollectionTask: the drafts of a deleted
+// or archived collection, deleted ones included, leave it (documentMover
+// with no collection), so they stay with their authors. Nothing happens
+// when the collection is active again, or the actor is gone. The
+// collection and its drafts are read in the transaction, so a restore or a
+// publish that committed before it is seen.
+func DetachDrafts(ctx context.Context, app core.App, p DetachDraftsProps) error {
+	return app.RunInTransaction(func(tx core.App) error {
+		c, err := records.FindByPk(tx, "collections", p.CollectionID, true)
+		if err != nil || c == nil || (c.GetString("deletedAt") == "" && c.GetString("archivedAt") == "") {
+			return err
+		}
+		r, err := taskRequest(ctx, tx, p.ActorID, p.IP, false)
+		if err != nil || r == nil {
+			return err
+		}
+
+		// The withDrafts scope, paranoid: false.
+		var ids []string
+		if err := tx.DB().Select("id").From(documentsName).Where(dbx.HashExp{"outlineCollectionId": c.Id, "publishedAt": ""}).Column(&ids); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			// Loaded here, as detaching a draft reparents its children.
+			d, err := tx.FindRecordById(documentsName, id)
+			if err != nil {
+				return err
+			}
+			if _, _, err := move(r, tx, d, nil, "", nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // errNoActor is User.findByPk with rejectOnEmpty for a missing actor.
 var errNoActor = errors.New("the actor was not found")
 
@@ -84,39 +120,6 @@ func collectionRemoved(ctx context.Context, app core.App, detach jobs.Task[Detac
 		}
 		team.Set("defaultCollectionId", "")
 		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), team)
-	})
-}
-
-// DetachDrafts is DetachDraftsFromCollectionTask: the drafts of a deleted
-// or archived collection, deleted ones included, leave it (documentMover
-// with no collection), so they stay with their authors. Nothing happens
-// when the collection is active again, or the actor is gone.
-func DetachDrafts(ctx context.Context, app core.App, p DetachDraftsProps) error {
-	c, err := records.FindByPk(app, "collections", p.CollectionID, true)
-	if err != nil || c == nil || (c.GetString("deletedAt") == "" && c.GetString("archivedAt") == "") {
-		return err
-	}
-	r, err := taskRequest(ctx, app, p.ActorID, p.IP, false)
-	if err != nil || r == nil {
-		return err
-	}
-	// The withDrafts scope, paranoid: false.
-	var ids []string
-	if err := app.DB().Select("id").From(documentsName).Where(dbx.HashExp{"outlineCollectionId": c.Id, "publishedAt": ""}).Column(&ids); err != nil {
-		return err
-	}
-	return app.RunInTransaction(func(tx core.App) error {
-		for _, id := range ids {
-			// Loaded here, as detaching a draft reparents its children.
-			d, err := tx.FindRecordById(documentsName, id)
-			if err != nil {
-				return err
-			}
-			if _, _, err := move(r, tx, d, nil, "", nil); err != nil {
-				return err
-			}
-		}
-		return nil
 	})
 }
 

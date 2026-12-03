@@ -595,10 +595,10 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 
 // move is documentMover: the document, with its subtree, moves to the
 // collection c under parentID at index (appended when nil). With no
-// collection (nil c) it leaves its collection: a draft's children then
-// take its place under parentID. It returns the ids of the moved documents
-// (the descendants when the collection changed, then the document) and
-// whether the collection changed.
+// collection (nil c) it leaves its collection, and its published
+// descendants are put under parentID. It returns the ids of the moved
+// documents (the descendants when the collection changed, then the
+// document) and whether the collection changed.
 func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, index *int) ([]string, bool, error) {
 	previousID, previousParent := d.GetString("outlineCollectionId"), d.GetString("parentDocumentId")
 	collectionID := ""
@@ -687,14 +687,15 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 			}
 			collectionIDs = append(collectionIDs, c.Id)
 		} else {
-			// The document becomes a draft, and its children take its
-			// place (Document.update, which sets no last editor).
+			// The document becomes a draft, and its published descendants
+			// take its place (Document.update, which keeps to the default
+			// scope and sets no last editor).
 			d.Set("publishedAt", "")
 			if moved, err = childDocumentIDs(tx, d.Id, ""); err != nil {
 				return nil, false, err
 			}
 			if len(moved) > 0 {
-				where := dbx.In("id", list.ToInterfaceSlice(moved)...)
+				where := dbx.And(dbx.In("id", list.ToInterfaceSlice(moved)...), dbx.NewExp(publishedFilter))
 				if _, err := tx.DB().Update(documentsName, dbx.Params{"parentDocumentId": parentID, "updatedAt": now()}, where).Execute(); err != nil {
 					return nil, false, err
 				}

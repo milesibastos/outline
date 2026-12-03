@@ -66,16 +66,20 @@ func TestDetachDraftsFromCollection(t *testing.T) {
 		t.Fatalf("expected a detached draft, got %v", got.PublicExport())
 	}
 
-	// should detach drafts from archived collection
+	// should detach drafts from archived collection, with the actor as the
+	// last editor (the draft was last edited by its author)
+	actor := testutil.User(t, f.app, f.team, "bo@acme.test", "admin")
 	archived := f.collection(t, "Archived")
 	draft = f.draft(t, archived, "test", "")
 	f.set(t, archived, "archivedAt", types.NowDateTime())
-	f.detach(t, archived)
+	if err := DetachDrafts(context.Background(), f.app, DetachDraftsProps{CollectionID: archived.Id, ActorID: actor.Id, IP: testIP}); err != nil {
+		t.Fatal(err)
+	}
 	got := f.reload(t, draft)
 	if got.GetString("archivedAt") != "" || got.GetString("deletedAt") != "" || got.GetString("outlineCollectionId") != "" {
 		t.Fatalf("expected a detached draft, got %v", got.PublicExport())
 	}
-	if got.GetString("lastModifiedById") != f.user.Id {
+	if got.GetString("lastModifiedById") != actor.Id {
 		t.Fatalf("expected the actor as the last editor, got %v", got.PublicExport())
 	}
 }

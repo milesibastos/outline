@@ -1216,10 +1216,15 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 // --- delete, archive, restore and move -------------------------------------
 
-// liveDocuments selects the collection's documents that are neither
-// archived nor deleted.
-func liveDocuments(c *core.Record) dbx.HashExp {
-	return dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
+// liveDocuments selects the collection's published documents that are
+// neither archived nor deleted. Document.update applies the default scope,
+// so drafts are left as they are: DetachDraftsFromCollectionTask moves
+// them out of the collection, and they stay with their authors.
+func liveDocuments(c *core.Record) dbx.Expression {
+	return dbx.And(
+		dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""},
+		dbx.NewExp("[[publishedAt]] != ''"),
+	)
 }
 
 func (h *handlers) delete(r *service.Request, b api.Body) error {
@@ -1261,9 +1266,8 @@ func Destroy(r *service.Request, tx core.App, c *core.Record) error {
 	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c)
 }
 
-// deleteDocuments soft-deletes the collection's documents that are not
-// archived, and removes the pins of the published ones
-// (Collection.deleteDocuments).
+// deleteDocuments soft-deletes the collection's published documents that
+// are not archived, and removes their pins (Collection.deleteDocuments).
 func deleteDocuments(r *service.Request, tx core.App, c *core.Record) error {
 	err := DeletePins(r, tx, dbx.NewExp(`[[documentId]] IN (
 		SELECT id FROM documents WHERE outlineCollectionId = {:collection}
