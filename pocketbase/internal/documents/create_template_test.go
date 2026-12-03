@@ -80,6 +80,14 @@ func TestCreateFromTemplateTitle(t *testing.T) {
 	if data["text"] != "doc text" || data["title"] != "template title" {
 		t.Fatalf("unexpected document %v", data)
 	}
+
+	// With text sent, only the template's title is filled in: its content,
+	// which the stub cannot read, is not converted.
+	unreadable := f.template(t, "unreadable {author}", "", map[string]any{"content": `{"type":"doc","content":"unreadable"}`})
+	data = member.Post("/api/documents.create", map[string]any{"templateId": unreadable.Id, "text": "doc text"}).Expect(t, http.StatusOK).Data()
+	if data["text"] != "doc text" || data["title"] != "unreadable "+f.member.GetString("name") {
+		t.Fatalf("unexpected document %v", data)
+	}
 }
 
 func TestCreateFromTemplateNeedsRead(t *testing.T) {

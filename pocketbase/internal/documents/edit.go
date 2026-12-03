@@ -194,6 +194,15 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
+	// The template is authorized before the text is converted, as the
+	// route does before calling documentCreator.
+	var template *core.Record
+	if templateID != "" {
+		if template, err = readTemplate(r, r.E.App, templateID); err != nil {
+			return err
+		}
+	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
 		u := content.Update{Content: content.EmptyDoc, Markdown: *f.text, EditMode: content.EditReplace}
@@ -201,15 +210,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 	}
-	var template *core.Record
-	if templateID != "" {
-		if template, err = readTemplate(r, r.E.App, templateID); err != nil {
-			return err
-		}
+	if template != nil {
 		// Sent text wins over the template's content, and a sent title
-		// over its title.
+		// over its title. The content is only sent when it is used.
 		if applied == nil || f.title == nil {
-			t, err := h.applyTemplate(r, template)
+			t, err := h.applyTemplate(r, template, applied == nil)
 			if err != nil {
 				return err
 			}
@@ -289,14 +294,18 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 }
 
 // applyTemplate fills in the template's variables for the actor in the
-// sidecar, as documentCreator does with replaceTemplateVariables. The
-// template is sent in the one form the sidecar reads: content, else state,
-// else text.
-func (h *handlers) applyTemplate(r *service.Request, t *core.Record) (*content.AppliedTemplate, error) {
+// sidecar, as documentCreator does with replaceTemplateVariables. With
+// withContent, the template is sent in the one form the sidecar reads:
+// content, else state, else text. Without it only the title is filled in,
+// and the sidecar does not read the template's content, as documentCreator
+// does not when text is sent.
+func (h *handlers) applyTemplate(r *service.Request, t *core.Record, withContent bool) (*content.AppliedTemplate, error) {
 	var source content.DocumentSource
-	if source.Content = storedContent(t); source.Content == nil {
-		if source.State = t.GetString("state"); source.State == "" {
-			source.Text = t.GetString("text")
+	if withContent {
+		if source.Content = storedContent(t); source.Content == nil {
+			if source.State = t.GetString("state"); source.State == "" {
+				source.Text = t.GetString("text")
+			}
 		}
 	}
 	return h.deps.Content.ApplyTemplate(r.Ctx, content.TemplateApplication{

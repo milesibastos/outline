@@ -241,7 +241,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections
-ported  server/routes/api/documents/**              pocketbase/internal/documents
+partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not convert bare embed URLs to links yet (convertBareUrlsToEmbedMarkdown)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups

@@ -354,6 +354,9 @@ func TestCreateDocumentFromTemplate(t *testing.T) {
 	if data["success"] != true || data["title"] != template["title"] {
 		t.Fatalf("create with the template's title: %v", data)
 	}
+	if d := f.record(t, "documents", data["id"].(string)); d.GetString("templateId") != template["id"] {
+		t.Fatalf("expected the template's uuid as templateId, got %q", d.GetString("templateId"))
+	}
 
 	// A template in a collection the user cannot read.
 	other := testutil.User(t, f.app, f.team, "other@acme.test", "member")

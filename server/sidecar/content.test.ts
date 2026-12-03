@@ -127,21 +127,29 @@ describe("content", () => {
   // Ports "should replace template variables when a doc is created from a
   // template" from server/routes/api/documents/documents.test.ts.
   it("fills in a template's variables", () => {
-    const user = { name: "Ana", language: "pt_BR" };
-    const text = "This document was created by {author} on {date}";
-    const applied = applyTemplate({
-      template: { content: markdownToProsemirror(text) },
-      title: "Notes {date}",
-      user,
-    });
-    expect(applied.title).toEqual(
-      TextHelper.replaceTemplateVariables("Notes {date}", user)
-    );
-    expect(applied.text).toEqual(
-      TextHelper.replaceTemplateVariables(text, user)
-    );
-    expect(applied.text).toMatch(/^This document was created by Ana on /);
-    expect(applied.content.type).toEqual("doc");
+    // The clock is fixed, so the date cannot change between applyTemplate
+    // and the expected values.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-01-15T12:00:00.000Z"));
+    try {
+      const user = { name: "Ana", language: "pt_BR" };
+      const text = "This document was created by {author} on {date}";
+      const applied = applyTemplate({
+        template: { content: markdownToProsemirror(text) },
+        title: "Notes {date}",
+        user,
+      });
+      expect(applied.title).toEqual(
+        TextHelper.replaceTemplateVariables("Notes {date}", user)
+      );
+      expect(applied.text).toEqual(
+        TextHelper.replaceTemplateVariables(text, user)
+      );
+      expect(applied.text).toMatch(/^This document was created by Ana on /);
+      expect(applied.content.type).toEqual("doc");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fills in a template stored as text", () => {

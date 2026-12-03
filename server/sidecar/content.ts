@@ -278,8 +278,7 @@ export function applyTemplate(application: TemplateApplication): {
 
   // DocumentHelper.toJSON returns stored content as it is. It is filled in
   // where it is, as it was parsed from this request alone.
-  const data =
-    template.content ?? (toNode(template).toJSON() as ProsemirrorData);
+  const data: ProsemirrorData = template.content ?? toNode(template).toJSON();
   const content = SharedProsemirrorHelper.replaceTemplateVariables(data, user);
   return {
     title: TextHelper.replaceTemplateVariables(application.title, user),
