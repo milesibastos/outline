@@ -35,6 +35,29 @@ const (
 // defaultSort is the sort of a new collection, the model's default.
 var defaultSort = map[string]any{"field": "title", "direction": "asc"}
 
+// FirstIndex is the index of the first collection in the user's sidebar
+// (findFirstCollectionForUser), or "" when there is none.
+func FirstIndex(app core.App, userID string) (string, error) {
+	user, err := app.FindRecordById("users", userID)
+	if err != nil {
+		return "", err
+	}
+	team, err := app.FindRecordById("teams", user.GetString("teamId"))
+	if err != nil {
+		return "", err
+	}
+	var index string
+	err = app.DB().Select("index").From(collectionsName).
+		Where(policy.AccessibleCollections(policy.NewActor(user, team), false)).
+		AndWhere(dbx.HashExp{"collections.ownerId": ""}).
+		AndWhere(dbx.NewExp("[[collections.index]] != ''")).
+		OrderBy("[[collections.index]] ASC", "[[collections.updatedAt]] DESC").Limit(1).Row(&index)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return index, err
+}
+
 // Find is Collection.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
 	return records.FindByPk(app, collectionsName, id, withDeleted)
@@ -270,7 +293,7 @@ func insert(r *service.Request, tx core.App, values map[string]any) (*core.Recor
 	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
 		return nil, err
 	}
-	if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+	if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 		return nil, err
 	}
 	return c, nil
