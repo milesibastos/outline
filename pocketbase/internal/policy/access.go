@@ -1,6 +1,12 @@
 package policy
 
-import "github.com/pocketbase/dbx"
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
+)
 
 // AccessibleCollections is the condition of Collection.accessibleIds on the
 // collections table (unaliased): the team's collections whose documents the
@@ -65,4 +71,21 @@ type inCollections struct{ where dbx.Expression }
 // Build is the IN condition with the collections subquery.
 func (e inCollections) Build(db *dbx.DB, params dbx.Params) string {
 	return "[[documents.outlineCollectionId]] IN (SELECT [[collections.id]] FROM {{collections}} WHERE " + e.where.Build(db, params) + ")"
+}
+
+// FirstCollection is Collection.findFirstCollectionForUser: the first
+// collection in the actor's sidebar (by index, unindexed ones last, then
+// the most recently updated), personal collections left out. It is nil
+// when the actor has none.
+func FirstCollection(app core.App, actor *Actor) (*core.Record, error) {
+	collection := &core.Record{}
+	err := app.RecordQuery("collections").
+		AndWhere(dbx.HashExp{"collections.ownerId": ""}).
+		AndWhere(AccessibleCollections(actor, false)).
+		OrderBy("[[collections.index]] = '' ASC", "[[collections.index]] ASC", "[[collections.updatedAt]] DESC").
+		Limit(1).One(collection)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return collection, err
 }

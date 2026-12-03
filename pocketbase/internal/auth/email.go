@@ -197,7 +197,7 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 	if params.Get("client") == clientDesktop {
 		return h.desktopRedirect(e, user, team, "email")
 	}
-	return h.startSession(e, account, team, "email")
+	return h.startSession(e, account, user, team, "email")
 }
 
 // verifyEmailCode finds the user a sign-in code was sent to, in the

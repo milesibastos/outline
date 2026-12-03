@@ -48,6 +48,10 @@ async function command(p, text) {
     await browser.close();
     finish();
   }
+  await step('Ana lands on the welcome collection\'s recent documents, as on the Node server', async () => {
+    if (!/^\/collection\/welcome-[^/]+\/recent$/.test(new URL(a.url()).pathname)) throw new Error(`landed on ${a.url()}`);
+    await a.goto(B + '/home');
+  });
   await shot(a, '01-home');
   b = await A.ctx.newPage(); watch(b, 'Ana-tab2');
   await b.goto(B + '/home'); await b.waitForLoadState('networkidle');

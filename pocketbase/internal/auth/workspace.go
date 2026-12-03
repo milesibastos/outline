@@ -61,9 +61,10 @@ func RecordSignIn(tx core.App, e *core.RequestEvent, cfg Config, pub events.Publ
 }
 
 // StartSession is the second half of signIn: it sets the session cookie of
-// the account in the workspace and sends the browser to the workspace.
-func StartSession(e *core.RequestEvent, cfg Config, account, team *core.Record, service string) error {
-	return (&handlers{cfg: cfg}).startSession(e, account, team, service)
+// the account in the workspace and sends the browser to the landing page of
+// user, the account's user in the workspace.
+func StartSession(e *core.RequestEvent, cfg Config, account, user, team *core.Record, service string) error {
+	return (&handlers{cfg: cfg}).startSession(e, account, user, team, service)
 }
 
 // AvailableSubdomain is Team.findAvailableSubdomain.

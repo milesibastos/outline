@@ -55,16 +55,13 @@ func FirstIndex(app core.App, userID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var index string
-	err = app.DB().Select("index").From(collectionsName).
-		Where(policy.AccessibleCollections(policy.NewActor(user, team), false)).
-		AndWhere(dbx.HashExp{"collections.ownerId": ""}).
-		AndWhere(dbx.NewExp("[[collections.index]] != ''")).
-		OrderBy("[[collections.index]] ASC", "[[collections.updatedAt]] DESC").Limit(1).Row(&index)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+	first, err := policy.FirstCollection(app, policy.NewActor(user, team))
+	if err != nil || first == nil {
+		return "", err
 	}
-	return index, err
+	// Unindexed collections sort last, so the first has none only when
+	// no collection has one.
+	return first.GetString("index"), nil
 }
 
 // Find is Collection.findByPk, see records.FindByPk.

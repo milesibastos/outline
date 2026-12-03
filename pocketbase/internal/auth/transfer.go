@@ -70,7 +70,7 @@ func (h *handlers) transferRedirect(e *core.RequestEvent) error {
 	).Execute(); err != nil {
 		return err
 	}
-	return h.startSession(e, account, team, service)
+	return h.startSession(e, account, user, team, service)
 }
 
 // newTransferToken is User.getTransferToken: a one-minute token signed with
