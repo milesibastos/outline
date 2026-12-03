@@ -474,7 +474,7 @@ func (h *handlers) config(e *core.RequestEvent) error {
 		}
 		list = append(list, providerConfig{ID: p.Name, Name: p.DisplayName, AuthURL: "/auth/" + p.Name})
 	}
-	if emailSigninEnabled(e.App, team) {
+	if EmailSigninEnabled(e.App, team) {
 		list = append(list, providerConfig{ID: "email", Name: "Email", AuthURL: "/auth/email"})
 	}
 	if team != nil && team.GetBool("passkeysEnabled") {

@@ -46,3 +46,14 @@ func Reaction(r, user *core.Record) map[string]any {
 		"updatedAt": Time(r.GetDateTime("updatedAt")),
 	}
 }
+
+// CommentRecord is presentComment for a comments record outside a request,
+// such as for a live update or a webhook: without anchor text, with its
+// author and resolver read from the database.
+func CommentRecord(app core.App, c *core.Record) (map[string]any, error) {
+	users, err := ByID(app, "users", []string{c.GetString("createdById"), c.GetString("resolvedById")})
+	if err != nil {
+		return nil, err
+	}
+	return Comment(c, users, nil), nil
+}

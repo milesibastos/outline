@@ -2,11 +2,9 @@ package realtime
 
 import (
 	"context"
-	"path"
 
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
@@ -47,56 +45,6 @@ func presentSubscription(s *core.Record) map[string]any {
 	}
 }
 
-// findUser returns a user by id, or nil.
-func findUser(app core.App, id string) *core.Record {
-	if id == "" {
-		return nil
-	}
-	u, _ := app.FindRecordById("users", id)
-	return u
-}
-
-// presentComment is present.Comment for a comments record, without anchor
-// text, as WebsocketsProcessor sends it.
-func presentComment(app core.App, c *core.Record) map[string]any {
-	users := map[string]*core.Record{}
-	for _, id := range []string{c.GetString("createdById"), c.GetString("resolvedById")} {
-		if u := findUser(app, id); u != nil {
-			users[id] = u
-		}
-	}
-	return present.Comment(c, users, nil)
-}
-
-// presentFileOperation is server/presenters/fileOperation.ts.
-func presentFileOperation(app core.App, op *core.Record) map[string]any {
-	name := path.Base(op.GetString("key"))
-	if op.GetString("key") == "" {
-		name = ""
-	}
-	if c := findCollection(app, op.GetString("outlineCollectionId"), true); c != nil && c.GetString("name") != "" {
-		name = c.GetString("name")
-	} else if id := op.GetString("documentId"); id != "" {
-		if d, err := app.FindRecordById("documents", id); err == nil && d.GetString("title") != "" {
-			name = d.GetString("title")
-		}
-	}
-	return map[string]any{
-		"id":           op.Id,
-		"type":         op.GetString("type"),
-		"format":       op.GetString("format"),
-		"name":         name,
-		"state":        op.GetString("state"),
-		"error":        present.Nullable(op.GetString("error")),
-		"size":         op.GetInt("size"),
-		"collectionId": present.Nullable(op.GetString("outlineCollectionId")),
-		"documentId":   present.Nullable(op.GetString("documentId")),
-		"user":         present.User(findUser(app, op.GetString("userId"))),
-		"createdAt":    present.Time(op.GetDateTime("createdAt")),
-		"updatedAt":    present.Time(op.GetDateTime("updatedAt")),
-	}
-}
-
 // presentImport is server/presenters/import.ts.
 func presentImport(app core.App, imp *core.Record) map[string]any {
 	return map[string]any{
@@ -108,43 +56,11 @@ func presentImport(app core.App, imp *core.Record) map[string]any {
 		"collectionId":  present.Nullable(imp.GetString("outlineCollectionId")),
 		"documentId":    present.Nullable(imp.GetString("documentId")),
 		"error":         present.Nullable(imp.GetString("error")),
-		"createdBy":     present.User(findUser(app, imp.GetString("createdById"))),
+		"createdBy":     present.User(present.Find(app, "users", imp.GetString("createdById"))),
 		"createdById":   imp.GetString("createdById"),
 		"createdAt":     present.Time(imp.GetDateTime("createdAt")),
 		"updatedAt":     present.Time(imp.GetDateTime("updatedAt")),
 	}
-}
-
-// presentTeam is present.Team with the team's allowed domains.
-func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any, error) {
-	domains, err := auth.AllowedDomains(app, team.Id)
-	if err != nil {
-		return nil, err
-	}
-	return present.Team(team, present.TeamInfo{
-		URL:                auth.TeamURL(p.Auth, team),
-		EmailSigninEnabled: auth.EmailSigninEnabled(app, team),
-		AllowedDomains:     domains,
-	}), nil
-}
-
-// presentShare is server/presenters/share.ts for a team member who is not
-// an admin, so without lastAccessedAt.
-func (p *Processor) presentShare(app core.App, share *core.Record) (map[string]any, error) {
-	team, err := app.FindRecordById("teams", share.GetString("teamId"))
-	if err != nil {
-		return nil, err
-	}
-	m := present.ShareModels{
-		Share:      share,
-		Collection: findCollection(app, share.GetString("outlineCollectionId"), true),
-		User:       findUser(app, share.GetString("userId")),
-		URL:        auth.ShareURL(p.Auth, team, share),
-	}
-	if id := share.GetString("documentId"); id != "" {
-		m.Document, _ = app.FindRecordById("documents", id)
-	}
-	return present.Share(m, present.ShareOptions{}), nil
 }
 
 // presentNotification is server/presenters/notification.ts, with the
@@ -172,12 +88,14 @@ func (p *Processor) presentNotification(ctx context.Context, app core.App, n *co
 			out["accessRequestStatus"] = r.GetString("status")
 		}
 	}
-	if u := findUser(app, n.GetString("actorId")); u != nil {
+	if u := present.Find(app, "users", n.GetString("actorId")); u != nil {
 		out["actor"] = present.User(u)
 	}
 	if id := n.GetString("commentId"); id != "" {
 		if c, err := app.FindRecordById("comments", id); err == nil {
-			out["comment"] = presentComment(app, c)
+			if out["comment"], err = present.CommentRecord(app, c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if id := n.GetString("documentId"); id != "" {
@@ -198,7 +116,7 @@ func (p *Processor) presentNotification(ctx context.Context, app core.App, n *co
 	}
 	if id := n.GetString("fileOperationId"); id != "" {
 		if op, err := app.FindRecordById("file_operations", id); err == nil {
-			out["fileOperation"] = presentFileOperation(app, op)
+			out["fileOperation"] = present.FileOperationRecord(app, op)
 		}
 	}
 	return out, nil

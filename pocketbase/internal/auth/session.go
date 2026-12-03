@@ -239,7 +239,7 @@ func scopeCanAccess(path string, scope []string) bool {
 }
 
 // set makes the session the request's, once authorize has let it through,
-// and marks an API key used.
+// and marks the user, workspace and API key or OAuth token used.
 func (s *session) set(e *core.RequestEvent) {
 	if s.account != nil {
 		e.Auth = s.account
@@ -253,6 +253,7 @@ func (s *session) set(e *core.RequestEvent) {
 	e.Set(authTypeKey, authType)
 	e.Set(serviceKey, s.service)
 	e.Set(scopeKey, s.scope)
+	touchActive(e, s.user, s.team)
 	if s.apiKey != nil {
 		touchAPIKey(e, s.apiKey)
 	}
