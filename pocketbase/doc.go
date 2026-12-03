@@ -82,6 +82,7 @@ storage, search and collaboration follow.
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/onboarding/: the Welcome collection of a new workspace.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.

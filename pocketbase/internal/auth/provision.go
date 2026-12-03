@@ -61,6 +61,10 @@ type Result struct {
 	Account *core.Record
 	User    *core.Record
 	Team    *core.Record
+
+	// Welcome is set when the workspace should get the onboarding
+	// collection (provisionFirstCollection in accountProvisioner.ts).
+	Welcome bool
 }
 
 // Provision applies Outline's workspace rules to a sign-in and returns the
@@ -150,7 +154,19 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 				return err
 			}
 		}
-		result = &Result{Account: account, User: user, Team: team}
+
+		// A user new to the workspace (just created, or an invite signing in
+		// for the first time) gets the onboarding collection when the
+		// workspace has no shared collection: always for a new workspace.
+		welcome := false
+		if isNewUser || isInvite {
+			shared, err := tx.CountRecords("collections", dbx.HashExp{"teamId": team.Id, "ownerId": "", "deletedAt": ""})
+			if err != nil {
+				return err
+			}
+			welcome = shared == 0
+		}
+		result = &Result{Account: account, User: user, Team: team, Welcome: welcome}
 		return nil
 	})
 	if err != nil {

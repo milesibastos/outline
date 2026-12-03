@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -928,5 +930,94 @@ func TestProviderOutage(t *testing.T) {
 				t.Fatalf("redirected to %q, want %q", loc, tc.want)
 			}
 		})
+	}
+}
+
+// The first sign-in of a workspace asks for the onboarding collection as the
+// new user (provisionFirstCollection in accountProvisioner.ts); signing in
+// again does not.
+func TestFirstSignInRunsWelcome(t *testing.T) {
+	var users []string
+
+	// Welcome runs in the test server's goroutine, where t.Fatal must not
+	// be called.
+	e := setup(t, auth.Config{Welcome: func(re *core.RequestEvent, token string) error {
+		s, err := auth.UserForToken(re.App, auth.Config{}, token, "")
+		if err != nil {
+			t.Error(err)
+			return err
+		}
+		users = append(users, s.User.GetString("email"))
+		return nil
+	}})
+	e.browser().signIn(ada)
+	e.browser().signIn(ada)
+	if !slices.Equal(users, []string{"ada@acme.com"}) {
+		t.Fatalf("Welcome ran for %v", users)
+	}
+}
+
+// When cloud hosted the sign-in finishes on the URL setting's host, so
+// Welcome gets its request on the new workspace's host, where the API
+// accepts the workspace's session.
+func TestCloudHostedFirstSignInRunsWelcome(t *testing.T) {
+	cfg := auth.Config{CloudHosted: true, URL: "http://app.outline.test"}
+	var hosts []string
+	cfg.Welcome = func(re *core.RequestEvent, token string) error {
+		if _, err := auth.UserForToken(re.App, cfg, token, auth.RequestHost(re)); err != nil {
+			t.Errorf("session refused on %s: %v", re.Request.Host, err)
+			return err
+		}
+		hosts = append(hosts, re.Request.Host)
+		return nil
+	}
+	e := setup(t, cfg)
+	if loc := e.cloudBrowser().signIn(ada); loc != "http://acme.outline.test/home" {
+		t.Fatalf("expected the workspace's home, got %q", loc)
+	}
+	if !slices.Equal(hosts, []string{"acme.outline.test"}) {
+		t.Fatalf("Welcome ran on %v", hosts)
+	}
+}
+
+// "should create a new user in an existing team": a new or invited user
+// gets the onboarding collection only when the workspace has no shared
+// collection; a personal collection does not count.
+func TestProvisionWelcome(t *testing.T) {
+	e := setup(t, auth.Config{})
+	signIn := func(sub, email string) *auth.Result {
+		t.Helper()
+		r, err := auth.Provision(e.app, auth.Config{}, nil, "", auth.Profile{Provider: "oidc", ProviderDisplayName: "SSO",
+			ProviderID: "sso.example.com", Subject: sub, Email: email, EmailVerified: true, Name: sub}, "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	first := signIn("s-ana", "ana@example.com")
+	if !first.Welcome {
+		t.Fatal("expected the new workspace to get the onboarding collection")
+	}
+	if signIn("s-ana", "ana@example.com").Welcome {
+		t.Fatal("expected no onboarding collection for a returning user")
+	}
+	if !signIn("s-ben", "ben@example.com").Welcome {
+		t.Fatal("expected a new user of a workspace without collections to get one")
+	}
+
+	// An invite that never signed in is a new user too.
+	testutil.User(t, e.app, first.Team, "cy@example.com", "member")
+	if !signIn("s-cy", "cy@example.com").Welcome {
+		t.Fatal("expected an invited user of a workspace without collections to get one")
+	}
+
+	testutil.Save(t, e.app, "collections", map[string]any{"teamId": first.Team.Id, "name": "Mine", "ownerId": first.User.Id})
+	if !signIn("s-dee", "dee@example.com").Welcome {
+		t.Fatal("expected a personal collection not to count")
+	}
+	testutil.Collection(t, e.app, first.User, "Welcome", "read_write")
+	if signIn("s-eve", "eve@example.com").Welcome {
+		t.Fatal("expected no onboarding collection once the workspace has one")
 	}
 }
