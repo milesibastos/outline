@@ -125,7 +125,7 @@ ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/int
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
-todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
+ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go
 todo    server/queues/tasks/*APIImportTask.ts      # F2.11
 ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
 ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
@@ -140,10 +140,10 @@ todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
 ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
-todo    server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts # F4.3
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
 ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go
-todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
+ported  server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts pocketbase/internal/documents/processors.go
+ported  server/queues/tasks/DetachDraftsFromCollectionTask.ts pocketbase/internal/documents/processors.go
 ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
 ported  server/queues/processors/ApiKeyCleanupProcessor.ts pocketbase/internal/teams/processors.go
 ported  server/queues/{processors/AvatarProcessor,tasks/UploadUserAvatarTask,tasks/UploadTeamAvatarTask}.ts pocketbase/internal/avatars
@@ -351,9 +351,11 @@ ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab p
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
 ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env
-todo    plugins/{notion,diagrams,slab}/server/** # F7.3
-partial plugins/{notion,slab}/server/index.ts       pocketbase/internal/imports # the Hook.ImportSchema bodies of imports.create; the processors and tasks are F2.11
+todo    plugins/{diagrams,slab}/server/** # F7.3
+partial plugins/slab/server/index.ts                pocketbase/internal/imports # the Hook.ImportSchema bodies of imports.create; the processors and tasks are F2.11
+ported  plugins/notion/server/**                    pocketbase/internal/notion pocketbase/internal/imports/notion.go pocketbase/internal/web/env.go # client and notion.callback in internal/notion, the importer with the others; NOTION_CLIENT_ID is also public in window.env
+kept    plugins/notion/server/utils/NotionConverter.ts server/sidecar/Api.ts # the sidecar serves it as notion.toProsemirror
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
-partial plugins/{github,notion}/server/env.ts pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
+partial plugins/github/server/env.ts          pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
 todo    plugins/enterprise/**                       # not in the open source build

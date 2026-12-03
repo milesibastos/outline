@@ -54,6 +54,29 @@ const (
 	MaxDescriptionLength = 100 * 1000
 )
 
+// DuplicateDocumentsTask is DuplicateCollectionDocumentsTask, which
+// internal/documents runs: collections.duplicate schedules it to copy the
+// original's documents into the duplicate.
+const DuplicateDocumentsTask = "DuplicateCollectionDocumentsTask"
+
+// DuplicateDocumentsProps are the props of DuplicateDocumentsTask.
+type DuplicateDocumentsProps struct {
+	// CollectionID is the collection the documents are duplicated into.
+	CollectionID string `json:"collectionId"`
+
+	// OriginalCollectionID is the collection they are duplicated from.
+	OriginalCollectionID string `json:"originalCollectionId"`
+
+	// ActorID is the user that duplicated the collection.
+	ActorID string `json:"actorId"`
+
+	// IP is the IP address the user duplicated the collection from.
+	IP string `json:"ip"`
+}
+
+// JobKey is the task's jobId: one job per collection.
+func (p DuplicateDocumentsProps) JobKey() string { return "duplicate-collection:" + p.CollectionID }
+
 // Audited are the collections the endpoints write with audit events. Pass
 // them to events.Register once, with the app's other audited collections.
 // Pins are left out: repo.RegisterHooks audits them. So are the file
@@ -499,11 +522,11 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 		duplicated = d
 
 		// The documents are copied by a background task once committed.
-		return h.deps.Jobs.Enqueue(tx, "DuplicateCollectionDocumentsTask", map[string]any{
-			"collectionId":         d.Id,
-			"originalCollectionId": c.Id,
-			"actorId":              r.Actor.ID(),
-			"ip":                   r.E.RealIP(),
+		return h.deps.Jobs.Enqueue(tx, DuplicateDocumentsTask, DuplicateDocumentsProps{
+			CollectionID:         d.Id,
+			OriginalCollectionID: c.Id,
+			ActorID:              r.Actor.ID(),
+			IP:                   r.E.RealIP(),
 		})
 	})
 	if err != nil {
@@ -1197,10 +1220,15 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 
 // --- delete, archive, restore and move -------------------------------------
 
-// liveDocuments selects the collection's documents that are neither
-// archived nor deleted.
-func liveDocuments(c *core.Record) dbx.HashExp {
-	return dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""}
+// liveDocuments selects the collection's published documents that are
+// neither archived nor deleted. Document.update applies the default scope,
+// so drafts are left as they are: DetachDraftsFromCollectionTask moves
+// them out of the collection, and they stay with their authors.
+func liveDocuments(c *core.Record) dbx.Expression {
+	return dbx.And(
+		dbx.HashExp{"teamId": c.GetString("teamId"), "outlineCollectionId": c.Id, "archivedAt": "", "deletedAt": ""},
+		dbx.NewExp("[[publishedAt]] != ''"),
+	)
 }
 
 func (h *handlers) delete(r *service.Request, b api.Body) error {
@@ -1242,9 +1270,8 @@ func Destroy(r *service.Request, tx core.App, c *core.Record) error {
 	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c)
 }
 
-// deleteDocuments soft-deletes the collection's documents that are not
-// archived, and removes the pins of the published ones
-// (Collection.deleteDocuments).
+// deleteDocuments soft-deletes the collection's published documents that
+// are not archived, and removes their pins (Collection.deleteDocuments).
 func deleteDocuments(r *service.Request, tx core.App, c *core.Record) error {
 	err := DeletePins(r, tx, dbx.NewExp(`[[documentId]] IN (
 		SELECT id FROM documents WHERE outlineCollectionId = {:collection}
