@@ -1,15 +1,18 @@
 package policy_test
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // builder makes records the way server/test/factories.ts does, so the
@@ -56,14 +59,14 @@ func (b *builder) collection(team, creator *core.Record, data map[string]any) *c
 		creator = b.user(team, policy.RoleMember)
 	}
 	fields := map[string]any{"name": "Collection", "permission": policy.PermissionReadWrite}
-	for k, v := range data {
-		fields[k] = v
-	}
+	maps.Copy(fields, data)
 	fields["teamId"] = team.Id
 	fields["createdById"] = creator.Id
 	fields["urlId"] = urls.NewURLID()
 	c := testutil.Save(b.t, b.app, "collections", fields)
-	b.membership("outlineCollectionId", c, creator, policy.PermissionAdmin)
+	if err := collections.EnsureManager(context.Background(), b.app, c.Id, creator.Id); err != nil {
+		b.t.Fatal(err)
+	}
 	return c
 }
 
@@ -94,10 +97,15 @@ func (b *builder) draft(team, creator, c *core.Record) *core.Record {
 }
 
 // membership is UserMembership.create for the record that column points
-// at (outlineCollectionId or documentId).
+// at (outlineCollectionId or documentId), created by the user.
 func (b *builder) membership(column string, target, user *core.Record, permission string) *core.Record {
+	return b.grant(column, target, user, user, permission)
+}
+
+// grant is membership created by another user.
+func (b *builder) grant(column string, target, user, by *core.Record, permission string) *core.Record {
 	return testutil.Save(b.t, b.app, "user_permissions", map[string]any{
-		column: target.Id, "userId": user.Id, "permission": permission, "createdById": user.Id,
+		column: target.Id, "userId": user.Id, "permission": permission, "createdById": by.Id,
 	})
 }
 
@@ -166,6 +174,13 @@ func checkNothing(t *testing.T, abilities map[string]policy.Ability) {
 	}
 }
 
+// split expects the allowed actions to be truthy and the denied ones false.
+func split(allowed, denied []string) want {
+	w := all(true, allowed...)
+	maps.Copy(w, all(false, denied...))
+	return w
+}
+
 // all expects the same outcome for each of the actions.
 func all(allowed bool, actions ...string) want {
 	w := want{}
@@ -175,15 +190,14 @@ func all(allowed bool, actions ...string) want {
 	return w
 }
 
-// unsaved returns a record of the collection with the fields, for policies
-// that only read its columns.
+// unsaved returns a record of the collection with Outline's defaults and
+// the fields, for policies that only read its columns.
 func unsaved(t *testing.T, app core.App, collection string, data map[string]any) *core.Record {
 	t.Helper()
-	c, err := app.FindCollectionByNameOrId(collection)
+	r, err := records.NewIn(app, collection)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := core.NewRecord(c)
 	r.Load(data)
 	return r
 }

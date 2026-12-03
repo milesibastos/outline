@@ -4,6 +4,7 @@ package policy_test
 // Node cases.
 
 import (
+	"maps"
 	"reflect"
 	"testing"
 
@@ -19,6 +20,13 @@ var noAccess = []string{
 	"read", "download", "update", "createChildDocument", "manageUsers", "archive",
 	"delete", "share", "move", "subscribe", "unsubscribe", "comment",
 }
+
+// readOnly are the abilities the Node cases expect for a user who may only
+// read the document.
+var readOnly = split(
+	[]string{"read", "download", "subscribe", "unsubscribe", "comment"},
+	[]string{"update", "createChildDocument", "manageUsers", "archive", "delete", "share", "move"},
+)
 
 var roles = []string{policy.RoleAdmin, policy.RoleMember, policy.RoleViewer, policy.RoleGuest}
 
@@ -54,9 +62,10 @@ func TestDocumentPolicyCases(t *testing.T) {
 
 	t.Run("read_write collection", func(t *testing.T) {
 		t.Run("should allow read write permissions for member", func(t *testing.T) {
-			w := all(true, "read", "download", "update", "createChildDocument", "archive", "delete", "share", "move", "comment")
-			w["manageUsers"] = false
-			check(t, inCollection(t, policy.RoleMember, readWrite, nil), w)
+			check(t, inCollection(t, policy.RoleMember, readWrite, nil), split(
+				[]string{"read", "download", "update", "createChildDocument", "archive", "delete", "share", "move", "comment"},
+				[]string{"manageUsers"},
+			))
 		})
 
 		t.Run("should allow user management for collection admins", func(t *testing.T) {
@@ -71,11 +80,7 @@ func TestDocumentPolicyCases(t *testing.T) {
 		})
 
 		t.Run("should allow read permissions for viewer", func(t *testing.T) {
-			w := all(false, "update", "createChildDocument", "manageUsers", "archive", "delete", "share", "move")
-			for _, action := range []string{"read", "download", "subscribe", "unsubscribe", "comment"} {
-				w[action] = true
-			}
-			check(t, inCollection(t, policy.RoleViewer, readWrite, nil), w)
+			check(t, inCollection(t, policy.RoleViewer, readWrite, nil), readOnly)
 		})
 
 		t.Run("should allow no permissions for guest", func(t *testing.T) {
@@ -85,10 +90,8 @@ func TestDocumentPolicyCases(t *testing.T) {
 
 	t.Run("read collection", func(t *testing.T) {
 		t.Run("should allow read permissions for team member", func(t *testing.T) {
-			w := all(false, "update", "createChildDocument", "archive", "delete", "share", "move")
-			for _, action := range []string{"read", "download", "subscribe", "unsubscribe", "comment"} {
-				w[action] = true
-			}
+			w := maps.Clone(readOnly)
+			delete(w, "manageUsers")
 			check(t, inCollection(t, policy.RoleMember, read, nil), w)
 		})
 
@@ -227,11 +230,10 @@ func TestDocumentPolicyCases(t *testing.T) {
 			team := b.team(nil)
 			user := b.user(team, policy.RoleMember)
 			doc := b.document(team, user, nil, map[string]any{"archivedAt": "2024-01-01 00:00:00.000Z"})
-			w := all(true, "read", "download", "delete", "unsubscribe", "unarchive", "manageUsers")
-			for _, action := range []string{"update", "createChildDocument", "archive", "share", "move", "comment"} {
-				w[action] = false
-			}
-			check(t, b.documentAbilities(user, doc), w)
+			check(t, b.documentAbilities(user, doc), split(
+				[]string{"read", "download", "delete", "unsubscribe", "unarchive", "manageUsers"},
+				[]string{"update", "createChildDocument", "archive", "share", "move", "comment"},
+			))
 		})
 
 		for _, role := range []string{policy.RoleViewer, policy.RoleGuest} {
@@ -253,10 +255,6 @@ func TestDocumentPolicyCases(t *testing.T) {
 	})
 
 	t.Run("read document", func(t *testing.T) {
-		readOnly := all(false, "update", "createChildDocument", "manageUsers", "archive", "delete", "share", "move")
-		for _, action := range []string{"read", "download", "subscribe", "unsubscribe", "comment"} {
-			readOnly[action] = true
-		}
 		for _, role := range roles {
 			// Like the Node case, the user is a member whatever the role in
 			// its title.
@@ -275,20 +273,16 @@ func TestDocumentPolicyCases(t *testing.T) {
 		for _, role := range roles[1:] {
 			t.Run("should allow write permissions for "+role, func(t *testing.T) {
 				b, user, doc := withDocumentMembership(t, commentingEveryone, role, readWrite)
-				w := want{"manageUsers": false, "archive": false, "share": false}
-				for action, allowed := range readWriteAbilities {
-					w[action] = allowed
-				}
+				w := maps.Clone(readWriteAbilities)
+				maps.Copy(w, all(false, "manageUsers", "archive", "share"))
 				check(t, b.documentAbilities(user, doc), w)
 			})
 		}
 
 		t.Run("should allow write permissions for admin", func(t *testing.T) {
 			b, user, doc := withDocumentMembership(t, nil, policy.RoleAdmin, readWrite)
-			w := want{"manageUsers": true, "archive": true, "share": false}
-			for action, allowed := range readWriteAbilities {
-				w[action] = allowed
-			}
+			w := maps.Clone(readWriteAbilities)
+			maps.Copy(w, want{"manageUsers": true, "archive": true, "share": false})
 			check(t, b.documentAbilities(user, doc), w)
 		})
 	})
@@ -354,11 +348,10 @@ func TestDocumentPolicyCases(t *testing.T) {
 
 		t.Run("should allow the owner full access", func(t *testing.T) {
 			b, _, owner, doc := personal(t)
-			w := all(true, "read", "update", "move", "archive", "delete", "share", "manageUsers")
-			for _, action := range []string{"unpublish", "updateInsights", "pin", "unpin", "pinToHome"} {
-				w[action] = false
-			}
-			check(t, b.documentAbilities(owner, doc), w)
+			check(t, b.documentAbilities(owner, doc), split(
+				[]string{"read", "update", "move", "archive", "delete", "share", "manageUsers"},
+				[]string{"unpublish", "updateInsights", "pin", "unpin", "pinToHome"},
+			))
 		})
 
 		t.Run("should allow nothing for a workspace admin", func(t *testing.T) {
@@ -378,9 +371,7 @@ func TestDocumentPolicyCases(t *testing.T) {
 		// from its owner.
 		grant := func(b *builder, team, owner, doc *core.Record, role, permission string) *core.Record {
 			user := b.user(team, role)
-			testutil.Save(b.t, b.app, "user_permissions", map[string]any{
-				"documentId": doc.Id, "userId": user.Id, "permission": permission, "createdById": owner.Id,
-			})
+			b.grant("documentId", doc, user, owner, permission)
 			return user
 		}
 

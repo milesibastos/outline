@@ -4,6 +4,7 @@ package policy_test
 // Node cases.
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -30,9 +31,7 @@ func TestCollectionPolicyCases(t *testing.T) {
 		team := b.team(nil)
 		user := b.user(team, role)
 		data := map[string]any{"permission": permission}
-		for k, v := range extra {
-			data[k] = v
-		}
+		maps.Copy(data, extra)
 		c := b.collection(team, nil, data)
 		if membership != "" {
 			b.membership("outlineCollectionId", c, user, membership)
@@ -212,57 +211,53 @@ func TestCollectionPolicyCases(t *testing.T) {
 	})
 
 	t.Run("personal collection", func(t *testing.T) {
-		personal := func(t *testing.T) (*builder, *policyTeam) {
-			b := build(t, app)
-			team := b.team(map[string]any{"personalDocs": true})
-			owner := b.user(team, policy.RoleMember)
-			return b, &policyTeam{team: team, owner: owner, collection: b.personalCollection(owner)}
+		// personal builds a member's personal collection.
+		personal := func(t *testing.T) (b *builder, team, owner, c *core.Record) {
+			b = build(t, app)
+			team = b.team(map[string]any{"personalDocs": true})
+			owner = b.user(team, policy.RoleMember)
+			return b, team, owner, b.personalCollection(owner)
 		}
 
 		t.Run("should allow the owner to use but not share or remove it", func(t *testing.T) {
-			b, p := personal(t)
-			w := all(true, "read", "readDocument", "createDocument", "updateDocument", "update", "export", "shareDocument")
-			for _, action := range []string{"share", "star", "unstar", "createTemplate", "manageTemplate",
-				"manageUsers", "duplicate", "archive", "delete", "move"} {
-				w[action] = false
-			}
-			check(t, b.collectionAbilities(p.owner, p.collection), w)
+			b, _, owner, c := personal(t)
+			check(t, b.collectionAbilities(owner, c), split(
+				[]string{"read", "readDocument", "createDocument", "updateDocument", "update", "export", "shareDocument"},
+				[]string{"share", "star", "unstar", "createTemplate", "manageTemplate", "manageUsers", "duplicate", "archive", "delete", "move"},
+			))
 		})
 
 		t.Run("should allow nothing for a workspace admin", func(t *testing.T) {
-			b, p := personal(t)
-			checkNothing(t, b.collectionAbilities(b.user(p.team, policy.RoleAdmin), p.collection))
+			b, team, _, c := personal(t)
+			checkNothing(t, b.collectionAbilities(b.user(team, policy.RoleAdmin), c))
 		})
 
 		t.Run("should allow nothing for a workspace admin with a membership", func(t *testing.T) {
-			b, p := personal(t)
-			admin := b.user(p.team, policy.RoleAdmin)
-			testutil.Save(t, app, "user_permissions", map[string]any{
-				"outlineCollectionId": p.collection.Id, "userId": admin.Id,
-				"permission": manage, "createdById": p.owner.Id,
-			})
-			checkNothing(t, b.collectionAbilities(admin, p.collection))
+			b, team, owner, c := personal(t)
+			admin := b.user(team, policy.RoleAdmin)
+			b.grant("outlineCollectionId", c, admin, owner, manage)
+			checkNothing(t, b.collectionAbilities(admin, c))
 		})
 
 		t.Run("should allow nothing for another member", func(t *testing.T) {
-			b, p := personal(t)
-			checkNothing(t, b.collectionAbilities(b.user(p.team, policy.RoleMember), p.collection))
+			b, team, _, c := personal(t)
+			checkNothing(t, b.collectionAbilities(b.user(team, policy.RoleMember), c))
 		})
 
 		t.Run("should be read-only when personal documents are turned off", func(t *testing.T) {
-			b, p := personal(t)
-			b.setPreference(p.team, "personalDocs", false)
-			check(t, b.collectionAbilities(p.owner, p.collection), want{
+			b, team, owner, c := personal(t)
+			b.setPreference(team, "personalDocs", false)
+			check(t, b.collectionAbilities(owner, c), want{
 				"read": true, "readDocument": true,
 				"createDocument": false, "updateDocument": false, "createTemplate": false,
 			})
 		})
 
 		t.Run("should become an ordinary private collection without an owner", func(t *testing.T) {
-			b, p := personal(t)
-			admin := b.user(p.team, policy.RoleAdmin)
-			testutil.Set(t, app, p.collection, "ownerId", "")
-			check(t, b.collectionAbilities(admin, p.collection), want{
+			b, team, _, c := personal(t)
+			admin := b.user(team, policy.RoleAdmin)
+			testutil.Set(t, app, c, "ownerId", "")
+			check(t, b.collectionAbilities(admin, c), want{
 				"read": true, "update": true, "manageUsers": true, "readDocument": false,
 			})
 		})
@@ -284,10 +279,4 @@ func TestCollectionPolicyCases(t *testing.T) {
 			}
 		})
 	})
-}
-
-// policyTeam is a workspace with personal documents on and a member's
-// personal collection.
-type policyTeam struct {
-	team, owner, collection *core.Record
 }

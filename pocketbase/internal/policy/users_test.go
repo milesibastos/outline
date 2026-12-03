@@ -18,11 +18,7 @@ func TestUserPolicyCases(t *testing.T) {
 	// the actor reads the member's email, or their own when self is set.
 	readEmail := func(t *testing.T, display, role string, self bool) bool {
 		b := build(t, app)
-		var prefs map[string]any
-		if display != "" {
-			prefs = map[string]any{"emailDisplay": display}
-		}
-		team := b.team(prefs)
+		team := teamWithDisplay(b, display)
 		actor := b.user(team, role)
 		target := b.user(team, policy.RoleMember)
 		if self {
@@ -67,7 +63,7 @@ func TestUserPolicyCases(t *testing.T) {
 	})
 
 	t.Run("readEmail on team", func(t *testing.T) {
-		onTeam := func(b *builder, team, user *core.Record) map[string]policy.Ability {
+		onTeam := func(team, user *core.Record) map[string]policy.Ability {
 			return policy.TeamPolicy(policy.NewActor(user, team), false).Abilities
 		}
 		for _, c := range []struct {
@@ -82,21 +78,26 @@ func TestUserPolicyCases(t *testing.T) {
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				b := build(t, app)
-				var prefs map[string]any
-				if c.display != "" {
-					prefs = map[string]any{"emailDisplay": c.display}
-				}
-				team := b.team(prefs)
-				check(t, onTeam(b, team, b.user(team, c.role)), want{"readEmail": c.want})
+				team := teamWithDisplay(b, c.display)
+				check(t, onTeam(team, b.user(team, c.role)), want{"readEmail": c.want})
 			})
 		}
 
 		t.Run("should NOT allow users from a different team", func(t *testing.T) {
 			b := build(t, app)
 			team := b.team(nil)
-			check(t, onTeam(b, team, b.user(b.team(nil), policy.RoleMember)), want{"readEmail": false})
+			check(t, onTeam(team, b.user(b.team(nil), policy.RoleMember)), want{"readEmail": false})
 		})
 	})
+}
+
+// teamWithDisplay builds a team with the emailDisplay preference, unset
+// when display is empty.
+func teamWithDisplay(b *builder, display string) *core.Record {
+	if display == "" {
+		return b.team(nil)
+	}
+	return b.team(map[string]any{"emailDisplay": display})
 }
 
 func TestUserAbilities(t *testing.T) {

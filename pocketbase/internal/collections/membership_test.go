@@ -17,19 +17,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-// concurrently runs each function in its own goroutine and waits for all.
-func concurrently(fns ...func()) {
-	var wg sync.WaitGroup
-	for _, fn := range fns {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			fn()
-		}()
-	}
-	wg.Wait()
-}
-
 // grantConcurrently saves two memberships of the same member and scope at
 // once, with different permissions, each in its own transaction, as two
 // requests would.
@@ -44,7 +31,10 @@ func grantConcurrently(t *testing.T, app core.App, k collections.MemberKind, s c
 			})
 		}
 	}
-	concurrently(grant(0, "read"), grant(1, "read_write"))
+	var wg sync.WaitGroup
+	wg.Go(grant(0, "read"))
+	wg.Go(grant(1, "read_write"))
+	wg.Wait()
 	for _, err := range errs {
 		if err != nil {
 			t.Fatal(err)
@@ -53,9 +43,10 @@ func grantConcurrently(t *testing.T, app core.App, k collections.MemberKind, s c
 }
 
 func TestUserMembershipCases(t *testing.T) {
+	f := setup(t)
+
 	t.Run("events", func(t *testing.T) {
 		t.Run("should derive the event teamId from the document when the context has no authenticated user", func(t *testing.T) {
-			f := setup(t)
 			c := testutil.Collection(t, f.app, f.admin, "Open", "read_write")
 			doc := testutil.Document(t, f.app, c, f.admin, "Doc", nil)
 			if _, err := collections.SaveMembership(context.Background(), f.app, collections.UserMember,
@@ -74,7 +65,6 @@ func TestUserMembershipCases(t *testing.T) {
 
 	t.Run("withCollection scope", func(t *testing.T) {
 		t.Run("should return the collection", func(t *testing.T) {
-			f := setup(t)
 			c := testutil.Collection(t, f.app, f.admin, "Open", "read_write")
 			testutil.Save(t, f.app, "user_permissions", map[string]any{
 				"outlineCollectionId": c.Id, "userId": f.member.Id, "permission": "read", "createdById": f.member.Id,
@@ -85,26 +75,25 @@ func TestUserMembershipCases(t *testing.T) {
 
 	t.Run("validateLastAdminPermission", func(t *testing.T) {
 		t.Run("should not allow the last user and group manager to be removed concurrently", func(t *testing.T) {
-			f := setup(t)
-			member := f.as(t, f.member)
-
 			// The collection's creator is its only user manager, and a group
-			// manages it too.
-			c := f.create(t, member, map[string]any{"name": "Managed"})
+			// manages it too. A workspace admin removes both, so that neither
+			// request loses its authorization to the other.
+			c := f.create(t, f.as(t, f.member), map[string]any{"name": "Managed"})
+			admin := f.as(t, f.admin)
 			group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Managers", "teamId": f.team.Id, "createdById": f.admin.Id})
 			testutil.Save(t, f.app, "group_permissions", map[string]any{
 				"outlineCollectionId": c["id"], "groupId": group.Id, "permission": "admin", "createdById": f.member.Id,
 			})
 
 			var removeUser, removeGroup testutil.Response
-			concurrently(
-				func() {
-					removeUser = member.Post("/api/collections.remove_user", map[string]any{"id": c["id"], "userId": f.member.Id})
-				},
-				func() {
-					removeGroup = member.Post("/api/collections.remove_group", map[string]any{"id": c["id"], "groupId": group.Id})
-				},
-			)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				removeUser = admin.Post("/api/collections.remove_user", map[string]any{"id": c["id"], "userId": f.member.Id})
+			})
+			wg.Go(func() {
+				removeGroup = admin.Post("/api/collections.remove_group", map[string]any{"id": c["id"], "groupId": group.Id})
+			})
+			wg.Wait()
 
 			// Whichever goes first, the other is refused.
 			statuses := []int{removeUser.Code, removeGroup.Code}
@@ -126,7 +115,6 @@ func TestUserMembershipCases(t *testing.T) {
 
 	t.Run("findOneForUpdate", func(t *testing.T) {
 		t.Run("should create one membership for concurrent grants", func(t *testing.T) {
-			f := setup(t)
 			c := testutil.Collection(t, f.app, f.admin, "Open", "read_write")
 			grantConcurrently(t, f.app, collections.UserMember, collections.CollectionScope(c.Id), f.member.Id, f.member.Id)
 			if n := testutil.Count(t, f.app, "user_permissions", dbx.HashExp{"outlineCollectionId": c.Id, "userId": f.member.Id}); n != 1 {
@@ -137,9 +125,10 @@ func TestUserMembershipCases(t *testing.T) {
 }
 
 func TestGroupMembershipCases(t *testing.T) {
+	f := setup(t)
+
 	t.Run("withCollection scope", func(t *testing.T) {
 		t.Run("should return the collection", func(t *testing.T) {
-			f := setup(t)
 			c := testutil.Collection(t, f.app, f.admin, "Open", "read_write")
 			group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Group", "teamId": f.team.Id, "createdById": f.admin.Id})
 			testutil.Save(t, f.app, "group_permissions", map[string]any{
@@ -151,7 +140,6 @@ func TestGroupMembershipCases(t *testing.T) {
 
 	t.Run("findOneForUpdate", func(t *testing.T) {
 		t.Run("should create one membership for concurrent grants", func(t *testing.T) {
-			f := setup(t)
 			c := testutil.Collection(t, f.app, f.admin, "Open", "read_write")
 			doc := testutil.Document(t, f.app, c, f.admin, "Doc", nil)
 			group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Group", "teamId": f.team.Id, "createdById": f.admin.Id})
