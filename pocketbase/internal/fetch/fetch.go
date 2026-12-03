@@ -77,6 +77,36 @@ func IsBlocked(err error) bool {
 	return errors.As(err, &blocked)
 }
 
+// CheckURL is validateUrlNotPrivate: it fails when the URL's host is, or
+// resolves to any, address that is not allowed, with the Node server's
+// message. ALLOWED_PRIVATE_IP_ADDRESSES allows private ones. cloudHosted
+// leaves out the hint to set it.
+func CheckURL(ctx context.Context, raw string, cloudHosted bool) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	host := u.Hostname()
+	f := &filter{allow: parsePrefixes(splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))), resolver: net.DefaultResolver}
+	err = f.checkHost(ctx, host)
+	var blocked *BlockedAddressError
+	switch {
+	case err == nil:
+		return nil
+	case !errors.As(err, &blocked):
+		return fmt.Errorf("DNS lookup for %s failed.", host)
+	}
+	msg := "DNS lookup " + blocked.Address.String()
+	if _, literal := netip.ParseAddr(host); literal != nil {
+		msg += " (" + host + ")"
+	}
+	msg += " is not allowed."
+	if !cloudHosted {
+		msg += " To allow this request, add the IP address or CIDR range to the ALLOWED_PRIVATE_IP_ADDRESSES environment variable."
+	}
+	return errors.New(msg)
+}
+
 // NewClient returns an http.Client that filters the addresses it connects
 // to. Requests without a User-Agent header get the Node server's
 // outlineUserAgent ("Outline-", which Node follows with a version when set).

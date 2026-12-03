@@ -15,6 +15,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/revisions"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -44,6 +45,8 @@ func (p *published) names() []string {
 	return out
 }
 
+var testFiles = files.Config{SecretKey: "secret", URL: "https://outline.test", KeyPrefix: "outline"}
+
 type fixture struct {
 	app     core.App
 	handler http.Handler
@@ -60,7 +63,7 @@ func setup(t *testing.T) *fixture {
 	app := testutil.App(t)
 	stub := &content.Stub{}
 	pub := &published{}
-	deps := service.Deps{Content: stub, Collab: stub, Events: pub}.WithDefaults(app)
+	deps := service.Deps{Content: stub, Collab: stub, Events: pub, Files: &testFiles}.WithDefaults(app)
 	revisions.Register(app, deps)
 	f := &fixture{app: app, pub: pub}
 	f.team = testutil.Team(t, app, "Acme")

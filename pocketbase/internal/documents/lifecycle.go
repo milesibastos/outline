@@ -220,6 +220,12 @@ func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 	return tx.SaveWithContext(r.Audited(event), d.Record)
 }
 
+// Destroy is Document.destroyWithCtx for work outside the documents
+// endpoints, such as deleting an import: see destroy.
+func Destroy(r *service.Request, tx core.App, d *core.Record) error {
+	return destroy(r, tx, &policy.Document{Record: d})
+}
+
 // --- documents.unpublish ---------------------------------------------------
 
 func (h *handlers) unpublish(r *service.Request, b api.Body) error {
@@ -711,6 +717,14 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 	return moved, changed, tx.SaveWithContext(r.Audited(event), d)
 }
 
+// Move is documentMover for work outside the documents endpoints, such as
+// deleting an import: the document, with its subtree, goes last under
+// parentID (or at the root) of the collection c. See move.
+func Move(r *service.Request, tx core.App, d, c *core.Record, parentID string) error {
+	_, _, err := move(r, tx, d, c, parentID, nil)
+	return err
+}
+
 // publish is Document.publish for a draft: it joins the structure of the
 // collection c at index (appended when nil), under its parent when the
 // parent is in c, and gets the parent's memberships. The caller saves it.
@@ -743,7 +757,7 @@ func publish(r *service.Request, tx core.App, d, c *core.Record, index *int) err
 		}
 	}
 	if parentID != "" {
-		if err := copyMemberships(r.Ctx, tx, parentID, d.Id); err != nil {
+		if err := CopyMemberships(r.Ctx, tx, parentID, d.Id); err != nil {
 			return err
 		}
 	}

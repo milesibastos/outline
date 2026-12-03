@@ -620,10 +620,5 @@ func publish(t *testing.T, app core.App, q *jobs.Queue, ev events.Event) {
 	if err := q.Publish(app, ev); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if n, _ := app.CountRecords(jobs.Collection); n == 0 {
-			return
-		}
-	}
-	t.Fatal("the processors did not finish")
+	testutil.WaitForJobs(t, app)
 }
