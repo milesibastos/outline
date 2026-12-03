@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -157,7 +158,7 @@ func (h *handlers) subscribe(r *service.Request, b api.Body) error {
 			sub.Set("shareId", ps.share.Id)
 			sub.Set("documentId", documentID)
 			sub.Set("emailFingerprint", fingerprint)
-			sub.Set("ipAddress", r.E.RealIP())
+			sub.Set("ipAddress", reqctx.NormalizeIP(r.E.RealIP()))
 		case err != nil:
 			return err
 		case !sub.GetDateTime("unsubscribedAt").IsZero():

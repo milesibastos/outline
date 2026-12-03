@@ -23,7 +23,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -31,6 +30,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
@@ -78,11 +78,11 @@ type Config struct {
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv() Config {
 	return Config{
-		ClientID:          cmp.Or(os.Getenv("SLACK_CLIENT_ID"), os.Getenv("SLACK_KEY")),
-		ClientSecret:      cmp.Or(os.Getenv("SLACK_CLIENT_SECRET"), os.Getenv("SLACK_SECRET")),
-		VerificationToken: os.Getenv("SLACK_VERIFICATION_TOKEN"),
+		ClientID:          cmp.Or(env.Get("SLACK_CLIENT_ID"), env.Get("SLACK_KEY")),
+		ClientSecret:      cmp.Or(env.Get("SLACK_CLIENT_SECRET"), env.Get("SLACK_SECRET")),
+		VerificationToken: env.Get("SLACK_VERIFICATION_TOKEN"),
 		MessageActions:    envBool("SLACK_MESSAGE_ACTIONS"),
-		AppName:           os.Getenv("APP_NAME"),
+		AppName:           env.Get("APP_NAME"),
 		SummaryDelay:      5 * time.Second,
 		Translator:        mail.TranslatorFromEnv(),
 	}
@@ -104,7 +104,7 @@ func Register(app core.App, deps service.Deps, q *jobs.Queue, cfg Config) {
 // variable is not set or not JSON.
 func envBool(name string) bool {
 	var v any
-	if s := os.Getenv(name); s == "" || json.Unmarshal([]byte(s), &v) != nil {
+	if s := env.Get(name); s == "" || json.Unmarshal([]byte(s), &v) != nil {
 		return false
 	}
 	switch v := v.(type) {

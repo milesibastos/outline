@@ -179,7 +179,7 @@ func TestAuthenticate(t *testing.T) {
 	}
 
 	// A session token opens collaboration too, as in the Node server.
-	session, _ := auth.NewSessionToken(e.editorAccount, e.team.Id)
+	session, _ := auth.NewSessionToken(e.editorAccount, e.team.Id, "")
 	if status, _ := e.post("collaboration.authenticate", map[string]any{"token": session, "documentId": e.doc.Id}, secret); status != http.StatusOK {
 		t.Fatalf("session token: status %d", status)
 	}
