@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // Ports "should create the personal collection for the personal
@@ -126,5 +128,35 @@ func TestImportIntoPersonalCollection(t *testing.T) {
 	f.as(t, f.viewer).PostMultipart("/api/documents.import", map[string]string{"collectionId": "personal"}, markdownFile("markdown.md")).Expect(t, http.StatusForbidden)
 	if n := f.count(t, "collections", dbx.HashExp{"ownerId": f.viewer.Id}); n != 0 {
 		t.Fatalf("%d personal collections for the viewer", n)
+	}
+}
+
+// Ports "should include the owner for the owner and collaborators" of
+// describe("personal collection lists") in
+// server/routes/api/collections/collections.test.ts.
+func TestPersonalDocumentOwner(t *testing.T) {
+	f := setup(t)
+	f.team.Set("preferences", map[string]any{"personalDocs": true})
+	if err := f.app.Save(f.team); err != nil {
+		t.Fatal(err)
+	}
+	owner := f.as(t, f.member)
+	root := owner.Post("/api/documents.create", map[string]any{"collectionId": "personal", "title": "Root", "publish": true}).Expect(t, http.StatusOK).Data()
+	nested := owner.Post("/api/documents.create", map[string]any{"collectionId": "personal", "parentDocumentId": root["id"], "title": "Nested", "publish": true}).Expect(t, http.StatusOK).Data()
+	testutil.Save(t, f.app, "user_permissions", map[string]any{
+		"documentId": root["id"], "userId": f.other.Id, "permission": "read", "createdById": f.member.Id,
+	})
+
+	for key, user := range map[string]*core.Record{"owner": f.member, "collaborator": f.other} {
+		data := f.as(t, user).Post("/api/documents.info", map[string]any{"id": nested["id"]}).Expect(t, http.StatusOK).Data()
+		if data["ownerId"] != f.member.Id {
+			t.Errorf("%s: ownerId %v", key, data["ownerId"])
+		}
+	}
+
+	public := f.doc(t, f.open, f.member, "Public", nil)
+	data := owner.Post("/api/documents.info", map[string]any{"id": public.Id}).Expect(t, http.StatusOK).Data()
+	if v, ok := data["ownerId"]; !ok || v != nil {
+		t.Errorf("public document ownerId %v (present %v)", v, ok)
 	}
 }
