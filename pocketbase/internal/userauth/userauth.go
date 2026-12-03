@@ -22,10 +22,16 @@ func RefreshToken(rec *core.Record, secretKey string) (string, error) {
 
 // SetTokens sets the authentication's tokens, encrypted. Providers often
 // return a refresh token only when the person first consents, so an empty
-// refresh token keeps the stored one.
+// refresh token keeps the stored one, encrypted again under secretKey. A
+// stored refresh token that no longer decrypts (SECRET_KEY changed) could
+// never be used, so it is dropped rather than kept.
 func SetTokens(rec *core.Record, secretKey, accessToken, refreshToken string) {
 	rec.Set("accessToken", vault.EncryptToken(secretKey, accessToken))
-	if refreshToken != "" {
-		rec.Set("refreshToken", vault.EncryptToken(secretKey, refreshToken))
+	if refreshToken == "" {
+		stored, err := RefreshToken(rec, secretKey)
+		if err == nil {
+			refreshToken = stored
+		}
 	}
+	rec.Set("refreshToken", vault.EncryptToken(secretKey, refreshToken))
 }

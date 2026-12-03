@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrKey is returned when SECRET_KEY is not 32 bytes of hex.
@@ -124,6 +125,7 @@ func EncryptToken(secretKey, token string) string {
 	if token == "" {
 		return token
 	}
+
 	// A string always encodes, so the key is all that can fail.
 	encrypted, err := Encrypt(secretKey, token)
 	if err != nil {
@@ -135,15 +137,27 @@ func EncryptToken(secretKey, token string) string {
 // DecryptToken reads a column EncryptToken wrote. A value that is not
 // encrypted text, or any value without a usable SECRET_KEY, is returned as
 // it is: it was written in plain text, before tokens were encrypted or
-// without SECRET_KEY. Encrypted text that does not decrypt is ErrBadDecrypt,
-// so it is never sent anywhere as a token.
+// without SECRET_KEY. Hex digits alone are plain text too, though they are
+// also valid base64: opaque tokens often look like that (GitLab's are 64 hex
+// digits), while the base64 of an IV and ciphertext practically never does.
+// Encrypted text that does not decrypt is ErrBadDecrypt, so it is never sent
+// anywhere as a token.
 func DecryptToken(secretKey, stored string) (string, error) {
 	var token string
 	switch err := Decrypt(secretKey, stored, &token); {
-	case stored == "" || errors.Is(err, ErrKey) || errors.Is(err, ErrMalformed):
+	case stored == "" || errors.Is(err, ErrKey) || errors.Is(err, ErrMalformed) || isHex(stored):
 		return stored, nil
-	case err != nil:
+	case errors.Is(err, ErrBadDecrypt):
 		return "", err
+	case err != nil:
+		// Under another key, about one value in 256 still ends in valid
+		// padding and only fails to decode: the key changed all the same.
+		return "", fmt.Errorf("%w: %w", ErrBadDecrypt, err)
 	}
 	return token, nil
+}
+
+// isHex reports whether s is made of hex digits only.
+func isHex(s string) bool {
+	return strings.Trim(s, "0123456789abcdefABCDEF") == ""
 }

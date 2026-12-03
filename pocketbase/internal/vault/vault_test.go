@@ -1,6 +1,7 @@
 package vault_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -86,7 +87,14 @@ func TestTokens(t *testing.T) {
 	if got, err := vault.DecryptToken(key, "plain-token"); got != "plain-token" || err != nil {
 		t.Fatalf("plain text read as %q, %v", got, err)
 	}
-	if got, err := vault.DecryptToken(strings.Repeat("ab", 32), enc); got != "" || err != vault.ErrBadDecrypt {
+
+	// 64 hex digits (a GitLab token) are valid base64 of 48 bytes, the
+	// shape of encrypted text, but still plain text.
+	hexToken := strings.Repeat("de6780bc", 8)
+	if got, err := vault.DecryptToken(key, hexToken); got != hexToken || err != nil {
+		t.Fatalf("hex token read as %q, %v", got, err)
+	}
+	if got, err := vault.DecryptToken(strings.Repeat("ab", 32), enc); got != "" || !errors.Is(err, vault.ErrBadDecrypt) {
 		t.Fatalf("decrypted with another key: %q, %v", got, err)
 	}
 }

@@ -247,6 +247,7 @@ func TestSSOTokensAreEncrypted(t *testing.T) {
 			t.Fatal("signed out with encrypted tokens")
 		}
 	}
+
 	// tokens reads the stored tokens, which must not be plain text.
 	tokens := func() (access, refresh string) {
 		t.Helper()
@@ -287,6 +288,7 @@ func TestSSOTokensAreEncrypted(t *testing.T) {
 
 func TestValidateSSOAccessKeepsAccessWhenTokensDoNotDecrypt(t *testing.T) {
 	e := setupSSOWith(t, auth.Config{SecretKey: testKey}, "")
+
 	// Encrypted under another SECRET_KEY: never sent to the provider, nor
 	// taken for a revoked access.
 	other := strings.Repeat("ab", 32)
@@ -301,20 +303,57 @@ func TestValidateSSOAccessKeepsAccessWhenTokensDoNotDecrypt(t *testing.T) {
 	}
 }
 
-func TestValidateSSOAccessKeepsAccessWhenTheClientIsRefused(t *testing.T) {
+func TestValidateSSOAccessRefreshesAnAccessTokenThatDoesNotDecrypt(t *testing.T) {
+	e := setupSSOWith(t, auth.Config{SecretKey: testKey}, "refresh-1")
+
+	// The access token is not needed when it is about to be replaced.
+	other := strings.Repeat("ab", 32)
+	e.set(map[string]any{"accessToken": vault.EncryptToken(other, "token")})
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
+
+	if err := e.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if access, err := vault.DecryptToken(testKey, e.authentication().GetString("accessToken")); access != "refreshed-refresh-1" || err != nil {
+		t.Fatalf("access token %q, %v", access, err)
+	}
+	if e.queue.Events.Has("users.signout") {
+		t.Fatal("signed out")
+	}
+}
+
+func TestValidateSSOAccessRevokesWhenTheClientIsRefused(t *testing.T) {
 	e := setupSSO(t, "refresh-1")
 	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
 	e.idp.mu.Lock()
 	e.idp.rejectClient = true
 	e.idp.mu.Unlock()
 
-	// A refused client secret is this server's misconfiguration: the task
-	// fails, to be retried, and nobody is signed out.
-	if err := e.validate(); err == nil || !strings.Contains(err.Error(), "invalid_client") {
+	// As in Node, any refusal of the refresh with a JSON body revokes
+	// access, invalid_client included.
+	if err := e.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !e.queue.Events.Has("users.signout") {
+		t.Fatal("not signed out after the provider refused the refresh")
+	}
+}
+
+func TestValidateSSOAccessRetriesARefusalWithoutJSON(t *testing.T) {
+	e := setupSSO(t, "refresh-1")
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
+	e.idp.mu.Lock()
+	e.idp.failBody = "<html>Bad Gateway</html>"
+	e.idp.mu.Unlock()
+	e.failIdP("/token", http.StatusBadRequest)
+
+	// Node's response.json() fails before the status is read, so the task
+	// is retried and nobody is signed out.
+	if err := e.validate(); err == nil || !strings.Contains(err.Error(), "without JSON") {
 		t.Fatalf("validate: %v", err)
 	}
 	if e.queue.Events.Has("users.signout") {
-		t.Fatal("signed out after the provider refused the client")
+		t.Fatal("signed out after a refusal without JSON")
 	}
 	if status, _ := e.b.info(); status != http.StatusOK {
 		t.Fatalf("auth.info: %d", status)

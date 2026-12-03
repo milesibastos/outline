@@ -225,31 +225,44 @@ func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *
 // an access token that expires within five minutes is exchanged with the
 // refresh token, when there is one. The new tokens are saved right away, as
 // the provider may have rotated the refresh token. It returns the access
-// token to use.
+// token to use. The stored access token is only read when it is not
+// replaced, so a refresh can stand in for one that does not decrypt.
 func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, cfg Config, client *oauthClient, a *core.Record) (string, error) {
-	accessToken, err := userauth.AccessToken(a, cfg.SecretKey)
-	if err != nil {
-		return "", err
-	}
-
 	// Some providers send no expiry, in which case the token cannot be
 	// refreshed and is assumed valid until signed out.
 	expiresAt := a.GetDateTime("expiresAt")
 	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) {
-		return accessToken, nil
+		return userauth.AccessToken(a, cfg.SecretKey)
 	}
 	refreshToken, err := userauth.RefreshToken(a, cfg.SecretKey)
-	if err != nil || refreshToken == "" {
-		return accessToken, err
+	if err != nil {
+		return "", err
+	}
+	if refreshToken == "" {
+		return userauth.AccessToken(a, cfg.SecretKey)
 	}
 	app.Logger().Info("Refreshing expiring access token", "id", a.Id, "userId", a.GetString("userId"))
 	token, err := client.rotateToken(ctx, refreshToken)
 	if err != nil {
 		return "", err
 	}
-	userauth.SetTokens(a, cfg.SecretKey, token.AccessToken, token.RefreshToken)
-	a.Set("expiresAt", token.Expiry)
-	if err := app.Save(a); err != nil {
+
+	// The tokens are saved on the record as it is now: saving a would put
+	// back the fields it was read with (the provider, the scopes) over a
+	// sign-in made while the provider was asked.
+	err = app.RunInTransaction(func(tx core.App) error {
+		current, err := tx.FindRecordById("user_authentications", a.Id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		userauth.SetTokens(current, cfg.SecretKey, token.AccessToken, token.RefreshToken)
+		current.Set("expiresAt", token.Expiry)
+		return tx.Save(current)
+	})
+	if err != nil {
 		return "", err
 	}
 	app.Logger().Info("Successfully refreshed expired access token", "id", a.Id, "userId", a.GetString("userId"))
@@ -333,11 +346,10 @@ func (c *oauthClient) userInfo(ctx context.Context, accessToken string) error {
 
 // rotateToken is OAuthClient.rotateToken: it exchanges the refresh token for
 // a new access token. The refresh token is kept when the provider returns
-// none. Only invalid_grant (RFC 6749 section 5.2), or an error status
-// without an OAuth error, is errAccessRevoked: the other OAuth errors are
-// about this server's request or client registration (eg invalid_client
-// after a client secret rotation), errors to retry that say nothing about
-// the person's access.
+// none. As in Node, an error status with a JSON body is errAccessRevoked,
+// whatever its OAuth error (invalid_client included), while one whose body
+// is not JSON is an error to retry, as Node's response.json() fails first.
+// An outage (providerStatus) is an error to retry too.
 func (c *oauthClient) rotateToken(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, ssoHTTPClient)
 	token, err := c.config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
@@ -345,18 +357,21 @@ func (c *oauthClient) rotateToken(ctx context.Context, refreshToken string) (*oa
 	if !errors.As(err, &retrieveErr) || retrieveErr.Response == nil {
 		return token, err
 	}
-	switch retrieveErr.ErrorCode {
-	case "":
-		if statusErr := providerStatus(retrieveErr.Response); statusErr != nil {
-			return nil, statusErr
-		}
+	statusErr := providerStatus(retrieveErr.Response)
+	switch {
+	case statusErr == nil && retrieveErr.ErrorCode == "":
 		return nil, err
-	case "invalid_grant":
+	case statusErr == nil:
+		// Some servers answer a refused refresh with a success status and
+		// an OAuth error in the body.
 		return nil, errAccessRevoked
-	default:
-		return nil, fmt.Errorf("%s refused the refresh (%s), check the client's configuration: %w",
-			c.config.Endpoint.TokenURL, retrieveErr.ErrorCode, err)
+	case !errors.Is(statusErr, errAccessRevoked):
+		return nil, statusErr
+	case !json.Valid(retrieveErr.Body):
+		return nil, fmt.Errorf("%s answered %d without JSON: %w",
+			c.config.Endpoint.TokenURL, retrieveErr.Response.StatusCode, err)
 	}
+	return nil, errAccessRevoked
 }
 
 // providerStatus turns a provider's error status into an error. The Node
