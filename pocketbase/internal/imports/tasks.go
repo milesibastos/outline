@@ -6,6 +6,7 @@ package imports
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -235,9 +236,12 @@ func finished(imp *core.Record) bool {
 // perform is APIImportTask.perform.
 func (r *runner) perform(ctx context.Context, app core.App, taskID string) error {
 	task, err := app.FindRecordById(TasksCollection, taskID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		// The task went with its import.
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	imp, err := records.FindByPk(app, Collection, task.GetString("importId"), false)
 	if err != nil || imp == nil {
@@ -266,9 +270,14 @@ func (r *runner) perform(ctx context.Context, app core.App, taskID string) error
 	if err == nil {
 		return nil
 	}
-	task.Set("error", truncateWithEllipsis(err.Error(), maxErrorLength))
-	if saveErr := app.Save(task); saveErr != nil {
-		app.Logger().Error("Failed to save an import task's error", "importTaskId", taskID, "error", saveErr)
+
+	// The task is read again, as processTask changes it in a transaction
+	// that may have rolled back: only the error is recorded.
+	if failed, findErr := app.FindRecordById(TasksCollection, taskID); findErr == nil {
+		failed.Set("error", truncateWithEllipsis(err.Error(), maxErrorLength))
+		if saveErr := app.Save(failed); saveErr != nil {
+			app.Logger().Error("Failed to save an import task's error", "importTaskId", taskID, "error", saveErr)
+		}
 	}
 
 	// The task runs again, and stops at once, as its import has failed.
@@ -292,8 +301,11 @@ func nonRetryable(err error) bool {
 func (r *runner) taskFailed(app core.App, taskID string) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		task, err := tx.FindRecordById(TasksCollection, taskID)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil
+		}
+		if err != nil {
+			return err
 		}
 		imp, err := records.FindByPk(tx, Collection, task.GetString("importId"), false)
 		if err != nil || imp == nil || finished(imp) {
@@ -341,9 +353,9 @@ func (r *runner) processTask(ctx context.Context, run *Run) error {
 		}
 	}
 
-	task, imp := run.Task, run.Import
+	task := run.Task
 	err = run.App.RunInTransaction(func(tx core.App) error {
-		if _, err := createTasks(tx, imp.Id, phasePage, out.Children); err != nil {
+		if _, err := createTasks(tx, run.Import.Id, phasePage, out.Children); err != nil {
 			return err
 		}
 		if out.Input != nil {
@@ -353,6 +365,13 @@ func (r *runner) processTask(ctx context.Context, run *Run) error {
 		task.Set("state", taskCompleted)
 		task.Set("error", "")
 		if err := tx.Save(task); err != nil {
+			return err
+		}
+
+		// The import is read again, as a save writes every field: a cancel
+		// or a delete committed while the task ran is kept.
+		imp, err := records.FindByPk(tx, Collection, run.Import.Id, true)
+		if err != nil || imp == nil {
 			return err
 		}
 		imp.Set("documentCount", imp.GetInt("documentCount")+len(out.Output))

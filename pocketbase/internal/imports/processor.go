@@ -101,11 +101,14 @@ func (r *runner) process(ctx context.Context, app core.App, ev events.Event) err
 	return nil
 }
 
-// processorFailed is ImportsProcessor.onFailed: the import is errored.
+// processorFailed is ImportsProcessor.onFailed: the import is errored,
+// unless it has ended already.
 func (r *runner) processorFailed(app core.App, ev events.Event) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		imp, err := records.FindByPk(tx, Collection, ev.ModelID, false)
-		if err != nil || imp == nil {
+
+		// A cancel, or an import that ended, keeps its outcome.
+		if err != nil || imp == nil || slices.Contains(policy.ImportTerminalStates, imp.GetString("state")) {
 			return err
 		}
 		imp.Set("state", policy.ImportErrored)
@@ -132,7 +135,9 @@ func (r *runner) loadActive(app core.App, id string) (*core.Record, error) {
 func (r *runner) onCreation(app core.App, id string) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		imp, err := r.loadActive(tx, id)
-		if err != nil || imp == nil {
+
+		// A job that runs again once its import started creates no tasks.
+		if err != nil || imp == nil || imp.GetString("state") != policy.ImportCreated {
 			return err
 		}
 		roots, err := rootItems(imp)
@@ -223,7 +228,9 @@ func resolveDestination(app core.App, imp *core.Record) (*destination, error) {
 // transaction would hold up every other change.
 func (r *runner) onProcessed(ctx context.Context, app core.App, id string) (*core.Record, error) {
 	imp, err := r.loadActive(app, id)
-	if err != nil || imp == nil {
+
+	// A job that runs again once its import completed saves nothing twice.
+	if err != nil || imp == nil || imp.GetString("state") != policy.ImportProcessed {
 		return nil, err
 	}
 	p, err := r.plan(ctx, app, imp)
@@ -233,7 +240,7 @@ func (r *runner) onProcessed(ctx context.Context, app core.App, id string) (*cor
 	var source *core.Record
 	err = app.RunInTransaction(func(tx core.App) error {
 		imp, err := r.loadActive(tx, id)
-		if err != nil || imp == nil {
+		if err != nil || imp == nil || imp.GetString("state") != policy.ImportProcessed {
 			return err
 		}
 		if err := p.save(tx, imp); err != nil {
@@ -542,7 +549,7 @@ func (pl *planner) mentionedID(externalID string) (string, error) {
 // user.
 func (pl *planner) author(out Output) (string, error) {
 	teamID := pl.imp.GetString("teamId")
-	find := func(key string, where dbx.HashExp) (string, bool, error) {
+	find := func(key string, where dbx.Expression) (string, bool, error) {
 		if id, ok := pl.users[key]; ok {
 			return id, id != "", nil
 		}
@@ -560,8 +567,10 @@ func (pl *planner) author(out Output) (string, error) {
 		}
 	}
 	if out.CreatedByEmail != "" {
+		// Emails are stored as the provider gave them, so they are compared
+		// ignoring case.
 		email := strings.ToLower(strings.TrimSpace(out.CreatedByEmail))
-		id, ok, err := find("email:"+email, dbx.HashExp{"email": email})
+		id, ok, err := find("email:"+email, dbx.NewExp("LOWER([[email]]) = {:email}", dbx.Params{"email": email}))
 		if err != nil || ok {
 			if ok && out.CreatedByID != "" {
 				pl.users["id:"+out.CreatedByID] = id
@@ -609,7 +618,7 @@ func (pl *planner) rewriteReferences(data content.Data) (content.Data, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizes := map[string]any{}
+	sizes := map[string]int{}
 	for _, a := range attachments {
 		sizes[a.Id] = a.GetInt("size")
 	}
@@ -639,6 +648,7 @@ func (pl *planner) rewriteReferences(data content.Data) (content.Data, error) {
 			attrs["type"] = mentionType
 		case "attachment":
 			if attrs != nil {
+				// An unknown attachment gets the node's default size, 0.
 				id, _ := attrs["id"].(string)
 				attrs["size"] = sizes[id]
 			}

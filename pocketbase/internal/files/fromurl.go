@@ -177,7 +177,7 @@ func isAbsoluteURL(s string) bool {
 // URL with a host that is not the server at baseURL, so an import can
 // download it, unlike a path within its archive.
 func Downloadable(baseURL, link string) bool {
-	if link == "" || urls.IsInternal(baseURL, link) {
+	if link == "" || urls.IsInternal(baseURL, escapeStrayPercents(link)) {
 		return false
 	}
 	if _, _, ok := parseBase64URL(link); ok {
@@ -234,7 +234,19 @@ func (h *handlers) uploadFromURL(ctx context.Context, rec *core.Record, rawURL s
 	}
 	rec.Set("size", len(content))
 	rec.Set("contentType", contentType)
-	return h.app.Save(rec)
+
+	// The attachment is read again, as a save writes every field: a change
+	// made while the file downloaded, such as an import moving it to its
+	// document, is kept.
+	return h.app.RunInTransaction(func(tx core.App) error {
+		stored, err := tx.FindRecordById(attachmentsCollection, rec.Id)
+		if err != nil {
+			return err
+		}
+		stored.Set("size", len(content))
+		stored.Set("contentType", contentType)
+		return tx.Save(stored)
+	})
 }
 
 // fetchFile is the part of storeFromUrl both uploads share: the content of

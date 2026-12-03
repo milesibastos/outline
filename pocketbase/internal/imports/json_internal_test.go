@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -280,6 +281,41 @@ func TestJSONImportsCollectionsDocumentsAndAttachments(t *testing.T) {
 	}
 }
 
+// JSON files below the top of the zip, such as attachments, are not
+// collections: like Outline, the import only needs them to be valid JSON.
+func TestJSONImportsAnArchiveWithJSONAttachments(t *testing.T) {
+	f := newTaskFixture(t)
+	collection := fmt.Sprintf(`{"collection":{"id":%q,"name":"Data"},"documents":{},"attachments":{}}`, uuid.NewString())
+	data, err := os.ReadFile(writeZip(t, [2]string{"Data.json", collection}, [2]string{"uploads/u/a/data.json", `[1, 2, 3]`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp := f.runImport(t, &jsonZip{data: data}, importOptions{})
+	if imp.GetString("state") != policy.ImportCompleted {
+		t.Fatalf("state = %q (%q)", imp.GetString("state"), imp.GetString("error"))
+	}
+	if cols := f.find(t, "collections", dbx.HashExp{"apiImportId": imp.Id}); len(cols) != 1 || cols[0].GetString("name") != "Data" {
+		t.Fatalf("collections = %v", cols)
+	}
+}
+
+// imports.processed that runs again once the import completed saves its
+// collections and documents once.
+func TestJSONSavesAnImportOnce(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.runImport(t, buildJSONExportZip(t), importOptions{})
+	ev := events.Event{Name: "imports.processed", ModelID: imp.Id, TeamID: f.team.Id, ActorID: f.admin.Id}
+	if err := (&runner{im: jsonImporter, deps: f.deps}).process(context.Background(), f.app, ev); err != nil {
+		t.Fatal(err)
+	}
+	if n := testutil.Count(t, f.app, "collections", dbx.HashExp{"apiImportId": imp.Id}); n != 1 {
+		t.Fatalf("collections = %d", n)
+	}
+	if n := testutil.Count(t, f.app, "documents", dbx.HashExp{"apiImportId": imp.Id}); n != 2 {
+		t.Fatalf("documents = %d", n)
+	}
+}
+
 func TestJSONRewritesAttachmentReferencesWithoutStoringTheMapOnTasks(t *testing.T) {
 	f := newTaskFixture(t)
 	imp := f.runImport(t, buildJSONExportZip(t), importOptions{})
@@ -393,6 +429,11 @@ func TestJSONUserMapping(t *testing.T) {
 	t.Run("falls back to email matching when the id does not match", func(t *testing.T) {
 		f := newTaskFixture(t)
 		original := testutil.User(t, f.app, f.team, fixtureUserEmail, "member")
+		expectAll(t, authors(t, f, f.runImport(t, buildJSONExportZip(t), importOptions{})), original.Id)
+	})
+	t.Run("matches an email stored with capitals", func(t *testing.T) {
+		f := newTaskFixture(t)
+		original := testutil.User(t, f.app, f.team, "Hmac.Devo@Gmail.com", "member")
 		expectAll(t, authors(t, f, f.runImport(t, buildJSONExportZip(t), importOptions{})), original.Id)
 	})
 	t.Run("falls back to the importing user when no user matches", func(t *testing.T) {

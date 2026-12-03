@@ -233,6 +233,7 @@ func TestDownloadable(t *testing.T) {
 		"images/a.png":                                       false,
 		"/api/attachments.redirect?id=x":                     false,
 		"https://outline.test/api/attachments.redirect?id=x": false,
+		"https://outline.test/images/a%zz.png":               false,
 		"mailto:someone@example.com":                         false,
 		"":                                                   false,
 	} {

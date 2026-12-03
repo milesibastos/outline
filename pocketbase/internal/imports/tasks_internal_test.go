@@ -6,11 +6,16 @@ package imports
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -125,6 +130,62 @@ func TestTaskCompletionKeepsACancelThatCommitsWhileTheTaskRuns(t *testing.T) {
 	}
 }
 
+// A cancel or a delete committed while the task reads its pages is kept
+// when the task saves what it read.
+func TestTaskProcessingKeepsACancelThatCommitsWhileTheTaskRuns(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.imp(t, nil)
+	task := f.task(t, imp, taskCreated)
+	r := f.stubRunner(nil)
+	r.im.ProcessPage = func(_ context.Context, run *Run) (*Processed, error) {
+		canceled := f.reload(t, imp)
+		canceled.Set("deletedAt", types.NowDateTime())
+		testutil.Set(t, run.App, canceled, "state", policy.ImportCanceled)
+		return &Processed{Output: []Output{{ExternalID: "a", Title: "A", Content: emptyDoc}}}, nil
+	}
+	if err := r.perform(context.Background(), f.app, task.Id); err != nil {
+		t.Fatal(err)
+	}
+	imp, task = f.reload(t, imp), f.reload(t, task)
+	if imp.GetString("state") != policy.ImportCanceled || imp.GetDateTime("deletedAt").IsZero() || imp.GetInt("documentCount") != 1 {
+		t.Fatalf("import = %q, deletedAt = %q, documentCount = %d", imp.GetString("state"), imp.GetString("deletedAt"), imp.GetInt("documentCount"))
+	}
+	if task.GetString("state") != taskCompleted {
+		t.Fatalf("task = %q", task.GetString("state"))
+	}
+}
+
+// A task whose save rolls back records only its error, so that it runs
+// again rather than being taken as completed.
+func TestTaskWhoseSaveRollsBackIsNotCompleted(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.imp(t, nil)
+	task := f.task(t, imp, taskCreated)
+	r := f.stubRunner(nil)
+	r.im.ProcessPage = func(context.Context, *Run) (*Processed, error) {
+		return &Processed{
+			Output:   []Output{{ExternalID: "a", Title: "A", Content: emptyDoc}},
+			Children: []json.RawMessage{mustJSON(TaskItem{ExternalID: uuid.NewString()})},
+		}, nil
+	}
+	f.app.OnRecordUpdate(Collection).BindFunc(func(e *core.RecordEvent) error {
+		if e.Record.GetInt("documentCount") > 0 {
+			return errors.New("Boom")
+		}
+		return e.Next()
+	})
+	if err := r.perform(context.Background(), f.app, task.Id); err == nil {
+		t.Fatal("expected an error")
+	}
+	task = f.reload(t, task)
+	if task.GetString("state") != taskInProgress || task.GetString("error") != "Boom" || records.JSON(task, "output") != nil {
+		t.Fatalf("task = %q (%q), output = %s", task.GetString("state"), task.GetString("error"), records.JSON(task, "output"))
+	}
+	if n := testutil.Count(t, f.app, TasksCollection); n != 1 {
+		t.Fatalf("tasks = %d", n)
+	}
+}
+
 func TestTaskFailureMarksTheTaskAndImportAsErrored(t *testing.T) {
 	f := newTaskFixture(t)
 	imp := f.imp(t, nil)
@@ -151,6 +212,53 @@ func TestTaskFailureDoesNotChangeACanceledImport(t *testing.T) {
 		t.Fatalf("task = %q, import = %q", task.GetString("state"), imp.GetString("state"))
 	}
 }
+
+// The processor's failure keeps the outcome of an import that ended, such
+// as a cancel committed while it ran.
+func TestProcessorFailureDoesNotChangeACanceledImport(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.imp(t, map[string]any{"state": policy.ImportCanceled})
+	if err := f.stubRunner(nil).processorFailed(f.app, events.Event{Name: "imports.processed", ModelID: imp.Id}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reload(t, imp).GetString("state"); got != policy.ImportCanceled {
+		t.Fatalf("state = %q", got)
+	}
+}
+
+// An upload saves only the file's size and type: a move of the attachment
+// to its document, committed while the file downloaded, is kept.
+func TestUploadKeepsAMoveMadeWhileTheFileDownloads(t *testing.T) {
+	f := newTaskFixture(t)
+	cfg := *f.deps.Files
+	pageID, documentID := uuid.NewString(), uuid.NewString()
+	var attachmentID string
+	cfg.FetchClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		if _, err := f.app.DB().Update("attachments", dbx.Params{"documentId": documentID}, dbx.HashExp{"id": attachmentID}).Execute(); err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(strings.NewReader("pixels"))}, nil
+	})}
+	im := files.NewImports(f.app, &cfg, f.deps.Storage)
+	actor := &files.Actor{ID: f.admin.Id, TeamID: f.team.Id}
+	rec, err := im.Create(actor, files.ImportAttachment{ID: uuid.NewString(), Name: "a.png", DocumentID: pageID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachmentID = rec.Id
+	if err := im.Upload(context.Background(), rec.Id, "https://example.com/a.png"); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.reload(t, rec)
+	if rec.GetString("documentId") != documentID || rec.GetInt("size") != len("pixels") {
+		t.Fatalf("attachment = %v", rec.FieldsData())
+	}
+}
+
+// roundTripFunc is an http.RoundTripper of a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
 func TestTaskFailureDoesNotChangeACompletedTask(t *testing.T) {
 	f := newTaskFixture(t)
@@ -240,6 +348,26 @@ func TestProcessorErrorsAnImportWithNoInput(t *testing.T) {
 		t.Fatalf("import = %q (%q)", imp.GetString("state"), imp.GetString("error"))
 	}
 	if n := testutil.Count(t, f.app, TasksCollection); n != 0 {
+		t.Fatalf("tasks = %d", n)
+	}
+}
+
+// imports.create that runs again once the import started creates no more
+// tasks.
+func TestProcessorCreatesTheTasksOfAnImportOnce(t *testing.T) {
+	f := newTaskFixture(t)
+	imp := f.imp(t, map[string]any{"scratch": map[string]any{"storageKey": "uploads/export.zip"}, "state": policy.ImportCreated})
+	r := &runner{im: jsonImporter, deps: f.deps}
+	ev := events.Event{Name: "imports.create", ModelID: imp.Id, TeamID: f.team.Id, ActorID: f.admin.Id}
+	for range 2 {
+		if err := r.process(context.Background(), f.app, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.reload(t, imp).GetString("state"); got != policy.ImportInProgress {
+		t.Fatalf("state = %q", got)
+	}
+	if n := testutil.Count(t, f.app, TasksCollection); n != 1 {
 		t.Fatalf("tasks = %d", n)
 	}
 }

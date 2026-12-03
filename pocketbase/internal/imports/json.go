@@ -223,6 +223,16 @@ func jsonBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 			if n.PathInZip == "metadata.json" {
 				return nil
 			}
+
+			// Only the files at the top of the zip are collections. The
+			// others, such as attachments, need only be valid JSON, as
+			// Outline parses every JSON file of the zip.
+			if strings.Contains(n.PathInZip, "/") {
+				if err := json.Unmarshal(data, new(json.RawMessage)); err != nil {
+					return fmt.Errorf("Could not parse %s. %s", n.Name, err)
+				}
+				return nil
+			}
 			var c jsonCollection
 			if err := json.Unmarshal(data, &c); err != nil {
 				return fmt.Errorf("Could not parse %s. %s", n.Name, err)
@@ -280,9 +290,22 @@ func jsonBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	for _, c := range exports {
 		newRoots = append(newRoots, RootItem{ExternalID: c.Collection.ID, Permission: placeholder.Permission})
 	}
+	newScratch := jsonScratch{StorageKey: scratch.StorageKey, Manifest: manifest}
 	run.Import.Set("input", newRoots)
-	run.Import.Set("scratch", jsonScratch{StorageKey: scratch.StorageKey, Manifest: manifest})
-	if err := run.App.Save(run.Import); err != nil {
+	run.Import.Set("scratch", newScratch)
+
+	// The import is read again, as a save writes every field: a cancel or a
+	// delete committed while the zip was read is kept.
+	err = run.App.RunInTransaction(func(tx core.App) error {
+		imp, err := records.FindByPk(tx, Collection, run.Import.Id, true)
+		if err != nil || imp == nil {
+			return err
+		}
+		imp.Set("input", newRoots)
+		imp.Set("scratch", newScratch)
+		return tx.Save(imp)
+	})
+	if err != nil {
 		return nil, err
 	}
 

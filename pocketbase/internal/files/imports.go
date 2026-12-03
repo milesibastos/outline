@@ -36,6 +36,12 @@ type Imports struct{ h *handlers }
 func NewImports(app core.App, cfg *Config, storage *Storage) *Imports {
 	h := &handlers{app: app, cfg: *cfg, storage: storage}
 	h.cfg.WithDefaults()
+
+	// Downloads are limited by ImportTimeout, which Upload sets on their
+	// context, rather than by the client's own limit for createFromUrl.
+	client := *h.cfg.FetchClient
+	client.Timeout = 0
+	h.cfg.FetchClient = &client
 	return &Imports{h: h}
 }
 
@@ -79,9 +85,13 @@ func (im *Imports) Upload(ctx context.Context, id, rawURL string) error {
 	if rec.GetInt("size") != 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, im.h.cfg.ImportTimeout)
+	uploadCtx, cancel := context.WithTimeout(ctx, im.h.cfg.ImportTimeout)
 	defer cancel()
-	if err := im.h.uploadFromURL(ctx, rec, rawURL, im.h.cfg.MaxUploadSize(PresetDocumentAttachment)); err != nil {
+	if err := im.h.uploadFromURL(uploadCtx, rec, rawURL, im.h.cfg.MaxUploadSize(PresetDocumentAttachment)); err != nil {
+		// A job stopped with the server fails, so that it runs again.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		im.h.app.Logger().Warn("Error fetching URL to upload", "url", loggedURL(rawURL), "id", id, "error", err)
 	}
 	return nil
