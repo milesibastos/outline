@@ -137,3 +137,73 @@ func Apply(data Data, rewrites ...Rewrite) (Data, error) {
 	walk(doc)
 	return json.Marshal(doc)
 }
+
+// DocumentIDs is ProsemirrorHelper.parseDocumentIds: the documents that
+// document mentions and links point at, each once, in document order. A
+// mention gives an id, a link the segment after /doc/, an id or a slug.
+// Content that is not a valid document is an error, as Node.fromJSON
+// throws, rather than a document without references.
+func DocumentIDs(data Data) ([]string, error) {
+	var doc pmNode
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	var walk func(n pmNode)
+	walk = func(n pmNode) {
+		if n.Type == "mention" && n.Attrs["type"] == "document" {
+			id, _ := n.Attrs["modelId"].(string)
+			add(id)
+		}
+		if n.Type == "text" {
+			for _, m := range n.Marks {
+				if href, ok := m.Attrs["href"].(string); ok && m.Type == "link" {
+					add(documentSlug(href))
+				}
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return ids, nil
+}
+
+// documentSlug is parseDocumentSlug: the path segment after "doc" in a URL
+// on any host, or a path on this one. Without a "doc" segment it is the
+// first segment, which is empty for a hierarchical path, and it is empty
+// when href is not a URL.
+func documentSlug(href string) string {
+	if strings.HasPrefix(href, "/") {
+		href = "http://localhost" + href
+	}
+
+	// Like the URL parser of Node, ignore surrounding spaces and control
+	// characters, and tabs and newlines anywhere. The fragment holds no
+	// slug, and url.Parse rejects one that Node accepts, such as "#50%".
+	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+	href = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(href)
+	href, _, _ = strings.Cut(href, "#")
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	path := u.Opaque
+	if path == "" {
+		path = u.EscapedPath()
+	}
+	split := strings.Split(path, "/")
+	i := slices.Index(split, "doc") + 1
+	if i >= len(split) {
+		return ""
+	}
+	return split[i]
+}
