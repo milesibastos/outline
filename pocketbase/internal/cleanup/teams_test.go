@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -114,6 +115,16 @@ func TestDestroyTeam(t *testing.T) {
 		return e.Next()
 	})
 
+	// The account of the team's only user goes with it; an account that
+	// another workspace uses stays.
+	auth.RegisterAccountCleanup(f.app)
+	testutil.Session(t, f.app, doomed.user)
+	testutil.Session(t, f.app, other.user)
+	shared := f.save(t, "users", map[string]any{
+		"name": "Both", "email": "both@example.com", "teamId": doomed.team.Id, "role": "member", "accountId": other.user.GetString("accountId"),
+	})
+	doomed.ids["users"] = append(doomed.ids["users"], shared.Id)
+
 	// should error when trying to destroy undeleted team
 	var pub published
 	if err := cleanup.DestroyTeam(context.Background(), f.app, &pub, doomed.team.Id); err == nil || !strings.Contains(err.Error(), "delete it and try again") {
@@ -155,6 +166,13 @@ func TestDestroyTeam(t *testing.T) {
 				t.Errorf("%s %s of another team was destroyed", collection, id)
 			}
 		}
+	}
+
+	if f.exists(t, auth.AccountsCollection, doomed.user.GetString("accountId")) {
+		t.Error("kept the account of the destroyed team's user")
+	}
+	if !f.exists(t, auth.AccountsCollection, other.user.GetString("accountId")) {
+		t.Error("deleted the account of a user of another team")
 	}
 
 	// A teams.destroy event is recorded and published.

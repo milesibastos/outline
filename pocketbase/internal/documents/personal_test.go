@@ -44,6 +44,12 @@ func TestCreateInPersonalCollection(t *testing.T) {
 	if personal.GetString("name") != "Personal" || personal.GetString("permission") != "" || personal.GetString("createdById") != f.member.Id || personal.GetString("index") == "" {
 		t.Fatalf("unexpected personal collection %v", personal.PublicExport())
 	}
+
+	// findOrCreatePersonal gives no sort, so it is the column default.
+	var sort map[string]any
+	if err := personal.UnmarshalJSONField("sort", &sort); err != nil || sort["field"] != "title" || sort["direction"] != "asc" {
+		t.Fatalf("sort = %v (%v), want title asc", sort, err)
+	}
 	if f.count(t, "events", dbx.HashExp{"name": "collections.create", "outlineCollectionId": personal.Id, "actorId": f.member.Id}) != 1 {
 		t.Fatal("expected a collections.create event")
 	}
