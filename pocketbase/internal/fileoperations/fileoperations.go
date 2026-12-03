@@ -371,22 +371,14 @@ func presentAll(app core.App, ops []*policy.FileOperation) ([]map[string]any, er
 	return out, nil
 }
 
-// displayName is the name presentFileOperation gives an operation: its
-// collection's name, its document's title, or its file's name.
+// displayName is the name presentFileOperation gives an operation.
 func displayName(op *policy.FileOperation) string {
-	if op.Collection != nil && op.Collection.GetString("name") != "" {
-		return op.Collection.GetString("name")
+	var collection, document *core.Record
+	if op.Collection != nil {
+		collection = op.Collection.Record
 	}
 	if op.Document != nil {
-		if title := op.Document.GetString("title"); title != "" {
-			return title
-		}
-		return "Untitled"
+		document = op.Document.Record
 	}
-
-	// path.basename("") is "", where path.Base("") is ".".
-	if key := op.GetString("key"); key != "" {
-		return path.Base(key)
-	}
-	return ""
+	return present.FileOperationName(op.Record, collection, document)
 }

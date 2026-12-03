@@ -6,6 +6,7 @@ import type {
   onConfigurePayload,
   onDestroyPayload,
 } from "@hocuspocus/server";
+import { uniq } from "es-toolkit";
 import semver from "semver";
 import {
   AuthorizationChanged,
@@ -31,12 +32,13 @@ const minimumResetVersion = "17.1.0";
 /**
  * Describes which connections are affected by an access change. A connection
  * is closed only when it matches every property provided, so an empty scope
- * matches all of them. Unlike the Node server's, it has no groupId: the Go
- * server passes the group's members as userIds.
+ * matches all of them.
  */
 export interface AuthorizationScope {
   /** Restrict to connections belonging to one of these users. */
   userIds?: string[];
+  /** Restrict to connections belonging to members of this group. */
+  groupId?: string;
   /** Restrict to connections for documents in this collection. */
   collectionId?: string;
   /** Restrict to connections for these documents. */
@@ -110,7 +112,6 @@ export class AuthenticationExtension implements Extension {
 
     return {
       user: auth.user,
-      collectionId: auth.collectionId,
       expiresAt: auth.expiresAt ? new Date(auth.expiresAt) : undefined,
     };
   }
@@ -135,19 +136,35 @@ export class AuthenticationExtension implements Extension {
   /**
    * Close every connection within the scope of an access change. A client
    * that kept its access reconnects with only a brief interruption, one that
-   * has not is refused by `onAuthenticate`.
+   * has not is refused by `onAuthenticate`. The Go server resolves the
+   * members of the group and the documents in the collection.
    *
    * @param scope the connections that may be affected by the change.
+   * @returns a promise that resolves once the connections have been closed.
    */
-  disconnect(scope: AuthorizationScope) {
-    this.closeWhere(
+  async disconnect(scope: AuthorizationScope) {
+    let affected = this.connections(
       (documentId, context) =>
         (!scope.documentIds || scope.documentIds.includes(documentId)) &&
         (!scope.userIds ||
-          (!!context.user && scope.userIds.includes(context.user.id))) &&
-        (!scope.collectionId || context.collectionId === scope.collectionId),
-      "to authorize them again"
+          (!!context.user && scope.userIds.includes(context.user.id)))
     );
+
+    if ((scope.groupId || scope.collectionId) && affected.length) {
+      const narrowed = await this.backend.scope({
+        groupId: scope.groupId,
+        userIds: uniq(affected.map((item) => item.userId)),
+        collectionId: scope.collectionId,
+        documentIds: uniq(affected.map((item) => item.documentId)),
+      });
+      const userIds = new Set(narrowed.userIds);
+      const documentIds = new Set(narrowed.documentIds);
+      affected = affected.filter(
+        (item) => userIds.has(item.userId) && documentIds.has(item.documentId)
+      );
+    }
+
+    this.close(affected, "to authorize them again");
   }
 
   /**
@@ -156,24 +173,29 @@ export class AuthenticationExtension implements Extension {
    */
   disconnectExpired() {
     const now = new Date();
-    this.closeWhere(
-      (_documentId, context) => !!context.expiresAt && context.expiresAt <= now,
+    this.close(
+      this.connections(
+        (_documentId, context) =>
+          !!context.expiresAt && context.expiresAt <= now
+      ),
       "with an expired token"
     );
   }
 
   /**
-   * Close the authenticated connections that match a condition, with
-   * AuthorizationChanged so that their clients reconnect.
+   * The authenticated connections that match a condition.
    *
-   * @param matches whether a connection to a document must close.
-   * @param reason why they close, for the log.
+   * @param matches whether a connection to a document matches.
+   * @returns the connections, with their document and user.
    */
-  private closeWhere(
-    matches: (documentId: string, context: SidecarContext) => boolean,
-    reason: string
+  private connections(
+    matches: (documentId: string, context: SidecarContext) => boolean
   ) {
-    const affected: Connection[] = [];
+    const found: {
+      documentId: string;
+      userId: string;
+      connection: Connection;
+    }[] = [];
     for (const [documentName, document] of this.instance?.documents ?? []) {
       const documentId = parseDocumentName(documentName)?.documentId;
       if (!documentId) {
@@ -182,19 +204,30 @@ export class AuthenticationExtension implements Extension {
       for (const connection of document.getConnections()) {
         const context: SidecarContext = connection.context;
         if (context.user && matches(documentId, context)) {
-          affected.push(connection);
+          found.push({ documentId, userId: context.user.id, connection });
         }
       }
     }
+    return found;
+  }
 
-    if (affected.length) {
-      Logger.info(
-        "multiplayer",
-        `Closing ${affected.length} connections ${reason}`
-      );
-      for (const connection of affected) {
-        connection.close(AuthorizationChanged);
-      }
+  /**
+   * Close connections with AuthorizationChanged, so that their clients
+   * reconnect.
+   *
+   * @param affected the connections to close.
+   * @param reason why they close, for the log.
+   */
+  private close(affected: { connection: Connection }[], reason: string) {
+    if (!affected.length) {
+      return;
+    }
+    Logger.info(
+      "multiplayer",
+      `Closing ${affected.length} connections ${reason}`
+    );
+    for (const { connection } of affected) {
+      connection.close(AuthorizationChanged);
     }
   }
 

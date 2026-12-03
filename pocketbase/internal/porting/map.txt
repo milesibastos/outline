@@ -12,7 +12,7 @@
 
 # --- Broad defaults ----------------------------------------------------------
 
-todo    {server,plugins}/**                         # not ported yet; triage when it changes
+todo    {server,plugins}/**                         # not ported yet; triage when it changes. Every file is triaged now, so this only catches new upstream files
 kept    shared/**                                   # shared with the web app, which stays in JavaScript
 kept    plugins/*/client/**                         # web app code of the plugins
 kept    plugins/*/shared/**                         # shared with the web app
@@ -84,7 +84,8 @@ ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketba
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write
 ported  server/middlewares/validate.ts              pocketbase/internal/api/body.go # request bodies are validated in each handler
 dropped server/middlewares/{requestContext,requestTracer,coaleseBody}.ts # Koa plumbing
-todo    server/middlewares/{apexRedirect,feature}.ts # F8.1, F8.2, F7.2
+dropped server/middlewares/apexRedirect.ts         # redirects getoutline.com to its www host, Outline's cloud only
+ported  server/middlewares/feature.ts              pocketbase/internal/comments/comments.go pocketbase/internal/mcp/comments.go # commentingEnabled is the comments' enabled middleware, which the MCP comment tools check too; feature() has no caller
 ported  server/middlewares/validateWebhook.ts      pocketbase/internal/integrations/webhook.go # HMAC of the body as sent
 ported  server/middlewares/apexAuthRedirect.ts      pocketbase/internal/auth/plugins.go
 ported  server/middlewares/shareDomains.ts          pocketbase/internal/shares/sitemap.go pocketbase/internal/web/share.go # cloud-hosted custom domains only; the lookup on any host in development is not ported
@@ -102,7 +103,7 @@ dropped server/utils/{MutexLock,RedisPrefixHelper,ClusterManager,ShutdownHelper,
 dropped server/utils/decorators/**                  # Node runtime plumbing
 ported  server/utils/{LogoutTokenStore,VerificationCode}.ts pocketbase/internal/kv
 ported  server/utils/BaseIssueProvider.ts            pocketbase/internal/integrations/processor.go # integrations.Plugin
-ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth
+ported  server/utils/{oauthState,passport,authentication,redirectOnClient,SessionsCookieHelper}.ts pocketbase/internal/auth # signIn's landing page (default collection, first collection's /recent, /home) in landing.go
 ported  server/utils/jwt.ts                         pocketbase/internal/auth pocketbase/internal/users/email.go # getDetailsForEmailUpdateToken is in users
 ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls pocketbase/internal/web/shell.go pocketbase/internal/fetch # isInvalidAppPath is scannerPath in internal/web; validateUrlNotPrivate is fetch.CheckURL
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
@@ -128,12 +129,20 @@ ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/in
 ported  server/utils/parseImages.ts                 pocketbase/internal/content/attachments.go # content.Images, on the ProseMirror data the sidecar parses from the Markdown; its tests are TestImageSourcesParseImages
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
+ported  server/utils/RequestHelper.ts               pocketbase/internal/api/body.go # getBodyObject is ReadBody; a body that is not an object is a 400 there, as each route's validation makes it in Node
+dropped server/utils/crypto.ts                      # safeEqual and hash are crypto/subtle.ConstantTimeCompare and crypto/sha256 where used
+partial server/utils/i18n.ts                        pocketbase/internal/mail/translator.go pocketbase/internal/mail/i18n.go # t(key, opts(user)) is mail.Translator (Slack, Linear, emails); the unfurl presenter's strings stay English, as date-fns locales are not ported
+ported  server/utils/ssl.ts                         pocketbase/internal/web/ssl.go pocketbase/main.go # HTTPS on serve's --http address, unless serve --https obtains certificates itself
+dropped server/utils/updates.ts                     # telemetry to updates.getoutline.com; the notice it caches is read by nothing
+ported  server/utils/zod.ts                         pocketbase/internal/api/body.go pocketbase/internal/content/icons.go pocketbase/internal/urls pocketbase/internal/users/profile.go # zodIconType is Body.Icon, zodEmojiType content.HasEmoji, zodIdType and zodShareIdType urls, zodTimezone validTimezone
+dropped server/utils/PluginManager.ts               # plugins are registered in main.go
+dropped server/utils/__mocks__/**                   # test mocks
 
 # --- Background work ---------------------------------------------------------
 
 ported  server/queues/{queue,index}.ts              pocketbase/internal/jobs # Bull queues become the _jobs collection
 dropped server/queues/HealthMonitor.ts              # Bull health checks
-ported  server/queues/processors/{BaseProcessor,index}.ts pocketbase/internal/jobs
+ported  server/queues/processors/{BaseProcessor,index}.ts pocketbase/internal/jobs # an event's jobs for all its processors go in with one insert
 ported  server/queues/tasks/base/**                 pocketbase/internal/jobs # BaseTask and CronTask
 ported  server/queues/tasks/index.ts                pocketbase/internal/jobs
 dropped server/queues/processors/SearchIndexProcessor.ts # FTS5 triggers keep the search index (migrations/1764612100_outline_search.go)
@@ -143,7 +152,7 @@ ported  server/queues/processors/FileOperationCreatedProcessor.ts pocketbase/int
 ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/register.go
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
-ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go
+ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go # whole trees in transactions of about 100 documents, structure saved once per transaction, ids derived from the job key and SECRET_KEY so a retry only makes missing copies, BacklinksProcessor queued again for copies from earlier transactions
 ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
 ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
 ported  server/queues/tasks/{MarkdownAPIImportTask,OKFAPIImportTask}.ts pocketbase/internal/imports/markdown.go server/sidecar/content.ts # each page converts with DocumentConverter in the sidecar (documents.convert)
@@ -154,12 +163,12 @@ ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/document
 ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports/processor.go # saves outside the task's transaction what it can work out first
 ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
 ported  server/queues/processors/{MarkdownImportsProcessor,OKFImportsProcessor}.ts pocketbase/internal/imports/markdown.go
-ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go # schedules no DocumentUpdateTextTask
-partial server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/collab pocketbase/internal/documents # no task: the collaboration store and the documents.* endpoints save the Markdown text with the content; language detection (franc) is not ported
+ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go
+ported  server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/revisions/updatetext.go server/sidecar/content.ts # detects the language only (franc, in the sidecar): the collaboration store and the documents.* endpoints save the Markdown text with the content
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
-ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
+ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the sidecar reports that the last connection closed
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
-ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go
+ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go # documents.move queues no job when neither parentDocumentId nor publishedAt changed
 ported  server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts pocketbase/internal/documents/processors.go
 ported  server/queues/tasks/DetachDraftsFromCollectionTask.ts pocketbase/internal/documents/processors.go
 ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
@@ -193,7 +202,7 @@ partial server/services/worker.ts                   pocketbase/internal/jobs
 partial server/services/cron.ts                     pocketbase/internal/jobs # app.Cron() schedules the cron tasks
 ported  server/services/websockets.ts               pocketbase/internal/realtime # F5.1: PocketBase realtime (SSE)
 ported  server/services/collaboration.ts            server/sidecar/server.ts pocketbase/internal/collab/proxy.go
-todo    server/services/admin.ts                    # F8.1
+dropped server/services/admin.ts                    # the Bull board at /admin; jobs are rows of the _jobs collection, which superusers browse in the PocketBase dashboard (/_/)
 partial server/services/web.ts                      pocketbase/internal/web/csp.go # the CSP and helmet's Referrer-Policy and X-DNS-Prefetch-Control on the web routes; the rest is F8.1
 dropped server/services/index.ts                    # service list of the Node process
 
@@ -206,11 +215,11 @@ ported  server/commands/documentLoader.ts           pocketbase/internal/document
 ported  server/commands/{documentMover,documentRestorer}.ts pocketbase/internal/documents/lifecycle.go
 ported  server/commands/documentPermanentDeleter.ts pocketbase/internal/documents/trash.go
 ported  server/commands/documentDuplicator.ts       pocketbase/internal/documents/duplicate.go
-ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go
+ported  server/commands/documentCollaborativeUpdater.ts pocketbase/internal/collab/handlers.go # hooks: false is documents.WithoutHooks
 ported  server/commands/{starCreator,pinCreator}.ts pocketbase/internal/repo
 partial server/commands/collectionDuplicator.ts     pocketbase/internal/collections # the documents copy is F4.3
 ported  server/commands/attachmentCreator.ts        pocketbase/internal/files
-ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves; Go copies the images in between (content.ImageSources, files.CopyToAttachments)
+ported  server/commands/documentImporter.ts         server/sidecar/content.ts pocketbase/internal/documents/import.go # the sidecar calls its convertForImport and serializeForImport halves on a worker thread (server/sidecar/tasks.ts), as Node runs imports in its worker process; Go copies the images in between (content.ImageSources, files.CopyToAttachments) and, unlike Outline, deletes the copies when the import fails after them
 ported  server/commands/documentStateFlattener.ts   pocketbase/internal/collab/flatten.go
 ported  server/commands/userInviter.ts              pocketbase/internal/users # invite.go, with the domain checks in admin.go and InviteEmail in email.go; the development-only sign-in link log is not ported
 ported  server/commands/teamPermanentDeleter.ts     pocketbase/internal/cleanup/teams.go # DestroyTeam
@@ -221,7 +230,6 @@ ported  server/commands/subscriptionCreator.ts      pocketbase/internal/notifica
 
 # --- Policies and presenters -------------------------------------------------
 
-todo    server/policies/**                          # ported with their endpoint group (F3)
 ported  server/policies/{collection,document,utils,cancan,index}.ts pocketbase/internal/policy
 ported  server/policies/template.ts                 pocketbase/internal/policy/template.go
 ported  server/policies/revision.ts                 pocketbase/internal/policy/revision.go
@@ -244,10 +252,11 @@ ported  server/policies/accessRequest.ts             pocketbase/internal/policy/
 ported  server/policies/share.ts                    pocketbase/internal/policy/share.go
 ported  server/policies/emoji.ts                    pocketbase/internal/policy/emoji.go
 ported  server/policies/searchQuery.ts              pocketbase/internal/searches # owner checks in the queries
+dropped server/policies/externalGroup.ts            # no route authorizes reading an external group; groups present theirs (present/group.go)
 
-todo    server/presenters/**                        # ported with their endpoint group (F3)
 ported  server/presenters/{collection,document,user,membership,groupMembership,group,groupUser,template,index}.ts pocketbase/internal/present
 ported  server/presenters/externalGroup.ts          pocketbase/internal/present/group.go
+ported  server/presenters/__snapshots__/**          pocketbase/internal/present/user_node_test.go # vitest snapshots of the presenter tests
 ported  server/presenters/{comment,reaction}.ts     pocketbase/internal/present/comment.go
 ported  server/presenters/policy.ts                 pocketbase/internal/policy
 ported  server/presenters/revision.ts               pocketbase/internal/present/revision.go
@@ -258,13 +267,14 @@ ported  server/presenters/{oauthClient,oauthAuthentication}.ts pocketbase/intern
 ported  server/presenters/integration.ts            pocketbase/internal/present/integration.go
 ported  server/presenters/fileOperation.ts          pocketbase/internal/present/fileoperation.go pocketbase/internal/fileoperations
 ported  server/presenters/import.ts                 pocketbase/internal/present/import.go pocketbase/internal/imports
-partial server/presenters/{notification,subscription}.ts pocketbase/internal/present/notification.go # comment and fileOperation are not embedded yet
+ported  server/presenters/{notification,subscription}.ts pocketbase/internal/present/notification.go # also for live updates (internal/realtime)
 partial server/presenters/{navigationNode,providerConfig}.ts pocketbase/internal/documents pocketbase/internal/auth # document structure and auth.config
-partial server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; ROOT_SHARE_ID and isShare wait for shares (F8.2)
+ported  server/presenters/env.ts                    pocketbase/internal/web/env.go pocketbase/internal/web/shell.go # window.env; REALTIME_TRANSPORT is left out, which the web app reads as PocketBase realtime
 ported  server/presenters/{team,publicTeam,availableTeam,authenticationProvider}.ts pocketbase/internal/present/team.go
 ported  server/presenters/accessRequest.ts           pocketbase/internal/present/accessrequest.go
 ported  server/presenters/share.ts                  pocketbase/internal/present/share.go
 ported  server/presenters/{view,event,searchQuery,relationship,emoji,unfurl}.ts pocketbase/internal/present
+ported  server/presenters/documentInsight.ts        pocketbase/internal/documents/read.go # inline in documents.insights
 
 # --- API routes (server/routes/api/<group>) ----------------------------------
 
@@ -301,14 +311,14 @@ ported  server/routes/api/cron/**                   pocketbase/internal/jobs # a
 
 # --- Other routes and services ----------------------------------------------
 
-partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes
-dropped server/routes/errors.ts                     # a test-only route for the Koa error handler (onerror.ts); Go answers errors as JSON
+partial server/routes/auth/**                       pocketbase/internal/auth # /auth/<provider> routes; /auth/redirect in transfer.go, its landing page in landing.go
+dropped server/routes/errors.ts                     # a test-only route for the Koa error handler (onerror.ts)
 partial server/routes/{app,assets,index,workspace}.ts pocketbase/internal/web # renderShareContent is present.StaticHTML (toStaticHTML in the sidecar); not ported: the cloud sessions-cookie redirect, and the apexRedirect and test-only errors routers in index.ts
 kept    server/static/index.html                    pocketbase/internal/web/shell.go # the page template; a new {placeholder} needs a replacement in render
 partial server/routes/discovery/{index,mcp}.ts      pocketbase/internal/web # /robots.txt, /opensearch.xml and the /sse 404; the OAuth documents under /.well-known are in internal/oauth
 ported  server/routes/discovery/{robots,opensearch}.ts pocketbase/internal/web/discovery.go
 ported  server/routes/shares.ts                     pocketbase/internal/web/share.go pocketbase/internal/shares/page.go
-ported  server/routes/embeds.ts                     pocketbase/internal/web/embeds.go # errors are answered as JSON, as for the API: the Koa error page is not ported
+ported  server/routes/embeds.ts                     pocketbase/internal/web/embeds.go # errors are answered by api.Envelope, as for the API
 ported  server/routes/oauth/**                      pocketbase/internal/oauth # /oauth routes, registration and /.well-known documents
 ported  server/mcp/**                               pocketbase/internal/mcp # README.md is the package doc (doc.go)
 ported  server/routes/mcp/**                        pocketbase/internal/mcp/route.go pocketbase/internal/mcp/transport.go # the /mcp endpoint and the parts of @modelcontextprotocol/server it uses
@@ -316,13 +326,16 @@ ported  server/mcp/{index,util}.ts                  pocketbase/internal/mcp # cr
 ported  server/mcp/skills/**                        pocketbase/internal/mcp/skills.go pocketbase/internal/mcp/skills # skills/ is a copy; TestSkillsMatchNode fails when it drifts
 ported  server/mcp/tools/users.ts                   pocketbase/internal/mcp/users.go
 ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts pocketbase/internal/mcp # writes go through the API routes (dispatch.go)
-partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML waits for the documents API
+ported  server/mcp/tools/documents.ts               pocketbase/internal/mcp # HTML is imported by documents.create (documents.WithImport), as DocumentImportTask does
 ported  server/mcp/tools/revisions.ts               pocketbase/internal/mcp/revisions.go pocketbase/internal/linediff # reads revisions directly, as the Node tool does; markdown comes from the sidecar
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
 kept    server/emails/snippets.ts                   server/sidecar/emails.ts # the sidecar renders snippets for pocketbase/internal/mail/previews.go
 ported  server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} pocketbase/internal/mail/templates_content.go
 partial server/env.ts                               pocketbase/internal/auth pocketbase/internal/files pocketbase/internal/mail pocketbase/internal/collab pocketbase/internal/jobs pocketbase/internal/web # the Go server reads the same variables; @Public ones go in window.env (internal/web/env.go)
-dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plumbing
+dropped server/{index,main,onupgrade,context,types}.ts # Koa process plumbing
+partial server/onerror.ts                           pocketbase/internal/api/api.go pocketbase/internal/api/errorpage.go # api.Envelope: the JSON error, or the error page for a request that prefers HTML; Sentry reporting is not ported
+ported  server/static/error.{dev,prod}.html         pocketbase/internal/api/error.html # a copy of error.prod.html; Go has no stack to show
+dropped server/.oxlintrc.json                       # Node lint config
 partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
 dropped server/{logging,typings,__mocks__,test}/**  # Node logging, types and test setup
 kept    server/converters/**                        server/sidecar # DocumentConverter and the converters it loads run in the sidecar; documents.convert and documents.convertImport call it
@@ -332,8 +345,8 @@ kept    server/onboarding/**                        pocketbase/internal/onboardi
 
 fork    server/sidecar/**                           # the collaboration sidecar; not in upstream
 kept    server/collaboration/**                     server/sidecar # the sidecar imports these extensions
-ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server
-ported  server/collaboration/{sessions,SessionExtension}.ts pocketbase/internal/collab/sessions.go # the /collaboration proxy counts open connections in memory, in place of Redis records
+ported  server/collaboration/{AuthenticationExtension,PersistenceExtension,ViewsExtension,APIUpdateExtension}.ts server/sidecar/extensions pocketbase/internal/collab # the sidecar's copies call the Go server; disconnect asks collaboration.scope for group members and documents in a collection
+ported  server/collaboration/{sessions,SessionExtension}.ts server/sidecar/extensions/SessionExtension.ts pocketbase/internal/collab/sessions.go # the sidecar reports authenticated sessions to collaboration.sessions; the Go server keeps the records in memory with Redis's 90 second expiry
 kept    server/editor/**                            server/sidecar # ProseMirror schema used by the conversions
 kept    shared/editor/**                            server/sidecar app # editor schema and helpers; the sidecar converts with it
 
@@ -363,6 +376,7 @@ partial plugins/{oidc,slack}/server/env.ts          pocketbase/internal/auth poc
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
 ported  plugins/passkeys/server/processors/**      pocketbase/internal/auth/passkeytasks.go
+dropped plugins/passkeys/server/index.ts            # PluginManager registration; auth.Register binds passkeys
 ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks # payloads use internal/present and auth.Present*Record, shared with internal/realtime
@@ -378,4 +392,4 @@ kept    plugins/notion/server/utils/NotionConverter.ts server/sidecar/Api.ts # t
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely
 ported  plugins/github/server/**                    pocketbase/internal/github
 partial plugins/github/server/env.ts          pocketbase/internal/web/env.go # @Public variables in window.env; the rest is F7.3
-todo    plugins/enterprise/**                       # not in the open source build
+dropped plugins/enterprise/**                       # not in the open source build

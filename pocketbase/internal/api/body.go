@@ -16,6 +16,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
@@ -127,6 +128,15 @@ func Get[T any](b Body, key string) (v T, ok bool, err error) {
 // String returns a string key, or "" when it is missing or null.
 func (b Body) String(key string) (string, error) {
 	v, _, err := Get[string](b, key)
+	return v, err
+}
+
+// Icon returns an icon key (zodIconType), "" when it is missing or null.
+func (b Body) Icon(key string) (string, error) {
+	v, ok, err := Get[string](b, key)
+	if ok && !content.ValidIcon(v) {
+		return "", ValidationError("%s: Invalid input", key)
+	}
 	return v, err
 }
 

@@ -7,6 +7,7 @@ import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
 import { ProsemirrorHelper as SharedProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import { TextHelper } from "@shared/utils/TextHelper";
+import { iso6393To1 } from "@shared/utils/language";
 import {
   convertForImport,
   serializeForImport,
@@ -131,6 +132,22 @@ export function serializeProsemirror(content: ProsemirrorData): string {
 export function prosemirrorToPlainText(content: ProsemirrorData): string {
   const node = toNode({ content });
   return textBetween(node, 0, node.content.size);
+}
+
+/**
+ * Detects the language of content, as DocumentUpdateTextTask does, from at
+ * least 50 characters of its plain text.
+ *
+ * @param content the ProseMirror content.
+ * @returns the ISO 639-1 code of the language, or null if unknown.
+ */
+export async function detectLanguage(
+  content: ProsemirrorData
+): Promise<string | null> {
+  // Loaded lazily to keep the language-detection corpus off the startup path.
+  const { franc } = await import("franc");
+  const language = franc(prosemirrorToPlainText(content), { minLength: 50 });
+  return iso6393To1(language) ?? null;
 }
 
 /**

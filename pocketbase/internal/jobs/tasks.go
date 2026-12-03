@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -97,8 +98,8 @@ func (q *Queue) ProcessorWith(name string, eventNames []string, opts ProcessorOp
 }
 
 // Publish queues ev for every processor that handles it, with app, so
-// inside the transaction of the change the event is about. It implements
-// events.Publisher.
+// inside the transaction of the change the event is about. The jobs go in
+// with one insert. It implements events.Publisher.
 func (q *Queue) Publish(app core.App, ev events.Event) error {
 	q.mu.RLock()
 	var matched []*processor
@@ -109,14 +110,24 @@ func (q *Queue) Publish(app core.App, ev events.Event) error {
 	}
 	q.mu.RUnlock()
 
+	if len(matched) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("jobs: encode %s: %w", ev.Name, err)
+	}
+	payload := string(encoded)
+
 	// shouldQueue may query the database, so it runs outside the lock.
+	var rows []row
 	for _, p := range matched {
-		if p.shouldQueue != nil && !p.shouldQueue(app, ev) {
-			continue
+		if p.shouldQueue == nil || p.shouldQueue(app, ev) {
+			rows = append(rows, q.newRow(p.name, payload, Options{}))
 		}
-		if err := q.Enqueue(app, p.name, ev); err != nil {
-			return fmt.Errorf("queue %s for %s: %w", ev.Name, p.name, err)
-		}
+	}
+	if err := q.insert(app, rows...); err != nil {
+		return fmt.Errorf("queue %s: %w", ev.Name, err)
 	}
 	return nil
 }

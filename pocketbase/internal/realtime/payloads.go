@@ -63,61 +63,12 @@ func presentImport(app core.App, imp *core.Record) map[string]any {
 	}
 }
 
-// presentNotification is server/presenters/notification.ts, with the
-// associations the Notification model loads by default.
+// presentNotification is presentNotification(undefined, notification),
+// with the associations the Notification model loads by default.
 func (p *Processor) presentNotification(ctx context.Context, app core.App, n *core.Record) (map[string]any, error) {
-	out := map[string]any{
-		"id":              n.Id,
-		"viewedAt":        present.Time(n.GetDateTime("viewedAt")),
-		"accessRequestId": present.Nullable(n.GetString("accessRequestId")),
-		"archivedAt":      present.Time(n.GetDateTime("archivedAt")),
-		"createdAt":       present.Time(n.GetDateTime("createdAt")),
-		"event":           n.GetString("event"),
-		"userId":          n.GetString("userId"),
-		"actorId":         present.Nullable(n.GetString("actorId")),
-		"commentId":       present.Nullable(n.GetString("commentId")),
-		"documentId":      present.Nullable(n.GetString("documentId")),
-		"revisionId":      present.Nullable(n.GetString("revisionId")),
-		"collectionId":    present.Nullable(n.GetString("outlineCollectionId")),
-		"groupId":         present.Nullable(n.GetString("groupId")),
-		"fileOperationId": present.Nullable(n.GetString("fileOperationId")),
-		"data":            present.JSON(n, "data"),
+	out, err := p.presenter(app).Notifications(ctx, nil, []*core.Record{n})
+	if err != nil {
+		return nil, err
 	}
-	if id := n.GetString("accessRequestId"); id != "" {
-		if r, err := app.FindRecordById("access_requests", id); err == nil {
-			out["accessRequestStatus"] = r.GetString("status")
-		}
-	}
-	if u := present.Find(app, "users", n.GetString("actorId")); u != nil {
-		out["actor"] = present.User(u)
-	}
-	if id := n.GetString("commentId"); id != "" {
-		if c, err := app.FindRecordById("comments", id); err == nil {
-			if out["comment"], err = present.CommentRecord(app, c); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if id := n.GetString("documentId"); id != "" {
-		if d, err := activeDocument(app, id); err == nil {
-			if out["document"], err = p.presentDocument(ctx, app, d); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if id := n.GetString("groupId"); id != "" {
-		if g, err := app.FindRecordById("groups", id); err == nil {
-			groups, err := present.Groups(app, []*core.Record{g})
-			if err != nil {
-				return nil, err
-			}
-			out["group"] = groups[0]
-		}
-	}
-	if id := n.GetString("fileOperationId"); id != "" {
-		if op, err := app.FindRecordById("file_operations", id); err == nil {
-			out["fileOperation"] = present.FileOperationRecord(app, op)
-		}
-	}
-	return out, nil
+	return out[0], nil
 }

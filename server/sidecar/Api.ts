@@ -22,9 +22,8 @@ import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
-  convertDocument,
+  detectLanguage,
   documentTransforms,
-  convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
@@ -33,17 +32,16 @@ import {
   prosemirrorToPlainText,
   prosemirrorToState,
   restoreRevision,
-  serializeImport,
   serializeProsemirror,
   stateToProsemirror,
 } from "./content";
 import type { NotionPage } from "plugins/notion/server/utils/NotionConverter";
-import { NotionConverter } from "plugins/notion/server/utils/NotionConverter";
 import type {
   AuthenticationExtension,
   AuthorizationScope,
 } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
+import type { TaskRunner } from "./tasks";
 
 /**
  * The HTTP API the Go server calls: ProseMirror conversions, and the
@@ -57,12 +55,10 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   change, so after saving it the Go server calls collaboration.reload and
  *   open editors receive it.
  * - collaboration.disconnect replaces AuthenticationExtension.invalidate. A
- *   connection closes when it matches every one of userIds, collectionId and
- *   documentIds given, and its client reconnects at once if it kept access.
- *   Group membership is not known here, so for a group change the Go server
- *   passes the group's members as userIds, and groupId is refused.
- *   collectionId matches the collection the document was in when the
- *   connection was authorized.
+ *   connection closes when it matches every one of userIds, groupId,
+ *   collectionId and documentIds given, and its client reconnects at once if
+ *   it kept access. The Go server resolves the members of groupId and the
+ *   documents in collectionId.
  * - documents.restoreRevision is Document.restoreFromRevision: the revision
  *   (content, or text for old revisions) applied to the document's state as
  *   one change, which the Go server saves and then calls
@@ -89,7 +85,8 @@ export class Api {
   constructor(
     private secret: string,
     authentication: AuthenticationExtension,
-    apiUpdates: APIUpdateExtension
+    apiUpdates: APIUpdateExtension,
+    worker: TaskRunner
   ) {
     this.routes = {
       "markdown.toProsemirror": (body) => ({
@@ -154,15 +151,20 @@ export class Api {
           title: string(body, "title"),
           user: templateUser(object(body, "user")),
         }),
+      "prosemirror.detectLanguage": async (body) => ({
+        language: await detectLanguage(content(body, "content")),
+      }),
       "documents.convertImport": (body) =>
-        convertImport(
-          Buffer.from(string(body, "data"), "base64"),
+        worker.run(
+          "convertImport",
+          string(body, "data"),
           string(body, "fileName"),
           string(body, "mimeType")
         ),
       "documents.convert": (body) =>
-        convertDocument(
-          Buffer.from(string(body, "data"), "base64"),
+        worker.run(
+          "convertDocument",
+          string(body, "data"),
           string(body, "fileName"),
           string(body, "mimeType"),
           {
@@ -171,9 +173,13 @@ export class Api {
           }
         ),
       "documents.serializeImport": (body) =>
-        serializeImport(content(body, "content"), string(body, "title")),
-      "notion.toProsemirror": (body) => ({
-        content: NotionConverter.page({ children: blocks(body) } as NotionPage),
+        worker.run(
+          "serializeImport",
+          content(body, "content"),
+          string(body, "title")
+        ),
+      "notion.toProsemirror": async (body) => ({
+        content: await worker.run("notionToProsemirror", blocks(body)),
       }),
       "documents.commentMarks": (body) => ({
         marks: commentMarks(source(body)),
@@ -197,22 +203,17 @@ export class Api {
         await apiUpdates.reload(string(body, "documentId"));
         return { ok: true };
       },
-      "collaboration.disconnect": (body) => {
-        // Group membership is not known here, a group's members are sent as
-        // userIds. Ignoring a group would widen or empty the scope.
-        if (body.groupId !== undefined && body.groupId !== null) {
-          throw ValidationError("groupId is not supported, send userIds");
-        }
-
+      "collaboration.disconnect": async (body) => {
         const scope: AuthorizationScope = {
           userIds: optionalStrings(body, "userIds"),
+          groupId: optionalString(body, "groupId"),
           collectionId: optionalString(body, "collectionId"),
           documentIds: optionalStrings(body, "documentIds"),
         };
         if (!Object.values(scope).some((value) => value !== undefined)) {
           throw ValidationError("The scope must not be empty");
         }
-        authentication.disconnect(scope);
+        await authentication.disconnect(scope);
         return { ok: true };
       },
     };

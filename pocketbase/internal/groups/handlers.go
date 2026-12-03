@@ -482,7 +482,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	icon, err := b.String("icon")
+	icon, err := b.Icon("icon")
 	if err != nil {
 		return err
 	}
@@ -539,7 +539,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 	}
 	if b.Has("icon") {
-		if fields["icon"], err = b.String("icon"); err != nil {
+		if fields["icon"], err = b.Icon("icon"); err != nil {
 			return err
 		}
 	}

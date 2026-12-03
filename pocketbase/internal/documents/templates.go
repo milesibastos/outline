@@ -207,7 +207,7 @@ func (h *handlers) createTemplateHandler(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	icon, err := b.String("icon")
+	icon, err := b.Icon("icon")
 	if err != nil {
 		return err
 	}
@@ -424,7 +424,7 @@ func (h *handlers) updateTemplate(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	icon, err := b.String("icon")
+	icon, err := b.Icon("icon")
 	if err != nil {
 		return err
 	}

@@ -47,13 +47,32 @@ func Reaction(r, user *core.Record) map[string]any {
 	}
 }
 
+// Comments is presentComment for each comment, without anchor text, with
+// the authors and resolvers loaded as the Comment default scope does
+// (deleted users included).
+func Comments(app core.App, comments []*core.Record) ([]map[string]any, error) {
+	ids := make([]string, 0, 2*len(comments))
+	for _, c := range comments {
+		ids = append(ids, c.GetString("createdById"), c.GetString("resolvedById"))
+	}
+	users, err := ByID(app, "users", ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, len(comments))
+	for i, c := range comments {
+		out[i] = Comment(c, users, nil)
+	}
+	return out, nil
+}
+
 // CommentRecord is presentComment for a comments record outside a request,
 // such as for a live update or a webhook: without anchor text, with its
 // author and resolver read from the database.
 func CommentRecord(app core.App, c *core.Record) (map[string]any, error) {
-	users, err := ByID(app, "users", []string{c.GetString("createdById"), c.GetString("resolvedById")})
+	out, err := Comments(app, []*core.Record{c})
 	if err != nil {
 		return nil, err
 	}
-	return Comment(c, users, nil), nil
+	return out[0], nil
 }

@@ -75,6 +75,9 @@ func TestCreateAndInfo(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)
 
+	// The icon is checked as zodIconType does.
+	member.Post("/api/collections.create", map[string]any{"name": "Engineering", "icon": "nonsRence"}).Expect(t, http.StatusBadRequest)
+
 	res := member.Post("/api/collections.create", map[string]any{"name": "Engineering", "description": "Hello"}).Expect(t, http.StatusOK)
 	data := res.Data()
 	if data["name"] != "Engineering" || data["permission"] != nil || data["sharing"] != true {

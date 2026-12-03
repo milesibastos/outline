@@ -10,12 +10,11 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
-// These tests port server/mcp/tools/documents.test.ts. Where the Go server
-// does not do something yet (documents from templates or HTML), the tool
-// reports it, and the test checks that.
+// These tests port server/mcp/tools/documents.test.ts.
 
 // draft creates a draft without a collection as user.
 func (f *fixture) draft(t *testing.T, user *core.Record) *core.Record {
@@ -332,22 +331,101 @@ func TestCreateDocumentPersonal(t *testing.T) {
 	}
 }
 
-func TestCreateDocumentUnsupported(t *testing.T) {
+// Ports "creates from HTML and preserves images as attachments" and the
+// html case of "creates %s nested under a parent document referenced by
+// urlId". The stub converts the HTML as markdown, or to its ImportContent.
+func TestCreateDocumentFromHTML(t *testing.T) {
 	f := setup(t)
 	token := f.token(t, f.user)
-	c := f.collection(t, f.user, map[string]any{})
+	c := f.collection(t, f.user, map[string]any{"name": "Engineering"})
 
-	for _, args := range []map[string]any{
-		{"title": "HTML Document", "text": "<p>Hello <strong>HTML</strong></p>", "format": "html", "collectionId": c.Id},
-	} {
-		res := f.callTool(t, token, "create_document", args)
-		if !res.isError() || !strings.Contains(res.texts()[0], "not supported yet") {
-			t.Fatalf("%v: %v", args, res.texts())
+	t.Run("creates from HTML and preserves images as attachments", func(t *testing.T) {
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+		f.content.ImportContent = []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello HTML"}]},` +
+			`{"type":"paragraph","content":[{"type":"image","attrs":{"src":"data:image/png;base64,` + png + `","alt":"chart"}}]}]}`)
+		defer func() { f.content.ImportContent = nil }()
+
+		res := f.callTool(t, token, "create_document", map[string]any{
+			"title": "HTML Document", "text": `<p>Hello HTML</p><img alt="chart" src="data:image/png;base64,` + png + `">`,
+			"format": "html", "collectionId": c.Id,
+		})
+		if res.isError() {
+			t.Fatalf("create_document: %v", res.texts())
 		}
-	}
-	if n, _ := f.app.CountRecords("documents", dbx.HashExp{"createdById": f.user.Id}); n != 0 {
-		t.Fatalf("%d documents created", n)
-	}
+		data := res.object(t)
+		if data["success"] != true || data["title"] != "HTML Document" {
+			t.Fatalf("create: %v", data)
+		}
+		if n, _ := f.app.CountRecords("attachments", dbx.HashExp{"teamId": f.team.Id, "userId": f.user.Id, "contentType": "image/png"}); n != 1 {
+			t.Fatalf("%d image attachments", n)
+		}
+		doc := f.record(t, "documents", data["id"].(string))
+		if doc.GetString("outlineCollectionId") != c.Id || doc.GetString("publishedAt") == "" || doc.GetString("state") == "" ||
+			!strings.Contains(doc.GetString("text"), "Hello HTML") || !strings.Contains(doc.GetString("text"), "/api/attachments.redirect?id=") {
+			t.Fatalf("document %v", doc.FieldsData())
+		}
+		var meta map[string]string
+		if err := doc.UnmarshalJSONField("sourceMetadata", &meta); err != nil || meta["fileName"] != "document.html" || meta["mimeType"] != "text/html" {
+			t.Fatalf("sourceMetadata %v, %v", meta, err)
+		}
+	})
+
+	t.Run("creates html nested under a parent document referenced by urlId", func(t *testing.T) {
+		parent := f.document(t, f.user, c, "Parent")
+		res := f.callTool(t, token, "create_document", map[string]any{
+			"title": "Child Document", "text": "<p>Nested content</p>", "format": "html", "parentDocumentId": parent.GetString("urlId"),
+		})
+		if res.isError() {
+			t.Fatalf("create_document: %v", res.texts())
+		}
+		child := f.record(t, "documents", res.object(t)["id"].(string))
+		if child.GetString("parentDocumentId") != parent.Id || child.GetString("outlineCollectionId") != c.Id {
+			t.Fatalf("child %v", child.FieldsData())
+		}
+	})
+
+	t.Run("takes the title from the HTML when none is sent", func(t *testing.T) {
+		data := f.callTool(t, token, "create_document", map[string]any{
+			"text": "# Converted title\n\nBody", "format": "html", "collectionId": c.Id, "sourceFileName": "page.html",
+		}).object(t)
+		doc := f.record(t, "documents", data["id"].(string))
+		var meta map[string]string
+		_ = doc.UnmarshalJSONField("sourceMetadata", &meta)
+		if doc.GetString("title") != "Converted title" || meta["fileName"] != "page.html" {
+			t.Fatalf("document %v", doc.FieldsData())
+		}
+	})
+
+	t.Run("deletes the copied images when the document is not created", func(t *testing.T) {
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+		f.content.ImportContent = []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"image","attrs":{"src":"data:image/png;base64,` + png + `"}}]}]}`)
+		defer func() { f.content.ImportContent = nil }()
+		before, _ := f.app.CountRecords("attachments", dbx.HashExp{"userId": f.user.Id})
+
+		// The owners are checked after the conversion.
+		res := f.callTool(t, token, "create_document", map[string]any{
+			"title": "Owned", "text": "<p></p>", "format": "html", "collectionId": c.Id, "ownerIds": []string{uuid.NewString()},
+		})
+		if !res.isError() {
+			t.Fatalf("expected an error, got %v", res.texts())
+		}
+		if after, _ := f.app.CountRecords("attachments", dbx.HashExp{"userId": f.user.Id}); after != before {
+			t.Fatalf("%d copied images left", after-before)
+		}
+	})
+
+	t.Run("reports a failed conversion", func(t *testing.T) {
+		f.content.ImportError = &content.Error{Status: http.StatusBadRequest, Message: "Could not parse HTML"}
+		defer func() { f.content.ImportError = nil }()
+		before, _ := f.app.CountRecords("documents", dbx.HashExp{"createdById": f.user.Id})
+		res := f.callTool(t, token, "create_document", map[string]any{"title": "Broken", "text": "<p>", "format": "html", "collectionId": c.Id})
+		if !res.isError() || !strings.Contains(res.texts()[0], "Could not parse HTML") {
+			t.Fatalf("expected the conversion error, got %v", res.texts())
+		}
+		if after, _ := f.app.CountRecords("documents", dbx.HashExp{"createdById": f.user.Id}); after != before {
+			t.Fatalf("%d documents created", after-before)
+		}
+	})
 }
 
 // Ports "creates from a template", "defaults the title to the template

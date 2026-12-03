@@ -78,8 +78,8 @@ func (f flattener) process(ctx context.Context, app core.App, ev events.Event) e
 
 // closed schedules FlattenDocumentStateTask after the last collaboration
 // connection to a document closed, as PersistenceExtension.onDisconnect.
-// Outline does so for rooms that changed, which the proxy cannot tell, so
-// it does so for state large enough to flatten. One job is queued per
+// Outline does so for rooms that changed, which the sidecar does not
+// report, so it does so for state large enough to flatten. One job is queued per
 // document, and it checks the conditions when it runs.
 func (f flattener) closed(app core.App, documentID string) {
 	var length int

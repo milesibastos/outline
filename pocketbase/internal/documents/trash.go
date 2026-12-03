@@ -38,7 +38,7 @@ const emptyTrashBatch = 100
 // RegisterTasks registers the documents' background tasks and
 // DocumentMovedProcessor on q.
 func RegisterTasks(q *jobs.Queue) {
-	q.Processor("DocumentMovedProcessor", []string{"documents.move", "documents.restore", "documents.unarchive"}, DocumentMoved)
+	q.ProcessorIf("DocumentMovedProcessor", []string{"documents.move", "documents.restore", "documents.unarchive"}, changesPlace, DocumentMoved)
 	jobs.Define(q, emptyTrashTask, jobs.TaskOptions{}, func(ctx context.Context, app core.App, props EmptyTrashProps) error {
 		for batch := range slices.Chunk(props.DocumentIDs, emptyTrashBatch) {
 			if _, err := PermanentlyDelete(ctx, app, q, batch); err != nil {

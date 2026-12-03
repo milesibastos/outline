@@ -424,7 +424,9 @@ Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
 UserMembership and GroupMembership do. DocumentMovedProcessor
 (internal/documents/moved.go) rebuilds those copies when a move, a
-restore or an unarchive changes a document's place.
+restore or an unarchive changes a document's place. Unlike Outline, it
+skips a move whose changeset changes neither the parent nor publishedAt,
+such as a reorder among siblings.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
@@ -521,7 +523,12 @@ Archiving a document runs DocumentArchivedProcessor, which unstars it for
 the actor. collections.duplicate schedules DuplicateCollectionDocumentsTask
 (collections.DuplicateDocumentsProps), which runs documentDuplicator once
 for all the original's published top-level documents, recursively, so that
-links between their trees point at the copies.
+links between their trees point at the copies. Unlike Outline, whole trees
+are written in transactions of about 100 documents, each saving the
+collection's structure once, and the copies' ids derive from the job key
+and SECRET_KEY, so a retry makes only the copies that are missing. Copies
+written before the last transaction get BacklinksProcessor again at the
+end, for links to copies written after their own publish job ran.
 
 documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as
@@ -643,6 +650,11 @@ What the deploy needs to know:
     network: the Go server proxies /collaboration to it at SIDECAR_URL. A
     reverse proxy in front of Outline must pass WebSocket upgrades for
     /collaboration and must not buffer /api/realtime (SSE).
+  - Without a reverse proxy, the server terminates HTTPS on port 3000 when
+    SSL_KEY and SSL_CERT (base64 PEM) are set, or when private.key (or
+    private.pem) and public.cert (or public.pem) are in /opt/outline, as
+    the Node server does (internal/web/ssl.go). PocketBase's own Let's
+    Encrypt certificates (serve --https or serve DOMAIN) take precedence.
   - Behind a reverse proxy, set the header it sends the client's address in
     (such as X-Forwarded-For) as a trusted proxy header in the dashboard's
     application settings, and do not publish port 3000 past the proxy.
@@ -743,15 +755,18 @@ internal/collab connects the two, authenticated with SIDECAR_SECRET:
     (default http://127.0.0.1:3002), WebSocket upgrades included, so the web
     app connects to Outline's origin as before.
   - The sidecar calls POST /internal/collaboration.authenticate, .load,
-    .initialize, .store and .view. authenticate verifies the session or
+    .initialize, .store, .view, .sessions and .scope. authenticate verifies the session or
     collaboration token and applies policy.CanReadDocument and
     CanUpdateDocument; store is documentCollaborativeUpdater, including the
     documents.update event, and also saves the Markdown text so the FTS5
     index follows collaborative edits.
-  - The proxy counts open collaboration connections per document
-    (collaborationSessionExists). DocumentStateProcessor and
+  - The sidecar reports the documents with authenticated connections to
+    .sessions (collaborationSessionExists), and asks .scope for the members
+    of a group and the documents in a collection when it closes connections
+    after an access change. DocumentStateProcessor and
     FlattenDocumentStateTask replace large state that is mostly edit
     history once the document is idle and nobody has it open.
-  - internal/content calls the sidecar's conversion routes.
+  - internal/content calls the sidecar's conversion routes. The sidecar runs
+    imports on a worker thread, so that they do not hold up collaboration.
 */
 package main

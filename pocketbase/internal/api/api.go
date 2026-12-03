@@ -104,8 +104,9 @@ const EnvelopePriority = apis.DefaultActivityLoggerMiddlewarePriority + 1
 
 // Envelope returns a middleware that writes errors returned by the route, or
 // by middlewares that run after it (such as apis.BodyLimit), in Outline's
-// format: {ok: false, error, status, message}. Bind it to the route group of
-// the ported endpoints.
+// format: {ok: false, error, status, message}, or as Outline's error page
+// for a request that prefers HTML, such as a browser following a link.
+// Bind it to the route group of the ported endpoints.
 func Envelope() *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
 		Id:       "outlineApiEnvelope",
@@ -122,10 +123,16 @@ func Envelope() *hook.Handler[*core.RequestEvent] {
 			if ae.Status == http.StatusUnauthorized && e.Response.Header().Get("WWW-Authenticate") == "" {
 				e.Response.Header().Set("WWW-Authenticate", "Bearer")
 			}
-			if jsonErr := e.JSON(ae.Status, map[string]any{
-				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
-			}); jsonErr != nil {
-				return jsonErr
+			var writeErr error
+			if prefersHTML(e.Request.Header.Get("Accept")) {
+				writeErr = e.HTML(ae.Status, errorHTML(ae))
+			} else {
+				writeErr = e.JSON(ae.Status, map[string]any{
+					"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
+				})
+			}
+			if writeErr != nil {
+				return writeErr
 			}
 			// Hand the error on to the request logger. The response is
 			// already written, so PocketBase's error handler leaves it alone.

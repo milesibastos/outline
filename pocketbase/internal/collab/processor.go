@@ -6,7 +6,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -57,9 +56,7 @@ func RegisterProcessor(q *jobs.Queue, collaboration content.Collaboration) {
 }
 
 // DisconnectTargetFor returns the connections an event closes, and false
-// when it closes none. The sidecar does not know group memberships, so a
-// group's members are listed as users; a group with no members closes
-// nothing, as an empty user list would widen the target.
+// when it closes none.
 func DisconnectTargetFor(app core.App, ev events.Event) (content.DisconnectTarget, bool, error) {
 	var t content.DisconnectTarget
 	switch ev.Name {
@@ -80,18 +77,12 @@ func DisconnectTargetFor(app core.App, ev events.Event) (content.DisconnectTarge
 		t = content.DisconnectTarget{UserIDs: []string{ev.UserID}}
 
 	case "collections.add_group", "collections.remove_group":
-		members, err := collections.GroupUserIDs(app, ev.ModelID)
-		if err != nil || len(members) == 0 {
-			return t, false, err
-		}
-		t = content.DisconnectTarget{UserIDs: members, CollectionID: ev.CollectionID}
+		t = content.DisconnectTarget{GroupID: ev.ModelID, CollectionID: ev.CollectionID}
 
+	// Every membership derived from a deleted group is gone; the sidecar
+	// resolves the users that were members.
 	case "documents.add_group", "documents.remove_group", "groups.delete":
-		members, err := collections.GroupUserIDs(app, ev.ModelID)
-		if err != nil || len(members) == 0 {
-			return t, false, err
-		}
-		t = content.DisconnectTarget{UserIDs: members}
+		t = content.DisconnectTarget{GroupID: ev.ModelID}
 
 	case "groups.add_user", "groups.remove_user",
 		"users.demote", "users.suspend", "users.delete", "users.signout":
@@ -138,11 +129,7 @@ func DisconnectTargetFor(app core.App, ev events.Event) (content.DisconnectTarge
 // carry no data.
 func affectsAccess(ev events.Event) bool {
 	if isNew, ok := ev.Data["isNew"].(bool); ok && !isNew {
-		if ev.Changes == nil {
-			return false
-		}
-		_, changed := ev.Changes.Attributes["permission"]
-		return changed
+		return ev.Changes.Has("permission")
 	}
 	return true
 }

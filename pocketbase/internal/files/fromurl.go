@@ -169,13 +169,20 @@ func copyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 // ReplaceImagesWithAttachments is ProsemirrorHelper.replaceImagesWithAttachments:
 // the document with the files that its images, videos and data: links
 // point at copied to attachments of actor (CopyToAttachments), and pointing
-// at the copies.
-func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, error) {
-	copies := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
+// at the copies. It also returns the ids of the copies, for the caller to
+// delete with DeleteAttachments when the work they were made for fails.
+// On error no copy is left.
+func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, []string, error) {
+	copies, ids := copyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
 	if len(copies) == 0 {
-		return doc, nil
+		return doc, nil, nil
 	}
-	return content.Apply(doc, content.ReplaceImageSources(copies))
+	out, err := content.Apply(doc, content.ReplaceImageSources(copies))
+	if err != nil {
+		DeleteAttachments(app, actor.TeamID, ids)
+		return nil, nil, err
+	}
+	return out, ids, nil
 }
 
 // ReplaceMarkdownImages is TextHelper.replaceImagesWithAttachments: the
@@ -222,7 +229,8 @@ func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, stora
 
 // DeleteAttachments deletes the attachments of the team teamID with ids,
 // and their files, such as the copies of ReplaceMarkdownImages for a
-// request that failed. Failures are logged.
+// request that failed, or of an import that failed after copying its
+// images, which Outline leaves behind. Failures are logged.
 func DeleteAttachments(app core.App, teamID string, ids []string) {
 	for _, id := range ids {
 		if err := DeleteAttachment(app, DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}); err != nil {
@@ -351,7 +359,7 @@ func (h *handlers) fetchFile(ctx context.Context, rawURL string, maxSize int64, 
 // the rest.
 func (h *handlers) download(ctx context.Context, rawURL string, maxSize int64, header http.Header) ([]byte, string, error) {
 	if contentType, data, ok := parseBase64URL(rawURL); ok {
-		content, err := decodeBase64(data, maxSize)
+		content, err := DecodeBase64(data, maxSize)
 		if err != nil {
 			return nil, "", err
 		}
@@ -453,11 +461,11 @@ func parseBase64URL(rawURL string) (contentType, data string, ok bool) {
 // mediaType is the media type part of isBase64Url's pattern.
 var mediaType = regexp.MustCompile(`(?i)^[a-z]+/[^;]+$`)
 
-// decodeBase64 decodes data like Buffer.from(data, "base64") in the Node
+// DecodeBase64 decodes data like Buffer.from(data, "base64") in the Node
 // server: whitespace is ignored, padding is optional and the URL-safe
 // alphabet is accepted. It fails without decoding when the result would be
 // over maxSize bytes.
-func decodeBase64(data string, maxSize int64) ([]byte, error) {
+func DecodeBase64(data string, maxSize int64) ([]byte, error) {
 	data = strings.TrimRight(strings.Map(func(r rune) rune {
 		switch r {
 		case ' ', '\t', '\n', '\v', '\f', '\r':

@@ -3,12 +3,12 @@ package comments
 import (
 	"database/sql"
 	"errors"
-	"unicode"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
@@ -26,31 +26,10 @@ func readEmoji(b api.Body) (emoji string, custom bool, err error) {
 	if id, ok := urls.CanonicalUUID(emoji); ok {
 		return id, true, nil
 	}
-	for _, r := range emoji {
-		if isEmoji(r) {
-			return emoji, false, nil
-		}
+	if content.HasEmoji(emoji) {
+		return emoji, false, nil
 	}
 	return "", false, api.ValidationError("emoji: Invalid input")
-}
-
-// isEmoji approximates the emoji-regex package the Node server validates
-// with: pictographs, symbols and regional indicators shown as emoji, and
-// the keycap mark of the keycap emojis (#️⃣, *️⃣, 0️⃣ to 9️⃣).
-func isEmoji(r rune) bool {
-	switch {
-	case r >= 0x1F000 && r <= 0x1FAFF, // pictographs, emoticons, flags
-		r >= 0x2600 && r <= 0x27BF, // miscellaneous symbols and dingbats
-		r >= 0x2300 && r <= 0x23FF, // technical (watch, hourglass)
-		r >= 0x2B00 && r <= 0x2BFF, // arrows, stars, circles
-		r == 0x00A9, r == 0x00AE, r == 0x203C, r == 0x2049, r == 0x2122, r == 0x2139,
-		r >= 0x2194 && r <= 0x21AA, r == 0x24C2, r >= 0x25AA && r <= 0x25FE,
-		r == 0x2934, r == 0x2935, // right arrow curving up and down
-		r == 0x20E3, // combining enclosing keycap
-		r == 0x3030, r == 0x303D, r == 0x3297, r == 0x3299:
-		return unicode.IsPrint(r)
-	}
-	return false
 }
 
 func (h *handlers) addReaction(r *service.Request, b api.Body) error {
