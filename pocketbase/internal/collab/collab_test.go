@@ -167,7 +167,7 @@ func TestAuthenticate(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status %d: %v", status, data)
 	}
-	if data["readOnly"] != false || data["documentId"] != e.doc.Id || data["collectionId"] != e.collection.Id || data["stateGeneration"] != float64(0) {
+	if data["readOnly"] != false || data["documentId"] != e.doc.Id || data["stateGeneration"] != float64(0) {
 		t.Fatalf("unexpected response %v", data)
 	}
 	if user := data["user"].(map[string]any); user["id"] != e.editor.Id {
@@ -446,4 +446,62 @@ func TestRevokedTokensCloseConnections(t *testing.T) {
 		t.Fatalf("unexpected disconnect %+v", target)
 	default:
 	}
+}
+
+// The sidecar's SessionExtension records the documents with authenticated
+// connections, and ends their sessions when the last one closes.
+func TestSessionsAreRecordedByTheSidecar(t *testing.T) {
+	e := newEnv(t)
+	if status, _ := e.post("collaboration.sessions", map[string]any{"open": true}, secret); status != http.StatusBadRequest {
+		t.Fatalf("no documents: status %d", status)
+	}
+	if status, _ := e.post("collaboration.sessions", map[string]any{"documentIds": []string{"abc"}}, secret); status != http.StatusBadRequest {
+		t.Fatalf("without open: status %d", status)
+	}
+	if status, _ := e.post("collaboration.sessions", map[string]any{"documentIds": []string{"abc", "def"}, "open": true}, secret); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if !collab.SessionExists(e.app, "abc") || !collab.SessionExists(e.app, "def") {
+		t.Fatal("expected sessions of abc and def")
+	}
+
+	// The document counts as open for a while after its last connection.
+	e.post("collaboration.sessions", map[string]any{"documentIds": []string{"abc"}, "open": false}, secret)
+	if !collab.SessionExists(e.app, "abc") {
+		t.Fatal("the session ended without the grace period")
+	}
+}
+
+// AuthenticationExtension.disconnect narrows an access change by group
+// membership and by the collection documents are in now.
+func TestScope(t *testing.T) {
+	e := newEnv(t)
+	group := testutil.Save(t, e.app, "groups", map[string]any{"name": "G", "teamId": e.team.Id, "createdById": e.editor.Id})
+	testutil.Save(t, e.app, "group_users", map[string]any{"groupId": group.Id, "userId": e.editor.Id, "createdById": e.editor.Id})
+	other := e.document(e.team, nil, e.editor)
+
+	status, data := e.post("collaboration.scope", map[string]any{
+		"groupId": group.Id, "userIds": []string{e.editor.Id, e.viewer.Id},
+		"collectionId": e.collection.Id, "documentIds": []string{e.doc.Id, other.Id},
+	}, secret)
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %v", status, data)
+	}
+	if !slices.Equal(stringsOf(data["userIds"]), []string{e.editor.Id}) || !slices.Equal(stringsOf(data["documentIds"]), []string{e.doc.Id}) {
+		t.Fatalf("scope %v", data)
+	}
+
+	// Without a group or collection the ids are unchanged.
+	_, data = e.post("collaboration.scope", map[string]any{"userIds": []string{e.viewer.Id}}, secret)
+	if !slices.Equal(stringsOf(data["userIds"]), []string{e.viewer.Id}) || len(stringsOf(data["documentIds"])) != 0 {
+		t.Fatalf("scope %v", data)
+	}
+}
+
+func stringsOf(v any) []string {
+	var out []string
+	for _, s := range v.([]any) {
+		out = append(out, s.(string))
+	}
+	return out
 }

@@ -754,9 +754,12 @@ func TestCreateAnchoredRetriesWhenTheDocumentChanges(t *testing.T) {
 type anchoringStub struct {
 	*content.Stub
 	anchor func()
+	// bases are the documents the text was applied to.
+	bases []content.DocumentSource
 }
 
 func (s *anchoringStub) ApplyUpdate(ctx context.Context, u content.Update) (*content.Updated, error) {
+	s.bases = append(s.bases, content.DocumentSource{State: u.State, Content: u.Content, Text: u.Text})
 	if anchor := s.anchor; anchor != nil {
 		s.anchor = nil
 		anchor()
@@ -764,7 +767,7 @@ func (s *anchoringStub) ApplyUpdate(ctx context.Context, u content.Update) (*con
 	return s.Stub.ApplyUpdate(ctx, u)
 }
 
-func TestDocumentUpdateConflictsWithAnchoring(t *testing.T) {
+func TestDocumentUpdateAppliesTextOverAnchoring(t *testing.T) {
 	app := testutil.App(t)
 	stub := &anchoringStub{Stub: &content.Stub{}}
 	deps := service.Deps{Content: stub, Collab: stub.Stub, Jobs: &testutil.Jobs{}}.WithDefaults(app)
@@ -780,17 +783,21 @@ func TestDocumentUpdateConflictsWithAnchoring(t *testing.T) {
 	open := f.as(t, f.admin).Post("/api/collections.create", map[string]any{"name": "Open", "permission": "read_write"}).Expect(t, http.StatusOK).Data()
 	doc := f.document(t, f.find(t, "collections", open["id"].(string)), map[string]any{"content": imageDocument()})
 
-	// Anchoring is silent, so updatedAt does not show the change: the update
-	// must not overwrite the content that now carries the mark.
+	// Anchoring is silent, so updatedAt does not show the change: the
+	// update must not overwrite the content that now carries the mark with
+	// text applied to the content before it, and applies the text again
+	// over the marked content, as Node applies it under the row lock.
 	var commentID string
 	stub.anchor = func() {
 		res := f.as(t, f.member).Post("/api/comments.create", map[string]any{"documentId": doc.Id, "text": "x", "anchorText": "brown fox"}).Expect(t, http.StatusOK)
 		commentID = res.Data()["id"].(string)
 	}
-	f.as(t, f.member).Post("/api/documents.update", map[string]any{"id": doc.Id, "text": "Replaced"}).Expect(t, http.StatusConflict)
-	stored := f.find(t, "documents", doc.Id)
-	marks, _ := stub.CommentMarks(t.Context(), content.DocumentSource{Content: content.Data(stored.GetString("content"))})
+	f.as(t, f.member).Post("/api/documents.update", map[string]any{"id": doc.Id, "text": "Replaced"}).Expect(t, http.StatusOK)
+	if len(stub.bases) != 2 {
+		t.Fatalf("applied the text %d times, want 2", len(stub.bases))
+	}
+	marks, _ := stub.CommentMarks(t.Context(), stub.bases[1])
 	if len(marks) != 1 || marks[0].ID != commentID {
-		t.Fatalf("expected the comment mark kept, got %s", stored.GetString("content"))
+		t.Fatalf("expected the text applied over the comment mark, got %+v", stub.bases[1])
 	}
 }
