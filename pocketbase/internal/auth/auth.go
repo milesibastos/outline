@@ -294,16 +294,35 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 		return h.fail(e, err)
 	}
 	if result.Welcome && h.cfg.Welcome != nil {
-		token, err := NewSessionToken(result.Account, result.Team.Id)
-		if err == nil {
-			err = h.cfg.Welcome(e, token)
-		}
-		if err != nil {
+		if err := h.welcome(e, result); err != nil {
 			e.App.Logger().Error("Failed to create the onboarding collection", "teamId", result.Team.Id, "error", err)
 		}
 	}
 
 	return h.startSession(e, result.Account, result.Team, name)
+}
+
+// welcome runs cfg.Welcome as the signed-in user. When cloud hosted the
+// sign-in finishes on the URL setting's host, where the workspace's session
+// is refused (UserForToken), so the hook gets the request on the workspace's
+// own host.
+func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
+	token, err := NewSessionToken(result.Account, result.Team.Id)
+	if err != nil {
+		return err
+	}
+	if !h.cfg.CloudHosted {
+		return h.cfg.Welcome(e, token)
+	}
+	u, err := url.Parse(TeamURL(h.cfg, result.Team))
+	if err != nil || u.Host == "" {
+		return h.cfg.Welcome(e, token)
+	}
+	onTeam := &core.RequestEvent{App: e.App}
+	onTeam.Request = e.Request.Clone(e.Request.Context())
+	onTeam.Request.Host = u.Host
+	onTeam.Response = e.Response
+	return h.cfg.Welcome(onTeam, token)
 }
 
 // startSession sets the session cookie for the account in the workspace and

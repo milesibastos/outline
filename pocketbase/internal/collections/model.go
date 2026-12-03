@@ -33,9 +33,16 @@ const (
 )
 
 // defaultSort is the sort of a collection created without one:
-// Collection.DEFAULT_SORT, which collections.create's schema prefaults (the
-// model's column default, by title, applies to other inserts).
+// Collection.DEFAULT_SORT, which collections.create's schema prefaults.
 var defaultSort = map[string]any{"field": "index", "direction": "asc"}
+
+// ColumnSort is the model's column default sort, by title, which Node gives
+// a collection created outside collections.create's schema: a personal
+// collection (findOrCreatePersonal), or one from the MCP tool
+// create_collection (Collection.build).
+//
+// @return a new sort value.
+func ColumnSort() map[string]any { return map[string]any{"field": "title", "direction": "asc"} }
 
 // Find is Collection.findByPk, see records.FindByPk.
 func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {

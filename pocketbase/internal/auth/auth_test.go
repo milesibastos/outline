@@ -938,10 +938,14 @@ func TestProviderOutage(t *testing.T) {
 // again does not.
 func TestFirstSignInRunsWelcome(t *testing.T) {
 	var users []string
+
+	// Welcome runs in the test server's goroutine, where t.Fatal must not
+	// be called.
 	e := setup(t, auth.Config{Welcome: func(re *core.RequestEvent, token string) error {
 		s, err := auth.UserForToken(re.App, auth.Config{}, token, "")
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return err
 		}
 		users = append(users, s.User.GetString("email"))
 		return nil
@@ -950,6 +954,29 @@ func TestFirstSignInRunsWelcome(t *testing.T) {
 	e.browser().signIn(ada)
 	if !slices.Equal(users, []string{"ada@acme.com"}) {
 		t.Fatalf("Welcome ran for %v", users)
+	}
+}
+
+// When cloud hosted the sign-in finishes on the URL setting's host, so
+// Welcome gets its request on the new workspace's host, where the API
+// accepts the workspace's session.
+func TestCloudHostedFirstSignInRunsWelcome(t *testing.T) {
+	cfg := auth.Config{CloudHosted: true, URL: "http://app.outline.test"}
+	var hosts []string
+	cfg.Welcome = func(re *core.RequestEvent, token string) error {
+		if _, err := auth.UserForToken(re.App, cfg, token, auth.RequestHost(re)); err != nil {
+			t.Errorf("session refused on %s: %v", re.Request.Host, err)
+			return err
+		}
+		hosts = append(hosts, re.Request.Host)
+		return nil
+	}
+	e := setup(t, cfg)
+	if loc := e.cloudBrowser().signIn(ada); loc != "http://acme.outline.test/home" {
+		t.Fatalf("expected the workspace's home, got %q", loc)
+	}
+	if !slices.Equal(hosts, []string{"acme.outline.test"}) {
+		t.Fatalf("Welcome ran on %v", hosts)
 	}
 }
 

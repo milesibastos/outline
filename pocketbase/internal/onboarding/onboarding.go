@@ -12,6 +12,7 @@ package onboarding
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -33,6 +34,7 @@ type Config struct {
 	// AppName is named in the collection's description (APP_NAME, by
 	// default Outline).
 	AppName string
+
 	// Root holds server/onboarding.
 	Root string
 }
@@ -63,6 +65,7 @@ func welcome(e *core.RequestEvent, cfg Config, mux http.Handler, sessionToken st
 	caller := func(method string, body map[string]any) (string, error) {
 		return call(e.Request, mux, sessionToken, method, body)
 	}
+
 	// Read every guide first, so a missing file creates nothing.
 	texts := make([]string, len(Titles))
 	for i, title := range Titles {
@@ -81,16 +84,27 @@ func welcome(e *core.RequestEvent, cfg Config, mux http.Handler, sessionToken st
 	if err != nil {
 		return err
 	}
-	ids := make([]any, len(Titles))
+	var ids []any
 	for i, title := range Titles {
-		if ids[i], err = caller("documents.create", map[string]any{
+		id, err := caller("documents.create", map[string]any{
 			"title": title, "text": texts[i], "collectionId": collectionID, "publish": true,
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			// The guides created so far stay, so mark them too.
+			return errors.Join(err, markWelcome(e.App, ids))
 		}
+		ids = append(ids, id)
 	}
-	// Not a field the API sets.
-	_, err = e.App.DB().Update("documents", dbx.Params{"isWelcome": true}, dbx.HashExp{"id": ids}).Execute()
+	return markWelcome(e.App, ids)
+}
+
+// markWelcome sets isWelcome on the guide documents of ids, which is not a
+// field the API sets.
+func markWelcome(app core.App, ids []any) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := app.DB().Update("documents", dbx.Params{"isWelcome": true}, dbx.HashExp{"id": ids}).Execute()
 	return err
 }
 
@@ -105,6 +119,11 @@ func call(parent *http.Request, mux http.Handler, sessionToken, method string, b
 		// The sign-in's own request may carry another session's cookie.
 		r.Header.Del("Cookie")
 		r.Header.Set("Authorization", "Bearer "+sessionToken)
+
+		// Only the id is read: API version 3 presents the stored content as
+		// is, without converting it to markdown in the sidecar after the
+		// record is saved, where a failure would hide a created record.
+		r.Header.Set("x-api-version", "3")
 	})
 	var res struct {
 		Data struct {

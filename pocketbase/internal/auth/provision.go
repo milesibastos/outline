@@ -154,6 +154,7 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 				return err
 			}
 		}
+
 		// A user new to the workspace (just created, or an invite signing in
 		// for the first time) gets the onboarding collection when the
 		// workspace has no shared collection: always for a new workspace.
