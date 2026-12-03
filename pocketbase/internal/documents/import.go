@@ -207,12 +207,9 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 	}
 
 	// documentImporter copies external images to attachments in between.
-	doc := converted.Content
-	actor := files.ActorFor(r.Actor)
-	if urls := files.CopyToAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, actor, content.ImageSources(doc)); len(urls) > 0 {
-		if doc, err = content.Apply(doc, content.ReplaceImageSources(urls)); err != nil {
-			return "", err
-		}
+	doc, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
+	if err != nil {
+		return "", err
 	}
 	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
 	if err != nil {

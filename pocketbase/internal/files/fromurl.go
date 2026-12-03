@@ -155,6 +155,18 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 	return redirects
 }
 
+// ReplaceImagesWithAttachments is ProsemirrorHelper.replaceImagesWithAttachments:
+// the document with the files that its images, videos and data: links
+// point at copied to attachments of actor (CopyToAttachments), and pointing
+// at the copies.
+func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, error) {
+	copies := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
+	if len(copies) == 0 {
+		return doc, nil
+	}
+	return content.Apply(doc, content.ReplaceImageSources(copies))
+}
+
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.
 const maxConcurrentCopies = 10
 

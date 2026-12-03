@@ -23,6 +23,7 @@ func LikeContains(column, query string) dbx.Expression {
 // likeEscaper escapes LIKE's wildcards for ESCAPE '\'.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// likeParams numbers the parameters of LikeContains, as dbx merges the
-// parameters of a query's expressions into one map by name.
+// likeParams numbers the parameters of LikeContains and UnaccentContains,
+// as dbx merges the parameters of a query's expressions into one map by
+// name.
 var likeParams atomic.Uint64
