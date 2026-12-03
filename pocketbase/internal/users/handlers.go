@@ -34,7 +34,7 @@ const collectionName = "users"
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	events.Register(app, deps.Events, collectionName)
-	bindHooks(app)
+	bindHooks(app, deps)
 	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	routes := []service.Route{
 		{Name: "users.list", Fn: h.list},

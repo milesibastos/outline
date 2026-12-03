@@ -16,6 +16,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -740,4 +741,42 @@ func TestResendInvite(t *testing.T) {
 		t.Fatalf("expected two emails, got %d", n)
 	}
 	c.Post("/api/users.resendInvite", map[string]any{"id": admin.Id}).Expect(t, http.StatusForbidden)
+}
+
+// User.deletePreviousAvatar
+func TestReplacedAvatarIsDeleted(t *testing.T) {
+	f := setup(t)
+	ada := f.user(t, "member", nil)
+	bob := f.user(t, "member", nil)
+	attachment := func(owner *core.Record) *core.Record {
+		return testutil.Save(t, f.app, "attachments", map[string]any{
+			"teamId": f.team.Id, "userId": owner.Id, "key": "uploads/" + owner.Id + "/a/avatar.png", "contentType": "image/png", "size": 1, "acl": "public-read",
+		})
+	}
+	own, others := attachment(ada), attachment(bob)
+	// Each update loads ada again, as requests do, so Original holds the
+	// stored avatar.
+	set := func(field string, value any) {
+		t.Helper()
+		fresh, err := f.app.FindRecordById("users", ada.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testutil.Set(t, f.app, fresh, field, value)
+	}
+
+	set("avatarUrl", files.RedirectURL(own.Id))
+	set("name", "Ada")
+	set("avatarUrl", "https://example.com/ada.png")
+	jobs := f.jobs.Named(files.DeleteAttachmentTask)
+	if len(jobs) != 1 || jobs[0].(files.DeleteAttachmentProps).AttachmentID != own.Id {
+		t.Fatalf("expected the replaced avatar to be deleted, got %v", jobs)
+	}
+
+	// Not an attachment of someone else.
+	set("avatarUrl", files.RedirectURL(others.Id))
+	set("avatarUrl", "")
+	if n := len(f.jobs.Named(files.DeleteAttachmentTask)); n != 1 {
+		t.Fatalf("%d attachment deletions", n)
+	}
 }
