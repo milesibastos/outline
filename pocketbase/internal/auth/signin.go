@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -31,8 +33,10 @@ const flagAvatarUpdated = "avatarUpdated"
 type signIn struct {
 	user, team *core.Record
 	ip         string
+
 	// service names the sign-in method, eg "google" or "email".
 	service string
+
 	// newTeam and newUser are set when the sign-in created them. invite is
 	// set when it was an invited user's first sign-in.
 	newTeam, newUser, invite bool
@@ -95,6 +99,14 @@ func (cfg Config) scheduleInviteAccepted(tx core.App, s signIn) error {
 		InvitedName: s.user.GetString("name"),
 		TeamURL:     TeamURL(cfg, s.team),
 	})
+}
+
+// avatarCopyKey de-duplicates the copies of one provider avatar URL for a
+// user. A sign-in with another URL is still queued while an earlier copy
+// waits or runs, so the newest avatar is not dropped.
+func avatarCopyKey(userID, avatarURL string) string {
+	sum := sha256.Sum256([]byte(avatarURL))
+	return uploadUserAvatarTask + ":" + userID + ":" + hex.EncodeToString(sum[:])
 }
 
 // userFlag is User.getFlag: whether the user's flag is set.

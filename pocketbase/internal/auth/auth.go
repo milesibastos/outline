@@ -83,7 +83,9 @@ func (cfg Config) Language() string {
 // Register adds the sign-in routes to the app. Provider settings found in
 // the environment (GOOGLE_CLIENT_ID, OIDC_CLIENT_ID, ...) are saved on the
 // accounts collection when the server starts. Sign-ins record their events
-// and queue their tasks on q, when it is not nil.
+// and queue their tasks on q, when it is not nil. The email that tells an
+// inviter their invite was accepted goes through the mail package either
+// way.
 func Register(app core.App, cfg Config, q Queue) {
 	if cfg.AppName == "" {
 		cfg.AppName = "Outline"

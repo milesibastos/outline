@@ -173,10 +173,17 @@ func TestSignInEvents(t *testing.T) {
 			t.Fatalf("avatar copies %v", copies)
 		}
 
-		// Not once the user chose their own avatar.
+		// A new provider avatar is queued while the earlier copy waits.
+		e.provision(t, first.Team.Id, googleProfile("ada", "ada@acme.com", "https://example.com/ada-2.png"))
+		if n := len(e.queue.Jobs.Named("UploadUserAvatarTask")); n != 2 {
+			t.Fatalf("%d avatar copies, want the new avatar queued", n)
+		}
+
+		// Not once the user chose their own avatar. The URL is new, so the
+		// flag and not the job key leaves it out.
 		testutil.Set(t, e.app, first.User, "flags", map[string]int{"avatarUpdated": 1})
-		e.provision(t, first.Team.Id, googleProfile("ada", "ada@acme.com", "https://example.com/ada.png"))
-		if n := len(e.queue.Jobs.Named("UploadUserAvatarTask")); n != 1 {
+		e.provision(t, first.Team.Id, googleProfile("ada", "ada@acme.com", "https://example.com/ada-3.png"))
+		if n := len(e.queue.Jobs.Named("UploadUserAvatarTask")); n != 2 {
 			t.Fatalf("%d avatar copies", n)
 		}
 	})

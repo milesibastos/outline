@@ -144,7 +144,7 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 		// users.create.
 		if q != nil && !isNewUser && p.AvatarURL != "" && !userFlag(user, flagAvatarUpdated) {
 			err := q.EnqueueWith(tx, uploadUserAvatarTask, map[string]any{"userId": user.Id, "avatarUrl": p.AvatarURL},
-				jobs.Options{Key: uploadUserAvatarTask + ":" + user.Id})
+				jobs.Options{Key: avatarCopyKey(user.Id, p.AvatarURL)})
 			if err != nil {
 				return err
 			}
@@ -483,7 +483,9 @@ func setTokens(r *core.Record, p Profile) {
 // identity, as the email link and passkeys do: it checks suspension,
 // records the sign-in and returns the user's account, linking one when the
 // user has none yet. emailVerified tells whether the sign-in proved the
-// user's email.
+// user's email, as only the email link or code does: that sign-in also
+// accepts an invite, as email.ts records users.invite_accepted for a user
+// who never signed in.
 func signInUser(tx core.App, cfg Config, pub events.Publisher, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
 	if !team.GetDateTime("suspendedAt").IsZero() {
 		return nil, errTeamSuspended()
@@ -491,11 +493,14 @@ func signInUser(tx core.App, cfg Config, pub events.Publisher, user, team *core.
 	if !user.GetDateTime("suspendedAt").IsZero() {
 		return nil, errUserSuspended()
 	}
+
+	// Read before the sign-in sets lastActiveAt (User.isInvited).
+	invite := emailVerified && user.GetDateTime("lastActiveAt").IsZero()
 	user.Load(signedInFields(ip))
 	if err := tx.Save(user); err != nil {
 		return nil, err
 	}
-	if err := cfg.record(tx, pub, signIn{user: user, team: team, ip: ip, service: provider}); err != nil {
+	if err := cfg.record(tx, pub, signIn{user: user, team: team, ip: ip, service: provider, invite: invite}); err != nil {
 		return nil, err
 	}
 	return linkAccount(tx, user, Profile{
