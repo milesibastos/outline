@@ -73,7 +73,7 @@ dropped server/storage/{database,redis,LockHelper,transaction,requestContext,uti
 partial server/storage/QueryHelper.ts               pocketbase/internal/groups # likeContains (containsText); the rest is Sequelize plumbing
 ported  server/storage/files/**                     pocketbase/internal/files # PocketBase's filesystem replaces Local and S3 storage
 ported  plugins/storage/server/**                   pocketbase/internal/files # files.create and files.get
-ported  plugins/search-postgres/server/**           pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector
+ported  plugins/search-postgres/server/**           pocketbase/internal/documents/search.go pocketbase/migrations/1764612100_outline_search.go # FTS5 in place of tsvector; PostgresSearchProvider.test.ts is ported in documents/search_provider_node_test.go, search_internal_test.go and suggestions/search_collections_node_test.go
 
 # --- Middleware and shared server code --------------------------------------
 
