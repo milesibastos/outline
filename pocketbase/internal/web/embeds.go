@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // This file is server/routes/embeds.ts: the pages that the editor frames to
@@ -15,60 +16,37 @@ import (
 // Each loads the provider's script under a policy that allows it, resizes
 // its frame through postMessage, and leaves when it is not framed.
 
-// embedPaths are the embed pages, by path.
-var embedPaths = []string{"/embeds/gitlab", "/embeds/github", "/embeds/dropbox", "/embeds/pinterest"}
-
-// escapeHTML is the escape-html package, which embeds.ts escapes the url
-// with before parsing it.
-var escapeHTML = strings.NewReplacer(`"`, "&quot;", "&", "&amp;", "'", "&#39;", "<", "&lt;", ">", "&gt;").Replace
-
-// embed is renderEmbed. A url of another provider than the path's falls
-// through to the app.
-func (s *server) embed(e *core.RequestEvent) error {
-	raw := "undefined"
-	if q := e.Request.URL.Query(); q.Has("url") {
-		raw = q.Get("url")
-	}
-	u := escapeHTML(raw)
-	if u == "" {
-		return api.InvalidRequestError("url is required")
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" && parsed.Opaque == "" {
-		return api.InvalidRequestError("Invalid URL provided")
-	}
-	host := strings.TrimSuffix(strings.ToLower(parsed.Host), ":443")
-	if parsed.Scheme != "https" {
-		return s.app(e)
-	}
-
-	var page embedPage
-	switch {
-	case host == "gitlab.com" && e.Request.URL.Path == "/embeds/gitlab":
-		page = embedPage{
+// embedProviders build the embed pages, by path, for an https url (as
+// given, escaped, and parsed) of their provider; false for any other.
+var embedProviders = map[string]func(s *server, u string, parsed *url.URL, host string) (embedPage, bool){
+	"/embeds/gitlab": func(_ *server, u string, _ *url.URL, host string) (embedPage, bool) {
+		return embedPage{
 			sources: cspSources{script: []string{"gitlab.com"}, style: []string{"gitlab.com"}},
 			style:   "body { margin: 0; .gitlab-embed-snippets { margin: 0; } }",
 			body:    `<script type="text/javascript" src="` + u + `.js"></script>`,
-		}
-	case host == "gist.github.com" && e.Request.URL.Path == "/embeds/github":
+		}, host == "gitlab.com"
+	},
+	"/embeds/github": func(_ *server, _ string, parsed *url.URL, host string) (embedPage, bool) {
 		id := "undefined"
 		if parts := strings.Split(parsed.EscapedPath(), "/"); len(parts) > 2 {
 			id = parts[2]
 		}
-		page = embedPage{
+		return embedPage{
 			sources: cspSources{script: []string{"gist.github.com"}, style: []string{"github.githubassets.com"}},
 			style:   "*{ font-size:12px; } body { margin: 0; } .gist .blob-wrapper.data { max-height:300px; overflow:auto; }",
 			body:    `<script type="text/javascript" src="https://gist.github.com/` + id + `.js"></script>`,
-		}
-	case host == "www.dropbox.com" && e.Request.URL.Path == "/embeds/dropbox":
-		page = embedPage{
+		}, host == "gist.github.com"
+	},
+	"/embeds/dropbox": func(s *server, _ string, parsed *url.URL, host string) (embedPage, bool) {
+		return embedPage{
 			sources: cspSources{script: []string{"www.dropbox.com"}},
 			style:   "body { margin: 0; }",
 			body: `<a href="` + parsed.String() + `" class="dropbox-embed">
 <script type="text/javascript" src="https://www.dropbox.com/static/api/2/dropins.js"
 id="dropboxjs" data-app-key="` + s.cfg.getenv("DROPBOX_APP_KEY") + `"></script>`,
-		}
-	case (host == "pinterest.com" || strings.HasSuffix(host, ".pinterest.com")) && e.Request.URL.Path == "/embeds/pinterest":
+		}, host == "www.dropbox.com"
+	},
+	"/embeds/pinterest": func(_ *server, u string, parsed *url.URL, host string) (embedPage, bool) {
 		var parts []string
 		for _, p := range strings.Split(parsed.EscapedPath(), "/") {
 			if p != "" {
@@ -80,7 +58,7 @@ id="dropboxjs" data-app-key="` + s.cfg.getenv("DROPBOX_APP_KEY") + `"></script>`
 			pinType = "embedUser"
 		}
 		pinterest := []string{"assets.pinterest.com", "widgets.pinterest.com"}
-		page = embedPage{
+		return embedPage{
 			sources: cspSources{script: pinterest, style: pinterest},
 			style:   pinterestStyle,
 			body: `<div class="pinterest-container">
@@ -93,11 +71,32 @@ id="dropboxjs" data-app-key="` + s.cfg.getenv("DROPBOX_APP_KEY") + `"></script>`
 </div>
 <script type="text/javascript" async defer src="https://assets.pinterest.com/js/pinit.js"></script>`,
 			closeHTML: true,
-		}
-	default:
-		return s.app(e)
+		}, host == "pinterest.com" || strings.HasSuffix(host, ".pinterest.com")
+	},
+}
+
+// embed is renderEmbed. A url of another provider than the path's falls
+// through to the app.
+func (s *server) embed(e *core.RequestEvent) error {
+	raw := "undefined"
+	if q := e.Request.URL.Query(); q.Has("url") {
+		raw = q.Get("url")
 	}
-	return s.writeEmbed(e, page)
+	u := urls.EscapeHTML(raw)
+	if u == "" {
+		return api.InvalidRequestError("url is required")
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" && parsed.Opaque == "" {
+		return api.InvalidRequestError("Invalid URL provided")
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Host), ":443")
+	if parsed.Scheme == "https" {
+		if page, ok := embedProviders[e.Request.URL.Path](s, u, parsed, host); ok {
+			return s.writeEmbed(e, page)
+		}
+	}
+	return s.app(e)
 }
 
 // embedPage is what an embed page varies in.
@@ -119,15 +118,10 @@ func (s *server) writeEmbed(e *core.RequestEvent, p embedPage) error {
 	e.Response.Header().Set("X-Frame-Options", "sameorigin")
 	nonce := cspNonce(e)
 
-	// The style line of Pinterest's page is a block of its own.
-	style := "<style>" + p.style + "</style>"
-	if p.closeHTML {
-		style = "<style>\n" + p.style + "\n</style>"
-	}
 	body := `
 <html>
 <head>
-` + style + `
+<style>` + p.style + `</style>
 <base target="_parent">
 <script nonce="` + nonce + `">
   if (window.self === window.top) {
@@ -154,8 +148,9 @@ func (s *server) writeEmbed(e *core.RequestEvent, p embedPage) error {
 }
 
 // pinterestStyle makes Pinterest's widget fill the frame, in both color
-// schemes.
-const pinterestStyle = `  html, body, iframe {
+// schemes. Unlike the others, it is a block of lines.
+const pinterestStyle = `
+  html, body, iframe {
     margin: 0;
     padding: 0;
     width: 100%;
@@ -196,4 +191,5 @@ const pinterestStyle = `  html, body, iframe {
       border-color: rgb(38, 42, 50) !important;
       background-color: rgba(3, 58, 120, 0.1) !important;
     }
-  }`
+  }
+`

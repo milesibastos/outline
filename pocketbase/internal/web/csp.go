@@ -19,6 +19,9 @@ type cspPolicy struct {
 	// head ends before style-src, tail starts after script-src.
 	head, tail string
 
+	// style is the style-src directive of a response that adds no sources.
+	style string
+
 	// styleSrc and scriptSrc are the configured style and script sources.
 	styleSrc, scriptSrc []string
 
@@ -75,6 +78,7 @@ func newCSPPolicy(cfg Config, viteURL string) cspPolicy {
 			// (https://bugs.webkit.org/show_bug.cgi?id=201591).
 			directive("connect-src", "*"),
 		}, ";"),
+		style:        directive("style-src", styleSrc...),
 		styleSrc:     styleSrc,
 		scriptSrc:    scriptSrc,
 		unsafeInline: envBool(getenv, "DEVELOPMENT_UNSAFE_INLINE_CSP", false),
@@ -126,9 +130,11 @@ func (p cspPolicy) header(host, nonce string, extra cspSources, framable bool) s
 	} else {
 		scripts = append(scripts, "'nonce-"+nonce+"'")
 	}
-	policy := p.head +
-		";style-src " + strings.Join(list.NonzeroUniques(slices.Concat(p.styleSrc, extra.style)), " ") +
-		";script-src " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
+	style := p.style
+	if len(extra.style) > 0 {
+		style = "style-src " + strings.Join(list.NonzeroUniques(slices.Concat(p.styleSrc, extra.style)), " ")
+	}
+	policy := p.head + ";" + style + ";script-src " + strings.Join(list.NonzeroUniques(scripts), " ") + p.tail
 	if !framable {
 		policy += ";frame-ancestors 'self'"
 	}

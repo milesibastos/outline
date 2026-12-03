@@ -141,7 +141,7 @@ func Register(app core.App, cfg Config) {
 		get("/locales/{file}", s.locale)
 		get("/share/{path...}", legacyShare)
 		get("/s/{path...}", s.sharePage)
-		for _, path := range embedPaths {
+		for path := range embedProviders {
 			se.Router.GET(path, s.embed).Bind(headers, api.Envelope())
 		}
 		get("/robots.txt", s.robots)
