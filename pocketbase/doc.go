@@ -478,6 +478,10 @@ attachments is streamed as a zip with them (files.Archive), or as a
 TextBundle. signedUrls signs the attachments' URLs in Go
 (content.SignAttachmentURLs). With includeChildDocuments it saves an export
 file operation (fileoperations.CreateExport) like collections.export.
+revisions.export (internal/revisions) shares this code through
+documents.ExportRevision. As in Outline, it needs listRevisions and
+download on a document that is not deleted, signs no URLs, inlines no
+images in HTML, and its TextBundle points at the revision's history page.
 
 internal/fileoperations ports fileOperations.info, list, redirect (GET and
 POST) and delete, and FileOperation.createExport. policy.FileOperation
