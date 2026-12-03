@@ -43,6 +43,13 @@ type duplicateOptions struct {
 
 	// recursive duplicates the roots' children too.
 	recursive bool
+
+	// drafts copies the actor's drafts among the children, as
+	// documentDuplicator does for a root loaded with drafts (findByPk).
+	// Without it only published children are copied, as for the roots of
+	// DuplicateCollectionDocumentsTask, which findAllWithCtx loads with the
+	// default scope.
+	drafts bool
 }
 
 // duplicateItem is a document to duplicate, with what its duplicate gets.
@@ -69,7 +76,7 @@ func (h *handlers) duplicate(r *service.Request, b api.Body) error {
 	} else if ok {
 		root.title = &title
 	}
-	opts := duplicateOptions{}
+	opts := duplicateOptions{drafts: true}
 	if opts.recursive, err = b.Bool("recursive", false); err != nil {
 		return err
 	}
@@ -177,7 +184,7 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 		if node := findNode(siblings, d.Id); node != nil {
 			children = node.Children
 		}
-		recs, err := childrenToDuplicate(r, app, d, children)
+		recs, err := childrenToDuplicate(r, app, d, children, opts.drafts)
 		if err != nil {
 			return err
 		}
@@ -261,20 +268,20 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 }
 
 // childrenToDuplicate returns the children of d that duplicating it copies:
-// published ones and the actor's drafts, archived when d is, last to first
-// in the order of nodes, d's children in its collection's structure.
-func childrenToDuplicate(r *service.Request, app core.App, d *core.Record, nodes []Node) ([]*core.Record, error) {
+// published ones, and the actor's drafts when drafts is set, archived when
+// d is, last to first in the order of nodes, d's children in its
+// collection's structure.
+func childrenToDuplicate(r *service.Request, app core.App, d *core.Record, nodes []Node, drafts bool) ([]*core.Record, error) {
 	archived := dbx.NewExp("[[documents.archivedAt]] = ''")
 	if d.GetString("archivedAt") != "" {
 		archived = dbx.NewExp("[[documents.archivedAt]] != ''")
 	}
-	q := query{
-		where: []dbx.Expression{
-			dbx.HashExp{"documents.parentDocumentId": d.Id},
-			archived,
-			dbx.Or(isPublished, dbx.HashExp{"documents.createdById": r.Actor.ID()}),
-		},
-		includeDrafts: true,
+	q := query{where: []dbx.Expression{dbx.HashExp{"documents.parentDocumentId": d.Id}, archived}}
+
+	// Without drafts, the default scope also leaves out trial imports.
+	if drafts {
+		q.where = append(q.where, dbx.Or(isPublished, dbx.HashExp{"documents.createdById": r.Actor.ID()}))
+		q.includeDrafts = true
 	}
 	var children []*core.Record
 	if err := app.RecordQuery(documentsName).AndWhere(q.conditions(r.Actor)).All(&children); err != nil {
@@ -315,10 +322,11 @@ func (h *handlers) duplicateContent(ctx context.Context, items []*duplicateItem,
 
 // duplicateCollectionDocuments is DuplicateCollectionDocumentsTask: the
 // published top-level documents of the original collection that the actor
-// can read and that are not archived are duplicated with their children into the new collection, as
-// the actor. They are duplicated as one unit, so that links between
-// different trees point at the copies. Nothing happens once the new
-// collection is no longer active, or the original or the actor is gone.
+// can read and that are not archived are duplicated with their published
+// children into the new collection, as the actor. They are duplicated as
+// one unit, so that links between different trees point at the copies.
+// Nothing happens once the new collection is no longer active, or the
+// original or the actor is gone.
 func (h *handlers) duplicateCollectionDocuments(ctx context.Context, app core.App, p collections.DuplicateDocumentsProps) error {
 	c, err := collections.Find(app, p.CollectionID, false)
 	if err != nil || c == nil || c.GetString("archivedAt") != "" {
@@ -332,12 +340,14 @@ func (h *handlers) duplicateCollectionDocuments(ctx context.Context, app core.Ap
 	if err != nil || r == nil {
 		return err
 	}
+
 	// findAllWithCtx: the documents the actor can read.
 	roots := query{where: []dbx.Expression{dbx.HashExp{"documents.outlineCollectionId": original.Id, "documents.parentDocumentId": "", "documents.archivedAt": ""}}}
 	var docs []*core.Record
 	if err := app.RecordQuery(documentsName).AndWhere(roots.conditions(r.Actor)).All(&docs); err != nil || len(docs) == 0 {
 		return err
 	}
+
 	// Reversed, as each root goes first among the collection's top-level
 	// documents.
 	sortByStructure(docs, Structure(original))

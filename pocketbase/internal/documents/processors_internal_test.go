@@ -287,6 +287,7 @@ func TestDuplicateCollectionDocumentsRemapsLinks(t *testing.T) {
 
 	docs := f.duplicateInto(t, original, c)
 	dupFirst, dupSecond := duplicateOf(t, docs, first), duplicateOf(t, docs, second)
+
 	// The duplicates keep the original's order.
 	if nodes := Structure(f.reload(t, c)); len(nodes) != 2 || nodes[0].ID != dupSecond.Id || nodes[1].ID != dupFirst.Id {
 		t.Fatalf("expected the duplicates in the original's order, got %v", nodes)
@@ -311,6 +312,24 @@ func TestDuplicateCollectionDocumentsSkipsDrafts(t *testing.T) {
 	if n := len(f.duplicateInto(t, original, c)); n != 1 {
 		t.Fatalf("expected 1 duplicate, got %d", n)
 	}
+}
+
+// Go-only: the roots are loaded without drafts, so the actor's drafts
+// among their children are not duplicated, which would publish them.
+func TestDuplicateCollectionDocumentsSkipsChildDrafts(t *testing.T) {
+	f := newExportFixture(t)
+	original, c := f.collection(t, "Original"), f.collection(t, "Copy")
+	parent := f.doc(t, original, "Parent", "text")
+	child := f.doc(t, original, "Child", "text")
+	f.set(t, child, "parentDocumentId", parent.Id)
+	f.draft(t, original, "Child draft", parent.Id)
+	f.structure(t, original, node(parent, node(child)))
+	docs := f.duplicateInto(t, original, c)
+	if len(docs) != 2 {
+		t.Fatalf("expected the parent and its published child duplicated, got %d", len(docs))
+	}
+	duplicateOf(t, docs, parent)
+	duplicateOf(t, docs, child)
 }
 
 func TestDuplicateCollectionDocumentsNoop(t *testing.T) {
@@ -352,8 +371,8 @@ func TestDuplicateCollectionDocumentsSkipsArchived(t *testing.T) {
 	}
 }
 
-// The task runs on a real queue from the props collections.duplicate
-// enqueues.
+// The task runs on a real queue from its enqueued props, keyed as
+// collections.duplicate enqueues them.
 func TestDuplicateCollectionDocumentsQueued(t *testing.T) {
 	f := newExportFixture(t)
 	q := f.startQueue(t)
