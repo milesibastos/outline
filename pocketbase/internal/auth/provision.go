@@ -15,6 +15,9 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
 // Profile is what a sign-in provider tells us about the person signing in,
@@ -71,7 +74,10 @@ type Result struct {
 // Nothing is written when the sign-in is refused.
 //
 // teamID is the workspace the request came from, if one could be resolved.
-func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*Result, error) {
+//
+// With q, it records the sign-in's events and queues the copy of an
+// existing user's avatar (see Queue).
+func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip string) (*Result, error) {
 	var result *Result
 	err := app.RunInTransaction(func(tx core.App) error {
 		// A personal Google account has no Workspace domain, and with no
@@ -120,7 +126,7 @@ func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*
 			return errTeamSuspended()
 		}
 
-		user, isNewUser, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
+		user, isNewUser, isInvite, err := provisionUser(tx, cfg, team, provider, p, isNewTeam, emailMatchOnly, ip)
 		if err != nil {
 			return err
 		}
@@ -133,18 +139,32 @@ func Provision(app core.App, cfg Config, teamID string, p Profile, ip string) (*
 			return err
 		}
 
-		// A new user's workspace gets the onboarding collection when it has no
-		// shared collection: always for a new workspace, and for one whose
-		// first user was not created through a sign-in.
+		s := signIn{user: user, team: team, ip: ip, service: p.Provider, newTeam: isNewTeam, newUser: isNewUser, invite: isInvite}
+		if err := cfg.record(tx, publisherOf(q), s); err != nil {
+			return err
+		}
+
+		// userProvisioner copies an existing user's avatar from the
+		// provider, unless they chose their own. A new user's is copied on
+		// users.create.
+		if q != nil && !isNewUser && p.AvatarURL != "" && !userFlag(user, flagAvatarUpdated) {
+			err := q.EnqueueWith(tx, uploadUserAvatarTask, map[string]any{"userId": user.Id, "avatarUrl": p.AvatarURL},
+				jobs.Options{Key: avatarCopyKey(user.Id, p.AvatarURL)})
+			if err != nil {
+				return err
+			}
+		}
+		// A user new to the workspace (just created, or an invite signing in
+		// for the first time) gets the onboarding collection when the
+		// workspace has no shared collection: always for a new workspace.
 		welcome := false
-		if isNewUser {
+		if isNewUser || isInvite {
 			shared, err := tx.CountRecords("collections", dbx.HashExp{"teamId": team.Id, "ownerId": "", "deletedAt": ""})
 			if err != nil {
 				return err
 			}
 			welcome = shared == 0
 		}
-
 		result = &Result{Account: account, User: user, Team: team, Welcome: welcome}
 		return nil
 	})
@@ -225,19 +245,32 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	if name == "" {
 		name = "Wiki"
 	}
-	// The other settings start at the column defaults.
 	team.Load(map[string]any{
-		"name":            name,
-		"subdomain":       subdomain,
-		"avatarUrl":       p.TeamAvatarURL,
-		"guestSignin":     true,
-		"passkeysEnabled": true,
+		"name":                   name,
+		"subdomain":              subdomain,
+		"avatarUrl":              teamAvatarURL(p.TeamAvatarURL),
+		"defaultUserRole":        "member",
+		"sharing":                true,
+		"documentEmbeds":         true,
+		"guestSignin":            true,
+		"memberCollectionCreate": true,
+		"memberTeamCreate":       true,
+		"passkeysEnabled":        true,
 	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err
 	}
 	provider, err = createProvider(tx, team.Id, p)
 	return team, provider, true, err
+}
+
+// teamAvatarURL is teamCreator's avatar check: only a remote URL is kept,
+// as AvatarProcessor copies it into file storage.
+func teamAvatarURL(url string) string {
+	if !strings.HasPrefix(url, "http") {
+		return ""
+	}
+	return url
 }
 
 // teamProvider finds a workspace's provider by name alone, preferring an
@@ -300,11 +333,11 @@ func resolveOIDCProviderID(tx core.App, teamID, hostname, domain string) (string
 }
 
 // provisionUser is userProvisioner.ts. It returns the workspace user with
-// its sign-in recorded, and whether the user is new to the workspace: just
-// created, or an invite never signed in before (isNewUser). With
-// emailMatchOnly the user is matched by email alone and no authentication is
-// recorded.
-func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (*core.Record, bool, error) {
+// its sign-in recorded. With emailMatchOnly the user is matched by email
+// alone and no authentication is recorded.
+// It also reports whether the user is new, and whether this is an invited
+// user's first sign-in.
+func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profile, isNewTeam, emailMatchOnly bool, ip string) (user *core.Record, isNew, isInvite bool, err error) {
 	signedIn := signedInFields(ip)
 
 	// Someone has signed in with this identity before. External ids are only
@@ -316,13 +349,13 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			"providerId = {:subject} && userId.teamId = {:teamId} && authenticationProviderId.name = {:name}",
 			dbx.Params{"subject": p.Subject, "teamId": team.Id, "name": p.Provider})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, err
+			return nil, false, false, err
 		}
 	}
 	if auth != nil {
 		user, err := tx.FindRecordById("users", auth.GetString("userId"))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if user != nil && user.GetDateTime("deletedAt").IsZero() {
 			// The provider moved (eg a new Google Workspace domain):
@@ -330,53 +363,57 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			auth.Set("authenticationProviderId", provider.Id)
 			setTokens(auth, p)
 			if err := tx.Save(auth); err != nil {
-				return nil, false, err
+				return nil, false, false, err
 			}
 			if p.EmailVerified {
 				user.Set("email", p.Email)
 			}
 			user.Load(signedIn)
-			return user, false, tx.Save(user)
+			return user, false, false, tx.Save(user)
 		}
 
 		// The user was deleted: drop the stale authentication and carry on
 		// as a new sign-in (outline/outline#2022).
 		if err := tx.Delete(auth); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 	}
 
 	// A user may exist without an authentication: an invite, or a user who
 	// signed in with another provider before.
-	user, err := findUserByEmail(tx, team.Id, p.Email)
+	user, err = findUserByEmail(tx, team.Id, p.Email)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	domains, err := AllowedDomains(tx, team.Id)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 
 	// Unverified emails cannot match an existing user or pass allowed domains.
 	if !p.EmailVerified && (user != nil || len(domains) > 0) {
-		return nil, false, errInvalidAuthentication(fmt.Sprintf(
+		return nil, false, false, errInvalidAuthentication(fmt.Sprintf(
 			"Your email address has not been verified by %s. Please verify your email and try signing in again.",
 			p.ProviderDisplayName))
 	}
 
 	// Matching by email alone needs an existing user or allowed domains.
 	if emailMatchOnly && user == nil && len(domains) == 0 {
-		return nil, false, errInvalidAuthentication("No matching user for email or allowed domain")
+		return nil, false, false, errInvalidAuthentication("No matching user for email or allowed domain")
 	}
 
-	if user == nil {
+	if user != nil {
+		// An invite is a user who never signed in (User.isInvited).
+		isInvite = user.GetDateTime("lastActiveAt").IsZero()
+	} else {
 		// An entirely new user.
+		isNew = true
 		if team.GetBool("inviteRequired") {
 			tx.Logger().Info("Sign in without invitation", "teamId", team.Id, "email", p.Email)
-			return nil, false, errInviteRequired()
+			return nil, false, false, errInviteRequired()
 		}
 		if !domainAllowedIn(domains, p.Email) {
-			return nil, false, errDomainNotAllowed()
+			return nil, false, false, errDomainNotAllowed()
 		}
 		role := team.GetString("defaultUserRole")
 		if isNewTeam {
@@ -389,7 +426,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			language = cfg.DefaultLanguage
 		}
 		if user, err = records.NewIn(tx, "users"); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		user.Load(map[string]any{
 			"email":     p.Email,
@@ -400,27 +437,26 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		})
 	}
 
-	isNew := user.GetDateTime("lastActiveAt").IsZero()
 	user.Set("name", p.Name)
 	if p.AvatarURL != "" {
 		user.Set("avatarUrl", p.AvatarURL)
 	}
 	user.Load(signedIn)
 	if err := tx.Save(user); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if emailMatchOnly {
-		return user, isNew, nil
+		return user, isNew, isInvite, nil
 	}
 
 	if auth, err = records.NewIn(tx, "user_authentications"); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	auth.Set("userId", user.Id)
 	auth.Set("authenticationProviderId", provider.Id)
 	auth.Set("providerId", p.Subject)
 	setTokens(auth, p)
-	return user, isNew, tx.Save(auth)
+	return user, isNew, isInvite, tx.Save(auth)
 }
 
 // signedInFields are the user fields a sign-in from ip updates
@@ -456,16 +492,24 @@ func setTokens(r *core.Record, p Profile) {
 // identity, as the email link and passkeys do: it checks suspension,
 // records the sign-in and returns the user's account, linking one when the
 // user has none yet. emailVerified tells whether the sign-in proved the
-// user's email.
-func signInUser(tx core.App, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
+// user's email, as only the email link or code does: that sign-in also
+// accepts an invite, as email.ts records users.invite_accepted for a user
+// who never signed in.
+func signInUser(tx core.App, cfg Config, pub events.Publisher, user, team *core.Record, ip, provider string, emailVerified bool) (*core.Record, error) {
 	if !team.GetDateTime("suspendedAt").IsZero() {
 		return nil, errTeamSuspended()
 	}
 	if !user.GetDateTime("suspendedAt").IsZero() {
 		return nil, errUserSuspended()
 	}
+
+	// Read before the sign-in sets lastActiveAt (User.isInvited).
+	invite := emailVerified && user.GetDateTime("lastActiveAt").IsZero()
 	user.Load(signedInFields(ip))
 	if err := tx.Save(user); err != nil {
+		return nil, err
+	}
+	if err := cfg.record(tx, pub, signIn{user: user, team: team, ip: ip, service: provider, invite: invite}); err != nil {
 		return nil, err
 	}
 	return linkAccount(tx, user, Profile{

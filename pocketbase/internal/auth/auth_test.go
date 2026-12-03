@@ -161,7 +161,7 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	e := &env{t: t, app: app, idp: idp}
 	e.configureOIDC(nil)
 
-	auth.Register(app, cfg)
+	auth.Register(app, cfg, nil)
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)
@@ -847,7 +847,7 @@ func TestGoogleEmailMatch(t *testing.T) {
 	gmail := func(sub, email string) auth.Profile {
 		return auth.Profile{Provider: "google", ProviderDisplayName: "Google", Subject: sub, Email: email, EmailVerified: true, Name: "Gmail"}
 	}
-	result, err := auth.Provision(e.app, auth.Config{}, team.Id, gmail("g-dan", "dan@gmail.com"), "127.0.0.1")
+	result, err := auth.Provision(e.app, auth.Config{}, nil, team.Id, gmail("g-dan", "dan@gmail.com"), "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -859,7 +859,7 @@ func TestGoogleEmailMatch(t *testing.T) {
 	}
 
 	// Without a matching user or allowed domains it is refused.
-	if _, err := auth.Provision(e.app, auth.Config{}, team.Id, gmail("g-eve", "eve@gmail.com"), "127.0.0.1"); err == nil {
+	if _, err := auth.Provision(e.app, auth.Config{}, nil, team.Id, gmail("g-eve", "eve@gmail.com"), "127.0.0.1"); err == nil {
 		t.Fatal("expected a personal account without a user to be refused")
 	}
 }
@@ -959,7 +959,7 @@ func TestProvisionWelcome(t *testing.T) {
 	e := setup(t, auth.Config{})
 	signIn := func(sub, email string) *auth.Result {
 		t.Helper()
-		r, err := auth.Provision(e.app, auth.Config{}, "", auth.Profile{Provider: "oidc", ProviderDisplayName: "SSO",
+		r, err := auth.Provision(e.app, auth.Config{}, nil, "", auth.Profile{Provider: "oidc", ProviderDisplayName: "SSO",
 			ProviderID: "sso.example.com", Subject: sub, Email: email, EmailVerified: true, Name: sub}, "127.0.0.1")
 		if err != nil {
 			t.Fatal(err)
