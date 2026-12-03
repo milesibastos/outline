@@ -20,10 +20,7 @@ func (h *handlers) groupMemberships(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 
 	cond := `gp.documentId != '' AND gp.sourceId = '' AND gp.deletedAt = ''
 		AND NOT EXISTS (

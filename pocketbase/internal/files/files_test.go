@@ -348,8 +348,14 @@ func TestCreateIsRateLimited(t *testing.T) {
 	}
 	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.owner),
 		http.StatusTooManyRequests, "rate_limit_exceeded")
-	// Each user has their own budget.
-	expectStatus(t, e.post("/api/attachments.create", map[string]any{"name": "a.txt", "size": 1}, e.colleague), http.StatusOK, "")
+	// Each caller has their own budget. The test's sessions are not real
+	// ones, so callers are told apart by address (auth.RateLimitIdentifiers
+	// keys real sessions by user).
+	b, _ := json.Marshal(map[string]any{"name": "a.txt", "size": 1})
+	req := httptest.NewRequest(http.MethodPost, "/api/attachments.create", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "192.0.2.99:1234"
+	expectStatus(t, e.do(req, e.colleague), http.StatusOK, "")
 }
 
 func TestUnusualFileNames(t *testing.T) {

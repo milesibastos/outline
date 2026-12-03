@@ -26,7 +26,7 @@ var Types = []string{"backlink", "similar"}
 func Register(app core.App, deps service.Deps) {
 	routes := []service.Route{
 		{Name: "relationships.info", Fn: info},
-		{Name: "relationships.list", Fn: listRelationships},
+		{Name: "relationships.list", Fn: listRelationships, Paginate: true},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
@@ -84,10 +84,7 @@ func readDocumentID(b api.Body, key string) (string, error) {
 }
 
 func listRelationships(r *service.Request, b api.Body) error {
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	kind, _, err := b.OneOf("type", Types...)
 	if err != nil {
 		return err

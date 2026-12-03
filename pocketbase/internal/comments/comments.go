@@ -50,14 +50,14 @@ func Register(app core.App, deps service.Deps) {
 	routes := []service.Route{
 		{Name: "comments.create", Fn: enabled(h.create), Limit: perMinute},
 		{Name: "comments.info", Fn: enabled(h.info)},
-		{Name: "comments.list", Fn: enabled(h.list)},
+		{Name: "comments.list", Fn: enabled(h.list), Paginate: true},
 		{Name: "comments.update", Fn: enabled(h.update)},
 		{Name: "comments.delete", Fn: enabled(h.delete)},
 		{Name: "comments.resolve", Fn: enabled(h.resolve)},
 		{Name: "comments.unresolve", Fn: enabled(h.unresolve)},
 		{Name: "comments.add_reaction", Fn: enabled(h.addReaction), Limit: perMinute},
 		{Name: "comments.remove_reaction", Fn: enabled(h.removeReaction), Limit: perMinute},
-		{Name: "reactions.list", Fn: h.listReactions},
+		{Name: "reactions.list", Fn: h.listReactions, Paginate: true},
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)

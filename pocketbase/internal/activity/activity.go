@@ -23,7 +23,7 @@ import (
 
 // Register binds events.list.
 func Register(app core.App, deps service.Deps) {
-	routes := []service.Route{{Name: "events.list", Fn: listEvents}}
+	routes := []service.Route{{Name: "events.list", Fn: listEvents, Paginate: true}}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		service.Bind(se.Router, deps, routes)
 		return se.Next()
@@ -108,10 +108,7 @@ func findUser(app core.App, id string) (*core.Record, error) {
 }
 
 func listEvents(r *service.Request, b api.Body) error {
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	q, err := readQuery(b)
 	if err != nil {
 		return err

@@ -137,10 +137,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if filters != nil && (legacyUserID != "" || legacyCollectionID != "" || b.Has("parentDocumentId") || b.Has("statusFilter")) {
 		return api.ValidationError("filters cannot be combined with deprecated parameters userId, collectionId, parentDocumentId, or statusFilter")
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 
 	// A member of the parent document may not have access to its collection,
 	// so the legacy collectionId filter is dropped for them.
@@ -362,10 +359,7 @@ func filteredPage(r *service.Request, b api.Body, q query, inCollection bool, s 
 			return err
 		}
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	if inCollection {
 		scope, err := readCollectionScope(r, b)
 		if err != nil {
@@ -417,10 +411,7 @@ func (h *handlers) viewed(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	app := r.E.App
 
 	// View.findAccessibleIds: the actor's views of documents they can read,
@@ -624,10 +615,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	d, err := Load(r, r.E.App, id, "read", false)
 	if err != nil {
 		return err

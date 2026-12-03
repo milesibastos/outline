@@ -223,7 +223,7 @@ type MembershipQuery struct {
 
 // ReadMembershipQuery reads a memberships request body.
 func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error) {
-	var q MembershipQuery
+	q := MembershipQuery{Page: r.Page}
 	var err error
 	if q.ID, err = b.ID("id"); err != nil {
 		return q, err
@@ -234,8 +234,7 @@ func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error
 	if q.Permission, _, err = b.Enum("permission", false, policy.Permissions...); err != nil {
 		return q, err
 	}
-	q.Page, err = api.Paginate(r.E, b)
-	return q, err
+	return q, nil
 }
 
 // ListUserMemberships responds with a page of the user memberships in

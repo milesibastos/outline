@@ -39,7 +39,7 @@ func Register(app core.App, deps service.Deps, fc files.Config) {
 	bindHooks(app)
 	routes := []service.Route{
 		{Name: "emojis.info", Fn: info},
-		{Name: "emojis.list", Fn: list},
+		{Name: "emojis.list", Fn: list, Paginate: true},
 		{Name: "emojis.create", Fn: create, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 		{Name: "emojis.update", Fn: update},
 		{Name: "emojis.delete", Fn: remove},
@@ -148,10 +148,7 @@ func list(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	where := dbx.And(dbx.HashExp{"teamId": r.Actor.TeamID()})
 	if query != "" {
 		where = dbx.And(where, api.LikeContains("name", query))

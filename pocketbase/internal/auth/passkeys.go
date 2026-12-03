@@ -128,7 +128,7 @@ func userHandle(id string) []byte {
 	return []byte(id)
 }
 
-func (h *handlers) registerPasskeys(r *router.Router[*core.RequestEvent], byIP func(*core.RequestEvent) string) {
+func (h *handlers) registerPasskeys(r *router.Router[*core.RequestEvent], identify func(*core.RequestEvent) []string) {
 	csrf := api.RequireCSRFToken(h.cfg.SecretKey, SessionCookie)
 	g := r.Group("/auth").Bind(api.Envelope())
 	registration := g.Group("/passkeys.").Bind(RequireUser(h.cfg), RequireAppSession(), csrf)
@@ -141,7 +141,7 @@ func (h *handlers) registerPasskeys(r *router.Router[*core.RequestEvent], byIP f
 		}
 		return e.Redirect(http.StatusFound, "/?method=passkey&client="+client)
 	})
-	limit := api.RateLimit(30, time.Minute, byIP)
+	limit := api.RateLimit(30, time.Minute, identify)
 	g.POST("/passkeys.generateAuthenticationOptions", h.passkeyAuthenticationOptions).Bind(limit, csrf)
 	g.POST("/passkeys.verifyAuthentication", h.passkeyVerifyAuthentication).Bind(limit, csrf)
 }

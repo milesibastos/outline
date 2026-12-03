@@ -506,6 +506,14 @@ type update struct {
 	findText              string
 }
 
+// updateFields are the fields of DocumentsUpdateSchema other than id and
+// deprecatedReason.
+var updateFields = []string{
+	"title", "text", "icon", "color", "fullWidth", "preferences", "insightsEnabled",
+	"publish", "templateId", "collectionId", "lastRevision", "append", "editMode",
+	"findText", "apiVersion", "ownerIds",
+}
+
 func readUpdate(r *service.Request, b api.Body) (u update, err error) {
 	if u.fields, err = readFields(r, b); err != nil {
 		return u, err
@@ -516,7 +524,9 @@ func readUpdate(r *service.Request, b api.Body) (u update, err error) {
 	if u.reason, u.reasonSet, err = readReason(b, "deprecatedReason"); err != nil {
 		return u, err
 	}
-	u.reasonOnly = u.reasonSet && len(b) == 2
+	// Like zod, which drops keys the schema does not know before the Node
+	// handler counts them, unknown keys leave a reason-only update one.
+	u.reasonOnly = u.reasonSet && !slices.ContainsFunc(updateFields, b.Has)
 	if v, ok, err := api.Get[bool](b, "insightsEnabled"); err != nil {
 		return u, err
 	} else if ok {

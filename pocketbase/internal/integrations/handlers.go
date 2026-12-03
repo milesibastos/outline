@@ -57,7 +57,7 @@ var nullableColumns = map[string]bool{"userId": true, "outlineCollectionId": tru
 // defaults applied (service.Deps.WithDefaults).
 func Register(app core.App, deps service.Deps) {
 	routes := []service.Route{
-		{Name: "integrations.list", Fn: list},
+		{Name: "integrations.list", Fn: list, Paginate: true},
 		{Name: "integrations.create", Fn: create, Role: policy.RoleAdmin, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 		{Name: "integrations.info", Fn: info},
 		{Name: "integrations.update", Fn: update, Role: policy.RoleAdmin},
@@ -70,10 +70,7 @@ func Register(app core.App, deps service.Deps) {
 }
 
 func list(r *service.Request, b api.Body) error {
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	sort, direction, err := api.ReadSort(b, "updatedAt", sortColumns)
 	if err != nil {
 		return err

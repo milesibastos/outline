@@ -472,9 +472,13 @@ func TestRateLimit(t *testing.T) {
 			t.Fatalf("status %d", res.Code)
 		}
 
-		// The answers around the endpoint are not limited.
-		if res := f.send(http.MethodGet, "/mcp/", nil, nil); res.Code != http.StatusMethodNotAllowed {
+		// As in Node, whose limit is per path, the endpoint's other methods
+		// count against it too, but the paths below it do not.
+		if res := f.send(http.MethodGet, "/mcp/", nil, nil); res.Code != http.StatusTooManyRequests {
 			t.Fatalf("GET: status %d", res.Code)
+		}
+		if res := f.send(http.MethodGet, "/mcp/other", nil, nil); res.Code != http.StatusNotFound {
+			t.Fatalf("GET below the endpoint: status %d", res.Code)
 		}
 	})
 

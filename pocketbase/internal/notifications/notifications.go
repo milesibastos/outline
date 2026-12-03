@@ -17,6 +17,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -44,10 +45,10 @@ const SubscriptionType = "documents.update"
 func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	routes := []service.Route{
-		{Name: "notifications.list", Fn: h.list},
+		{Name: "notifications.list", Fn: h.list, Paginate: true},
 		{Name: "notifications.update", Fn: h.update},
 		{Name: "notifications.update_all", Fn: h.updateAll},
-		{Name: "subscriptions.list", Fn: h.listSubscriptions},
+		{Name: "subscriptions.list", Fn: h.listSubscriptions, Paginate: true},
 		{Name: "subscriptions.info", Fn: h.subscriptionInfo},
 		{Name: "subscriptions.create", Fn: h.createSubscription, Limit: &service.Limit{Requests: 25, Window: time.Minute}},
 		{Name: "subscriptions.delete", Fn: h.deleteSubscription},
@@ -63,7 +64,7 @@ func Register(app core.App, deps service.Deps) {
 		g.GET("/notifications.unsubscribe", h.unsubscribeLink)
 		g.POST("/notifications.unsubscribe", h.unsubscribeOneClick)
 		g.GET("/notifications.pixel", h.pixel)
-		g.GET("/subscriptions.delete", h.unsubscribeDocumentLink).Bind(api.RateLimit(5, time.Minute, api.ByIP))
+		g.GET("/subscriptions.delete", h.unsubscribeDocumentLink).Bind(api.RateLimit(5, time.Minute, auth.RateLimitIdentifiers(deps.Auth)))
 		return se.Next()
 	})
 }

@@ -33,7 +33,7 @@ func Register(app core.App, deps service.Deps) {
 	h := &handlers{deps: deps}
 	routes := []service.Route{
 		{Name: "fileOperations.info", Fn: h.info},
-		{Name: "fileOperations.list", Fn: h.list, Role: policy.RoleAdmin},
+		{Name: "fileOperations.list", Fn: h.list, Role: policy.RoleAdmin, Paginate: true},
 		{Name: "fileOperations.redirect", Fn: h.redirect, GET: true},
 		{Name: "fileOperations.delete", Fn: h.delete, Role: policy.RoleAdmin},
 	}
@@ -164,10 +164,7 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 // --- fileOperations.list ---------------------------------------------------
 
 func (h *handlers) list(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	sort, err := b.String("sort")
 	if err != nil {
 		return err

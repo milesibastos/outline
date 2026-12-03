@@ -9,7 +9,6 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -27,16 +26,10 @@ import (
 func Register(app core.App, deps service.Deps, filesConfig files.Config) {
 	h := &handlers{deps: deps, files: filesConfig}
 
-	// As the rateLimiter middleware, every request counts against its
-	// address, and a request with an API key or OAuth token also against
-	// the credential, so neither a new token nor a new address gets a fresh
-	// allowance. The two limiters need their own ids, or one would replace
-	// the other on the route.
-	byIP := api.RateLimit(1000, time.Hour, ipRateLimitKey)
-	byIP.Id = "outlineMCPRateLimitIP"
-	byCredential := api.RateLimit(1000, time.Hour, credentialRateLimitKey)
-	byCredential.Id = "outlineMCPRateLimitCredential"
-	limits := []*hook.Handler[*core.RequestEvent]{api.Envelope(), postOnly(byIP), postOnly(byCredential)}
+	// As the rateLimiter middleware, a request with an API key or OAuth
+	// token counts against its address and the credential, so neither a new
+	// token nor a new address gets a fresh allowance.
+	limits := []*hook.Handler[*core.RequestEvent]{api.Envelope(), endpointOnly(api.RateLimit(1000, time.Hour, auth.RateLimitIdentifiers(deps.Auth)))}
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		// Tools call API routes through the router, built once every route
@@ -59,33 +52,20 @@ type handlers struct {
 	mux   func() (http.Handler, error)
 }
 
-// postOnly applies a rate limit to POST /mcp only, as the Node server
-// limits the endpoint and not the 405 and 404 answers around it.
-func postOnly(limit *hook.Handler[*core.RequestEvent]) *hook.Handler[*core.RequestEvent] {
+// endpointOnly applies a rate limit to /mcp only, not to the 404 answers
+// below it, which the Node server serves with the default limit. As there,
+// every method of /mcp counts against the endpoint's limit.
+func endpointOnly(limit *hook.Handler[*core.RequestEvent]) *hook.Handler[*core.RequestEvent] {
 	return &hook.Handler[*core.RequestEvent]{
-		Id: limit.Id,
+		Id:       limit.Id,
+		Priority: limit.Priority,
 		Func: func(e *core.RequestEvent) error {
-			if e.Request.Method != http.MethodPost || strings.TrimSuffix(e.Request.URL.Path, "/") != "/mcp" {
+			if strings.TrimSuffix(e.Request.URL.Path, "/") != "/mcp" {
 				return e.Next()
 			}
 			return limit.Func(e)
 		},
 	}
-}
-
-// ipRateLimitKey keys the rate limit by address.
-func ipRateLimitKey(e *core.RequestEvent) string { return "mcp:ip:" + e.RealIP() }
-
-// credentialRateLimitKey keys the rate limit by the API key or OAuth access
-// token of a bearer token. A request without one is keyed by address, which
-// counts it once more against an allowance of the same size.
-func credentialRateLimitKey(e *core.RequestEvent) string {
-	scheme, token, _ := strings.Cut(e.Request.Header.Get("Authorization"), " ")
-	if strings.EqualFold(scheme, "Bearer") &&
-		(strings.HasPrefix(token, auth.APIKeyPrefix) || strings.HasPrefix(token, auth.OAuthAccessTokenPrefix)) {
-		return "mcp:credential:" + security.SHA256(token)
-	}
-	return ipRateLimitKey(e)
 }
 
 func (h *handlers) serve(e *core.RequestEvent) error {

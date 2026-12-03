@@ -25,13 +25,10 @@ var indexRe = regexp.MustCompile(`^[\x20-\x7E]+$`)
 // documents that inherit access from a shared ancestor are shown nested
 // under it, not as roots of their own.
 func (h *handlers) listMemberships(r *service.Request, b api.Body) error {
-	page, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	page := r.Page
 	app := r.E.App
 	var ms []*core.Record
-	err = app.RecordQuery(membershipsName).
+	err := app.RecordQuery(membershipsName).
 		InnerJoin("documents d", dbx.NewExp("d.id = [[user_permissions.documentId]] AND d.archivedAt = '' AND d.deletedAt = ''")).
 		AndWhere(dbx.HashExp{"user_permissions.userId": r.Actor.ID(), "user_permissions.sourceId": ""}).
 		AndWhere(dbx.NewExp(`[[user_permissions.documentId]] != '' AND NOT EXISTS (

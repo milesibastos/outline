@@ -52,10 +52,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if direction != "ASC" {
 		direction = "DESC"
 	}
-	p, err := api.Paginate(r.E, b)
-	if err != nil {
-		return err
-	}
+	p := r.Page
 	if !r.Actor.CanTeam("listShares", h.deps.Auth.CloudHosted) {
 		return api.AuthorizationError()
 	}
