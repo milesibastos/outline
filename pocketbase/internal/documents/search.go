@@ -88,15 +88,25 @@ type searchRequest struct {
 }
 
 // readSearch reads a search of what the actor can read, or of share when
-// set, which a caller who is not signed in may search.
-func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRequest, error) {
+// set, which a caller who is not signed in may search. requireQuery refuses
+// a query with no text, as search_titles' schema does before it validates
+// the sort and filters, and so before the filters are authorized.
+func readSearch(r *service.Request, b api.Body, share *shares.Public, requireQuery bool) (*searchRequest, error) {
 	s := &searchRequest{share: share, teamID: r.Actor.TeamID()}
 	if share != nil {
 		s.teamID = share.Share.GetString("teamId")
 	}
+
+	// The pagination middleware runs before the schema is validated.
 	var err error
+	if s.page, err = api.Paginate(r.E, b); err != nil {
+		return nil, err
+	}
 	if s.query, err = b.String("query"); err != nil {
 		return nil, err
+	}
+	if requireQuery && strings.TrimSpace(s.query) == "" {
+		return nil, api.ValidationError("query: Invalid input")
 	}
 	if s.sort, _, err = b.OneOf("sort", searchSortColumns...); err != nil {
 		return nil, err
@@ -112,9 +122,6 @@ func readSearch(r *service.Request, b api.Body, share *shares.Public) (*searchRe
 		if _, _, err := api.Get[float64](b, key); err != nil {
 			return nil, err
 		}
-	}
-	if s.page, err = api.Paginate(r.E, b); err != nil {
-		return nil, err
 	}
 
 	subtrees := map[string][]string{}
@@ -276,12 +283,9 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 	if _, err := shares.ReadID(b, "shareId", true); err != nil {
 		return err
 	}
-	s, err := readSearch(r, b, nil)
+	s, err := readSearch(r, b, nil, true)
 	if err != nil {
 		return err
-	}
-	if strings.TrimSpace(s.query) == "" {
-		return api.ValidationError("query: Invalid input")
 	}
 	q, err := s.scope(r.Actor)
 	if err != nil {
@@ -330,7 +334,7 @@ func (h *handlers) search(r *service.Request, b api.Body) error {
 	} else if r.Actor == nil {
 		return api.AuthenticationError("Authentication error")
 	}
-	s, err := readSearch(r, b, share)
+	s, err := readSearch(r, b, share, false)
 	if err != nil {
 		return err
 	}

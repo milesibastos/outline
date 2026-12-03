@@ -627,7 +627,15 @@ func (b *builder) leaf(n *Node) dbx.Expression {
 	var value any
 	_ = json.Unmarshal(n.Value, &value)
 	if spec.Match != nil {
-		return spec.Match(stringValues(value))
+		values := stringValues(value)
+		if kind == Date {
+			// Match builds its own condition, but Postgres still compares
+			// the dates.
+			for _, v := range values {
+				b.scalar(kind, n.Operator, v)
+			}
+		}
+		return spec.Match(values)
 	}
 
 	switch n.Operator {

@@ -727,6 +727,17 @@ func TestListFilterDSLNode(t *testing.T) {
 		member.Post("/api/documents.deleted", map[string]any{"sort": "nope", "filters": []any{leaf("deletedAt", "gte", "-P999999999Y")}}).
 			ExpectError(t, http.StatusBadRequest, "sort: Invalid input")
 
+		// The schema validates sort before filters, and the query of
+		// search_titles before the handler authorizes the filters.
+		member.Post("/api/documents.deleted", map[string]any{"sort": "nope", "filters": []any{leaf("nope", "eq", "x")}}).
+			ExpectError(t, http.StatusBadRequest, "sort: Invalid input")
+		member.Post("/api/documents.search_titles", map[string]any{"query": " ", "filters": []any{leaf("collectionId", "eq", f.closed.Id)}}).
+			ExpectError(t, http.StatusBadRequest, "query: Invalid input")
+		member.Post("/api/documents.search_titles", map[string]any{"query": " ", "sort": "nope", "filters": []any{leaf("nope", "eq", "x")}}).
+			ExpectError(t, http.StatusBadRequest, "query: Invalid input")
+		member.Post("/api/documents.search_titles", map[string]any{"query": " ", "limit": 500}).
+			ExpectError(t, http.StatusBadRequest, "Pagination limit is too large (max 100)")
+
 		// A query with no term to match still runs, with its filters.
 		member.Post("/api/documents.search", map[string]any{"query": "!!!", "filters": []any{far}}).
 			ExpectError(t, http.StatusBadRequest, outOfRange)

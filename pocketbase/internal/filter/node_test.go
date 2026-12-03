@@ -602,6 +602,18 @@ func TestDurationRange(t *testing.T) {
 		}
 		where(t, parse(t, `{"field":"createdAt","operator":"gte","value":"0001-01-01"}`), schema)
 	})
+	t.Run("checks the dates of a field that builds its own condition", func(t *testing.T) {
+		s := filter.Schema{"createdAt": {Kind: filter.Date, Operators: []string{"eq", "in"}, Match: func([]string) dbx.Expression {
+			return dbx.NewExp("1 = 1")
+		}}}
+		nodes, err := filter.Parse(json.RawMessage(`[{"field":"createdAt","operator":"in","value":["2024-01-01","0000-01-01"]}]`), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := filter.Where(filter.Combine(nodes), s); err == nil {
+			t.Error("accepted a date before year 1")
+		}
+	})
 }
 
 // where is filter.Where for filters that must be in range.
