@@ -5,7 +5,6 @@ package documents
 import (
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -93,11 +92,5 @@ func okfSerialize(m jsyaml.Mapping) string {
 // singleLine is OKFHelper.singleLine: runs of whitespace as one space,
 // trimmed.
 func singleLine(s string) string {
-	return strings.Join(strings.FieldsFunc(s, isJSSpace), " ")
-}
-
-// isJSSpace reports whether r matches \s in a JavaScript regular
-// expression, which includes U+FEFF but not U+0085 as unicode.IsSpace does.
-func isJSSpace(r rune) bool {
-	return r == 0xFEFF || (r != 0x85 && unicode.IsSpace(r))
+	return strings.Join(strings.FieldsFunc(s, urls.IsJSSpace), " ")
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"path"
 	"strings"
@@ -95,22 +96,27 @@ func Extension(contentType string) string {
 	return ""
 }
 
-// contentTypes are the content types mime-types gives the extensions of
-// commonExtensions where two types share one, and other common extensions.
-var contentTypes = map[string]string{
+// contentTypeOverrides are the content types mime-types gives the
+// extensions that several types of commonExtensions share, and other
+// common extensions.
+var contentTypeOverrides = map[string]string{
 	".xml": "application/xml", ".ico": "image/vnd.microsoft.icon", ".m4a": "audio/mp4",
 	".wav": "audio/wav", ".rar": "application/vnd.rar", ".rtf": "application/rtf",
 	".jpg": "image/jpeg", ".jpe": "image/jpeg", ".tiff": "image/tiff", ".htm": "text/html",
 	".markdown": "text/markdown", ".mp3": "audio/mpeg", ".mpg": "video/mpeg", ".ogg": "audio/ogg",
 }
 
-func init() {
+// contentTypes is the content type of each extension: commonExtensions
+// inverted, with contentTypeOverrides.
+var contentTypes = func() map[string]string {
+	out := maps.Clone(contentTypeOverrides)
 	for t, ext := range commonExtensions {
-		if _, ok := contentTypes[ext]; !ok {
-			contentTypes[ext] = t
+		if _, ok := contentTypeOverrides[ext]; !ok {
+			out[ext] = t
 		}
 	}
-}
+	return out
+}()
 
 // ContentTypeByName is mime.lookup on a file name: the content type of its
 // extension, or "application/octet-stream" when it has no known one.

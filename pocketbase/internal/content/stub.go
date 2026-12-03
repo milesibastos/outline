@@ -39,15 +39,7 @@ type node struct {
 }
 
 func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, error) {
-	doc := node{Type: "doc"}
-	for _, p := range strings.Split(strings.TrimSpace(markdown), "\n\n") {
-		para := node{Type: "paragraph"}
-		if p = strings.TrimSpace(p); p != "" {
-			para.Content = []node{{Type: "text", Text: p}}
-		}
-		doc.Content = append(doc.Content, para)
-	}
-	return json.Marshal(doc)
+	return json.Marshal(paragraphs(markdown, func(p string) []node { return []node{{Type: "text", Text: p}} }))
 }
 
 func (s *Stub) ProsemirrorToMarkdown(_ context.Context, content Data, opts MarkdownOptions) (string, error) {
@@ -127,19 +119,15 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 	if s.ImportError != nil {
 		return nil, s.ImportError
 	}
-	text := string(f.Data)
-	title := strings.TrimSuffix(f.FileName, path.Ext(f.FileName))
-	if heading, rest, _ := strings.Cut(text, "\n"); strings.HasPrefix(heading, "# ") {
-		title, text = strings.TrimPrefix(heading, "# "), rest
+	title, text, ok := cutHeading(string(f.Data))
+	if !ok {
+		title = strings.TrimSuffix(f.FileName, path.Ext(f.FileName))
 	}
 	content, err := s.MarkdownToProsemirror(ctx, text)
 	if err != nil {
 		return nil, err
 	}
-	if s.ImportContent != nil {
-		content = s.ImportContent
-	}
-	return &ConvertedImport{Content: content, Title: title}, nil
+	return &ConvertedImport{Content: s.importContent(content), Title: title}, nil
 }
 
 // ConvertDocument reads the file as markdown, as ConvertImport does, but
@@ -147,53 +135,76 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 // Mention markdown, @[label](mention://<id>/document/<modelId>), becomes a
 // mention node and image markdown an image node, so that importers' links
 // and files can be followed.
-func (s *Stub) ConvertDocument(ctx context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error) {
+func (s *Stub) ConvertDocument(_ context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error) {
 	if s.ImportError != nil {
 		return nil, s.ImportError
 	}
 	text, title := string(f.Data), ""
-	if heading, rest, _ := strings.Cut(text, "\n"); extractTitle && strings.HasPrefix(heading, "# ") {
-		title, text = strings.TrimPrefix(heading, "# "), rest
-	}
-	doc := map[string]any{"type": "doc"}
-	var paragraphs []any
-	for _, p := range strings.Split(strings.TrimSpace(text), "\n\n") {
-		para := map[string]any{"type": "paragraph"}
-		if p = strings.TrimSpace(p); p != "" {
-			para["content"] = stubInline(p)
+	if extractTitle {
+		if heading, rest, ok := cutHeading(text); ok {
+			title, text = heading, rest
 		}
-		paragraphs = append(paragraphs, para)
 	}
-	doc["content"] = paragraphs
-	content, err := json.Marshal(doc)
+	content, err := json.Marshal(paragraphs(text, stubInline))
 	if err != nil {
 		return nil, err
 	}
-	return &ConvertedImport{Content: content, Title: title}, nil
+	return &ConvertedImport{Content: s.importContent(content), Title: title}, nil
+}
+
+// importContent is ImportContent when set, otherwise content.
+func (s *Stub) importContent(content Data) Data {
+	if s.ImportContent != nil {
+		return s.ImportContent
+	}
+	return content
+}
+
+// cutHeading cuts a first line "# <title>" from the text.
+func cutHeading(text string) (title, rest string, ok bool) {
+	heading, rest, _ := strings.Cut(text, "\n")
+	if !strings.HasPrefix(heading, "# ") {
+		return "", text, false
+	}
+	return strings.TrimPrefix(heading, "# "), rest, true
+}
+
+// paragraphs is a document of the text's paragraphs, whose nodes inline
+// gives.
+func paragraphs(text string, inline func(string) []node) node {
+	doc := node{Type: "doc"}
+	for _, p := range strings.Split(strings.TrimSpace(text), "\n\n") {
+		para := node{Type: "paragraph"}
+		if p = strings.TrimSpace(p); p != "" {
+			para.Content = inline(p)
+		}
+		doc.Content = append(doc.Content, para)
+	}
+	return doc
 }
 
 // stubInlineNode is mention or image markdown.
 var stubInlineNode = regexp.MustCompile(`@\[([^\]]*)\]\(mention://([^/)]+)/(\w+)/([^)]+)\)|!\[([^\]]*)\]\(([^)\s]+)\)`)
 
 // stubInline is text with its mention and image markdown as nodes.
-func stubInline(text string) []any {
-	var out []any
+func stubInline(text string) []node {
+	var out []node
 	last := 0
 	for _, m := range stubInlineNode.FindAllStringSubmatchIndex(text, -1) {
 		if m[0] > last {
-			out = append(out, map[string]any{"type": "text", "text": text[last:m[0]]})
+			out = append(out, node{Type: "text", Text: text[last:m[0]]})
 		}
 		if m[2] >= 0 {
-			out = append(out, map[string]any{"type": "mention", "attrs": map[string]any{
+			out = append(out, node{Type: "mention", Attrs: map[string]any{
 				"id": text[m[4]:m[5]], "type": text[m[6]:m[7]], "modelId": text[m[8]:m[9]], "label": text[m[2]:m[3]],
 			}})
 		} else {
-			out = append(out, map[string]any{"type": "image", "attrs": map[string]any{"alt": text[m[10]:m[11]], "src": text[m[12]:m[13]]}})
+			out = append(out, node{Type: "image", Attrs: map[string]any{"alt": text[m[10]:m[11]], "src": text[m[12]:m[13]]}})
 		}
 		last = m[1]
 	}
 	if last < len(text) {
-		out = append(out, map[string]any{"type": "text", "text": text[last:]})
+		out = append(out, node{Type: "text", Text: text[last:]})
 	}
 	return out
 }

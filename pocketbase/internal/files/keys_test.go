@@ -265,3 +265,17 @@ func TestContentTypeByName(t *testing.T) {
 		}
 	}
 }
+
+// TestSharedExtensionsHaveOverrides keeps ContentTypeByName from depending
+// on map order: an extension of several content types needs an override.
+func TestSharedExtensionsHaveOverrides(t *testing.T) {
+	types := map[string][]string{}
+	for typ, ext := range commonExtensions {
+		types[ext] = append(types[ext], typ)
+	}
+	for ext, ts := range types {
+		if _, ok := contentTypeOverrides[ext]; len(ts) > 1 && !ok {
+			t.Errorf("%s is the extension of %v, add it to contentTypeOverrides", ext, ts)
+		}
+	}
+}

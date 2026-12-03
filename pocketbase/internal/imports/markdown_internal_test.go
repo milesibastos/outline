@@ -79,24 +79,6 @@ func TestRewriteInternalLinks(t *testing.T) {
 	}
 }
 
-func TestDecodeURI(t *testing.T) {
-	for in, want := range map[string]string{
-		"My%20Doc.md": "My Doc.md", "caf%C3%A9": "café", "a%2Fb": "a%2Fb", "50%3F": "50%3F", "plain": "plain",
-	} {
-		if got, err := decodeURI(in); err != nil || got != want {
-			t.Errorf("decodeURI(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
-	for _, in := range []string{"100%", "%zz", "%C3"} {
-		if _, err := decodeURI(in); err == nil {
-			t.Errorf("decodeURI(%q) did not fail", in)
-		}
-	}
-	if got := encodeURI("My Doc/é#?.md"); got != "My%20Doc/%C3%A9#?.md" {
-		t.Errorf("encodeURI = %q", got)
-	}
-}
-
 // processMarkdown runs the Markdown processor's imports.processed.
 func (f *taskFixture) processMarkdown(t *testing.T, imp *core.Record) {
 	t.Helper()

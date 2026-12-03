@@ -29,12 +29,13 @@ var jsonImporter = &Importer{
 	TasksInput:       archiveTasksInput("JSON"),
 	ProcessBootstrap: jsonBootstrap,
 	ProcessPage:      jsonPage,
-	Finish:           jsonFinish,
+	Finish:           archiveFinish("JSON"),
 }
 
-// jsonScratch is JSONImportScratch: the uploaded zip, and the attachments
-// the bootstrap found in it.
-type jsonScratch struct {
+// archiveScratch is JSONImportScratch, and the part of
+// MarkdownImportScratch it shares: the uploaded zip, and the attachments the
+// bootstrap found in it.
+type archiveScratch struct {
 	StorageKey string         `json:"storageKey"`
 	Manifest   []manifestItem `json:"manifest,omitempty"`
 }
@@ -54,13 +55,9 @@ type manifestItem struct {
 // uploaded archive: one bootstrap item, for the import's placeholder.
 func archiveTasksInput(kind string) func(imp *core.Record) ([]json.RawMessage, error) {
 	return func(imp *core.Record) ([]json.RawMessage, error) {
-		var scratch struct {
-			StorageKey string `json:"storageKey"`
-		}
-		if raw := records.JSON(imp, "scratch"); raw != nil {
-			if err := json.Unmarshal(raw, &scratch); err != nil {
-				return nil, err
-			}
+		scratch, err := scratchOf[archiveScratch](imp)
+		if err != nil {
+			return nil, err
 		}
 		if scratch.StorageKey == "" {
 			return nil, fmt.Errorf("%s import is missing scratch.storageKey for the bootstrap phase", kind)
@@ -74,8 +71,23 @@ func archiveTasksInput(kind string) func(imp *core.Record) ([]json.RawMessage, e
 	}
 }
 
-func jsonScratchOf(imp *core.Record) (jsonScratch, error) {
-	var s jsonScratch
+// archiveFinish is onAllTasksCompleted of an importer that reads an
+// uploaded archive: the attachments of the manifest are created from the
+// files of the zip.
+func archiveFinish(kind string) func(ctx context.Context, run *Run) error {
+	return func(ctx context.Context, run *Run) error {
+		scratch, err := scratchOf[archiveScratch](run.Import)
+		if err != nil {
+			return err
+		}
+		return createManifestAttachments(ctx, run, scratch, kind)
+	}
+}
+
+// scratchOf decodes the import's scratch, which is empty once it
+// completed.
+func scratchOf[T any](imp *core.Record) (T, error) {
+	var s T
 	raw := records.JSON(imp, "scratch")
 	if raw == nil {
 		return s, nil
@@ -194,13 +206,10 @@ func orderedValues[T any](data json.RawMessage) ([]T, error) {
 	return out, nil
 }
 
-// emptyDoc is ProsemirrorDataHelper.getEmpty.
-var emptyDoc = content.Data(`{"type":"doc","content":[{"type":"paragraph","content":[]}]}`)
-
 // orEmptyDoc is data, or an empty document when there is none.
 func orEmptyDoc(data content.Data) content.Data {
 	if len(data) == 0 || string(data) == "null" {
-		return emptyDoc
+		return content.Empty
 	}
 	return data
 }
@@ -209,7 +218,7 @@ func orEmptyDoc(data content.Data) content.Data {
 // of the zip become the import's root nodes and the bootstrap's output,
 // their attachments its manifest, and their top documents the next tasks.
 func jsonBootstrap(ctx context.Context, run *Run) (*Processed, error) {
-	scratch, err := jsonScratchOf(run.Import)
+	scratch, err := scratchOf[archiveScratch](run.Import)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +310,7 @@ func jsonBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	for _, c := range exports {
 		newRoots = append(newRoots, RootItem{ExternalID: c.Collection.ID, Permission: placeholder.Permission})
 	}
-	if err := saveBootstrap(run, newRoots, jsonScratch{StorageKey: scratch.StorageKey, Manifest: manifest}); err != nil {
+	if err := saveBootstrap(run, newRoots, archiveScratch{StorageKey: scratch.StorageKey, Manifest: manifest}); err != nil {
 		return nil, err
 	}
 
@@ -398,7 +407,7 @@ func jsonTree(c jsonCollection) []jsonPageItem {
 // output with its attachments' new ids, and its children are the next
 // tasks.
 func jsonPage(_ context.Context, run *Run) (*Processed, error) {
-	scratch, err := jsonScratchOf(run.Import)
+	scratch, err := scratchOf[archiveScratch](run.Import)
 	if err != nil {
 		return nil, err
 	}
@@ -427,16 +436,6 @@ func jsonPage(_ context.Context, run *Run) (*Processed, error) {
 	return out, nil
 }
 
-// jsonFinish is JSONAPIImportTask.onAllTasksCompleted: the attachments of
-// the manifest are created from the files of the zip.
-func jsonFinish(ctx context.Context, run *Run) error {
-	scratch, err := jsonScratchOf(run.Import)
-	if err != nil {
-		return err
-	}
-	return createManifestAttachments(ctx, run, scratch.StorageKey, scratch.Manifest, "JSON")
-}
-
 // saveBootstrap sets the import's root nodes and scratch, as a bootstrap
 // found them. The import is read again, as a save writes every field: a
 // cancel or a delete committed while the zip was read is kept.
@@ -454,10 +453,11 @@ func saveBootstrap(run *Run, roots []RootItem, scratch any) error {
 	})
 }
 
-// createManifestAttachments creates the attachments of the manifest from
-// the files of the zip at storageKey, as the archive importers'
+// createManifestAttachments creates the attachments of the scratch's
+// manifest from the files of its zip, as the archive importers'
 // onAllTasksCompleted do. Files missing from the zip are logged.
-func createManifestAttachments(ctx context.Context, run *Run, storageKey string, manifest []manifestItem, kind string) error {
+func createManifestAttachments(ctx context.Context, run *Run, scratch archiveScratch, kind string) error {
+	storageKey, manifest := scratch.StorageKey, scratch.Manifest
 	if storageKey == "" || len(manifest) == 0 {
 		return nil
 	}

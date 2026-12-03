@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
-	"mime"
 	"path"
 	"regexp"
 	"slices"
@@ -15,6 +14,8 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
 // skillsExtensionID is the identifier of the MCP skills extension
@@ -70,7 +71,7 @@ func readSkills(fsys fs.FS, root string) ([]skill, error) {
 		dir := entry.Name()
 		base := path.Join(root, dir)
 		uri := fmt.Sprintf("%s/%s/SKILL.md", skillURIPrefix, dir)
-		var files []skillFile
+		var dirFiles []skillFile
 		err := fs.WalkDir(fsys, base, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
@@ -83,7 +84,7 @@ func readSkills(fsys fs.FS, root string) ([]skill, error) {
 			sum := sha256.Sum256(content)
 			f := skillFile{
 				uri:      fmt.Sprintf("%s/%s/%s", skillURIPrefix, dir, rel),
-				mimeType: mimeType(rel),
+				mimeType: files.ContentTypeByName(rel),
 				size:     len(content),
 				digest:   "sha256:" + hex.EncodeToString(sum[:]),
 			}
@@ -93,30 +94,30 @@ func readSkills(fsys fs.FS, root string) ([]skill, error) {
 			} else {
 				f.contents.Blob = base64.StdEncoding.EncodeToString(content)
 			}
-			files = append(files, f)
+			dirFiles = append(dirFiles, f)
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
-		slices.SortFunc(files, func(a, b skillFile) int { return strings.Compare(a.uri, b.uri) })
+		slices.SortFunc(dirFiles, func(a, b skillFile) int { return strings.Compare(a.uri, b.uri) })
 
-		i := slices.IndexFunc(files, func(f skillFile) bool { return f.uri == uri })
+		i := slices.IndexFunc(dirFiles, func(f skillFile) bool { return f.uri == uri })
 		if i < 0 {
 			return nil, fmt.Errorf("skill %q is missing SKILL.md", dir)
 		}
-		frontmatter, err := parseFrontmatter([]byte(files[i].contents.Text))
+		frontmatter, err := parseFrontmatter([]byte(dirFiles[i].contents.Text))
 		if err != nil {
 			return nil, fmt.Errorf("skill %q: %w", dir, err)
 		}
 		if frontmatter["name"] != dir {
 			return nil, fmt.Errorf("skill name %q must match its directory %q", frontmatter["name"], dir)
 		}
-		resources := make([]any, len(files))
-		for i, f := range files {
+		resources := make([]any, len(dirFiles))
+		for i, f := range dirFiles {
 			resources[i] = map[string]any{"uri": f.uri, "digest": f.digest, "size": f.size}
 		}
-		out = append(out, skill{uri: uri, frontmatter: frontmatter, files: files, manifest: map[string]any{
+		out = append(out, skill{uri: uri, frontmatter: frontmatter, files: dirFiles, manifest: map[string]any{
 			"uri": uri, "frontmatter": frontmatter, "resources": resources,
 		}})
 	}
@@ -142,19 +143,6 @@ func parseFrontmatter(markdown []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("SKILL.md frontmatter needs a kebab-case name and a description")
 	}
 	return out, nil
-}
-
-// mimeType is mime.lookup: the type of a file by its extension.
-func mimeType(name string) string {
-	ext := path.Ext(name)
-	if ext == ".md" || ext == ".markdown" {
-		return "text/markdown"
-	}
-	if t := mime.TypeByExtension(ext); t != "" {
-		t, _, _ = strings.Cut(t, ";")
-		return t
-	}
-	return "application/octet-stream"
 }
 
 // isText is mime.charset: whether a type is read as UTF-8 text.

@@ -246,7 +246,8 @@ func (r *runner) onProcessed(ctx context.Context, app core.App, id string) (*cor
 		if err := p.save(tx, imp); err != nil {
 			return err
 		}
-		storageKey, _ := scratchOf(imp)["storageKey"].(string)
+		scratch, _ := scratchOf[archiveScratch](imp)
+		storageKey := scratch.StorageKey
 		imp.Set("state", policy.ImportCompleted)
 		imp.Set("scratch", nil)
 		imp.Set("error", "")
@@ -264,13 +265,6 @@ func (r *runner) onProcessed(ctx context.Context, app core.App, id string) (*cor
 		return err
 	})
 	return source, err
-}
-
-// scratchOf decodes the import's scratch, which is empty once it completed.
-func scratchOf(imp *core.Record) map[string]any {
-	var scratch map[string]any
-	_ = json.Unmarshal(records.JSON(imp, "scratch"), &scratch)
-	return scratch
 }
 
 // plan is the records an import saves (createCollectionsAndDocuments),

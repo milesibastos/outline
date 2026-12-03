@@ -25,7 +25,7 @@ func HeadingSlug(text string) string {
 		}
 		writeHeadingChars(&b, v)
 	}
-	slug := strings.ToLower(strings.Join(strings.FieldsFunc(b.String(), isJSSpace), "-"))
+	slug := strings.ToLower(strings.Join(strings.FieldsFunc(b.String(), IsJSSpace), "-"))
 	return "h-" + htmlEscaper.Replace(slug)
 }
 
