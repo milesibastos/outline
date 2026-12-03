@@ -278,6 +278,17 @@ func TestCreateDocument(t *testing.T) {
 		t.Fatalf("text %q", got)
 	}
 
+	// Nor does it copy the images of the text to attachments, as the route
+	// does with replaceImagesWithAttachments.
+	const image = "![pixel](data:image/png;base64,iVBORw0KGgo=)"
+	data = f.callTool(t, token, "create_document", map[string]any{"title": "Image", "text": image, "collectionId": c.Id}).object(t)
+	if got := f.record(t, "documents", data["id"].(string)).GetString("text"); got != image {
+		t.Fatalf("text %q", got)
+	}
+	if n, err := f.app.CountRecords("attachments"); err != nil || n != 0 {
+		t.Fatalf("attachments = %d, %v", n, err)
+	}
+
 	// Nested under a parent referenced by id or urlId.
 	for _, id := range []string{doc.Id, doc.GetString("urlId")} {
 		data := f.callTool(t, token, "create_document", map[string]any{"title": "Child", "text": "Nested", "parentDocumentId": id}).object(t)
