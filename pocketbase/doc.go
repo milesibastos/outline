@@ -404,9 +404,12 @@ transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
 commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl, and so is
-creating into a personal collection that does not exist yet, until
-personal collections are ported.
+{date} and {time} placeholders in the user's locale with Intl. The
+collectionId "personal" names the actor's personal collection, which
+collections.LoadPersonal (personalCollectionLoader) creates on first use,
+inside the new document's transaction, when the workspace allows personal
+documents. It is audited as collections.create and managed by its owner,
+like every collection that collections.insert saves.
 
 documents.restore with a revisionId on an active document is
 Document.restoreFromRevision: the sidecar (content.Converter.RestoreRevision)
