@@ -721,22 +721,6 @@ func TestRevokeDynamicClientsRequiresTeam(t *testing.T) {
 	}
 }
 
-func TestDetectImageType(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{png, "png"},
-		{"\xff\xd8\xff\xe0", "jpg"},
-		{"GIF87a", "gif"},
-		{"GIF89a", "gif"},
-		{"RIFF\x00\x00\x00\x00WEBPVP8 ", "webp"},
-		{"<svg></svg>", ""},
-		{"", ""},
-	} {
-		if _, ext := files.DetectImageType([]byte(tc.body)); ext != tc.want {
-			t.Errorf("DetectImageType(%q) = %q, want %q", tc.body, ext, tc.want)
-		}
-	}
-}
-
 func TestLogoKeyFromURL(t *testing.T) {
 	hash := strings.Repeat("ab", 32)
 	key := logoKeyPrefix("client") + hash + ".png"

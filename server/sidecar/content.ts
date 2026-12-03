@@ -5,6 +5,8 @@ import textBetween from "@shared/editor/lib/textBetween";
 import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import type { ProsemirrorData } from "@shared/types";
 import { TextEditMode } from "@shared/types";
+import { ProsemirrorHelper as SharedProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
+import { TextHelper } from "@shared/utils/TextHelper";
 import {
   convertForImport,
   serializeForImport,
@@ -245,6 +247,45 @@ export function restoreRevision(restore: RevisionRestore): {
     content: doc.toJSON() as ProsemirrorData,
     text: ProsemirrorHelper.toMarkdown(revision),
     state: applyToState(restore.state, doc),
+  };
+}
+
+/** A template and the user a document is created from it for. */
+export interface TemplateApplication {
+  /** The template's stored content. */
+  template: DocumentSource;
+  /** The template's title. */
+  title: string;
+  /** The user whose name and language fill in the variables. */
+  user: { name: string; language: string | null };
+}
+
+/**
+ * Fills in a template's {date}, {time}, {datetime} and {author} variables
+ * for a new document, as documentCreator does with
+ * TextHelper.replaceTemplateVariables and
+ * ProsemirrorHelper.replaceTemplateVariables. Dates and times are formatted
+ * in the user's language, in this process's time zone.
+ * The template's content, when given, is changed in place.
+ *
+ * @param application the template and the user.
+ * @returns the document's title, content and Markdown text.
+ */
+export function applyTemplate(application: TemplateApplication): {
+  title: string;
+  content: ProsemirrorData;
+  text: string;
+} {
+  const { template, user } = application;
+
+  // DocumentHelper.toJSON returns stored content as it is. It is filled in
+  // where it is, as it was parsed from this request alone.
+  const data: ProsemirrorData = template.content ?? toNode(template).toJSON();
+  const content = SharedProsemirrorHelper.replaceTemplateVariables(data, user);
+  return {
+    title: TextHelper.replaceTemplateVariables(application.title, user),
+    content,
+    text: prosemirrorToMarkdown(content),
   };
 }
 

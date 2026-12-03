@@ -189,15 +189,19 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if publishNow && parentID == "" && collectionID == "" {
 		return api.ValidationError("collectionId or parentDocumentId is required to publish")
 	}
-	if templateID != "" {
-		// Applying a template formats {date}, {time} and {datetime} in the
-		// user's locale with Intl, which the sidecar would have to do.
-		return api.InvalidRequestError("creating a document from a template is not supported yet")
-	}
 
 	collectionID, err = authorizeCreate(r, collectionID, parentID)
 	if err != nil {
 		return err
+	}
+
+	// The template is authorized before the text is converted, as the
+	// route does before calling documentCreator.
+	var template *core.Record
+	if templateID != "" {
+		if template, err = readTemplate(r, r.E.App, templateID); err != nil {
+			return err
+		}
 	}
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
@@ -205,6 +209,23 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if applied, err = h.applyText(r, u); err != nil {
 			return err
 		}
+	}
+	if template != nil {
+		// Sent text wins over the template's content, and a sent title
+		// over its title. The content is only sent when it is used.
+		if applied == nil || f.title == nil {
+			t, err := h.applyTemplate(r, template, applied == nil)
+			if err != nil {
+				return err
+			}
+			if applied == nil {
+				applied = &t.Updated
+			}
+			if f.title == nil {
+				f.title = &t.Title
+			}
+		}
+		f.fromTemplate(b, template)
 	}
 
 	var ownerIDs []string
@@ -230,6 +251,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 		d.Load(map[string]any{"outlineCollectionId": collectionID, "parentDocumentId": parentID})
+		if template != nil {
+			d.Set("templateId", template.Id)
+		}
 		docID = d.Id
 		if d, err = insert(r, tx, d, publishNow, &index); err != nil {
 			return err
@@ -267,6 +291,46 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return err
 	}
 	return respondDocument(r, docID, false)
+}
+
+// applyTemplate fills in the template's variables for the actor in the
+// sidecar, as documentCreator does with replaceTemplateVariables. With
+// withContent, the template is sent in the one form the sidecar reads:
+// content, else state, else text. Without it only the title is filled in,
+// and the sidecar does not read the template's content, as documentCreator
+// does not when text is sent.
+func (h *handlers) applyTemplate(r *service.Request, t *core.Record, withContent bool) (*content.AppliedTemplate, error) {
+	var source content.DocumentSource
+	if withContent {
+		if source.Content = storedContent(t); source.Content == nil {
+			if source.State = t.GetString("state"); source.State == "" {
+				source.Text = t.GetString("text")
+			}
+		}
+	}
+	return h.deps.Content.ApplyTemplate(r.Ctx, content.TemplateApplication{
+		Template: source,
+		Title:    t.GetString("title"),
+		User:     content.TemplateUser{Name: r.Actor.User.GetString("name"), Language: r.Actor.User.GetString("language")},
+	})
+}
+
+// fromTemplate takes the icon, color and fullWidth that the request does
+// not set, or sets to null, from the template, as documentCreator does
+// (icon ?? template.icon).
+func (f *fields) fromTemplate(b api.Body, t *core.Record) {
+	if !b.Set("icon") {
+		icon := t.GetString("icon")
+		f.icon = &icon
+	}
+	if !b.Set("color") {
+		color := t.GetString("color")
+		f.color = &color
+	}
+	if f.fullWidth == nil {
+		fullWidth := t.GetBool("fullWidth")
+		f.fullWidth = &fullWidth
+	}
 }
 
 // personalCollection resolves the PersonalCollectionID that authorizeCreate
@@ -587,15 +651,7 @@ func authorizeUpdate(r *service.Request, app core.App, u update) (*policy.Docume
 		}
 	}
 	if u.templateID != "" && u.templateID != d.GetString("templateId") {
-		// Template.findByPk with read on it.
-		t, err := findTemplate(app, u.templateID, false)
-		if err != nil {
-			return nil, nil, err
-		}
-		if t == nil {
-			return nil, nil, api.AuthorizationError()
-		}
-		if _, err := authorizeTemplate(r, app, t, "read", false); err != nil {
+		if _, err := readTemplate(r, app, u.templateID); err != nil {
 			return nil, nil, err
 		}
 	}
