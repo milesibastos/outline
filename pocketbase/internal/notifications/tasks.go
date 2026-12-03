@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/list"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -67,6 +68,7 @@ type tasks struct {
 	jobs    queue
 	pub     events.Publisher
 	content content.Converter
+	auth    auth.Config
 }
 
 // queue is the job queue: service.Enqueuer, and EnqueueWith to de-duplicate
@@ -87,10 +89,10 @@ type task struct {
 // DocumentSubscriptionProcessor, which create notifications and
 // subscriptions as documents, collections and groups change,
 // NotificationsRevokeProcessor, which deletes them when access is lost, and
-// their tasks. Notifications are published to the queue for the email
-// processor. deps.Content reads the text of revisions.
+// their tasks, and EmailsProcessor, which emails new notifications.
+// deps.Content reads the text of revisions.
 func RegisterTasks(q *jobs.Queue, deps service.Deps) {
-	t := &tasks{jobs: q, pub: q, content: deps.Content}
+	t := &tasks{jobs: q, pub: q, content: deps.Content, auth: deps.Auth}
 	for name, def := range t.all() {
 		jobs.Define(q, name, def.opts, def.run)
 	}
@@ -98,6 +100,7 @@ func RegisterTasks(q *jobs.Queue, deps service.Deps) {
 	q.Processor(documentSubscriptionProcessor, subscriptionEvents, t.subscriptions)
 	jobs.Define(q, revokeTask, jobs.TaskOptions{Priority: jobs.PriorityBackground}, t.revokeUserNotifications)
 	q.Processor(notificationsRevokeProcessor, revokeEvents, t.revoke)
+	q.Processor(emailsProcessor, []string{"notifications.create"}, t.emails)
 }
 
 // all are the tasks the processors schedule. Notification tasks run at

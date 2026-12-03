@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -72,16 +71,14 @@ func emailFingerprint(email string) string {
 }
 
 // subscriptionToken is generateConfirmToken ("confirm") and
-// generateUnsubscribeToken ("unsubscribe"): an HMAC of the share and the
-// address keyed by the subscription's own secret.
+// generateUnsubscribeToken ("unsubscribe").
 func subscriptionToken(sub *core.Record, purpose string) string {
-	return security.HS256(sub.GetString("shareId")+":"+sub.GetString("email")+":"+purpose, sub.GetString("secret"))
+	return urls.ShareSubscriptionToken(sub.GetString("shareId"), sub.GetString("email"), sub.GetString("secret"), purpose)
 }
 
 // confirmURL is ShareSubscriptionHelper.confirmUrl.
 func confirmURL(cfg auth.Config, sub *core.Record) string {
-	q := url.Values{"id": {sub.Id}, "token": {subscriptionToken(sub, "confirm")}}
-	return cfg.URL + "/api/shares.confirmSubscription?" + q.Encode()
+	return urls.ShareSubscriptionURL(cfg.URL, "shares.confirmSubscription", sub.Id, subscriptionToken(sub, "confirm"))
 }
 
 // canResendConfirmation is ShareSubscription.canResendConfirmation: the

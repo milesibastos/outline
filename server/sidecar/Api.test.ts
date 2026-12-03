@@ -88,6 +88,29 @@ describe("Api", () => {
     expect(marks.body.marks).toMatchObject([{ id: "c1", text: "world" }]);
   });
 
+  it("serves email snippets", async () => {
+    const { body } = await post("markdown.toProsemirror", { markdown: "Hi" });
+    const snippet = await post("emails.snippet", {
+      kind: "content",
+      content: body.content,
+    });
+    expect(snippet.status).toEqual(200);
+    expect(snippet.body.html).toContain("Hi");
+
+    const unchanged = await post("emails.snippet", {
+      kind: "diff",
+      content: body.content,
+      before: body.content,
+    });
+    expect(unchanged.body).toEqual({ html: null });
+
+    const invalid = await post("emails.snippet", {
+      kind: "nope",
+      content: body.content,
+    });
+    expect(invalid.status).toEqual(400);
+  });
+
   it("applies an empty editMode as replace", async () => {
     const res = await post("documents.applyUpdate", {
       text: "Old",

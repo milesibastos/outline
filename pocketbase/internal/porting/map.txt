@@ -148,7 +148,7 @@ ported  server/queues/tasks/DocumentAccessRequestNotification{s,}Task.ts pocketb
 ported  server/queues/{processors/NotificationsRevokeProcessor,tasks/RevokeUserNotificationsTask}.ts pocketbase/internal/notifications/revoke.go
 ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscriptionRemoveUserTask,DocumentSubscriptionAddOwnerTask,DocumentSubscriptionRemoveUserTask}.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
-todo    server/queues/processors/EmailsProcessor.ts # F6.2
+ported  server/queues/processors/EmailsProcessor.ts pocketbase/internal/notifications/emails.go
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
 ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
@@ -287,9 +287,8 @@ ported  server/mcp/tools/{attachments,collections,comments,fetch,templates}.ts p
 partial server/mcp/tools/documents.ts               pocketbase/internal/mcp # creating from HTML or a template, and creating the personal collection, wait for the documents API
 ported  server/mcp/tools/revisions.ts               pocketbase/internal/mcp/revisions.go pocketbase/internal/linediff # reads revisions directly, as the Node tool does; markdown comes from the sidecar
 ported  server/emails/**                            pocketbase/internal/mail # mailer, BaseEmail, layout components and templates
-todo    server/emails/snippets.ts                   # F6.2: document snippets and diffs for notification emails
-todo    server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} # F6.2: show document content
-todo    server/emails/templates/components/Diff.tsx # F6.2
+kept    server/emails/snippets.ts                   server/sidecar/emails.ts # the sidecar renders snippets for pocketbase/internal/mail/previews.go
+ported  server/emails/templates/{CommentCreated,CommentMentioned,CommentResolved,DocumentMentioned,DocumentPublishedOrUpdated,GroupCommentMentioned,GroupDocumentMentioned,ShareDocumentUpdated}Email*.{ts,tsx} pocketbase/internal/mail/templates_content.go
 partial server/env.ts                               pocketbase/internal/auth pocketbase/internal/files pocketbase/internal/mail pocketbase/internal/collab pocketbase/internal/jobs pocketbase/internal/web # the Go server reads the same variables; @Public ones go in window.env (internal/web/env.go)
 dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plumbing
 partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
@@ -330,7 +329,7 @@ ported  plugins/slack/server/auth/**                pocketbase/internal/auth poc
 partial plugins/{oidc,slack}/server/env.ts          pocketbase/internal/auth pocketbase/internal/web/env.go # env used by sign-in; @Public ones go in window.env
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
-todo    plugins/passkeys/server/processors/**       # F6.2
+todo    plugins/passkeys/server/processors/**       # F6.2 follow-up: needs passkeys.create events, which wait for auth to get the queue (#113)
 ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks

@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -212,33 +210,10 @@ func previewImage(n pmNode) string {
 	return ""
 }
 
-// attachmentRedirect is attachmentRedirectRegex.
-var attachmentRedirect = regexp.MustCompile(`(?i)/api/attachments\.redirect\?id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
-
-// signAttachments is TextHelper.attachmentsToSignedUrls: the redirect URLs
-// of the team's attachments in text replaced by signed URLs, valid for an
-// hour.
+// signAttachments is TextHelper.attachmentsToSignedUrls with the URLs
+// valid for an hour.
 func (u *unfurler) signAttachments(app core.App, text, teamID string) (string, error) {
-	var ids []any
-	for _, m := range attachmentRedirect.FindAllStringSubmatch(text, -1) {
-		ids = append(ids, strings.ToLower(m[1]))
-	}
-	if len(ids) == 0 {
-		return text, nil
-	}
-	var attachments []*core.Record
-	err := app.RecordQuery("attachments").
-		AndWhere(dbx.In("id", ids...)).AndWhere(dbx.HashExp{"teamId": teamID}).
-		All(&attachments)
-	if err != nil {
-		return "", err
-	}
-	for _, a := range attachments {
-		signed, err := u.files.SignedURL(a.GetString("key"), time.Hour)
-		if err != nil {
-			return "", err
-		}
-		text = strings.ReplaceAll(text, "/api/attachments.redirect?id="+a.Id, signed)
-	}
-	return text, nil
+	return content.SignAttachments(app, text, teamID, func(key string) (string, error) {
+		return u.files.SignedURL(key, time.Hour)
+	})
 }

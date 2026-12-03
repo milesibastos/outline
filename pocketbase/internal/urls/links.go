@@ -47,3 +47,16 @@ func PixelToken(secret, notificationID string) string {
 func PixelURL(base, secret, notificationID string) string {
 	return base + "/api/notifications.pixel?token=" + PixelToken(secret, notificationID) + "&id=" + notificationID
 }
+
+// ShareSubscriptionToken is ShareSubscription.generateConfirmToken
+// ("confirm") and generateUnsubscribeToken ("unsubscribe"): an HMAC of the
+// share and the address keyed by the subscription's own secret.
+func ShareSubscriptionToken(shareID, email, secret, purpose string) string {
+	return security.HS256(shareID+":"+email+":"+purpose, secret)
+}
+
+// ShareSubscriptionURL is ShareSubscriptionHelper.confirmUrl (route
+// "shares.confirmSubscription") and unsubscribeUrl ("shares.unsubscribe").
+func ShareSubscriptionURL(base, route, subscriptionID, token string) string {
+	return base + "/api/" + route + "?" + url.Values{"id": {subscriptionID}, "token": {token}}.Encode()
+}

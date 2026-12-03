@@ -104,7 +104,9 @@ export default class HTMLHelper {
       initialized = true;
     }
     return inline(html, {
-      baseUrl: env.URL,
+      // The collaboration sidecar has no URL; remote stylesheets are not
+      // loaded, so the base URL is then not needed.
+      baseUrl: env.URL || undefined,
       inlineStyleTags: true,
       keepLinkTags: false,
       keepStyleTags: false,
