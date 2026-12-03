@@ -23,6 +23,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // identity is what the fake OIDC provider returns from its userinfo endpoint.
@@ -406,6 +407,12 @@ func TestFirstSignInCreatesWorkspaceAndSession(t *testing.T) {
 	if !team.GetBool("passkeysEnabled") || len(user.GetString("jwtSecret")) != 128 || user.GetString("language") != "en_US" {
 		t.Fatalf("unexpected defaults: passkeysEnabled=%v jwtSecret=%d language=%q",
 			team.GetBool("passkeysEnabled"), len(user.GetString("jwtSecret")), user.GetString("language"))
+	}
+
+	// The rest start at the column defaults of Outline's schema. The web app
+	// reads notificationSettings as an object, and failed with null.
+	if got := string(records.JSON(user, "notificationSettings")); got != "{}" || team.GetString("defaultUserRole") != "member" || !team.GetBool("sharing") {
+		t.Fatalf("column defaults not applied: notificationSettings=%s team=%v", got, team.FieldsData())
 	}
 
 	// Signing in again reuses everything.
