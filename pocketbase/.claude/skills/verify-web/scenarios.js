@@ -10,7 +10,7 @@
 // directory for screenshots. It exits with 1 when a step fails.
 const { chromium } = require('playwright');
 const path = require('path');
-const { B, ANA, BRUNO, watch, step, signIn, shot, api, finish } = require('./lib');
+const { B, ANA, BRUNO, problems, watch, step, signIn, shot, api, finish } = require('./lib');
 
 // A small PNG from the repository to upload.
 const IMAGE = path.join(__dirname, '../../../../public/images/abstract.png');
@@ -42,6 +42,12 @@ async function command(p, text) {
     A = await signIn(browser, 'Ana', ANA);
     a = A.page;
   });
+
+  // Every later step needs Ana's session.
+  if (!a) {
+    await browser.close();
+    finish();
+  }
   await shot(a, '01-home');
   b = await A.ctx.newPage(); watch(b, 'Ana-tab2');
   await b.goto(B + '/home'); await b.waitForLoadState('networkidle');
@@ -65,6 +71,7 @@ async function command(p, text) {
     await a.waitForURL(/\/doc\//);
     const title = a.getByLabel('Document title');
     await title.waitFor(); await title.click();
+
     // The first character saves the document and its URL changes from the
     // untitled slug, which remounts the editor: type the rest after that.
     await a.keyboard.type('R');
@@ -118,12 +125,21 @@ async function command(p, text) {
     await openDoc(a);
     await a.getByText('Ship the Go server').first().click();
     await a.keyboard.press('End'); await a.keyboard.press('Enter');
-    const chooser = a.waitForEvent('filechooser');
-    await a.keyboard.type('/image', { delay: 40 });
-    await a.waitForTimeout(600); // the block menu filters as it is typed
-    await a.keyboard.press('Enter');
-    await (await chooser).setFiles(IMAGE);
-    await a.waitForResponse(r => r.url().includes('/api/files.create') && r.status() === 200, { timeout: 15000 });
+
+    // Wait for the chooser and the upload together, listening before each
+    // action, so that a failed action does not leave a rejection unhandled.
+    const [chooser] = await Promise.all([
+      a.waitForEvent('filechooser'),
+      (async () => {
+        await a.keyboard.type('/image', { delay: 40 });
+        await a.waitForTimeout(600); // the block menu filters as it is typed
+        await a.keyboard.press('Enter');
+      })(),
+    ]);
+    await Promise.all([
+      a.waitForResponse(r => r.url().includes('/api/files.create') && r.status() === 200, { timeout: 15000 }),
+      chooser.setFiles(IMAGE),
+    ]);
     await a.waitForTimeout(2500);
     await a.reload();
     const img = a.locator('img[src*="attachments.redirect"], img[src*="files.get"]').first();
@@ -133,10 +149,11 @@ async function command(p, text) {
   await shot(a, '07-image');
 
   await step('document history lists revisions', async () => {
-    const listed = a.waitForResponse(r => r.url().endsWith('/api/revisions.list') && r.ok());
-    await a.goto(docUrl + '/history');
+    await Promise.all([
+      a.waitForResponse(r => r.url().endsWith('/api/revisions.list') && r.ok()),
+      a.goto(docUrl + '/history'),
+    ]);
     await a.getByText(/History/).first().waitFor();
-    await listed;
   });
   await shot(a, '08-history');
 
@@ -147,8 +164,15 @@ async function command(p, text) {
     await a.getByText('Publish to web').waitFor();
     await shot(a, '09-share-popover');
     await a.getByRole('switch', { name: 'Publish to internet' }).click();
-    await a.waitForTimeout(1500);
-    const shareUrl = (await api(A.ctx, 'shares.list', {})).data[0].url;
+
+    // shares.list answers published shares only: wait for the share.
+    let share;
+    for (let i = 0; i < 50 && !share; i++) {
+      share = (await api(A.ctx, 'shares.list', {})).data[0];
+      if (!share) await a.waitForTimeout(200);
+    }
+    if (!share) throw new Error('the document was not published');
+    const shareUrl = share.url;
     const anon = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const s = await anon.newPage(); watch(s, 'anon');
     await s.goto(shareUrl); await s.getByText('Typed live from tab A.').waitFor({ timeout: 15000 });
     await shot(s, '10-public-share');
@@ -166,8 +190,10 @@ async function command(p, text) {
     const [cols, users] = await Promise.all([api(A.ctx, 'collections.list', {}), api(A.ctx, 'users.list', {})]);
     engineering = cols.data.find(c => c.name === 'Engineering');
     const brunoId = users.data.find(u => u.name === 'Bruno').id;
-    // A new private collection: Bruno does not see it until he is added.
-    if (await bruno.page.getByRole('link', { name: 'Engineering' }).count()) throw new Error('Bruno sees the collection before being added');
+
+    // A new private collection: Bruno does not see it until he is added. Ask
+    // the API, as his sidebar may not have loaded its collections yet.
+    if ((await api(bruno.ctx, 'collections.list', {})).data.some(c => c.id === engineering.id)) throw new Error('Bruno sees the collection before being added');
     await api(A.ctx, 'collections.add_user', { id: engineering.id, userId: brunoId, permission: 'read_write' });
     await bruno.page.getByRole('link', { name: 'Engineering' }).first().waitFor({ timeout: 15000 });
   });
@@ -183,9 +209,12 @@ async function command(p, text) {
   await step('rename the workspace in settings, Bruno sees it live', async () => {
     await a.goto(B + '/settings/details');
     const name = a.getByLabel('Name').first();
-    await name.waitFor(); await name.fill('Acme');
+    await name.waitFor(); await name.click(); await name.press('Control+a');
+    await a.keyboard.type('Acme', { delay: 20 });
     await a.keyboard.press('Tab');
-    await bruno.page.getByText('Acme').first().waitFor({ timeout: 15000 });
+
+    // Exact, as the emails of the workspace contain "acme" too.
+    await bruno.page.getByText('Acme', { exact: true }).first().waitFor({ timeout: 15000 });
   });
   await shot(bruno.page, '14-bruno-renamed');
   await step('delete the document, it leaves Bruno\'s sidebar live; restore brings it back', async () => {
@@ -202,7 +231,12 @@ async function command(p, text) {
   });
   await step('settings pages load without errors', async () => {
     for (const p of ['/settings/details', '/settings/members', '/settings/groups', '/settings/integrations', '/settings/notifications', '/settings/api-and-apps', '/settings/export', '/settings/shares', '/settings/security', '/settings/preferences']) {
+      const n = problems.length;
       await a.goto(B + p); await a.waitForLoadState('networkidle');
+
+      // Only this tab's problems: the others may still log the deleted document.
+      const errors = problems.slice(n).filter(x => x.startsWith('[Ana] '));
+      if (errors.length) throw new Error(`${p}: ${errors.join(' | ')}`);
     }
   });
   await browser.close();

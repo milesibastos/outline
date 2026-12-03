@@ -22,7 +22,15 @@ const instance = http.createServer((req, res) => {
 
 (async () => {
   const browser = await chromium.launch();
-  const { page: a } = await signIn(browser, 'Ana', ANA);
+  let a;
+  await step('Ana signs in', async () => {
+    a = (await signIn(browser, 'Ana', ANA)).page;
+  });
+  if (!a) {
+    await browser.close();
+    instance.close();
+    finish();
+  }
   const external = [], csp = [];
   a.on('request', r => { if (r.resourceType() === 'script' && !r.url().startsWith(B)) external.push(r.url()); });
   a.on('console', m => { if (/Content Security Policy/i.test(m.text())) csp.push(m.text().slice(0, 200)); });

@@ -209,11 +209,18 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	if name == "" {
 		name = "Wiki"
 	}
+
+	// As in teamCreator.ts, an avatar that is not an http(s) URL is dropped.
+	avatarURL := p.TeamAvatarURL
+	if !strings.HasPrefix(avatarURL, "http") {
+		avatarURL = ""
+	}
+
 	// The other settings start at the column defaults.
 	team.Load(map[string]any{
 		"name":            name,
 		"subdomain":       subdomain,
-		"avatarUrl":       p.TeamAvatarURL,
+		"avatarUrl":       avatarURL,
 		"guestSignin":     true,
 		"passkeysEnabled": true,
 	})
