@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +27,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
@@ -62,12 +62,12 @@ type Config struct {
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv() Config {
 	return Config{
-		ClientID:      os.Getenv("GITHUB_CLIENT_ID"),
-		ClientSecret:  os.Getenv("GITHUB_CLIENT_SECRET"),
-		AppName:       os.Getenv("GITHUB_APP_NAME"),
-		AppID:         os.Getenv("GITHUB_APP_ID"),
-		PrivateKey:    os.Getenv("GITHUB_APP_PRIVATE_KEY"),
-		WebhookSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
+		ClientID:      env.Get("GITHUB_CLIENT_ID"),
+		ClientSecret:  env.Get("GITHUB_CLIENT_SECRET"),
+		AppName:       env.Get("GITHUB_APP_NAME"),
+		AppID:         env.Get("GITHUB_APP_ID"),
+		PrivateKey:    env.Get("GITHUB_APP_PRIVATE_KEY"),
+		WebhookSecret: env.Get("GITHUB_WEBHOOK_SECRET"),
 	}
 }
 

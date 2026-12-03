@@ -84,7 +84,7 @@ func Session(t testing.TB, app core.App, user *core.Record) string {
 			t.Fatal(err)
 		}
 	}
-	token, err := auth.NewSessionToken(account, user.GetString("teamId"))
+	token, err := auth.NewSessionToken(account, user.GetString("teamId"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

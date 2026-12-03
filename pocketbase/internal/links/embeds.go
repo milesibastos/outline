@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/milesibastos/outline/pocketbase/internal/cache"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 )
 
@@ -133,7 +133,7 @@ var embeds = sync.OnceValue(func() []embed {
 	}
 
 	// Dropbox is only offered with a Dropbox app.
-	if os.Getenv("DROPBOX_APP_KEY") == "" {
+	if env.Get("DROPBOX_APP_KEY") == "" {
 		list = slices.DeleteFunc(list, func(e embed) bool { return e.id == "dropbox" })
 	}
 	return list

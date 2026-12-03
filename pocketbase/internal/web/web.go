@@ -58,6 +58,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
@@ -99,13 +100,13 @@ type Config struct {
 	CDNURL string
 
 	// getenv reads the other variables that window.env and the policy use.
-	// Defaults to os.Getenv.
+	// Defaults to env.Get.
 	getenv func(string) string
 }
 
 // ConfigFromEnv reads Config from the Node server's environment variables.
 func ConfigFromEnv(authCfg auth.Config) Config {
-	return configFromLookup(authCfg, files.ConfigFromEnv(), os.Getenv)
+	return configFromLookup(authCfg, files.ConfigFromEnv(), env.Get)
 }
 
 func configFromLookup(authCfg auth.Config, filesCfg files.Config, getenv func(string) string) Config {
