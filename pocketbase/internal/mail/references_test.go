@@ -12,7 +12,7 @@ import (
 // Ports server/models/Notification.test.ts (Notification.emailReferences).
 func TestNotificationEmailReferences(t *testing.T) {
 	app := testutil.App(t)
-	m := mail.New(mail.Config{URL: "https://app.outline.dev"}, nil)
+	m := mail.New(testConfig, nil)
 	team := testutil.Team(t, app, "Acme")
 	user := testutil.User(t, app, team, "user@acme.test", "member")
 	doc := testutil.Document(t, app, nil, user, "Doc", nil)
@@ -47,28 +47,32 @@ func TestNotificationEmailReferences(t *testing.T) {
 			t.Fatalf("unexpected references %q", refs)
 		}
 	})
-	t.Run("should return document update reference", func(t *testing.T) {
-		t.Run("document published", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventPublishDocument, "documentId": doc.Id}), doc.Id+"-updates")
+	for _, group := range []struct {
+		title  string
+		suffix string
+		cases  []struct{ title, event string }
+	}{
+		{"should return document update reference", "-updates", []struct{ title, event string }{
+			{"document published", mail.EventPublishDocument},
+			{"document updated", mail.EventUpdateDocument},
+		}},
+		{"should return mention reference", "-mentions", []struct{ title, event string }{
+			{"mentioned in document", mail.EventMentionedInDocument},
+			{"mentioned in comment", mail.EventMentionedInComment},
+		}},
+		{"should return group mention reference", "-group-mentions", []struct{ title, event string }{
+			{"group mentioned in document", mail.EventGroupMentionedInDocument},
+			{"group mentioned in comment", mail.EventGroupMentionedInComment},
+		}},
+	} {
+		t.Run(group.title, func(t *testing.T) {
+			for _, c := range group.cases {
+				t.Run(c.title, func(t *testing.T) {
+					expect(t, references(t, map[string]any{"event": c.event, "documentId": doc.Id}), doc.Id+group.suffix)
+				})
+			}
 		})
-		t.Run("document updated", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventUpdateDocument, "documentId": doc.Id}), doc.Id+"-updates")
-		})
-	})
-	t.Run("should return mention reference", func(t *testing.T) {
-		t.Run("mentioned in document", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventMentionedInDocument, "documentId": doc.Id}), doc.Id+"-mentions")
-		})
-		t.Run("mentioned in comment", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventMentionedInComment, "documentId": doc.Id}), doc.Id+"-mentions")
-		})
-		t.Run("group mentioned in document", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventGroupMentionedInDocument, "documentId": doc.Id}), doc.Id+"-group-mentions")
-		})
-		t.Run("group mentioned in comment", func(t *testing.T) {
-			expect(t, references(t, map[string]any{"event": mail.EventGroupMentionedInComment, "documentId": doc.Id}), doc.Id+"-group-mentions")
-		})
-	})
+	}
 	t.Run("should return comment reference", func(t *testing.T) {
 		parent := comment(t, "")
 		t.Run("first comment in a thread", func(t *testing.T) {

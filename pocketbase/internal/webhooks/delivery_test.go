@@ -744,14 +744,11 @@ func TestWebhookSubscription(t *testing.T) {
 	})
 
 	t.Run("findEnabledByTeamId", func(t *testing.T) {
-		document := func(f *deliveryFixture) events.Event {
-			return events.Event{Name: "documents.create", TeamID: f.team.Id, ActorID: f.admin.Id}
-		}
 		t.Run("returns only enabled subscriptions for the team", func(t *testing.T) {
 			f := setupDelivery(t, nil)
 			f.subscription(t, map[string]any{"events": []string{"users"}})
 			f.subscription(t, map[string]any{"events": []string{"documents"}, "enabled": false})
-			if !webhooks.ShouldQueue(f.app, f.signin(f.member)) || webhooks.ShouldQueue(f.app, document(f)) {
+			if !webhooks.ShouldQueue(f.app, f.signin(f.member)) || webhooks.ShouldQueue(f.app, events.Event{Name: "documents.create", TeamID: f.team.Id, ActorID: f.admin.Id}) {
 				t.Fatal("expected only the enabled subscription to match")
 			}
 		})
@@ -761,28 +758,25 @@ func TestWebhookSubscription(t *testing.T) {
 				t.Fatal("queued for a team with no subscriptions")
 			}
 		})
-		t.Run("reflects changes after a subscription is disabled", func(t *testing.T) {
-			f := setupDelivery(t, nil)
-			sub := f.subscription(t, map[string]any{"events": []string{"users"}})
-			if !webhooks.ShouldQueue(f.app, f.signin(f.member)) {
-				t.Fatal("expected a match before disabling")
-			}
-			testutil.Set(t, f.app, sub, "enabled", false)
-			if webhooks.ShouldQueue(f.app, f.signin(f.member)) {
-				t.Fatal("matched a disabled subscription")
-			}
-		})
-		t.Run("reflects changes after a subscription is destroyed", func(t *testing.T) {
-			f := setupDelivery(t, nil)
-			sub := f.subscription(t, map[string]any{"events": []string{"users"}})
-			if !webhooks.ShouldQueue(f.app, f.signin(f.member)) {
-				t.Fatal("expected a match before destroying")
-			}
-			testutil.Set(t, f.app, sub, "deletedAt", types.NowDateTime())
-			if webhooks.ShouldQueue(f.app, f.signin(f.member)) {
-				t.Fatal("matched a destroyed subscription")
-			}
-		})
+		for _, c := range []struct {
+			title, field string
+			value        any
+		}{
+			{"reflects changes after a subscription is disabled", "enabled", false},
+			{"reflects changes after a subscription is destroyed", "deletedAt", types.NowDateTime()},
+		} {
+			t.Run(c.title, func(t *testing.T) {
+				f := setupDelivery(t, nil)
+				sub := f.subscription(t, map[string]any{"events": []string{"users"}})
+				if !webhooks.ShouldQueue(f.app, f.signin(f.member)) {
+					t.Fatal("expected a match before the change")
+				}
+				testutil.Set(t, f.app, sub, c.field, c.value)
+				if webhooks.ShouldQueue(f.app, f.signin(f.member)) {
+					t.Fatalf("matched after setting %s", c.field)
+				}
+			})
+		}
 	})
 }
 

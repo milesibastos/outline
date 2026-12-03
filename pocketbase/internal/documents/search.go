@@ -525,7 +525,6 @@ func searchError(err error) error {
 // recordSearchQuery is SearchQuery.record: a search that refines the
 // actor's previous one in the team, made from the same source on the same
 // share (shareID, "" for none) within the recency window, updates it.
-// Without a user or a share to scope by, every search is a new record.
 func recordSearchQuery(r *service.Request, teamID, shareID, query string, results int, took time.Duration) error {
 	app := r.E.App
 	source := "app"
@@ -533,18 +532,15 @@ func recordSearchQuery(r *service.Request, teamID, shareID, query string, result
 		source = a.AuthType
 	}
 	query = truncate(query, searchQueryLength)
+	since := types.NowDateTime().Add(-searchQueryWindow).String()
 	var existing []*core.Record
-	if r.Actor.ID() != "" || shareID != "" {
-		since := types.NowDateTime().Add(-searchQueryWindow).String()
-		err := app.RecordQuery("search_queries").
-			AndWhere(dbx.HashExp{"teamId": teamID, "userId": r.Actor.ID(), "shareId": shareID, "source": source}).
-			AndWhere(dbx.NewExp("[[createdAt]] >= {:since}", dbx.Params{"since": since})).
-			OrderBy("[[createdAt]] DESC").Limit(1).All(&existing)
-		if err != nil {
-			return err
-		}
+	err := app.RecordQuery("search_queries").
+		AndWhere(dbx.HashExp{"teamId": teamID, "userId": r.Actor.ID(), "shareId": shareID, "source": source}).
+		AndWhere(dbx.NewExp("[[createdAt]] >= {:since}", dbx.Params{"since": since})).
+		OrderBy("[[createdAt]] DESC").Limit(1).All(&existing)
+	if err != nil {
+		return err
 	}
-	var err error
 	var rec *core.Record
 	if len(existing) > 0 && (strings.HasPrefix(query, existing[0].GetString("query")) || strings.HasPrefix(existing[0].GetString("query"), query)) {
 		rec = existing[0]

@@ -72,7 +72,10 @@ func TestHTMLHelperInlineImage(t *testing.T) {
 		}
 	})
 	t.Run("should not inline an empty buffer", func(t *testing.T) {
-		if _, ok := inline(t, image, attachment(t, "image/png", nil), 0); ok {
+		// The record says the image has bytes, but its file is empty.
+		a := attachment(t, "image/png", nil)
+		a.Set("size", 10)
+		if _, ok := inline(t, image, a, 0); ok {
 			t.Fatal("inlined an empty image")
 		}
 	})

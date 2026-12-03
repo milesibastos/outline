@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -11,20 +12,14 @@ import (
 )
 
 // Ports the ProsemirrorHelper.replaceImagesWithAttachments cases of
-// server/models/helpers/TextHelper.test.ts: content.ImageSources lists the
-// sources, CopyToAttachments copies them and content.ReplaceImageSources
-// points the document at the copies, as documents.import does.
+// server/models/helpers/TextHelper.test.ts.
 func TestReplaceImagesWithAttachments(t *testing.T) {
 	e := newEnv(t)
 	cfg := files.Config{URL: "https://outline.test"}
 	actor := &files.Actor{ID: e.owner.Id, TeamID: e.owner.GetString("teamId")}
 	replace := func(t *testing.T, doc content.Data) content.Data {
 		t.Helper()
-		urls := files.CopyToAttachments(context.Background(), e.app, &cfg, e.storage, actor, content.ImageSources(doc))
-		if len(urls) == 0 {
-			return doc
-		}
-		out, err := content.Apply(doc, content.ReplaceImageSources(urls))
+		out, err := files.ReplaceImagesWithAttachments(context.Background(), e.app, &cfg, e.storage, actor, doc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,6 +62,12 @@ func TestReplaceImagesWithAttachments(t *testing.T) {
 		}
 		if len(got.Content) != 3 || got.Content[0].Type != "heading" || got.Content[1].Type != "paragraph" || got.Content[2].Type != "paragraph" {
 			t.Fatalf("unexpected structure %+v", got)
+		}
+	})
+	t.Run("points an image at its copy", func(t *testing.T) {
+		got := string(replace(t, content.Data(image("data:image/png;base64,iVBORw0KGgo=", "Pixel"))))
+		if !strings.Contains(got, `"src":"/api/attachments.redirect?id=`) {
+			t.Fatalf("expected the image copied, got %s", got)
 		}
 	})
 	t.Run("should handle empty document", func(t *testing.T) {

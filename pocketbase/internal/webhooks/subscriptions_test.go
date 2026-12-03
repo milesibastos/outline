@@ -325,8 +325,9 @@ func TestIsUrl(t *testing.T) {
 			validate(t, f, "https://webhook", http.StatusBadRequest)
 		})
 	})
+	self := setup(t, false)
 	t.Run("self hosted", func(t *testing.T) {
-		f := setup(t, false)
+		f := self
 		t.Run("should allow urls with a top-level domain", func(t *testing.T) {
 			validate(t, f, "https://example.com", http.StatusOK)
 		})
@@ -334,11 +335,10 @@ func TestIsUrl(t *testing.T) {
 			validate(t, f, "http://webhook", http.StatusOK)
 		})
 	})
-	f := setup(t, false)
 	t.Run("should reject urls without a protocol", func(t *testing.T) {
-		validate(t, f, "example.com", http.StatusBadRequest)
+		validate(t, self, "example.com", http.StatusBadRequest)
 	})
 	t.Run("should reject non-http protocols", func(t *testing.T) {
-		validate(t, f, "ftp://example.com", http.StatusBadRequest)
+		validate(t, self, "ftp://example.com", http.StatusBadRequest)
 	})
 }

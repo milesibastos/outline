@@ -85,24 +85,21 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 		return n
 	}
+	// The cases share an app, each with a document of its own.
+	f := setup(t)
 	// weekStart is the Monday (UTC) of the ISO week 60 days ago.
-	weekStart := func(f *fixture) time.Time {
-		d := f.ago(60 * day).UTC().Truncate(day)
-		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
-	}
+	weekStart := startOfISOWeek(f.ago(60 * day))
 
 	t.Run("writes nothing when no source activity exists in the window", func(t *testing.T) {
-		f := setup(t)
-		f.document(t, nil)
+		doc := f.document(t, nil)
 		if n := rollup(t, f, f.ago(day), 1, "day"); n != 0 {
 			t.Fatalf("%d upserted", n)
 		}
-		if n, _ := f.app.CountRecords("document_insights"); n != 0 {
-			t.Fatalf("%d insights", n)
+		if rows := f.insights(t, doc); len(rows) != 0 {
+			t.Fatalf("%d insights", len(rows))
 		}
 	})
 	t.Run("respects the window boundaries and excludes events outside it", func(t *testing.T) {
-		f := setup(t)
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		target := f.ago(10 * day).UTC().Truncate(day).Add(12 * time.Hour)
 		for _, at := range []time.Time{target.Add(-day), target, target.Add(day)} {
@@ -114,10 +111,9 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 	})
 	t.Run("aggregates a 7-day window into a single weekly row", func(t *testing.T) {
-		f := setup(t)
 		other := testutil.User(t, f.app, f.team, "b@example.com", "member")
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
-		monday := weekStart(f)
+		monday := weekStart
 		f.view(t, doc, f.admin, monday.AddDate(0, 0, 1))
 		f.view(t, doc, f.admin, monday.AddDate(0, 0, 3))
 		f.view(t, doc, other, monday.AddDate(0, 0, 5))
@@ -134,7 +130,6 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 	})
 	t.Run("counts reactions on older comments when the reaction is in-window", func(t *testing.T) {
-		f := setup(t)
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		target := f.ago(2 * day).UTC().Truncate(day).Add(12 * time.Hour)
 		older := f.comment(t, doc, f.admin, target.Add(-30*day))
@@ -145,7 +140,6 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 	})
 	t.Run("upserts on (documentId, date, period) and updates counts on re-run", func(t *testing.T) {
-		f := setup(t)
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
 		target := f.yesterdayNoon()
 		f.view(t, doc, f.admin, target)
@@ -157,9 +151,8 @@ func TestDocumentInsightRollupPeriod(t *testing.T) {
 		}
 	})
 	t.Run("stores daily and weekly rows for the same start date side-by-side", func(t *testing.T) {
-		f := setup(t)
 		doc := f.document(t, map[string]any{"publishedAt": f.now})
-		monday := weekStart(f)
+		monday := weekStart
 		f.view(t, doc, f.admin, monday)
 		rollup(t, f, monday, 1, "day")
 		rollup(t, f, monday, 7, "week")

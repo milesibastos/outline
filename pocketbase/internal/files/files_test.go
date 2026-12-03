@@ -839,6 +839,11 @@ func TestStorage(t *testing.T) {
 	}
 }
 
+// TestArchive covers AttachmentHelper.addToArchive's cases ("should stream
+// the attachment into the archive", "should not read from storage when the
+// signal has already aborted"). Its cases that destroy the storage stream
+// when the export is aborted while it opens or streams are
+// Storage.CopyContext's context and deferred Close here.
 func TestArchive(t *testing.T) {
 	e := newEnv(t)
 	attachments, err := e.app.FindCachedCollectionByNameOrId("attachments")
