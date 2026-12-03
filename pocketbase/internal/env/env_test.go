@@ -67,6 +67,12 @@ func TestFileSecrets(t *testing.T) {
 			t.Fatal("the base variable was set without being read")
 		}
 	})
+	t.Run("should not read SSL_CERT from OpenSSL's SSL_CERT_FILE", func(t *testing.T) {
+		t.Setenv("SSL_CERT", "")
+		os.Unsetenv("SSL_CERT")
+		t.Setenv("SSL_CERT_FILE", secret("ca-bundle", "-----BEGIN CERTIFICATE-----"))
+		expect(t, "SSL_CERT", "", false)
+	})
 	t.Run("should cache the resolved value on the underlying record", func(t *testing.T) {
 		path := secret("cache", "first-value")
 		t.Setenv("TEST_CACHE_FILE", path)

@@ -43,6 +43,14 @@ process.env = {
 };
 
 /**
+ * Variables never read from a `<NAME>_FILE` secret: SSL_CERT_FILE is the CA
+ * bundle that OpenSSL reads, not the server's base64 certificate. The
+ * certificate files in the root directory (server/utils/ssl.ts) serve HTTPS
+ * from files. This diverges from upstream Outline.
+ */
+const notFromFiles = new Set(["SSL_CERT"]);
+
+/**
  * Wraps an environment record so that Docker-style file secrets are resolved
  * lazily. When a variable is read through the proxy and has no value, but a
  * corresponding `<NAME>_FILE` variable is set, the referenced file is read and
@@ -58,7 +66,12 @@ export function withFileSecrets(
 ): Record<string, string | undefined> {
   return new Proxy(env, {
     get(target, prop, receiver) {
-      if (typeof prop !== "string" || !prop.length || prop.endsWith("_FILE")) {
+      if (
+        typeof prop !== "string" ||
+        !prop.length ||
+        prop.endsWith("_FILE") ||
+        notFromFiles.has(prop)
+      ) {
         return Reflect.get(target, prop, receiver);
       }
 

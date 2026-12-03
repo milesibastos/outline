@@ -87,6 +87,17 @@ describe("withFileSecrets", () => {
     ).toBe(false);
   });
 
+  it("should not read SSL_CERT from OpenSSL's SSL_CERT_FILE", () => {
+    const caBundle = path.join(tmpDir, "ca-bundle");
+    fs.writeFileSync(caBundle, "-----BEGIN CERTIFICATE-----");
+
+    const env = withFileSecrets({
+      SSL_CERT_FILE: caBundle,
+    });
+
+    expect(env.SSL_CERT).toBeUndefined();
+  });
+
   it("should cache the resolved value on the underlying record", () => {
     const secretFile = path.join(tmpDir, "secret");
     fs.writeFileSync(secretFile, "first-value");

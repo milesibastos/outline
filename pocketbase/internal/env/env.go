@@ -9,6 +9,11 @@
 // such as the AWS SDK's AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE, keeps
 // pointing at a file that may change.
 //
+// SSL_CERT is never read from a file: SSL_CERT_FILE is the CA bundle that
+// OpenSSL and Go's crypto/x509 read, which many images and proxies set, not
+// the server's base64 certificate. The certificate files in the root
+// directory (internal/web/ssl.go) serve HTTPS from files.
+//
 // Read every variable through Get or Lookup rather than os.Getenv.
 package env
 
@@ -30,7 +35,7 @@ func Get(name string) string {
 // either is set, as os.LookupEnv. A variable set to "" is set: its file is
 // not read.
 func Lookup(name string) (string, bool) {
-	if v, ok := os.LookupEnv(name); ok || name == "" || strings.HasSuffix(name, "_FILE") {
+	if v, ok := os.LookupEnv(name); ok || name == "" || strings.HasSuffix(name, "_FILE") || notFromFiles[name] {
 		return v, ok
 	}
 	path := os.Getenv(name + "_FILE")
@@ -64,6 +69,10 @@ func Lookup(name string) (string, bool) {
 }
 
 var (
+	// notFromFiles are the variables whose <NAME>_FILE belongs to another
+	// program.
+	notFromFiles = map[string]bool{"SSL_CERT": true}
+
 	// mu serializes the reads of file secrets, so that a secret's file is
 	// read once.
 	mu sync.Mutex

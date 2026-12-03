@@ -20,6 +20,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
@@ -98,6 +99,28 @@ func TestSSLCertificate(t *testing.T) {
 		_, err := SSLCertificate(t.TempDir(), vars(map[string]string{"SSL_KEY": `"` + b64(key) + `"`, "SSL_CERT": b64(cert)}))
 		if err == nil || !strings.Contains(err.Error(), "SSL_KEY") {
 			t.Fatalf("expected an SSL_KEY error, got %v", err)
+		}
+	})
+
+	t.Run("ignores SSL_CERT_FILE, OpenSSL's CA bundle", func(t *testing.T) {
+		for _, name := range []string{"SSL_CERT", "SSL_KEY"} {
+			t.Setenv(name, "")
+			os.Unsetenv(name)
+		}
+		root := t.TempDir()
+		_ = os.WriteFile(filepath.Join(root, "ca-bundle.pem"), cert, 0o600)
+		t.Setenv("SSL_CERT_FILE", filepath.Join(root, "ca-bundle.pem"))
+
+		// Without a key, the server serves plain HTTP rather than exiting.
+		if c, err := SSLCertificate(root, env.Get); err != nil || c != nil {
+			t.Fatalf("got %v, %v", c, err)
+		}
+
+		// With the key and certificate files, it serves those.
+		_ = os.WriteFile(filepath.Join(root, "private.key"), key, 0o600)
+		_ = os.WriteFile(filepath.Join(root, "public.cert"), cert, 0o600)
+		if c, err := SSLCertificate(root, env.Get); err != nil || c == nil {
+			t.Fatalf("got %v, %v", c, err)
 		}
 	})
 
