@@ -7,6 +7,11 @@ storage, search and collaboration follow.
 	go run . serve    # http://127.0.0.1:8090/_/
 	go test ./...
 
+The server reads Outline's environment variables. As in Outline, a
+variable that is not set can be read from a file, a Docker secret for
+instance: SECRET_KEY_FILE=/run/secrets/secret_key stands in for SECRET_KEY
+(internal/env).
+
 # Layout
 
   - main.go: the PocketBase app.
@@ -22,6 +27,7 @@ storage, search and collaboration follow.
     indexes the document insights rollups query by.
   - records/: records.New, which creates records with Outline's column
     defaults, from records/defaults.json.
+  - internal/env/: environment variables, with *_FILE secrets.
   - internal/auth/: sign-in through PocketBase auth; see Sign-in below.
   - internal/mail/: emails through PocketBase's mailer; see Email below.
   - internal/api/: Outline's API error ids and response envelope, shared by

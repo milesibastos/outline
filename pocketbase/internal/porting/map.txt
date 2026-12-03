@@ -108,6 +108,9 @@ ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/he
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
 ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
 ported  server/utils/sitemap.ts                     pocketbase/internal/shares/sitemap.go
+ported  server/utils/ip.ts                          pocketbase/internal/reqctx/ip.go # applied to events.ip (events.Record) and the users' sign-in IPs
+partial server/utils/validators.ts                  pocketbase/internal/mail/address.go # isMailboxAddress is ParseMailbox (SMTP_FROM_EMAIL, SMTP_REPLY_EMAIL); isDatabaseUrl checks DATABASE_URL, which PocketBase does not use; the other decorators validate env.ts
+partial server/utils/environment.ts                 pocketbase/internal/env # *_FILE secrets; .env files are not loaded
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 )
 
@@ -50,7 +51,7 @@ type server struct {
 
 func newServer(cfg Config) *server {
 	if cfg.getenv == nil {
-		cfg.getenv = os.Getenv
+		cfg.getenv = env.Get
 	}
 	cfg.Root = cfg.RootDir()
 	cfg.Auth.URL = strings.TrimSuffix(cfg.Auth.URL, "/")
