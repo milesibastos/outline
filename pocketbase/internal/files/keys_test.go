@@ -125,55 +125,33 @@ func TestExtension(t *testing.T) {
 
 // Ports server/utils/fs.test.ts (stringByteLength is len in Go).
 func TestSerializeFilename(t *testing.T) {
-	serialize := map[string]map[string]string{
-		"should serialize forward slashes": {"/": "%2F", "this / and / this": "this %2F and %2F this"},
-		"should serialize back slashes":    {`\`: "%5C", `this \ and \ this`: "this %5C and %5C this"},
-		"should serialize Windows-invalid filename characters": {
-			`this: * ? " < > | that`: "this%3A %2A %3F %22 %3C %3E %7C that",
-			"a/b:c*d?.png":           "a%2Fb%3Ac%2Ad%3F.png",
-			"100% done":              "100%25 done",
-			"notes.pdf":              "notes.pdf",
-		},
-		"should serialize trailing Windows-invalid filename characters": {
-			"file.": "file%2E", "file ": "file%20", "file. ": "file%2E%20", "trailing. . ": "trailing%2E%20%2E%20",
-		},
-	}
-	for name, cases := range serialize {
+	check := func(name string, fn func(string) string, cases ...string) {
 		t.Run(name, func(t *testing.T) {
-			for in, want := range cases {
-				if got := SerializeFilename(in); got != want {
-					t.Errorf("SerializeFilename(%q) = %q, want %q", in, got, want)
+			for i := 0; i < len(cases); i += 2 {
+				if got := fn(cases[i]); got != cases[i+1] {
+					t.Errorf("%q: got %q, want %q", cases[i], got, cases[i+1])
 				}
 			}
 		})
 	}
+	roundTrip := func(s string) string { return DeserializeFilename(SerializeFilename(s)) }
 
-	deserialize := map[string]map[string]string{
-		"should deserialize forward slashes": {"%2F": "/", "this %2F and %2F this": "this / and / this"},
-		"should deserialize back slashes":    {"%5C": `\`, "this %5C and %5C this": `this \ and \ this`},
-		"should deserialize Windows-invalid filename characters": {
-			"%3A %2A %3F %22 %3C %3E %7C": `: * ? " < > |`,
-			"a%2fb%41":                    "a/b%41",
-		},
-		"should deserialize trailing Windows-invalid filename characters": {"file%2E": "file.", "file%20": "file ", "file%2E%20": "file. "},
-	}
-	for name, cases := range deserialize {
-		t.Run(name, func(t *testing.T) {
-			for in, want := range cases {
-				if got := DeserializeFilename(in); got != want {
-					t.Errorf("DeserializeFilename(%q) = %q, want %q", in, got, want)
-				}
-			}
-		})
-	}
-
-	t.Run("should round trip names that contain percent-encoded sequences", func(t *testing.T) {
-		for _, name := range []string{"Use %20 for spaces", "50%2F50 split", "100%", "%252F", "a/b: c?", "100% done.", "plain"} {
-			if got := DeserializeFilename(SerializeFilename(name)); got != name {
-				t.Errorf("round trip of %q = %q", name, got)
-			}
-		}
-	})
+	check("should serialize forward slashes", SerializeFilename, "/", "%2F", "this / and / this", "this %2F and %2F this")
+	check("should serialize back slashes", SerializeFilename, `\`, "%5C", `this \ and \ this`, "this %5C and %5C this")
+	check("should serialize Windows-invalid filename characters", SerializeFilename,
+		`this: * ? " < > | that`, "this%3A %2A %3F %22 %3C %3E %7C that",
+		"a/b:c*d?.png", "a%2Fb%3Ac%2Ad%3F.png", "100% done", "100%25 done", "notes.pdf", "notes.pdf")
+	check("should serialize trailing Windows-invalid filename characters", SerializeFilename,
+		"file.", "file%2E", "file ", "file%20", "file. ", "file%2E%20", "trailing. . ", "trailing%2E%20%2E%20")
+	check("should deserialize forward slashes", DeserializeFilename, "%2F", "/", "this %2F and %2F this", "this / and / this")
+	check("should deserialize back slashes", DeserializeFilename, "%5C", `\`, "this %5C and %5C this", `this \ and \ this`)
+	check("should deserialize Windows-invalid filename characters", DeserializeFilename,
+		"%3A %2A %3F %22 %3C %3E %7C", `: * ? " < > |`, "a%2fb%41", "a/b%41")
+	check("should deserialize trailing Windows-invalid filename characters", DeserializeFilename,
+		"file%2E", "file.", "file%20", "file ", "file%2E%20", "file. ")
+	check("should round trip names that contain percent-encoded sequences", roundTrip,
+		"Use %20 for spaces", "Use %20 for spaces", "50%2F50 split", "50%2F50 split", "100%", "100%",
+		"%252F", "%252F", "100% done.", "100% done.")
 }
 
 // Ports the getFileNameFromUrl tests of shared/utils/files.test.ts.
@@ -281,7 +259,6 @@ func TestDownloadable(t *testing.T) {
 		}
 	}
 }
-
 
 func TestContentTypeByName(t *testing.T) {
 	for name, want := range map[string]string{

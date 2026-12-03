@@ -108,7 +108,7 @@ ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/he
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
 ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
 ported  server/utils/sitemap.ts                     pocketbase/internal/shares/sitemap.go
-ported  server/utils/fs.ts                          pocketbase/internal/files/keys.go # SerializeFilename and DeserializeFilename; stringByteLength is len; the directory helpers load Node modules
+partial server/utils/fs.ts                          pocketbase/internal/files/keys.go # SerializeFilename and DeserializeFilename; stringByteLength is len; the directory helpers load Node modules
 ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/installation.go # Version and versionInfo
 dropped server/utils/parseImages.ts                 # Go reads images from ProseMirror data (content.ImageSources), which the sidecar parses from Markdown
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
@@ -140,7 +140,7 @@ ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports
 ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
 ported  server/queues/processors/{MarkdownImportsProcessor,OKFImportsProcessor}.ts pocketbase/internal/imports/markdown.go
 ported  server/queues/processors/RevisionsProcessor.ts pocketbase/internal/revisions/processors.go # schedules no DocumentUpdateTextTask
-dropped server/queues/tasks/DocumentUpdateTextTask.ts # the collaboration store and the documents.* endpoints save the Markdown text with the content; language detection (franc) is not ported
+partial server/queues/tasks/DocumentUpdateTextTask.ts pocketbase/internal/collab pocketbase/internal/documents # no task: the collaboration store and the documents.* endpoints save the Markdown text with the content; language detection (franc) is not ported
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
 ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go

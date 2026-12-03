@@ -105,12 +105,13 @@ func TestInstallationInfo(t *testing.T) {
 	}))
 	defer notJSON.Close()
 	for _, tags := range []string{"http://127.0.0.1:1/tags", notJSON.URL} {
-		restore := teams.SetDockerHubTags(tags)
-		data = f.as(t, f.member).Post("/api/installation.info", nil).Expect(t, http.StatusOK).Data()
-		restore()
-		if data["latestVersion"] != teams.Version || data["versionsBehind"] != float64(-1) {
-			t.Fatalf("unexpected fallback from %s: %v", tags, data)
-		}
+		t.Run(tags, func(t *testing.T) {
+			defer teams.SetDockerHubTags(tags)()
+			data := f.as(t, f.member).Post("/api/installation.info", nil).Expect(t, http.StatusOK).Data()
+			if data["latestVersion"] != teams.Version || data["versionsBehind"] != float64(-1) {
+				t.Fatalf("unexpected fallback %v", data)
+			}
+		})
 	}
 }
 

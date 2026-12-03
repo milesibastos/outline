@@ -51,40 +51,42 @@ func TestImageSources(t *testing.T) {
 	}
 }
 
-// Ports server/utils/parseImages.test.ts. Go reads the images of the
-// ProseMirror data, which the sidecar parses from the Markdown of each case.
+// The cases of server/utils/parseImages.test.ts, on the ProseMirror data
+// that the sidecar parses from each case's Markdown: Go reads images there.
 func TestImageSourcesParseImages(t *testing.T) {
+	const heading = `{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Header"}]}`
 	image := func(alt string) string {
 		return `{"type":"image","attrs":{"src":"/attachments/image.png","alt":"` + alt + `"}}`
 	}
-	heading := `{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Header"}]}`
 	link := func(href string) string {
 		return `{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"` + href + `"}}]}]}`
 	}
-	item := func(inner string) string {
-		return `{"type":"bullet_list","content":[{"type":"list_item","content":[` + inner + `]}]}`
-	}
 	cases := []struct {
-		name string
-		doc  string
-		want []content.ImageSource
+		name, doc, alt string // alt is the image found, if any
 	}{
-		{"should not return non images", heading, nil},
-		{"should return an array of images", heading + `,{"type":"paragraph","content":[` + image("internal") + `]}`,
-			[]content.ImageSource{{URL: "/attachments/image.png", Name: "internal"}}},
-		{"should return deeply nested images",
-			heading + "," + item(`{"type":"paragraph","content":[{"type":"text","text":"one"}]},`+
-				item(`{"type":"paragraph","content":[{"type":"text","text":"two"}]},`+
-					item(`{"type":"paragraph","content":[{"type":"text","text":"three "},`+image("oh my")+`]}`))),
-			[]content.ImageSource{{URL: "/attachments/image.png", Name: "oh my"}}},
-		{"should not return non document links", link("http://www.google.com"), nil},
-		{"should not return non document relative links", link("/developers"), nil},
+		{"should not return non images", heading, ""},
+		{"should return an array of images", heading + `,{"type":"paragraph","content":[` + image("internal") + `]}`, "internal"},
+		{"should return deeply nested images", heading + `,
+			{"type":"bullet_list","content":[{"type":"list_item","content":[
+				{"type":"paragraph","content":[{"type":"text","text":"one"}]},
+				{"type":"bullet_list","content":[{"type":"list_item","content":[
+					{"type":"paragraph","content":[{"type":"text","text":"two"}]},
+					{"type":"bullet_list","content":[{"type":"list_item","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"three "},` + image("oh my") + `]}
+					]}]}
+				]}]}
+			]}]}`, "oh my"},
+		{"should not return non document links", link("http://www.google.com"), ""},
+		{"should not return non document relative links", link("/developers"), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := content.ImageSources(content.Data(`{"type":"doc","content":[` + c.doc + `]}`))
-			if !slices.Equal(got, c.want) {
-				t.Fatalf("got %v, want %v", got, c.want)
+			var want []content.ImageSource
+			if c.alt != "" {
+				want = []content.ImageSource{{URL: "/attachments/image.png", Name: c.alt}}
+			}
+			if got := content.ImageSources(content.Data(`{"type":"doc","content":[` + c.doc + `]}`)); !slices.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
 			}
 		})
 	}
