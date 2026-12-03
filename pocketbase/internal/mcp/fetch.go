@@ -7,8 +7,6 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/pocketbase/dbx"
-
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -158,7 +156,7 @@ func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
 		return nil, err
 	}
 	text := asString(doc["text"])
-	count, err := c.commentCount(asString(doc["id"]))
+	count, err := documents.CommentCount(c.E.App, asString(doc["id"]))
 	if err != nil {
 		return nil, err
 	}
@@ -168,12 +166,6 @@ func (c *call) fetchDocument(id string, offset, limit int) (*Result, error) {
 		return nil, err
 	}
 	return paged(metadata, paginateText(text, offset, limit)), nil
-}
-
-// commentCount is Document.commentCount: the comments of unresolved
-// threads. Resolving a thread resolves its replies too.
-func (c *call) commentCount(documentID string) (int64, error) {
-	return c.E.App.CountRecords("comments", dbx.HashExp{"documentId": documentID, "deletedAt": "", "resolvedAt": ""})
 }
 
 func (c *call) fetchCollection(id string) (*Result, error) {

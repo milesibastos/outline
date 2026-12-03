@@ -50,7 +50,7 @@ func notifySubscribers(app core.App, cfg auth.Config, ev events.Event) error {
 
 	// A subscription scoped to this document or any ancestor covers the
 	// update.
-	parents, err := parentDocumentIDs(app, doc)
+	parents, err := ParentDocumentIDs(app, doc)
 	if err != nil {
 		return err
 	}
