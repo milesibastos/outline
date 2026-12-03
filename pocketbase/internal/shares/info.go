@@ -426,7 +426,7 @@ func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, 
 	if d.IsDraft() || !d.GetDateTime("archivedAt").IsZero() {
 		return nil, nil
 	}
-	parents, err := ParentDocumentIDs(app, d.Record)
+	parents, err := parentDocumentIDs(app, d.Record)
 	if err != nil || len(parents) == 0 {
 		return nil, err
 	}
@@ -461,9 +461,9 @@ func (h *handlers) parentShare(r *service.Request, d *policy.Document) (*share, 
 	return nil, nil
 }
 
-// ParentDocumentIDs is Document.findAllParentDocumentIds: the document's
+// parentDocumentIDs is Document.findAllParentDocumentIds: the document's
 // live ancestors, nearest first.
-func ParentDocumentIDs(app core.App, d *core.Record) ([]string, error) {
+func parentDocumentIDs(app core.App, d *core.Record) ([]string, error) {
 	parent := d.GetString("parentDocumentId")
 	if parent == "" {
 		return nil, nil

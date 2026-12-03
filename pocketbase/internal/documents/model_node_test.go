@@ -6,7 +6,6 @@ package documents_test
 // cases are in model_node_internal_test.go.
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -24,10 +23,7 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 
 	document := func(t *testing.T) *core.Record {
 		t.Helper()
-		data := f.as(t, f.admin).Post("/api/documents.create", map[string]any{
-			"collectionId": f.open.Id, "title": "Commented", "publish": true,
-		}).Expect(t, http.StatusOK).Data()
-		return f.find(t, "documents", data["id"].(string))
+		return f.doc(t, f.open, f.admin, "Commented", nil)
 	}
 	// comment is buildComment, a reply when parent is set.
 	comment := func(t *testing.T, d, parent *core.Record) *core.Record {
@@ -38,10 +34,15 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 		}
 		return testutil.Save(t, f.app, "comments", fields)
 	}
-	resolve := func(t *testing.T, c *core.Record) {
+	// setResolved resolves the comment, or unresolves it.
+	setResolved := func(t *testing.T, c *core.Record, resolved bool) {
 		t.Helper()
-		c.Set("resolvedAt", types.NowDateTime())
-		c.Set("resolvedById", f.member.Id)
+		c.Set("resolvedAt", "")
+		c.Set("resolvedById", "")
+		if resolved {
+			c.Set("resolvedAt", types.NowDateTime())
+			c.Set("resolvedById", f.member.Id)
+		}
 		if err := f.app.Save(c); err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +71,7 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 	t.Run("excludes resolved threads and their replies", func(t *testing.T) {
 		d := document(t)
 		resolved := comment(t, d, nil)
-		resolve(t, resolved)
+		setResolved(t, resolved, true)
 		comment(t, d, resolved)
 		comment(t, d, nil)
 		expectCount(t, d, 1)
@@ -92,21 +93,17 @@ func TestNodeDocumentCommentCount(t *testing.T) {
 		comment(t, d, thread)
 		expectCount(t, d, 2)
 
-		resolve(t, thread)
+		setResolved(t, thread, true)
 		expectCount(t, d, 0)
 	})
 
 	t.Run("invalidates the cached count when a resolved thread is unresolved", func(t *testing.T) {
 		d := document(t)
 		thread := comment(t, d, nil)
-		resolve(t, thread)
+		setResolved(t, thread, true)
 		expectCount(t, d, 0)
 
-		thread.Set("resolvedAt", "")
-		thread.Set("resolvedById", "")
-		if err := f.app.Save(thread); err != nil {
-			t.Fatal(err)
-		}
+		setResolved(t, thread, false)
 		expectCount(t, d, 1)
 	})
 }

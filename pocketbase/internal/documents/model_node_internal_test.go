@@ -1,7 +1,9 @@
 package documents
 
-// These tests port server/models/Document.test.ts. Its commentCount cases
-// need the comments hooks, so they are in model_node_test.go.
+// These tests port server/models/Document.test.ts, one subtest group per
+// describe block, on one app. Its commentCount cases need the comments
+// hooks, so they are in model_node_test.go, and the
+// findAllParentDocumentIds ones are in internal/shares, which ports it.
 //
 // Some cases test Sequelize options the Go port has no use for, and are
 // left out:
@@ -9,8 +11,7 @@ package documents
 //     and its state fallback: Find always loads the whole record and
 //     returns nil for a missing one.
 //   - findAllWithCtx's loading of text: records always hold every column.
-//   - findAllChildDocumentIds and findAllParentDocumentIds with paranoid:
-//     false. Their only callers, CollaborationAuthorizationProcessor and
+//   - findAllChildDocumentIds with paranoid: false. Their only callers, CollaborationAuthorizationProcessor and
 //     RevokeUserNotificationsTask, are ported with their own queries in
 //     internal/collab and internal/notifications.
 //   - membershipWhere's cache invalidation: Go has no cache, so those cases
@@ -38,7 +39,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
-	"github.com/milesibastos/outline/pocketbase/internal/shares"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -49,6 +49,29 @@ import (
 type modelFixture struct {
 	*exportFixture
 	users int
+}
+
+func TestNodeDocumentModel(t *testing.T) {
+	f := newModelFixture(t)
+	for _, group := range []struct {
+		name string
+		run  func(*testing.T, *modelFixture)
+	}{
+		{"#restoreTo", nodeRestoreTo},
+		{"#getSummary", nodeGetSummary},
+		{"#destroyWithCtx", nodeDestroyWithCtx},
+		{"#save", nodeSave},
+		{"#findAllChildDocumentIds", nodeFindAllChildDocumentIds},
+		{"#toNavigationNode", nodeToNavigationNode},
+		{"#membershipUserIds", nodeMembershipUserIds},
+		{"#membershipWhere", nodeMembershipWhere},
+		{"#findByPk", nodeFindByPk},
+		{"#findAllWithCtx access", nodeFindAllWithCtxAccess},
+		{"tasks", nodeTasks},
+		{"#owners", nodeOwners},
+	} {
+		t.Run(group.name, func(t *testing.T) { group.run(t, f) })
+	}
 }
 
 func newModelFixture(t *testing.T) *modelFixture {
@@ -99,7 +122,8 @@ func (f *modelFixture) child(t *testing.T, c, parent *core.Record, title string)
 func (f *modelFixture) foreignDocument(t *testing.T) *core.Record {
 	t.Helper()
 	team := testutil.Team(t, f.app, "Other")
-	user := testutil.User(t, f.app, team, fmt.Sprintf("foreign%d@other.test", f.urlIDs), "admin")
+	f.users++
+	user := testutil.User(t, f.app, team, fmt.Sprintf("foreign%d@other.test", f.users), "admin")
 	c := testutil.Collection(t, f.app, user, "Other", "read_write")
 	return testutil.Document(t, f.app, c, user, "Foreign", nil)
 }
@@ -152,20 +176,24 @@ func (f *modelFixture) rename(t *testing.T, d *core.Record, title string) *core.
 
 func expectIDs(t *testing.T, got []string, want ...*core.Record) {
 	t.Helper()
-	ids := []string{}
+	var ids []string
 	for _, r := range want {
 		ids = append(ids, r.Id)
-	}
-	if got == nil {
-		got = []string{}
 	}
 	if !slices.Equal(got, ids) {
 		t.Fatalf("got ids %v, want %v", got, ids)
 	}
 }
 
-func TestNodeDocumentRestoreTo(t *testing.T) {
-	f := newModelFixture(t)
+// expectSameIDs is expectIDs in any order.
+func expectSameIDs(t *testing.T, got []string, want ...*core.Record) {
+	t.Helper()
+	got = slices.Sorted(slices.Values(got))
+	slices.SortFunc(want, func(a, b *core.Record) int { return strings.Compare(a.Id, b.Id) })
+	expectIDs(t, got, want...)
+}
+
+func nodeRestoreTo(t *testing.T, f *modelFixture) {
 
 	for _, status := range []string{"archived", "deleted"} {
 		t.Run(fmt.Sprintf("should clear a reason saved after an %s document was loaded", status), func(t *testing.T) {
@@ -220,10 +248,9 @@ func TestNodeDocumentRestoreTo(t *testing.T) {
 	})
 }
 
-// TestNodeDocumentGetSummary checks the line summaryOf picks. Stripping
+// nodeGetSummary checks the line summaryOf picks. Stripping
 // markdown is the sidecar's plain text conversion, which the stub skips.
-func TestNodeDocumentGetSummary(t *testing.T) {
-	f := newModelFixture(t)
+func nodeGetSummary(t *testing.T, f *modelFixture) {
 	summary := func(t *testing.T, version int, text string) string {
 		t.Helper()
 		d := f.document(t, nil, map[string]any{"text": text})
@@ -248,18 +275,17 @@ func TestNodeDocumentGetSummary(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentDestroyWithCtx(t *testing.T) {
-	f := newModelFixture(t)
-	destroyAs := func(t *testing.T, d, user *core.Record) *core.Record {
+func nodeDestroyWithCtx(t *testing.T, f *modelFixture) {
+	destroyAs := func(t *testing.T, d, user *core.Record) {
 		t.Helper()
-		if err := Destroy(f.request(user), f.app, d); err != nil {
+		// Loaded as the endpoints load it, so the hooks see its saved state.
+		if err := Destroy(f.request(user), f.app, f.reload(t, d)); err != nil {
 			t.Fatal(err)
 		}
 		got := f.reload(t, d)
 		if got.GetString("lastModifiedById") != user.Id || got.GetString("deletedAt") == "" {
 			t.Fatalf("expected a document deleted by %s, got %v", user.Id, got.PublicExport())
 		}
-		return got
 	}
 
 	t.Run("should soft delete and set last modified", func(t *testing.T) {
@@ -304,8 +330,7 @@ func (f *modelFixture) searchMatches(t *testing.T, d *core.Record, query string)
 	return n > 0
 }
 
-func TestNodeDocumentSave(t *testing.T) {
-	f := newModelFixture(t)
+func nodeSave(t *testing.T, f *modelFixture) {
 
 	t.Run("should have empty previousTitles by default", func(t *testing.T) {
 		d := f.document(t, nil, nil)
@@ -368,8 +393,7 @@ func TestNodeDocumentSave(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentFindAllChildDocumentIds(t *testing.T) {
-	f := newModelFixture(t)
+func nodeFindAllChildDocumentIds(t *testing.T, f *modelFixture) {
 	children := func(t *testing.T, d *core.Record, where string) []string {
 		t.Helper()
 		ids, err := childDocumentIDs(f.app, d.Id, where)
@@ -396,7 +420,7 @@ func TestNodeDocumentFindAllChildDocumentIds(t *testing.T) {
 		c := f.collection(t, "Collection")
 		d := f.document(t, c, map[string]any{"title": "test"})
 		published := f.child(t, c, d, "published")
-		draft := f.document(t, c, map[string]any{"parentDocumentId": d.Id, "title": "draft", "publishedAt": ""})
+		draft := f.draft(t, c, "draft", d.Id)
 		f.child(t, c, draft, "published under draft")
 
 		// The draft branch is pruned, so its descendants are not traversed.
@@ -414,8 +438,7 @@ func TestNodeDocumentFindAllChildDocumentIds(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentToNavigationNode(t *testing.T) {
-	f := newModelFixture(t)
+func nodeToNavigationNode(t *testing.T, f *modelFixture) {
 
 	t.Run("should build the nested tree of published children", func(t *testing.T) {
 		c := f.collection(t, "Collection")
@@ -433,19 +456,11 @@ func TestNodeDocumentToNavigationNode(t *testing.T) {
 			t.Fatalf("node = %+v", n)
 		}
 		var ids []string
-		var nodeA *Node
-		for i, c := range n.Children {
+		for _, c := range n.Children {
 			ids = append(ids, c.ID)
-			if c.ID == childA.Id {
-				nodeA = &n.Children[i]
-			}
 		}
-		want := []string{childA.Id, childB.Id}
-		slices.Sort(ids)
-		slices.Sort(want)
-		if !slices.Equal(ids, want) || nodeA == nil {
-			t.Fatalf("children = %v, want %v", ids, want)
-		}
+		expectSameIDs(t, ids, childA, childB)
+		nodeA := n.Children[slices.IndexFunc(n.Children, func(c Node) bool { return c.ID == childA.Id })]
 		if nodeA.Title != "Child A" || nodeA.URL != urls.DocumentPath("Child A", childA.GetString("urlId")) {
 			t.Fatalf("child A = %+v", nodeA)
 		}
@@ -477,44 +492,7 @@ func TestNodeDocumentToNavigationNode(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentFindAllParentDocumentIds(t *testing.T) {
-	f := newModelFixture(t)
-	parents := func(t *testing.T, d *core.Record) []string {
-		t.Helper()
-		ids, err := shares.ParentDocumentIDs(f.app, d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ids
-	}
-
-	t.Run("should return empty array if there is no parent", func(t *testing.T) {
-		expectIDs(t, parents(t, f.document(t, f.collection(t, "Collection"), nil)))
-	})
-
-	// ParentDocumentIDs runs one recursive query.
-	t.Run("should return nested parent document ids in one query", func(t *testing.T) {
-		c := f.collection(t, "Collection")
-		parent := f.document(t, c, nil)
-		child := f.child(t, c, parent, "Child")
-		grandchild := f.child(t, c, child, "Grandchild")
-		expectIDs(t, parents(t, grandchild), child, parent)
-	})
-
-	t.Run("should stop at soft-deleted parents unless paranoid is false", func(t *testing.T) {
-		c := f.collection(t, "Collection")
-		parent := f.document(t, c, nil)
-		child := f.child(t, c, parent, "Child")
-		grandchild := f.child(t, c, child, "Grandchild")
-		f.set(t, child, "deletedAt", types.NowDateTime())
-
-		// Only the default (paranoid) half applies, see the file comment.
-		expectIDs(t, parents(t, grandchild))
-	})
-}
-
-func TestNodeDocumentMembershipUserIds(t *testing.T) {
-	f := newModelFixture(t)
+func nodeMembershipUserIds(t *testing.T, f *modelFixture) {
 
 	t.Run("should return unique users with direct and group memberships", func(t *testing.T) {
 		direct, grouped, both := f.member(t, "member"), f.member(t, "member"), f.member(t, "member")
@@ -527,12 +505,7 @@ func TestNodeDocumentMembershipUserIds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{direct.Id, grouped.Id, both.Id}
-		slices.Sort(ids)
-		slices.Sort(want)
-		if !slices.Equal(ids, want) {
-			t.Fatalf("user ids = %v, want %v", ids, want)
-		}
+		expectSameIDs(t, ids, direct, grouped, both)
 
 		writers, err := policy.MemberUserIDs(f.app, "documentId", d.Id, policy.PermissionReadWrite)
 		if err != nil {
@@ -542,8 +515,7 @@ func TestNodeDocumentMembershipUserIds(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentMembershipWhere(t *testing.T) {
-	f := newModelFixture(t)
+func nodeMembershipWhere(t *testing.T, f *modelFixture) {
 	membershipIDs := func(t *testing.T, user *core.Record) []string {
 		t.Helper()
 		var ids []string
@@ -628,8 +600,7 @@ func TestNodeDocumentMembershipWhere(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentFindByPk(t *testing.T) {
-	f := newModelFixture(t)
+func nodeFindByPk(t *testing.T, f *modelFixture) {
 	find := func(t *testing.T, id string) *core.Record {
 		t.Helper()
 		d, err := Find(f.app, id, false)
@@ -669,9 +640,9 @@ func TestNodeDocumentFindByPk(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentFindAllWithCtxAccess(t *testing.T) {
-	f := newModelFixture(t)
-	accessible := func(t *testing.T, user *core.Record, ids ...*core.Record) int {
+func nodeFindAllWithCtxAccess(t *testing.T, f *modelFixture) {
+	// expectAccessible checks how many of the documents the user can read.
+	expectAccessible := func(t *testing.T, user *core.Record, want int, ids ...*core.Record) {
 		t.Helper()
 		actor, err := policy.ActorFor(f.app, user)
 		if err != nil {
@@ -688,12 +659,8 @@ func TestNodeDocumentFindAllWithCtxAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(found)
-	}
-	expect := func(t *testing.T, got, want int) {
-		t.Helper()
-		if got != want {
-			t.Fatalf("got %d documents, want %d", got, want)
+		if len(found) != want {
+			t.Fatalf("got %d documents, want %d", len(found), want)
 		}
 	}
 
@@ -701,7 +668,7 @@ func TestNodeDocumentFindAllWithCtxAccess(t *testing.T) {
 		user := f.member(t, "member")
 		d1 := f.document(t, f.collection(t, "One"), nil)
 		d2 := f.document(t, f.collection(t, "Two"), nil)
-		expect(t, accessible(t, user, d1, d2, f.foreignDocument(t)), 2)
+		expectAccessible(t, user, 2, d1, d2, f.foreignDocument(t))
 	})
 
 	t.Run("should return documents filtered to private collection access", func(t *testing.T) {
@@ -710,7 +677,7 @@ func TestNodeDocumentFindAllWithCtxAccess(t *testing.T) {
 		f.set(t, private, "permission", "")
 		d1 := f.document(t, private, nil)
 		d2 := f.document(t, f.collection(t, "Open"), nil)
-		expect(t, accessible(t, user, d1, d2, f.foreignDocument(t)), 1)
+		expectAccessible(t, user, 1, d1, d2, f.foreignDocument(t))
 	})
 
 	t.Run("should return documents filtered to guest access", func(t *testing.T) {
@@ -719,26 +686,26 @@ func TestNodeDocumentFindAllWithCtxAccess(t *testing.T) {
 		c := f.collection(t, "Shared")
 		f.grant(t, c, guest, policy.PermissionRead)
 		d2 := f.document(t, c, nil)
-		expect(t, accessible(t, guest, d1, d2, f.foreignDocument(t)), 1)
+		expectAccessible(t, guest, 1, d1, d2, f.foreignDocument(t))
 	})
 
 	unfiled := map[string]any{"publishedAt": "", "outlineCollectionId": ""}
 
 	t.Run("should not return another user's unfiled draft", func(t *testing.T) {
-		expect(t, accessible(t, f.member(t, "member"), f.document(t, nil, unfiled)), 0)
+		expectAccessible(t, f.member(t, "member"), 0, f.document(t, nil, unfiled))
 	})
 
 	t.Run("should return the user's own unfiled draft", func(t *testing.T) {
 		user := f.member(t, "member")
 		draft := f.document(t, nil, map[string]any{"publishedAt": "", "createdById": user.Id, "lastModifiedById": user.Id})
-		expect(t, accessible(t, user, draft), 1)
+		expectAccessible(t, user, 1, draft)
 	})
 
 	t.Run("should return an unfiled draft shared with the user", func(t *testing.T) {
 		user := f.member(t, "member")
 		draft := f.document(t, nil, unfiled)
 		f.grant(t, draft, user, policy.PermissionRead)
-		expect(t, accessible(t, user, draft), 1)
+		expectAccessible(t, user, 1, draft)
 	})
 }
 
@@ -754,10 +721,9 @@ func checklist(checked ...bool) map[string]any {
 	return map[string]any{"type": "doc", "content": []any{map[string]any{"type": "checkbox_list", "content": items}}}
 }
 
-// TestNodeDocumentTasks ports the "tasks" cases. Parsing markdown into
+// nodeTasks ports the "tasks" cases. Parsing markdown into
 // checkbox lists is the sidecar's work, so the documents get content.
-func TestNodeDocumentTasks(t *testing.T) {
-	f := newModelFixture(t)
+func nodeTasks(t *testing.T, f *modelFixture) {
 	expectTasks := func(t *testing.T, d *core.Record, completed, total int) {
 		t.Helper()
 		got := present.Tasks(records.JSON(f.reload(t, d), "content"))
@@ -787,23 +753,14 @@ func TestNodeDocumentTasks(t *testing.T) {
 	})
 }
 
-func TestNodeDocumentOwners(t *testing.T) {
-	f := newModelFixture(t)
-	ownerEvents := func(t *testing.T, d *core.Record) [][2]string {
-		t.Helper()
-		var rows []struct {
-			Name   string `db:"name"`
-			UserID string `db:"userId"`
-		}
-		err := f.app.DB().Select("name", "userId").From("events").
-			Where(dbx.HashExp{"documentId": d.Id, "name": []any{"documents.add_owner", "documents.remove_owner"}}).
-			OrderBy("createdAt ASC", "rowid ASC").All(&rows)
-		if err != nil {
-			t.Fatal(err)
-		}
+func nodeOwners(t *testing.T, f *modelFixture) {
+	// ownerEvents are the document's owner events, in order.
+	ownerEvents := func(d *core.Record) [][2]string {
 		out := [][2]string{}
-		for _, r := range rows {
-			out = append(out, [2]string{r.Name, r.UserID})
+		for _, e := range f.deps.Events.(*testutil.Events).All() {
+			if e.DocumentID == d.Id && (e.Name == "documents.add_owner" || e.Name == "documents.remove_owner") {
+				out = append(out, [2]string{e.Name, e.UserID})
+			}
 		}
 		return out
 	}
@@ -842,7 +799,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 		if p := m.GetString("permission"); p != policy.PermissionAdmin {
 			t.Fatalf("permission = %q", p)
 		}
-		if got, want := ownerEvents(t, d), [][2]string{{"documents.add_owner", owner.Id}}; !reflect.DeepEqual(got, want) {
+		if got, want := ownerEvents(d), [][2]string{{"documents.add_owner", owner.Id}}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("events = %v, want %v", got, want)
 		}
 	})
@@ -860,7 +817,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 			t.Fatalf("memberships = %d, want 1", n)
 		}
 		want := [][2]string{{"documents.add_owner", owner.Id}, {"documents.remove_owner", owner.Id}}
-		if got := ownerEvents(t, d); !reflect.DeepEqual(got, want) {
+		if got := ownerEvents(d); !reflect.DeepEqual(got, want) {
 			t.Fatalf("events = %v, want %v", got, want)
 		}
 	})
@@ -874,7 +831,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 		expectOwners(t, d, first, second)
 		want := [][2]string{{"documents.add_owner", first.Id}, {"documents.add_owner", second.Id}}
-		if got := ownerEvents(t, d); !reflect.DeepEqual(got, want) {
+		if got := ownerEvents(d); !reflect.DeepEqual(got, want) {
 			t.Fatalf("events = %v, want %v", got, want)
 		}
 	})

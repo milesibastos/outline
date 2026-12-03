@@ -184,9 +184,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 // descendants (Collection.deleteDocument); others, including documents
 // without a collection, are deleted alone. Descendants are deleted in bulk
 // with their pins; the document's own save removes its pins and its node
-// (see onDestroy and updateStructure). An archived collection keeps the
-// nodes of its archived documents, which that save leaves alone, so they
-// are removed here.
+// (see onDestroy and updateStructure).
 func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 	deletedAt := now()
 	cascade := false
@@ -198,13 +196,6 @@ func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 				return err
 			}
 			cascade = c != nil && c.GetString("archivedAt") != ""
-			if cascade {
-				if nodes, removed, _ := removeNode(Structure(c), d.Id); removed != nil {
-					if err := saveStructure(r.Ctx, tx, c, nodes); err != nil {
-						return err
-					}
-				}
-			}
 		}
 	}
 	if cascade {

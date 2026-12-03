@@ -205,11 +205,16 @@ func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []N
 // that leaves the structure (archived, deleted or unpublished) is removed
 // from it with its subtree. Moves, restores and publishing, which choose
 // the position, add documents to the structure themselves.
+//
+// An archived collection keeps the nodes of its archived documents, so a
+// deleted archived document is removed too, as Collection.deleteDocument
+// does.
 func updateStructure(e *core.RecordEvent) error {
 	d, orig := e.Record, e.Record.Original()
 	collectionID := orig.GetString("outlineCollectionId")
+	deletedArchived := orig.GetString("archivedAt") != "" && orig.GetString("deletedAt") == "" && d.GetString("deletedAt") != ""
 	switch {
-	case inStructure(orig) && !inStructure(d):
+	case (inStructure(orig) && !inStructure(d)) || (deletedArchived && collectionID != ""):
 		return editStructure(e, collectionID, func(nodes []Node) ([]Node, bool) {
 			nodes, removed, _ := removeNode(nodes, d.Id)
 			return nodes, removed != nil
