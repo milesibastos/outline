@@ -138,26 +138,34 @@ func TestFlattenSkipsDocumentUpdatedAfterSince(t *testing.T) {
 func TestFlattenWaitsForCollaborationSessions(t *testing.T) {
 	e := newFlattenEnv(t, buildState("Hello", 1_100_000))
 	s := sessionsOf(e.app)
-	s.open(e.doc.Id)
-	s.open(e.doc.Id)
-
-	if e.flatten(time.Now()) {
-		t.Fatal("state was replaced while a session is open")
-	}
-	s.close(e.app, e.doc.Id)
+	s.open([]string{e.doc.Id}, time.Now())
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced while a session is open")
 	}
 
 	// Not until the sidecar had time to store the room once the last
 	// session closed.
-	s.close(e.app, e.doc.Id)
+	s.close(e.app, e.doc.Id, time.Now())
 	if e.flatten(time.Now()) {
 		t.Fatal("state was replaced right after the last session closed")
 	}
 	s.closed[e.doc.Id] = time.Now().Add(-closeGrace)
 	if !e.flatten(time.Now()) {
 		t.Fatal("state was not replaced after the sessions closed")
+	}
+}
+
+// A sidecar that stopped refreshing its records has no open sessions.
+func TestCollaborationSessionsExpire(t *testing.T) {
+	app := testutil.App(t)
+	s := sessionsOf(app)
+	s.open([]string{"abc"}, time.Now().Add(-sessionTTL+time.Minute))
+	if !SessionExists(app, "abc") {
+		t.Fatal("expected a session of abc")
+	}
+	s.open([]string{"abc"}, time.Now().Add(-sessionTTL))
+	if SessionExists(app, "abc") {
+		t.Fatal("the session did not expire")
 	}
 }
 
@@ -279,13 +287,11 @@ func TestLastSessionSchedulesFlattening(t *testing.T) {
 		}
 		s := sessionsOf(e.app)
 		s.onClosed(e.f.closed)
-		s.open(e.doc.Id)
-		s.open(e.doc.Id)
-		s.close(e.app, e.doc.Id)
+		s.open([]string{e.doc.Id}, time.Now())
 		if len(queued) != 0 {
 			t.Fatalf("scheduled %v while a session is open", queued)
 		}
-		s.close(e.app, e.doc.Id)
+		s.close(e.app, e.doc.Id, time.Now())
 	}
 
 	// Small state is not worth a job.

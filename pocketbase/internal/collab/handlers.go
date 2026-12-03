@@ -78,7 +78,6 @@ func (h *handlers) authenticate(e *core.RequestEvent) error {
 			"teamId": s.User.GetString("teamId"),
 		},
 		"documentId":      doc.Id,
-		"collectionId":    doc.GetString("outlineCollectionId"),
 		"stateGeneration": doc.GetInt("stateGeneration"),
 		"readOnly":        !access.Update,
 	}

@@ -150,19 +150,6 @@ describe("Api", () => {
     expect(res.body.text).toEqual("New");
   });
 
-  it("refuses a group it cannot resolve", async () => {
-    disconnect.mockClear();
-    for (const body of [
-      { groupId: "group" },
-      { groupId: "group", collectionId: "collection" },
-    ]) {
-      const res = await post("collaboration.disconnect", body);
-      expect(res.status).toEqual(400);
-      expect(res.body.error).toEqual("validation_error");
-    }
-    expect(disconnect).not.toHaveBeenCalled();
-  });
-
   it("answers patch errors as validation errors", async () => {
     const res = await post("documents.applyUpdate", {
       text: "Hello",
@@ -268,7 +255,19 @@ describe("Api", () => {
     await post("collaboration.disconnect", { userIds: ["user"] });
     expect(disconnect).toHaveBeenCalledWith({
       userIds: ["user"],
+      groupId: undefined,
       collectionId: undefined,
+      documentIds: undefined,
+    });
+
+    await post("collaboration.disconnect", {
+      groupId: "group",
+      collectionId: "collection",
+    });
+    expect(disconnect).toHaveBeenLastCalledWith({
+      userIds: undefined,
+      groupId: "group",
+      collectionId: "collection",
       documentIds: undefined,
     });
   });

@@ -16,6 +16,7 @@ import type { SidecarEnv } from "./env";
 import { APIUpdateExtension } from "./extensions/APIUpdateExtension";
 import { AuthenticationExtension } from "./extensions/AuthenticationExtension";
 import { PersistenceExtension } from "./extensions/PersistenceExtension";
+import { SessionExtension } from "./extensions/SessionExtension";
 import { ViewsExtension } from "./extensions/ViewsExtension";
 
 /** The path collaboration connections arrive on, as on the Node server. */
@@ -53,6 +54,7 @@ export function createSidecar(config: SidecarEnv) {
       authentication,
       new AwarenessIdentityExtension(),
       persistence,
+      new SessionExtension(backend),
       apiUpdates,
       new ViewsExtension(backend),
       new LoggerExtension(),

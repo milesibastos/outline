@@ -13,8 +13,6 @@ export interface Authentication {
   user: BackendUser;
   /** The canonical id of the document. */
   documentId: string;
-  /** The id of the collection the document is in, if any. */
-  collectionId?: string;
   /** The current generation of the document's collaborative state. */
   stateGeneration: number;
   /** Whether the user may only read the document. */
@@ -164,6 +162,39 @@ export class Backend {
    */
   async view(documentId: string, userId: string) {
     await this.post("collaboration.view", { documentId, userId });
+  }
+
+  /**
+   * Records or refreshes the collaboration sessions of documents, or ends
+   * them when their last connection closed.
+   *
+   * @param documentIds the ids of the documents.
+   * @param open whether the documents have connections.
+   */
+  async sessions(documentIds: string[], open: boolean) {
+    await this.post("collaboration.sessions", { documentIds, open });
+  }
+
+  /**
+   * Narrows the connections of an access change, as the Node server does with
+   * the database.
+   *
+   * @param scope the group and collection of the change, and the users and
+   * documents of the open connections.
+   * @returns the users among userIds who are members of the group, and the
+   * documents among documentIds that are in the collection. Without a group
+   * or collection, the ids are returned unchanged.
+   */
+  scope(scope: {
+    groupId?: string;
+    userIds: string[];
+    collectionId?: string;
+    documentIds: string[];
+  }) {
+    return this.post<{ userIds: string[]; documentIds: string[] }>(
+      "collaboration.scope",
+      scope
+    );
   }
 
   private async post<T>(route: string, body: unknown): Promise<T> {

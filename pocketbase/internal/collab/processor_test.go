@@ -78,21 +78,18 @@ func TestDocumentMembershipIsNotScopedToTheDocument(t *testing.T) {
 	}
 }
 
-// The sidecar knows no groups: a group's members are the target, and an
-// empty group closes nothing.
-func TestDocumentGroupMembershipTargetsItsMembers(t *testing.T) {
+// should not scope a document group membership to the document: the
+// sidecar resolves the group's members, as the Node server does.
+func TestDocumentGroupMembershipTargetsTheGroup(t *testing.T) {
 	app := testutil.App(t)
-	team := testutil.Team(t, app, "Acme")
-	user := testutil.User(t, app, team, "a@acme.test", "member")
-	group := testutil.Save(t, app, "groups", map[string]any{"name": "G", "teamId": team.Id, "createdById": user.Id})
-	ev := events.Event{Name: "documents.remove_group", ModelID: group.Id, DocumentID: "document-id", Data: map[string]any{"membershipId": "m"}}
-
-	if _, ok := target(t, app, ev); ok {
-		t.Fatal("an empty group closed connections")
+	for _, name := range []string{"documents.remove_group", "documents.add_group", "groups.delete"} {
+		got, ok := target(t, app, events.Event{Name: name, ModelID: "group-id", DocumentID: "document-id", Data: map[string]any{"membershipId": "m"}})
+		if !ok || got.GroupID != "group-id" || got.UserIDs != nil || got.DocumentIDs != nil || got.CollectionID != "" {
+			t.Fatalf("%s: target %+v %v", name, got, ok)
+		}
 	}
-	testutil.Save(t, app, "group_users", map[string]any{"groupId": group.Id, "userId": user.Id, "createdById": user.Id})
-	got, ok := target(t, app, ev)
-	if !ok || !slices.Equal(got.UserIDs, []string{user.Id}) || got.DocumentIDs != nil {
+	got, ok := target(t, app, events.Event{Name: "collections.add_group", ModelID: "group-id", CollectionID: "collection-id"})
+	if !ok || got.GroupID != "group-id" || got.CollectionID != "collection-id" || got.UserIDs != nil {
 		t.Fatalf("target %+v %v", got, ok)
 	}
 }

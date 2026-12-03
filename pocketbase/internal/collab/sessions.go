@@ -2,30 +2,31 @@ package collab
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// This file ports server/collaboration/sessions.ts. Outline records in Redis
-// which documents have a collaboration session open on any instance, so that
-// background work waits until nobody has the document open. Every
-// collaboration connection goes through this server's /collaboration
-// proxy, and one server owns the database, so the proxy counts open
-// connections per document in memory instead.
+// This file ports server/collaboration/sessions.ts and the records of
+// SessionExtension. Outline records in Redis which documents have a
+// collaboration session open on any instance, so that background work waits
+// until nobody has the document open. The sidecar's SessionExtension
+// reports the same records to collaboration.sessions once Hocuspocus has
+// authenticated a connection, and one server owns the database, so they are
+// kept in memory.
 //
-// Outline's records outlive an instance that stops by up to 90 seconds, so
-// its clients can connect again before a document counts as closed. The
-// counts here start empty with the process, so every document counts as
-// open for as long after the proxy starts serving.
+// As in Redis, a record expires sessionTTL after the sidecar last refreshed
+// it, so the documents of a sidecar that stopped count as closed in time.
+// The records start empty with the process, so every document counts as
+// open for as long after the server starts serving, while the sidecar
+// refreshes the records of the rooms it kept open.
 //
-// A document also counts as open for closeGrace after its last connection
-// closes, which Outline does not do: the sidecar stores the room after its
-// last connection leaves, and state flattened before that store arrives
-// would refuse it as a save of an earlier generation, losing the last edits.
+// A document also counts as open for closeGrace after the sidecar reports
+// that its last connection closed, which Outline does not do: the sidecar
+// stores the room after its last connection leaves, and state flattened
+// before that store arrives would refuse it as a save of an earlier
+// generation, losing the last edits.
 
 // SessionExists is collaborationSessionExists: whether a collaboration
 // connection to the document is open, closed moments ago, or may be about
@@ -35,28 +36,34 @@ func SessionExists(app core.App, documentID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	return s.count[documentID] > 0 || now.Before(s.reconnecting) || now.Before(s.closed[documentID].Add(closeGrace))
+	return now.Before(s.expires[documentID]) || now.Before(s.reconnecting) || now.Before(s.closed[documentID].Add(closeGrace))
 }
 
 // sessionsKey is where an app keeps its open sessions.
 const sessionsKey = "outlineCollaborationSessions"
 
-// reconnectGrace is how long after the proxy starts serving every document
-// counts as open: the connections of the previous process closed with it,
-// and its clients take a while to connect again, while jobs that fell due in
-// the meantime run at once. It is the 90 seconds a Redis record of Outline's
-// SessionExtension lives without a refresh.
-const reconnectGrace = 90 * time.Second
+// sessionTTL is how long a session is recorded without a refresh, as
+// SessionExtension.ttl. The sidecar refreshes the records of open rooms
+// every 30 seconds.
+const sessionTTL = 90 * time.Second
+
+// reconnectGrace is how long after the server starts serving every document
+// counts as open: the records of the previous process are gone, and the
+// sidecar refreshes them or its clients connect again within sessionTTL,
+// while jobs that fell due in the meantime run at once.
+const reconnectGrace = sessionTTL
 
 // closeGrace is how long after its last connection closes a document still
 // counts as open, so that the sidecar's last store of the room lands first.
 // It is shorter than the delay of FlattenDocumentStateTask.
 const closeGrace = 30 * time.Second
 
-// sessions counts open collaboration connections per document.
+// sessions records the documents with an open collaboration session.
 type sessions struct {
-	mu    sync.Mutex
-	count map[string]int
+	mu sync.Mutex
+
+	// expires holds when the record of each open document expires.
+	expires map[string]time.Time
 
 	// reconnecting is when clients connected to an earlier process are
 	// expected to have connected again.
@@ -70,36 +77,46 @@ type sessions struct {
 
 func sessionsOf(app core.App) *sessions {
 	return app.Store().GetOrSet(sessionsKey, func() any {
-		return &sessions{count: map[string]int{}, closed: map[string]time.Time{}}
+		return &sessions{expires: map[string]time.Time{}, closed: map[string]time.Time{}}
 	}).(*sessions)
 }
 
-func (s *sessions) open(documentID string) {
+// open records, or refreshes, the sessions of documents at now.
+func (s *sessions) open(documentIDs []string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.count[documentID]++
+	s.prune(now)
+	for _, id := range documentIDs {
+		s.expires[id] = now.Add(sessionTTL)
+	}
 }
 
-// close ends a connection, and calls the onClosed function when it was the
-// last one to the document.
-func (s *sessions) close(app core.App, documentID string) {
-	now := time.Now()
+// close ends the session of a document, whose last connection closed at
+// now, and calls the onClosed function.
+func (s *sessions) close(app core.App, documentID string, now time.Time) {
 	s.mu.Lock()
-	s.count[documentID]--
-	last := s.count[documentID] <= 0
-	if last {
-		delete(s.count, documentID)
-		for id, at := range s.closed {
-			if !now.Before(at.Add(closeGrace)) {
-				delete(s.closed, id)
-			}
-		}
-		s.closed[documentID] = now
-	}
+	delete(s.expires, documentID)
+	s.prune(now)
+	s.closed[documentID] = now
 	onClose := s.onClose
 	s.mu.Unlock()
-	if last && onClose != nil {
+	if onClose != nil {
 		onClose(app, documentID)
+	}
+}
+
+// prune forgets expired records, as SessionExtension removes them when it
+// adds others.
+func (s *sessions) prune(now time.Time) {
+	for id, at := range s.expires {
+		if !now.Before(at) {
+			delete(s.expires, id)
+		}
+	}
+	for id, at := range s.closed {
+		if !now.Before(at.Add(closeGrace)) {
+			delete(s.closed, id)
+		}
 	}
 }
 
@@ -111,44 +128,35 @@ func (s *sessions) onClosed(fn func(app core.App, documentID string)) {
 	s.onClose = fn
 }
 
-// serving records that the proxy started accepting connections at now.
+// serving records that the server started accepting connections at now.
 func (s *sessions) serving(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reconnecting = now.Add(reconnectGrace)
 }
 
-// trackSession counts the connection of an upgrade request for as long as
-// serve runs, which for a proxied WebSocket is the connection's lifetime.
-func trackSession(app core.App, r *http.Request, serve func()) {
-	documentID := documentIDOf(r)
-	if documentID == "" || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		serve()
-		return
-	}
-	s := sessionsOf(app)
-	s.open(documentID)
-	defer s.close(app, documentID)
-	serve()
+type sessionsRequest struct {
+	DocumentIDs []string `json:"documentIds"`
+	// Open is true to record or refresh the sessions, and false when the
+	// last connection to the documents closed.
+	Open bool `json:"open"`
 }
 
-// documentIDOf reads the document of a /collaboration/<room> request, as
-// parseDocumentName: the room is "document.<id>" or
-// "document.<id>.<generation>". Like the sidecar, it reads the last segment
-// of the path as sent, so it counts no room that the sidecar refuses.
-func documentIDOf(r *http.Request) string {
-	p := r.URL.EscapedPath()
-	parts := strings.Split(p[strings.LastIndex(p, "/")+1:], ".")
-	if len(parts) < 2 || len(parts) > 3 || parts[0] != "document" || parts[1] == "" {
-		return ""
+// recordSessions is the sidecar's SessionExtension writing its records:
+// it refreshes the sessions of documents with authenticated connections,
+// and ends them when their last connection closes.
+func (h *handlers) recordSessions(e *core.RequestEvent) error {
+	var req sessionsRequest
+	if err := e.BindBody(&req); err != nil || len(req.DocumentIDs) == 0 {
+		return fail(e, http.StatusBadRequest, "validation_error", "documentIds are required")
 	}
-
-	// buildDocumentName leaves generation 0 out and writes the others in
-	// decimal, so any other form names no room.
-	if len(parts) == 3 {
-		if n, err := strconv.Atoi(parts[2]); err != nil || n <= 0 || strconv.Itoa(n) != parts[2] {
-			return ""
+	s, now := sessionsOf(e.App), time.Now()
+	if req.Open {
+		s.open(req.DocumentIDs, now)
+	} else {
+		for _, id := range req.DocumentIDs {
+			s.close(e.App, id, now)
 		}
 	}
-	return parts[1]
+	return e.JSON(http.StatusOK, map[string]any{"ok": true})
 }

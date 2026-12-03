@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -118,72 +117,5 @@ func TestProxyForwardsTheTrustedClientAddress(t *testing.T) {
 
 	if got := (<-headers).Get("X-Forwarded-For"); got != "203.0.113.9" {
 		t.Errorf("X-Forwarded-For = %q, want the client address behind the trusted proxy", got)
-	}
-}
-
-func TestProxyCountsCollaborationSessions(t *testing.T) {
-	headers := make(chan http.Header, 3)
-	srv, app := proxyApp(t, upgradeEcho(t, headers).URL)
-
-	first := dialRoom(t, srv, "document.abc.2", "websocket", "")
-	second := dialRoom(t, srv, "document.abc", "websocket", "")
-
-	// Other protocols and rooms are not collaboration sessions.
-	dialRoom(t, srv, "document.other", "test", "")
-	if !SessionExists(app, "abc") || SessionExists(app, "other") {
-		t.Fatal("expected a session of abc only")
-	}
-
-	first.Close()
-	second.Close()
-	s := sessionsOf(app)
-	waitFor(t, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.count["abc"] == 0
-	})
-
-	// The document counts as open for a while after its last connection.
-	if !SessionExists(app, "abc") {
-		t.Fatal("the session ended without the grace period")
-	}
-}
-
-// waitFor waits until cond holds, as a closed connection ends its proxied
-// request asynchronously.
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestDocumentIDOf(t *testing.T) {
-	for room, want := range map[string]string{
-		"document.abc":     "abc",
-		"document.abc.3":   "abc",
-		"document.abc.x":   "",
-		"document.":        "",
-		"collection.abc":   "",
-		"document.a.1.2":   "",
-		"":                 "",
-		"x/document.abc.1": "abc",
-
-		// Names the sidecar refuses, as parseDocumentName.
-		"document.abc.0":  "",
-		"document.abc.-1": "",
-		"document.abc.+1": "",
-		"document.abc.01": "",
-		"document.abc/":   "",
-		"document%2Eabc":  "",
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/collaboration/"+room, nil)
-		if got := documentIDOf(r); got != want {
-			t.Errorf("documentIDOf(%q) = %q, want %q", room, got, want)
-		}
 	}
 }

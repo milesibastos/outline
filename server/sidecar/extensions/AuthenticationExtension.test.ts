@@ -11,7 +11,6 @@ import { AuthenticationExtension } from "./AuthenticationExtension";
 const auth: Authentication = {
   user: { id: "user", name: "Ada", teamId: "team" },
   documentId: "doc",
-  collectionId: "coll",
   stateGeneration: 0,
   readOnly: false,
   expiresAt: "2030-01-01T00:00:00Z",
@@ -73,28 +72,119 @@ describe("AuthenticationExtension", () => {
     ).rejects.toThrow("Nope");
   });
 
-  it("closes connections within an access change", async () => {
-    const connection = (context: object) => ({ context, close: vi.fn() });
-    const ada = connection({ user: { id: "ada" }, collectionId: "a" });
-    const bob = connection({ user: { id: "bob" }, collectionId: "b" });
-    const other = connection({ user: { id: "ada" }, collectionId: "a" });
-    const instance = {
-      documents: new Map([
-        ["document.one", { getConnections: () => [ada, bob] }],
-        ["document.two", { getConnections: () => [other] }],
-      ]),
-    } as unknown as Hocuspocus;
+  describe("disconnect", () => {
+    const connection = (userId: string) => ({
+      context: { user: { id: userId } },
+      close: vi.fn(),
+    });
 
-    const extension = new AuthenticationExtension({} as Backend);
-    await extension.onConfigure({ instance } as never);
+    /**
+     * An extension whose Go server says that ada is a member of the group
+     * and that document one is in collection a.
+     */
+    const configure = async (connections: Record<string, object[]>) => {
+      const scope = vi.fn(
+        async (request: {
+          groupId?: string;
+          userIds: string[];
+          collectionId?: string;
+          documentIds: string[];
+        }) => ({
+          userIds: request.groupId
+            ? request.userIds.filter((id) => id === "ada")
+            : request.userIds,
+          documentIds: request.collectionId
+            ? request.documentIds.filter(
+                (id) => request.collectionId === "a" && id === "one"
+              )
+            : request.documentIds,
+        })
+      );
+      const instance = {
+        documents: new Map(
+          Object.entries(connections).map(([documentId, forDocument]) => [
+            `document.${documentId}`,
+            { getConnections: () => forDocument },
+          ])
+        ),
+      } as unknown as Hocuspocus;
+      const extension = new AuthenticationExtension({
+        scope,
+      } as unknown as Backend);
+      await extension.onConfigure({ instance } as never);
+      return { extension, scope };
+    };
 
-    extension.disconnect({ userIds: ["ada"], documentIds: ["one"] });
-    expect(ada.close).toHaveBeenCalledWith(AuthorizationChanged);
-    expect(other.close).not.toHaveBeenCalled();
-    expect(bob.close).not.toHaveBeenCalled();
+    it("should disconnect connections for documents in the collection", async () => {
+      const ada = connection("ada");
+      const { extension } = await configure({ one: [ada] });
+      await extension.disconnect({ userIds: ["ada"], collectionId: "a" });
+      expect(ada.close).toHaveBeenCalledWith(AuthorizationChanged);
+      await extension.onDestroy({} as never);
+    });
 
-    extension.disconnect({ collectionId: "b" });
-    expect(bob.close).toHaveBeenCalled();
-    await extension.onDestroy({} as never);
+    it("should disconnect connections for members of the group", async () => {
+      const ada = connection("ada");
+      const { extension, scope } = await configure({ one: [ada] });
+      await extension.disconnect({ groupId: "group" });
+      expect(ada.close).toHaveBeenCalledWith(AuthorizationChanged);
+      expect(scope).toHaveBeenCalledWith({
+        groupId: "group",
+        userIds: ["ada"],
+        collectionId: undefined,
+        documentIds: ["one"],
+      });
+      await extension.onDestroy({} as never);
+    });
+
+    it("should not disconnect connections belonging to another user", async () => {
+      const ada = connection("ada");
+      const { extension } = await configure({ one: [ada] });
+      await extension.disconnect({ userIds: ["bob"], collectionId: "a" });
+      expect(ada.close).not.toHaveBeenCalled();
+      await extension.onDestroy({} as never);
+    });
+
+    it("should not disconnect connections for documents in another collection", async () => {
+      const ada = connection("ada");
+      const { extension } = await configure({ one: [ada] });
+      await extension.disconnect({ collectionId: "b" });
+      expect(ada.close).not.toHaveBeenCalled();
+      await extension.onDestroy({} as never);
+    });
+
+    it("should not disconnect connections for users outside the group", async () => {
+      const bob = connection("bob");
+      const { extension } = await configure({ one: [bob] });
+      await extension.disconnect({ groupId: "group" });
+      expect(bob.close).not.toHaveBeenCalled();
+      await extension.onDestroy({} as never);
+    });
+
+    it("should not disconnect connections for other documents", async () => {
+      const ada = connection("ada");
+      const { extension, scope } = await configure({ one: [ada] });
+      await extension.disconnect({ documentIds: ["other-document-id"] });
+      expect(ada.close).not.toHaveBeenCalled();
+      expect(scope).not.toHaveBeenCalled();
+      await extension.onDestroy({} as never);
+    });
+
+    it("closes connections within an access change", async () => {
+      const ada = connection("ada");
+      const bob = connection("bob");
+      const other = connection("ada");
+      const { extension, scope } = await configure({
+        one: [ada, bob],
+        two: [other],
+      });
+
+      await extension.disconnect({ userIds: ["ada"], documentIds: ["one"] });
+      expect(ada.close).toHaveBeenCalledWith(AuthorizationChanged);
+      expect(other.close).not.toHaveBeenCalled();
+      expect(bob.close).not.toHaveBeenCalled();
+      expect(scope).not.toHaveBeenCalled();
+      await extension.onDestroy({} as never);
+    });
   });
 });
