@@ -199,7 +199,8 @@ func (r *Request) Audited(opts reqctx.EventOptions) context.Context {
 // Handler serves one endpoint with the request body read.
 type Handler func(r *Request, b api.Body) error
 
-// Limit is a per-user rate limit: Requests per Window.
+// Limit is a route's rate limit: Requests per Window for each caller, as
+// auth.RateLimitIdentifiers tells them apart (see api.RateLimit).
 type Limit struct {
 	Requests int
 	Window   time.Duration
@@ -244,8 +245,8 @@ type Route struct {
 }
 
 // Bind adds routes under /api with the Node server's middleware: the
-// response envelope, a signed-in user, CSRF for cookie sessions and the
-// route's rate limit per user.
+// response envelope, the route's rate limit, a signed-in user and CSRF for
+// cookie sessions.
 //
 // A route whose path PocketBase already serves (POST /api/batch, its record
 // batch API) takes that path's requests in router middleware instead, since

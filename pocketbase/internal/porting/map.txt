@@ -78,7 +78,7 @@ ported  plugins/search-postgres/server/**           pocketbase/internal/document
 # --- Middleware and shared server code --------------------------------------
 
 ported  server/errors.ts                            pocketbase/internal/api pocketbase/internal/auth/errors.go # error ids and status codes
-ported  server/middlewares/{csrf,rateLimiter}.ts    pocketbase/internal/api pocketbase/internal/auth/ratelimit.go # the default limit (api.DefaultRateLimit) is bound in main.go; route limits (api.RateLimit) run at its priority, before session, CSRF and validation, with the same keys (auth.RateLimitIdentifiers) prefixed by the normalized path
+ported  server/middlewares/{csrf,rateLimiter}.ts    pocketbase/internal/api pocketbase/internal/auth/ratelimit.go # the default limit (api.DefaultRateLimit) is bound in main.go; route limits (api.RateLimit) run at its priority, before session, CSRF and validation, with the same keys (auth.RateLimitIdentifiers) prefixed by the normalized path; once a path's limiter is registered the default limit charges every request to the path against it (routes that serve many paths, such as those with wildcards, are not registered)
 ported  server/middlewares/{authentication,passport,userAgent}.ts pocketbase/internal/auth
 ported  server/middlewares/{multipart,timeout,cleanupMultipartFiles}.ts pocketbase/internal/files
 ported  server/middlewares/transaction.ts           pocketbase/internal/service # RunInTransaction per write

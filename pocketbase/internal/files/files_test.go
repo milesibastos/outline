@@ -681,6 +681,14 @@ func TestList(t *testing.T) {
 	}
 	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": e.otherDoc.Id}, e.owner), http.StatusForbidden, "authorization_error")
 	expectStatus(t, e.post("/api/attachments.list", map[string]any{"documentId": "nope"}, e.owner), http.StatusBadRequest, "validation_error")
+
+	// As AttachmentsListSchema: null is refused, and documentId is checked
+	// before userId.
+	expectStatus(t, e.post("/api/attachments.list", map[string]any{"userId": nil}, e.owner), http.StatusBadRequest, "validation_error")
+	res = e.post("/api/attachments.list", map[string]any{"userId": "nope", "documentId": "nope"}, e.owner)
+	if msg := res.json["message"]; msg != "documentId: Invalid UUID" {
+		t.Fatalf("message %v", msg)
+	}
 }
 
 func TestDeleteExpiredAttachments(t *testing.T) {

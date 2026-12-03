@@ -1157,6 +1157,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	if filtersSet && (b.Has("query") || b.Has("statusFilter")) {
 		return api.ValidationError("filters cannot be combined with deprecated parameters query or statusFilter")
 	}
+
 	// Node validates this route's body before pagination(), so the limit
 	// is read after it rather than with service.Route.Paginate.
 	page, err := api.Paginate(r.E, b)

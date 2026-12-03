@@ -75,6 +75,15 @@ var RateLimits = sync.OnceValue(func() RateLimitConfig { return RateLimitConfigF
 // middleware at the top of the stack, so a request that fails to sign in
 // or to validate still counts.
 //
+// The first request to a path registers the route's limiter with
+// DefaultRateLimit, which from then on charges every request to the path
+// against it, whatever route serves it: another method, or a case or
+// trailing slash variant that the router answers elsewhere. A route that
+// serves many paths (with wildcards, or a pattern ending in a slash) is not
+// registered, so that the paths it serves do not each keep a limiter for
+// good; its requests count against the default limit too.
+// Without DefaultRateLimit, the route's limiter counts its own requests.
+//
 // Counts are kept in memory, so each server process limits on its own.
 func RateLimit(requests int, window time.Duration, identify func(e *core.RequestEvent) []string) *hook.Handler[*core.RequestEvent] {
 	return routeRateLimit(RateLimits(), requests, window, identify)
@@ -92,17 +101,29 @@ func routeRateLimit(cfg RateLimitConfig, requests int, window time.Duration, ide
 			if !cfg.Enabled {
 				return e.Next()
 			}
-
-			// From now on the default limit leaves the path's requests
-			// alone. The first request was charged against it already, as
-			// in Node, where a route's limiter is made on its first request.
 			path := normalizePath(e.Request.URL.Path)
-			routeLimits.Store(path, true)
-			ids, ok := e.Get(identifiersKey).([]string)
-			if !ok {
-				ids = identify(e)
+			state, _ := e.Get(rateLimitStateKey).(*rateLimitState)
+			if state == nil {
+				if err := l.consumeAll(e, path+":", identify(e)); err != nil {
+					return err
+				}
+				return e.Next()
 			}
-			if err := l.consumeAll(e, path+":", ids); err != nil {
+
+			// The default limit charged the path's limiter already.
+			if state.charged {
+				return e.Next()
+			}
+
+			// The path's first request registers its limiter, and is
+			// charged against it here, after the default limit, as in Node,
+			// where a route's limiter is made on its first request.
+			lim := l
+			if pattern := e.Request.Pattern; !strings.Contains(pattern, "{") && !strings.HasSuffix(pattern, "/") {
+				registered, _ := state.paths.LoadOrStore(path, l)
+				lim = registered.(*limiter)
+			}
+			if err := lim.consumeAll(e, path+":", state.ids); err != nil {
 				return err
 			}
 			return e.Next()
@@ -110,12 +131,24 @@ func routeRateLimit(cfg RateLimitConfig, requests int, window time.Duration, ide
 	}
 }
 
-// routeLimits holds the normalized paths that have their own limit.
-var routeLimits sync.Map
+// rateLimitStateKey stores a request's rateLimitState on its event.
+const rateLimitStateKey = "outlineRateLimitState"
 
-// identifiersKey stores the keys DefaultRateLimit resolved on the request
-// event, for a route's limit to reuse (ctx.state.rateLimiterIdentifiers).
-const identifiersKey = "outlineRateLimitIdentifiers"
+// rateLimitState is what DefaultRateLimit leaves on a request for the
+// route's own limit.
+type rateLimitState struct {
+	// ids are the keys DefaultRateLimit resolved for the request
+	// (ctx.state.rateLimiterIdentifiers).
+	ids []string
+
+	// paths holds the limiter of each normalized path that has its own
+	// limit (RateLimiter.rateLimiterMap).
+	paths *sync.Map
+
+	// charged is set when DefaultRateLimit charged the request against its
+	// path's limiter.
+	charged bool
+}
 
 // normalizePath is RateLimiter.normalizePath: the path without case or a
 // trailing slash, as the Node router matches it, so that its variants share
@@ -136,12 +169,14 @@ const DefaultRateLimitPriority = apis.DefaultRateLimitMiddlewarePriority + 1
 
 // DefaultRateLimit returns the middleware that limits every request, as the
 // defaultRateLimiter middleware of the Node server, to cfg.Requests per
-// cfg.Window, except on the paths that have their own limit (RateLimit).
-// Bind it to the router once. identify returns the keys a request counts
-// against, in order: the request is refused once one of them is out of
-// allowance, and the later ones are not charged.
+// cfg.Window, except on the paths that have their own limit (RateLimit),
+// whose requests it charges against that limit instead. Bind it to the
+// router once. identify returns the keys a request counts against, in
+// order: the request is refused once one of them is out of allowance, and
+// the later ones are not charged.
 func DefaultRateLimit(cfg RateLimitConfig, identify func(e *core.RequestEvent) []string) *hook.Handler[*core.RequestEvent] {
 	l := newLimiter(cfg.Requests, cfg.Window)
+	paths := &sync.Map{}
 	return &hook.Handler[*core.RequestEvent]{
 		Id:       "outlineDefaultRateLimit",
 		Priority: DefaultRateLimitPriority,
@@ -149,12 +184,17 @@ func DefaultRateLimit(cfg RateLimitConfig, identify func(e *core.RequestEvent) [
 			if !cfg.Enabled {
 				return e.Next()
 			}
-			ids := identify(e)
-			e.Set(identifiersKey, ids)
-			if _, ok := routeLimits.Load(normalizePath(e.Request.URL.Path)); ok {
+			state := &rateLimitState{ids: identify(e), paths: paths}
+			e.Set(rateLimitStateKey, state)
+			path := normalizePath(e.Request.URL.Path)
+			if registered, ok := paths.Load(path); ok {
+				state.charged = true
+				if err := registered.(*limiter).consumeAll(e, path+":", state.ids); err != nil {
+					return err
+				}
 				return e.Next()
 			}
-			if err := l.consumeAll(e, "", ids); err != nil {
+			if err := l.consumeAll(e, "", state.ids); err != nil {
 				return err
 			}
 			return e.Next()

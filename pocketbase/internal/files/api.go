@@ -49,7 +49,8 @@ func (h *handlers) bind(r *router.Router[*core.RequestEvent]) {
 	g := r.Group("/api").Bind(api.Envelope(), auth.OptionalUser(h.cfg.Auth))
 	csrf := api.RequireCSRFToken(h.cfg.SecretKey, auth.SessionCookie)
 	g.POST("/attachments.list", h.list)
-	// 25 requests per minute per user or IP address, as in the Node server.
+	// 25 requests per minute per caller (auth.RateLimitIdentifiers), as in
+	// the Node server.
 	identify := auth.RateLimitIdentifiers(h.cfg.Auth)
 	g.POST("/attachments.create", h.create).Bind(csrf, api.RateLimit(25, time.Minute, identify))
 	g.POST("/attachments.createFromUrl", h.createFromURL).Bind(csrf, api.RateLimit(25, time.Minute, identify))
@@ -125,6 +126,15 @@ func canonicalUUID(name string, v *string) error {
 	return nil
 }
 
+// optionalUUID reads an optional uuid. Unlike Body.OptionalUUID, null is
+// refused, as z.uuid().optional() does.
+func optionalUUID(b api.Body, key string) (string, error) {
+	if b.IsNull(key) {
+		return "", api.ValidationError("%s: Invalid input: expected string, received null", key)
+	}
+	return b.OptionalUUID(key)
+}
+
 // newAttachment is an attachment to create for actor.
 type newAttachment struct {
 	ID, Key, ContentType, DocumentID string
@@ -167,6 +177,7 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+
 	// As the pagination() middleware, the limit and offset are read before
 	// the body is validated.
 	b, err := api.ReadBody(e)
@@ -177,11 +188,13 @@ func (h *handlers) list(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	userID, err := b.OptionalUUID("userId")
+
+	// In AttachmentsListSchema's order, so the same error is reported.
+	documentID, err := optionalUUID(b, "documentId")
 	if err != nil {
 		return err
 	}
-	documentID, err := b.OptionalUUID("documentId")
+	userID, err := optionalUUID(b, "userId")
 	if err != nil {
 		return err
 	}

@@ -17,7 +17,14 @@ var testRateLimits = RateLimitConfig{Enabled: true, Requests: 1000, Window: time
 // rateLimitRequest runs a request to path through the handlers, and
 // returns its error and response.
 func rateLimitRequest(path, ip string, handlers ...*hook.Handler[*core.RequestEvent]) (error, *httptest.ResponseRecorder) {
+	return rateLimitRequestTo("", path, ip, handlers...)
+}
+
+// rateLimitRequestTo is rateLimitRequest for a request that the route
+// pattern serves.
+func rateLimitRequestTo(pattern, path, ip string, handlers ...*hook.Handler[*core.RequestEvent]) (error, *httptest.ResponseRecorder) {
 	r := httptest.NewRequest(http.MethodPost, path, nil)
+	r.Pattern = pattern
 	r.RemoteAddr = ip + ":1234"
 	w := httptest.NewRecorder()
 	e := &core.RequestEvent{Event: router.Event{Response: w, Request: r}}
@@ -49,14 +56,10 @@ func byKey(keys ...string) func(*core.RequestEvent) []string {
 }
 
 // Ports server/middlewares/rateLimiter.test.ts. The paths that have their
-// own limit are remembered for the process, so each case uses its own
-// paths. The identifiers (users, credentials and addresses) are tested
-// with auth.RateLimitIdentifiers.
+// own limit are registered with the default limit they are bound with, so
+// each case makes its own. The identifiers (users, credentials and
+// addresses) are tested with auth.RateLimitIdentifiers.
 func TestRateLimit(t *testing.T) {
-	// Start from no remembered routes, so that the test can run again in
-	// the same process (go test -count).
-	routeLimits.Clear()
-
 	routeLimit := func(cfg RateLimitConfig, requests int, path string) func() error {
 		h := routeRateLimit(cfg, requests, time.Hour, byKey("user"))
 		return func() error {
@@ -102,11 +105,18 @@ func TestRateLimit(t *testing.T) {
 	})
 
 	t.Run("registers one limiter for case and trailing slash variants of a path", func(t *testing.T) {
-		h := routeRateLimit(testRateLimits, 5, time.Hour, byKey("user"))
-		_, _ = rateLimitRequest("/API/Documents.Variants/", "192.168.1.1", h)
-		for _, variant := range []string{"/api/documents.variants", "/API/Documents.Variants", "/api/documents.variants/"} {
-			if _, ok := routeLimits.Load(normalizePath(variant)); !ok {
-				t.Errorf("no limit registered for %s", variant)
+		def := DefaultRateLimit(testRateLimits, func(*core.RequestEvent) []string { return []string{"user"} })
+		route := routeRateLimit(testRateLimits, 3, time.Hour, byKey("user"))
+		if err, _ := rateLimitRequest("/API/Documents.Variants/", "192.168.1.1", def, route); err != nil {
+			t.Fatal(err)
+		}
+
+		// The router answers the variants elsewhere, without the route's
+		// limit: the default limit charges them against the path's.
+		for i, variant := range []string{"/api/documents.variants", "/API/Documents.Variants", "/api/documents.variants/"} {
+			err, _ := rateLimitRequest(variant, "192.168.1.1", def)
+			if limited(err) != (i == 2) {
+				t.Fatalf("request %d to %s: %v", i, variant, err)
 			}
 		}
 	})
@@ -168,12 +178,12 @@ func TestRateLimit(t *testing.T) {
 
 		t.Run("prefixes the key with fullPath when a custom limiter is registered", func(t *testing.T) {
 			cfg := testRateLimits
-			cfg.Requests = 1
+			cfg.Requests = 2
 			def := DefaultRateLimit(cfg, func(*core.RequestEvent) []string { return []string{"user-abc"} })
 			route := routeRateLimit(cfg, 2, time.Hour, byKey("user-abc"))
 
-			// A route's limit is separate from the default one: the default
-			// allowance of one request is not used up by the route's.
+			// A route's limit is separate from the default one: only the
+			// request that registers it uses the default allowance.
 			for i := range 2 {
 				if err, _ := rateLimitRequest("/api/documents.export", "127.0.0.1", def, route); err != nil {
 					t.Fatalf("request %d: %v", i, err)
@@ -252,6 +262,60 @@ func TestRateLimit(t *testing.T) {
 			if limited(err) != (i == 2) {
 				t.Fatalf("request %d: %v", i, err)
 			}
+		}
+	})
+
+	// As in Node, a path's limiter counts every request to the path, such
+	// as POST subscriptions.delete once the GET link registered it, and
+	// the default limit does not let those through uncounted.
+	t.Run("charges the path's limit for requests that other routes serve", func(t *testing.T) {
+		def := DefaultRateLimit(testRateLimits, func(*core.RequestEvent) []string { return []string{"10.0.0.3"} })
+		route := routeRateLimit(testRateLimits, 3, time.Hour, byKey("10.0.0.3"))
+		if err, _ := rateLimitRequestTo("GET /api/shared.delete", "/api/shared.delete", "10.0.0.3", def, route); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 3 {
+			err, _ := rateLimitRequestTo("POST /api/shared.delete", "/api/shared.delete", "10.0.0.3", def)
+			if limited(err) != (i == 2) {
+				t.Fatalf("request %d: %v", i, err)
+			}
+		}
+	})
+
+	t.Run("shares a path's limit between the routes bound to it", func(t *testing.T) {
+		def := DefaultRateLimit(testRateLimits, func(*core.RequestEvent) []string { return []string{"user"} })
+		get := routeRateLimit(testRateLimits, 2, time.Hour, byKey("user"))
+		post := routeRateLimit(testRateLimits, 2, time.Hour, byKey("user"))
+		if err, _ := rateLimitRequest("/api/users.both", "10.0.0.4", def, get); err != nil {
+			t.Fatal(err)
+		}
+		if err, _ := rateLimitRequest("/api/users.both", "10.0.0.4", def, post); err != nil {
+			t.Fatal(err)
+		}
+		if err, _ := rateLimitRequest("/api/users.both", "10.0.0.4", def, post); !limited(err) {
+			t.Fatalf("expected the path's limit to be used up, got %v", err)
+		}
+	})
+
+	// A path of its own for each value of a wildcard would keep a limiter
+	// for every path a client makes up.
+	t.Run("does not register the paths of a route with wildcards", func(t *testing.T) {
+		cfg := testRateLimits
+		cfg.Requests = 2
+		def := DefaultRateLimit(cfg, func(*core.RequestEvent) []string { return []string{"10.0.0.5"} })
+		route := routeRateLimit(cfg, 1, time.Hour, byKey("10.0.0.5"))
+		pattern := "PUT /oauth/register/{clientId}"
+		if err, _ := rateLimitRequestTo(pattern, "/oauth/register/abc", "10.0.0.5", def, route); err != nil {
+			t.Fatal(err)
+		}
+
+		// The route's limit still counts the path's requests, and so does
+		// the default limit, which has no limiter for the path.
+		if err, _ := rateLimitRequestTo(pattern, "/oauth/register/abc", "10.0.0.5", def, route); !limited(err) {
+			t.Fatalf("expected the route's limit to be used up, got %v", err)
+		}
+		if err, _ := rateLimitRequest("/api/elsewhere", "10.0.0.5", def); !limited(err) {
+			t.Fatalf("expected the default allowance to be used, got %v", err)
 		}
 	})
 

@@ -524,6 +524,7 @@ func readUpdate(r *service.Request, b api.Body) (u update, err error) {
 	if u.reason, u.reasonSet, err = readReason(b, "deprecatedReason"); err != nil {
 		return u, err
 	}
+
 	// Like zod, which drops keys the schema does not know before the Node
 	// handler counts them, unknown keys leave a reason-only update one.
 	u.reasonOnly = u.reasonSet && !slices.ContainsFunc(updateFields, b.Has)
