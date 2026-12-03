@@ -151,7 +151,28 @@ func Parse(raw json.RawMessage, s Schema) ([]Node, error) {
 	if total > maxNodes {
 		return nil, api.ValidationError("filters: filters contain more than the maximum of %d conditions", maxNodes)
 	}
+
+	// Postgres refuses these when it runs the query, after every filter
+	// was validated.
+	now := time.Now().UTC()
+	for i := range nodes {
+		if !s.inRange(&nodes[i], now) {
+			return nil, api.ValidationError("Date value in request is out of range")
+		}
+	}
 	return nodes, nil
+}
+
+// inRange reports whether every relative date of n is InRange.
+func (s Schema) inRange(n *Node, now time.Time) bool {
+	if n.group {
+		return !slices.ContainsFunc(n.Filters, func(f Node) bool { return !s.inRange(&f, now) })
+	}
+	var value string
+	if s[n.Field].Kind != Date || json.Unmarshal(n.Value, &value) != nil || !isRelative(n.Operator, value) {
+		return true
+	}
+	return InRange(now, value)
 }
 
 // canonicalize rewrites the values of uuid fields in the lowercase form ids
@@ -325,10 +346,7 @@ func matchesKind(kind Kind, v any, operator string) bool {
 		if !ok {
 			return false
 		}
-		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
-			return true
-		}
-		return dateRe.MatchString(s) || dateTimeRe.MatchString(s)
+		return isRelative(operator, s) || dateRe.MatchString(s) || dateTimeRe.MatchString(s)
 	}
 	return false
 }
@@ -349,8 +367,35 @@ func IsDuration(s string) bool {
 }
 
 // FromDuration returns t moved by a signed ISO 8601 duration, like
-// dateFromDuration's now() ± interval.
+// dateFromDuration's now() ± interval. s must be a duration IsDuration
+// accepts; see InRange for the ones Postgres refuses.
 func FromDuration(t time.Time, s string) time.Time {
+	t, _ = fromDuration(t, s)
+	return t
+}
+
+// InRange reports whether Postgres can compute now() ± the duration from
+// t: an interval of at most 178 million years that lands on a timestamp
+// between 4713 BC and 294276 AD. Outline answers the others with "Date
+// value in request is out of range".
+func InRange(t time.Time, s string) bool {
+	_, ok := fromDuration(t, s)
+	return ok
+}
+
+const (
+	// maxDurationNumber bounds each number of a duration so the
+	// arithmetic cannot overflow; Postgres caps the seconds of an interval
+	// lower.
+	maxDurationNumber = 1_000_000_000_000
+	// maxIntervalYears is the longest interval Postgres stores.
+	maxIntervalYears = 178_000_000
+	// minYear and maxYear are the years of Postgres's timestamps, 4713 BC
+	// (year -4712) to 294276 AD.
+	minYear, maxYear = -4712, 294276
+)
+
+func fromDuration(t time.Time, s string) (time.Time, bool) {
 	sign := 1
 	if strings.HasPrefix(s, "-") {
 		sign, s = -1, s[1:]
@@ -363,11 +408,15 @@ func FromDuration(t time.Time, s string) time.Time {
 		case r == 'T':
 			inTime = true
 		case r >= '0' && r <= '9':
-			num = num*10 + int(r-'0')
+			if num = num*10 + int(r-'0'); num > maxDurationNumber {
+				return t, false
+			}
 		default:
 			n := sign * num
 			num = 0
 			switch {
+			case r == 'Y' && n/maxIntervalYears != 0, r == 'M' && !inTime && n/12/maxIntervalYears != 0:
+				return t, false
 			case r == 'Y':
 				t = t.AddDate(n, 0, 0)
 			case r == 'M' && !inTime:
@@ -377,15 +426,27 @@ func FromDuration(t time.Time, s string) time.Time {
 			case r == 'D':
 				t = t.AddDate(0, 0, n)
 			case r == 'H':
-				t = t.Add(time.Duration(n) * time.Hour)
+				t = addSeconds(t, n*3600)
 			case r == 'M':
-				t = t.Add(time.Duration(n) * time.Minute)
+				t = addSeconds(t, n*60)
 			case r == 'S':
-				t = t.Add(time.Duration(n) * time.Second)
+				t = addSeconds(t, n)
 			}
 		}
 	}
-	return t
+	return t, t.Year() >= minYear && t.Year() <= maxYear
+}
+
+// addSeconds adds whole days with AddDate, as a time.Duration overflows
+// past 292 years.
+func addSeconds(t time.Time, secs int) time.Time {
+	return t.AddDate(0, 0, secs/86400).Add(time.Duration(secs%86400) * time.Second)
+}
+
+// isRelative reports whether a date value is a duration from now, which
+// only the range operators take.
+func isRelative(operator, s string) bool {
+	return slices.Contains(rangeOperators, operator) && IsDuration(s)
 }
 
 // Combine is combineFilters: the list ANDed into one expression, or nil.
@@ -578,17 +639,29 @@ func (b *builder) scalar(kind Kind, operator string, v any) any {
 		return 0
 	case Date:
 		s := v.(string)
-		if slices.Contains(rangeOperators, operator) && IsDuration(s) {
-			dt, _ := types.ParseDateTime(FromDuration(b.now, s))
-			return dt.String()
+		if isRelative(operator, s) {
+			return storedDate(FromDuration(b.now, s))
 		}
 		if t, ok := parseDate(s); ok {
-			dt, _ := types.ParseDateTime(t)
-			return dt.String()
+			return storedDate(t)
 		}
 		return s
 	}
 	return v
+}
+
+// storedDate is t in PocketBase's datetime format. Stored dates compare as
+// text, so a date outside years 1 to 9999, which Postgres would compare,
+// is clamped to the first or last one: it matches the same rows.
+func storedDate(t time.Time) string {
+	switch {
+	case t.Year() < 1:
+		t = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	case t.Year() > 9999:
+		t = time.Date(9999, 12, 31, 23, 59, 59, 999e6, time.UTC)
+	}
+	dt, _ := types.ParseDateTime(t)
+	return dt.String()
 }
 
 // ParseISODate parses a value that z.iso.date() or
