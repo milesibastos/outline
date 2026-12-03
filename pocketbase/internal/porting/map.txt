@@ -103,7 +103,7 @@ ported  server/utils/indexing.ts                    pocketbase/internal/collecti
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
 ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/documents/search.go
 dropped server/utils/SearchProviderManager.ts       # one search implementation (FTS5)
-partial server/utils/permissions.ts                 pocketbase/internal/policy
+ported  server/utils/permissions.ts                 pocketbase/internal/policy/permissions.go # canUserAccessDocument is policy.CanReadDocument
 ported  server/utils/ZipHelper.ts                   pocketbase/internal/files pocketbase/internal/imports/zip.go # writing is files.Archive, reading for imports is in internal/imports
 ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model

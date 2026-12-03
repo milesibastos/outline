@@ -24,6 +24,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -450,6 +451,9 @@ func TestFirstSignInCreatesWorkspaceAndSession(t *testing.T) {
 	team, err := e.app.FindRecordById("teams", user.GetString("teamId"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if policy.TeamPreference(team, "membersCanInvite") != true || team.GetDateTime("lastActiveAt").IsZero() {
+		t.Fatalf("expected Team.setPreferences on the new workspace: %s, lastActiveAt %v", team.GetString("preferences"), team.GetDateTime("lastActiveAt"))
 	}
 	if !team.GetBool("passkeysEnabled") || len(user.GetString("jwtSecret")) != 128 || user.GetString("language") != "en_US" {
 		t.Fatalf("unexpected defaults: passkeysEnabled=%v jwtSecret=%d language=%q",
