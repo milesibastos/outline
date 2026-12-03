@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -52,10 +52,6 @@ var b64 = base64.RawURLEncoding
 // errCounterNotIncreased refuses an assertion whose signature counter did
 // not increase, which can mean the authenticator was cloned.
 var errCounterNotIncreased = errors.New("the signature counter did not increase")
-
-// urlLike matches text that looks like a URL, as containsUrl in
-// shared/utils/urls.ts, which the Node server's UserPasskey name refuses.
-var urlLike = regexp.MustCompile(`(www\.|file:|http:|https:)\S+\w`)
 
 // challenges keeps each WebAuthn ceremony between its options and verify
 // requests, as the Node server keeps the challenge in Redis. The server is
@@ -403,7 +399,7 @@ func (h *handlers) passkeyVerifyAuthentication(e *core.RequestEvent) error {
 			e.App.Logger().Warn("Passkey authentication failed", "passkeyId", passkey.Id, "error", errCounterNotIncreased)
 			return failed
 		}
-		account, err = signInUser(tx, user, team, e.RealIP(), "passkeys", false)
+		account, err = signInUser(tx, h.cfg, publisherOf(h.queue), user, team, e.RealIP(), "passkeys", false)
 		return err
 	})
 	if err != nil {
@@ -558,7 +554,7 @@ func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
 	if n := len([]rune(body.Name)); n < 1 || n > 255 {
 		return api.ValidationError("name: must be between 1 and 255 characters")
 	}
-	if urlLike.MatchString(body.Name) {
+	if urls.ContainsURL(body.Name) {
 		return api.ValidationError("name: must not contain a URL")
 	}
 	var passkey *core.Record
