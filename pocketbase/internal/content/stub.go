@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -31,9 +32,10 @@ type Stub struct {
 }
 
 type node struct {
-	Type    string `json:"type"`
-	Text    string `json:"text,omitempty"`
-	Content []node `json:"content,omitempty"`
+	Type    string         `json:"type"`
+	Text    string         `json:"text,omitempty"`
+	Attrs   map[string]any `json:"attrs,omitempty"`
+	Content []node         `json:"content,omitempty"`
 }
 
 func (s *Stub) MarkdownToProsemirror(_ context.Context, markdown string) (Data, error) {
@@ -138,6 +140,62 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 		content = s.ImportContent
 	}
 	return &ConvertedImport{Content: content, Title: title}, nil
+}
+
+// ConvertDocument reads the file as markdown, as ConvertImport does, but
+// with no title unless the first line is a heading and extractTitle is set.
+// Mention markdown, @[label](mention://<id>/document/<modelId>), becomes a
+// mention node and image markdown an image node, so that importers' links
+// and files can be followed.
+func (s *Stub) ConvertDocument(ctx context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error) {
+	if s.ImportError != nil {
+		return nil, s.ImportError
+	}
+	text, title := string(f.Data), ""
+	if heading, rest, _ := strings.Cut(text, "\n"); extractTitle && strings.HasPrefix(heading, "# ") {
+		title, text = strings.TrimPrefix(heading, "# "), rest
+	}
+	doc := map[string]any{"type": "doc"}
+	var paragraphs []any
+	for _, p := range strings.Split(strings.TrimSpace(text), "\n\n") {
+		para := map[string]any{"type": "paragraph"}
+		if p = strings.TrimSpace(p); p != "" {
+			para["content"] = stubInline(p)
+		}
+		paragraphs = append(paragraphs, para)
+	}
+	doc["content"] = paragraphs
+	content, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return &ConvertedImport{Content: content, Title: title}, nil
+}
+
+// stubInlineNode is mention or image markdown.
+var stubInlineNode = regexp.MustCompile(`@\[([^\]]*)\]\(mention://([^/)]+)/(\w+)/([^)]+)\)|!\[([^\]]*)\]\(([^)\s]+)\)`)
+
+// stubInline is text with its mention and image markdown as nodes.
+func stubInline(text string) []any {
+	var out []any
+	last := 0
+	for _, m := range stubInlineNode.FindAllStringSubmatchIndex(text, -1) {
+		if m[0] > last {
+			out = append(out, map[string]any{"type": "text", "text": text[last:m[0]]})
+		}
+		if m[2] >= 0 {
+			out = append(out, map[string]any{"type": "mention", "attrs": map[string]any{
+				"id": text[m[4]:m[5]], "type": text[m[6]:m[7]], "modelId": text[m[8]:m[9]], "label": text[m[2]:m[3]],
+			}})
+		} else {
+			out = append(out, map[string]any{"type": "image", "attrs": map[string]any{"alt": text[m[10]:m[11]], "src": text[m[12]:m[13]]}})
+		}
+		last = m[1]
+	}
+	if last < len(text) {
+		out = append(out, map[string]any{"type": "text", "text": text[last:]})
+	}
+	return out
 }
 
 // SerializeImport returns the text of content and its stub state.
@@ -253,8 +311,20 @@ func plainText(content Data) (string, error) {
 }
 
 func nodeText(n node) string {
-	if n.Type == "text" {
+	switch n.Type {
+	case "text":
 		return n.Text
+	case "image":
+		alt, _ := n.Attrs["alt"].(string)
+		src, _ := n.Attrs["src"].(string)
+		return "![" + alt + "](" + src + ")"
+	case "mention":
+		label, _ := n.Attrs["label"].(string)
+		modelID, _ := n.Attrs["modelId"].(string)
+		if n.Attrs["type"] == "collection" {
+			return "[" + label + "](/collection/" + modelID + ")"
+		}
+		return "[" + label + "](/doc/" + modelID + ")"
 	}
 	var b strings.Builder
 	for _, c := range n.Content {

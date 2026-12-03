@@ -242,3 +242,26 @@ func TestDownloadable(t *testing.T) {
 		}
 	}
 }
+
+func TestDeserializeFilename(t *testing.T) {
+	for _, name := range []string{"a/b: c?", "100% done.", "plain"} {
+		if got := DeserializeFilename(SerializeFilename(name)); got != name {
+			t.Errorf("round trip of %q = %q", name, got)
+		}
+	}
+	if got := DeserializeFilename("a%2fb%41"); got != "a/b%41" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestContentTypeByName(t *testing.T) {
+	for name, want := range map[string]string{
+		"pic.PNG": "image/png", "photo.jpg": "image/jpeg", "doc.pdf": "application/pdf",
+		"notes.md": "text/markdown", "data.xml": "application/xml", "noext": "application/octet-stream",
+		"weird.zzzz": "application/octet-stream",
+	} {
+		if got := ContentTypeByName(name); got != want {
+			t.Errorf("ContentTypeByName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

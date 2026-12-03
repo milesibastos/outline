@@ -62,7 +62,7 @@ storage, search and collaboration follow.
   - internal/imports/: the imports.* endpoints, the Import model's rule
     of one running import per workspace, and the processor and tasks that
     read an import's source a few pages at a time and save it (JSON
-    exports so far).
+    exports, and zips of markdown files or OKF exports).
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and

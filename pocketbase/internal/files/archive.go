@@ -95,6 +95,36 @@ func Extension(contentType string) string {
 	return ""
 }
 
+// contentTypes are the content types mime-types gives the extensions of
+// commonExtensions where two types share one, and other common extensions.
+var contentTypes = map[string]string{
+	".xml": "application/xml", ".ico": "image/vnd.microsoft.icon", ".m4a": "audio/mp4",
+	".wav": "audio/wav", ".rar": "application/vnd.rar", ".rtf": "application/rtf",
+	".jpg": "image/jpeg", ".jpe": "image/jpeg", ".tiff": "image/tiff", ".htm": "text/html",
+	".markdown": "text/markdown", ".mp3": "audio/mpeg", ".mpg": "video/mpeg", ".ogg": "audio/ogg",
+}
+
+func init() {
+	for t, ext := range commonExtensions {
+		if _, ok := contentTypes[ext]; !ok {
+			contentTypes[ext] = t
+		}
+	}
+}
+
+// ContentTypeByName is mime.lookup on a file name: the content type of its
+// extension, or "application/octet-stream" when it has no known one.
+func ContentTypeByName(name string) string {
+	ext := strings.ToLower(path.Ext(name))
+	if t, ok := contentTypes[ext]; ok {
+		return t
+	}
+	if t, _, err := mime.ParseMediaType(mime.TypeByExtension(ext)); err == nil {
+		return t
+	}
+	return "application/octet-stream"
+}
+
 // compressed reports whether files of the content type are compressed
 // already, so that deflating them again gains nothing.
 func compressed(contentType string) bool {
