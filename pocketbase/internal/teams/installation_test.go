@@ -97,11 +97,20 @@ func TestInstallationInfo(t *testing.T) {
 		t.Fatalf("unexpected info %v", res.JSON)
 	}
 
-	// Without Docker Hub the version is unknown.
-	defer teams.SetDockerHubTags("http://127.0.0.1:1/tags")()
-	data = f.as(t, f.member).Post("/api/installation.info", nil).Expect(t, http.StatusOK).Data()
-	if data["latestVersion"] != teams.Version || data["versionsBehind"] != float64(-1) {
-		t.Fatalf("unexpected fallback %v", data)
+	// Without Docker Hub, or with an answer that is not JSON, the version is
+	// unknown (getInstallationInfo.test.ts: "should return fallback values
+	// when Docker Hub is unreachable" and "when response is not JSON").
+	notJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("Not JSON"))
+	}))
+	defer notJSON.Close()
+	for _, tags := range []string{"http://127.0.0.1:1/tags", notJSON.URL} {
+		restore := teams.SetDockerHubTags(tags)
+		data = f.as(t, f.member).Post("/api/installation.info", nil).Expect(t, http.StatusOK).Data()
+		restore()
+		if data["latestVersion"] != teams.Version || data["versionsBehind"] != float64(-1) {
+			t.Fatalf("unexpected fallback from %s: %v", tags, data)
+		}
 	}
 }
 

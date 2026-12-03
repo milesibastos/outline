@@ -51,6 +51,45 @@ func TestImageSources(t *testing.T) {
 	}
 }
 
+// Ports server/utils/parseImages.test.ts. Go reads the images of the
+// ProseMirror data, which the sidecar parses from the Markdown of each case.
+func TestImageSourcesParseImages(t *testing.T) {
+	image := func(alt string) string {
+		return `{"type":"image","attrs":{"src":"/attachments/image.png","alt":"` + alt + `"}}`
+	}
+	heading := `{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Header"}]}`
+	link := func(href string) string {
+		return `{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":"` + href + `"}}]}]}`
+	}
+	item := func(inner string) string {
+		return `{"type":"bullet_list","content":[{"type":"list_item","content":[` + inner + `]}]}`
+	}
+	cases := []struct {
+		name string
+		doc  string
+		want []content.ImageSource
+	}{
+		{"should not return non images", heading, nil},
+		{"should return an array of images", heading + `,{"type":"paragraph","content":[` + image("internal") + `]}`,
+			[]content.ImageSource{{URL: "/attachments/image.png", Name: "internal"}}},
+		{"should return deeply nested images",
+			heading + "," + item(`{"type":"paragraph","content":[{"type":"text","text":"one"}]},`+
+				item(`{"type":"paragraph","content":[{"type":"text","text":"two"}]},`+
+					item(`{"type":"paragraph","content":[{"type":"text","text":"three "},`+image("oh my")+`]}`))),
+			[]content.ImageSource{{URL: "/attachments/image.png", Name: "oh my"}}},
+		{"should not return non document links", link("http://www.google.com"), nil},
+		{"should not return non document relative links", link("/developers"), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := content.ImageSources(content.Data(`{"type":"doc","content":[` + c.doc + `]}`))
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestSignAttachmentURLs(t *testing.T) {
 	const id = "0b4f1c1e-0000-4000-8000-0000000000a1"
 	const other = "0b4f1c1e-0000-4000-8000-0000000000a2"
