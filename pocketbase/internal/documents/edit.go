@@ -417,7 +417,8 @@ type textAsSentKey struct{}
 // sent, as documentCreator does: the text preprocessing that only the Node
 // route does (convertBareUrlsToEmbedMarkdown, and replaceImagesWithAttachments
 // once ported) is skipped. The MCP create_document tool sets it, as the Node
-// tool calls documentCreator directly.
+// tool calls documentCreator directly, and so do the onboarding guides, which
+// Node saves with Document.createWithCtx.
 func WithTextAsSent(ctx context.Context) context.Context {
 	return context.WithValue(ctx, textAsSentKey{}, true)
 }

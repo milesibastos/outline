@@ -30,8 +30,8 @@ func TestCreate(t *testing.T) {
 		t.Fatalf("unexpected stored draft %v", draft.PublicExport())
 	}
 
-	// The route makes a line holding only a video URL a link, which becomes
-	// an embed (convertBareUrlsToEmbedMarkdown); other URLs stay.
+	// The route makes a line holding only a video URL a link
+	// (convertBareUrlsToEmbedMarkdown); other URLs stay.
 	const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 	data = member.Post("/api/documents.create", map[string]any{"title": "Video", "text": "Watch:\n\n" + video + "\n\nhttps://example.com/page"}).Expect(t, http.StatusOK).Data()
 	if want := "Watch:\n\n[" + video + "](" + video + ")\n\nhttps://example.com/page"; data["text"] != want {

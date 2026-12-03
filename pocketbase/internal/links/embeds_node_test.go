@@ -24,8 +24,8 @@ func TestConvertBareURLsToEmbedMarkdown(t *testing.T) {
 		{"should not convert URLs that have link text", "[Watch this video](https://www.example.com/embed)", "[Watch this video](https://www.example.com/embed)"},
 		{"should not convert URLs that are part of other text on the same line", "Check out https://www.example.com/embed video", "Check out https://www.example.com/embed video"},
 		{"should handle multiple lines with mixed content",
-			strings.Join([]string{"Here is some text.", youtube, "And some more text.", "https://example.com/not-an-embed", vimeo}, "\n"),
-			strings.Join([]string{"Here is some text.", link(youtube), "And some more text.", "https://example.com/not-an-embed", link(vimeo)}, "\n")},
+			strings.Join([]string{"Here is some text.", youtube, "And some more text.", "https://example.com/not-an-embed", vimeo}, "\n\n"),
+			strings.Join([]string{"Here is some text.", link(youtube), "And some more text.", "https://example.com/not-an-embed", link(vimeo)}, "\n\n")},
 		{"should preserve leading whitespace", "  " + youtube, "  " + link(youtube)},
 		{"should handle empty string", "", ""},
 		{"should handle text with no URLs", "This is just regular text with no URLs.", "This is just regular text with no URLs."},
@@ -34,6 +34,7 @@ func TestConvertBareURLsToEmbedMarkdown(t *testing.T) {
 		{"should convert Figma URLs", "https://www.figma.com/file/abcdefghij1234567890AB/Design-File", link("https://www.figma.com/file/abcdefghij1234567890AB/Design-File")},
 		{"should handle trailing whitespace on lines", youtube + "   ", link(youtube)},
 		{"should not convert URLs with text before them", "Video: " + youtube, "Video: " + youtube},
+
 		// Go only: lines are trimmed as JavaScript trims, so a BOM is space and
 		// U+0085 is not.
 		{"trims JavaScript whitespace", "\ufeff" + youtube + "\n" + youtube + "\u0085", "\ufeff" + link(youtube) + "\n" + youtube + "\u0085"},

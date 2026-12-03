@@ -261,7 +261,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections # collections.test.ts is the *_node_test.go files
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not copy images in the text to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it; skip it under documents.WithTextAsSent, as the MCP tool does)
+partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not copy images in the text to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it; skip it under documents.WithTextAsSent, as the MCP tool and the onboarding guides do)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list searches with SQLite LIKE (ASCII-only case folding, no unaccent); the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups

@@ -152,9 +152,10 @@ func matchingEmbed(url string) string {
 }
 
 // ConvertBareEmbedURLs is convertBareUrlsToEmbedMarkdown: each line that is
-// only the URL of a known embed becomes the link [url](url), which the
-// Markdown parser turns into the embed. The generic iframe embed, which
-// matches any URL, is not one (matchOnInput: false).
+// only the URL of a known embed becomes the link [url](url). The generic
+// iframe embed, which matches any URL, is not one (matchOnInput: false). As
+// in Node, the Markdown parser keeps the line a link: no rule makes embed
+// nodes from Markdown (see shared/editor/nodes/Embed.test.ts).
 func ConvertBareEmbedURLs(text string) string {
 	if !strings.Contains(text, "://") {
 		return text
@@ -170,8 +171,11 @@ func ConvertBareEmbedURLs(text string) string {
 
 // isBareURL is bareUrlPattern (/^https?:\/\/\S+$/) on a trimmed line.
 func isBareURL(s string) bool {
-	return (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) &&
-		!strings.ContainsFunc(s, urls.IsJSSpace)
+	rest, ok := strings.CutPrefix(s, "https://")
+	if !ok {
+		rest, ok = strings.CutPrefix(s, "http://")
+	}
+	return ok && rest != "" && !strings.ContainsFunc(rest, urls.IsJSSpace)
 }
 
 // embedCheck is EmbedCheckResult.
