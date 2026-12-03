@@ -595,13 +595,9 @@ are templates queued as EmailTask jobs; see the package doc.
 
 Dockerfile builds one image from the repository root with the Go server, the
 web app (yarn build) and the collaboration sidecar with its production
-dependencies:
-
-	docker build -f pocketbase/Dockerfile -t outline-pocketbase .
-
-docker-compose.yml runs it as two services, outline (the Go server, the
-image's default command) and sidecar (node build/server/sidecar/index.js),
-with no Postgres or Redis:
+dependencies. docker-compose.yml runs it as two services, outline (the Go
+server, the image's default command) and sidecar (node
+build/server/sidecar/index.js), with no Postgres or Redis:
 
 	cd pocketbase && cp .env.sample .env    # then fill it in
 	docker compose up -d --build
@@ -610,18 +606,17 @@ What the deploy needs to know:
 
   - Settings are the Node server's variable names, read from .env: URL,
     SECRET_KEY, SIDECAR_SECRET, a sign-in provider or SMTP, and the
-    optional ones in the sections above. DATABASE_URL, REDIS_URL and
-    FILE_STORAGE are not read. S3 storage, like the other PocketBase
-    settings, is set in the dashboard at /_/.
-  - The Go server listens on PORT (3000). The sidecar is only on the
-    compose network: the Go server proxies /collaboration to it at
-    SIDECAR_URL. A reverse proxy in front of Outline must pass WebSocket
-    upgrades for /collaboration and must not buffer /api/realtime (SSE).
-  - Everything the server keeps is in the outline-data volume
-    (/var/lib/outline/data): data.db and auxiliary.db (SQLite) and
-    storage/ (files, when stored locally). Back it up with PocketBase's
-    backups (dashboard, or its backup API) or by copying the volume while
-    the server is stopped.
+    optional ones in the sections above. S3 storage, like the other
+    PocketBase settings, is set in the dashboard at /_/.
+  - The Go server listens on port 3000. The sidecar is only on the compose
+    network: the Go server proxies /collaboration to it at SIDECAR_URL. A
+    reverse proxy in front of Outline must pass WebSocket upgrades for
+    /collaboration and must not buffer /api/realtime (SSE).
+  - Everything the server keeps is in the outline-data volume, PocketBase's
+    pb_data next to the binary (/opt/outline/pb_data): data.db and
+    auxiliary.db (SQLite) and storage/ (files, when stored locally). Back it
+    up with PocketBase's backups (dashboard, or its backup API) or by
+    copying the volume while the server is stopped.
   - Run one replica of each service: one process owns the SQLite database,
     and the sidecar keeps a document's editors in memory.
   - Moving from the Node server: stop it, then run import-postgres (see
@@ -629,15 +624,13 @@ What the deploy needs to know:
     DSN and, for local storage, its files mounted for --files-dir, before the
     first start.
 
-A superuser opens PocketBase's dashboard at /_/. Create one with:
+The binary is on the image's PATH and finds pb_data itself, so commands run
+in the container need no --dir. A superuser opens the dashboard at /_/:
 
-	docker compose exec outline outline-pocketbase superuser upsert \
-	  EMAIL PASSWORD --dir=/var/lib/outline/data
+	docker compose exec outline outline-pocketbase superuser upsert EMAIL PASSWORD
 
-The image runs as uid 1001 and has a health check on /api/health. The
-PocketBase workflow (.github/workflows/pocketbase.yml) builds, vets and tests
-the Go server, runs the sidecar's tests without a database, and builds the
-image and starts it with docker compose.
+The PocketBase workflow (.github/workflows/pocketbase.yml) checks the Go
+server, the sidecar without a database and the image under docker compose.
 
 # Importing from Postgres
 

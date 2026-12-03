@@ -2,6 +2,8 @@ package mail
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -55,5 +57,30 @@ func TestTemplatesAreRegistered(t *testing.T) {
 	m := New(Config{}, nil)
 	if err := m.perform(context.Background(), nil, taskProps{TemplateName: "NoSuchEmail"}); err == nil {
 		t.Fatal("expected an error for an unknown template")
+	}
+}
+
+func TestFindLocalesDirUnderWebRoot(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WEB_ROOT", root)
+	if got := findLocalesDir(); got != "" {
+		t.Fatalf("no locales: got %q", got)
+	}
+
+	src := filepath.Join(root, "shared", "i18n", "locales")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findLocalesDir(); got != src {
+		t.Fatalf("sources: got %q, want %q", got, src)
+	}
+
+	// The build's copy wins, as in internal/web.
+	build := filepath.Join(root, "build", "shared", "i18n", "locales")
+	if err := os.MkdirAll(build, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findLocalesDir(); got != build {
+		t.Fatalf("build: got %q, want %q", got, build)
 	}
 }

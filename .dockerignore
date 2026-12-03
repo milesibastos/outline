@@ -27,4 +27,4 @@ node_modules
 **/test/fixtures
 pocketbase/pb_data
 pocketbase/outline-pocketbase
-pocketbase/.env
+**/.env

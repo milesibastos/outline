@@ -25,7 +25,7 @@ import (
 func Register(app core.App, q *jobs.Queue) {
 	cfg := ConfigFromEnv()
 	if cfg.LocalesDir == "" {
-		app.Logger().Warn("shared/i18n/locales not found from the working directory: emails will be in English")
+		app.Logger().Warn("shared/i18n/locales not found in WEB_ROOT or the working directory: emails will be in English")
 	}
 	app.Store().Set(storeKey, New(cfg, q))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {

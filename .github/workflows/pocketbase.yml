@@ -7,17 +7,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - "pocketbase/**"
-      - "server/**"
-      - "shared/**"
-      - "app/**"
-      - "plugins/**"
-      - "public/**"
-      - "package.json"
-      - "yarn.lock"
-      - ".dockerignore"
-      - ".github/workflows/pocketbase.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,9 +42,7 @@ jobs:
       - uses: ./.github/actions/install
       # No Postgres or Redis here: the tests also check that nothing the
       # sidecar imports needs them.
-      - run: yarn vitest run --project server-sidecar
-        env:
-          TZ: UTC
+      - run: yarn test --project server-sidecar
 
   image:
     runs-on: ubuntu-latest
@@ -68,8 +55,8 @@ jobs:
           file: pocketbase/Dockerfile
           tags: outline-pocketbase
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=pocketbase
+          cache-to: type=gha,scope=pocketbase,mode=max
       - name: Smoke test with docker compose
         working-directory: pocketbase
         run: |
