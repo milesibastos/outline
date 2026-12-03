@@ -102,8 +102,8 @@ func TestSSLCertificate(t *testing.T) {
 		}
 	})
 
-	t.Run("ignores SSL_CERT_FILE, OpenSSL's CA bundle", func(t *testing.T) {
-		for _, name := range []string{"SSL_CERT", "SSL_KEY"} {
+	t.Run("ignores a PEM SSL_CERT_FILE, OpenSSL's CA bundle", func(t *testing.T) {
+		for _, name := range []string{"SSL_CERT", "SSL_KEY", "SSL_KEY_FILE"} {
 			t.Setenv(name, "")
 			os.Unsetenv(name)
 		}
@@ -120,6 +120,21 @@ func TestSSLCertificate(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(root, "private.key"), key, 0o600)
 		_ = os.WriteFile(filepath.Join(root, "public.cert"), cert, 0o600)
 		if c, err := SSLCertificate(root, env.Get); err != nil || c == nil {
+			t.Fatalf("got %v, %v", c, err)
+		}
+	})
+
+	t.Run("from base64 SSL_KEY_FILE and SSL_CERT_FILE secrets", func(t *testing.T) {
+		for _, name := range []string{"SSL_CERT", "SSL_KEY"} {
+			t.Setenv(name, "")
+			os.Unsetenv(name)
+		}
+		secrets := t.TempDir()
+		_ = os.WriteFile(filepath.Join(secrets, "ssl_key"), []byte(b64(key)+"\n"), 0o600)
+		_ = os.WriteFile(filepath.Join(secrets, "ssl_cert"), []byte(b64(cert)+"\n"), 0o600)
+		t.Setenv("SSL_KEY_FILE", filepath.Join(secrets, "ssl_key"))
+		t.Setenv("SSL_CERT_FILE", filepath.Join(secrets, "ssl_cert"))
+		if c, err := SSLCertificate(t.TempDir(), env.Get); err != nil || c == nil {
 			t.Fatalf("got %v, %v", c, err)
 		}
 	})

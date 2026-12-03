@@ -70,8 +70,14 @@ func TestFileSecrets(t *testing.T) {
 	t.Run("should not read SSL_CERT from OpenSSL's SSL_CERT_FILE", func(t *testing.T) {
 		t.Setenv("SSL_CERT", "")
 		os.Unsetenv("SSL_CERT")
-		t.Setenv("SSL_CERT_FILE", secret("ca-bundle", "-----BEGIN CERTIFICATE-----"))
+		t.Setenv("SSL_CERT_FILE", secret("ca-bundle", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
 		expect(t, "SSL_CERT", "", false)
+	})
+	t.Run("should read a base64 SSL_CERT from SSL_CERT_FILE", func(t *testing.T) {
+		t.Setenv("SSL_CERT", "")
+		os.Unsetenv("SSL_CERT")
+		t.Setenv("SSL_CERT_FILE", secret("ssl-cert", "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t\n"))
+		expect(t, "SSL_CERT", "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t", true)
 	})
 	t.Run("should cache the resolved value on the underlying record", func(t *testing.T) {
 		path := secret("cache", "first-value")

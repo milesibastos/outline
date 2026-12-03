@@ -9,10 +9,11 @@
 // such as the AWS SDK's AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE, keeps
 // pointing at a file that may change.
 //
-// SSL_CERT is never read from a file: SSL_CERT_FILE is the CA bundle that
-// OpenSSL and Go's crypto/x509 read, which many images and proxies set, not
-// the server's base64 certificate. The certificate files in the root
-// directory (internal/web/ssl.go) serve HTTPS from files.
+// SSL_CERT_FILE is also the CA bundle that OpenSSL and Go's crypto/x509
+// read, which many images and proxies set. A CA bundle is PEM, while SSL_CERT
+// is base64 and has no dashes, so an SSL_CERT_FILE that holds PEM is left to
+// those programs and SSL_CERT stays unset. A base64 SSL_CERT_FILE secret
+// still sets SSL_CERT.
 //
 // Read every variable through Get or Lookup rather than os.Getenv.
 package env
@@ -33,9 +34,10 @@ func Get(name string) string {
 
 // Lookup is the value of the variable, or of its file secret, and whether
 // either is set, as os.LookupEnv. A variable set to "" is set: its file is
-// not read.
+// not read. A PEM SSL_CERT_FILE is not read as SSL_CERT (see the package
+// doc).
 func Lookup(name string) (string, bool) {
-	if v, ok := os.LookupEnv(name); ok || name == "" || strings.HasSuffix(name, "_FILE") || notFromFiles[name] {
+	if v, ok := os.LookupEnv(name); ok || name == "" || strings.HasSuffix(name, "_FILE") {
 		return v, ok
 	}
 	path := os.Getenv(name + "_FILE")
@@ -62,6 +64,10 @@ func Lookup(name string) (string, bool) {
 		return "", false
 	}
 	v := strings.TrimFunc(string(raw), isJSSpace)
+	if caBundles[name] && strings.Contains(v, "-----BEGIN") {
+		failed[key] = true
+		return "", false
+	}
 	if err := os.Setenv(name, v); err != nil {
 		return "", false
 	}
@@ -69,16 +75,16 @@ func Lookup(name string) (string, bool) {
 }
 
 var (
-	// notFromFiles are the variables whose <NAME>_FILE belongs to another
-	// program.
-	notFromFiles = map[string]bool{"SSL_CERT": true}
+	// caBundles are the variables whose <NAME>_FILE is also another
+	// program's CA bundle: a file that holds PEM is that program's.
+	caBundles = map[string]bool{"SSL_CERT": true}
 
 	// mu serializes the reads of file secrets, so that a secret's file is
 	// read once.
 	mu sync.Mutex
 
 	// failed holds the variables, with their paths, whose file could not be
-	// read.
+	// read or is another program's.
 	failed = map[string]bool{}
 )
 
