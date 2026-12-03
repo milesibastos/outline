@@ -15,6 +15,7 @@ import (
 
 // TestNodeInfo ports describe("#collections.info").
 func TestNodeInfo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should return archivedBy for archived collections", func(t *testing.T) {
@@ -73,57 +74,53 @@ func TestNodeInfo(t *testing.T) {
 
 // TestNodeCreate ports describe("#collections.create").
 func TestNodeCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
-	create := func(t *testing.T, c *testutil.Client, body map[string]any) testutil.Response {
-		t.Helper()
-		return c.Post("/api/collections.create", body)
-	}
 
 	t.Run("should require authentication", func(t *testing.T) {
 		e.expectUnauthenticated(t, "/api/collections.create")
 	})
 
 	t.Run("should create collection", func(t *testing.T) {
-		res := create(t, e.as(t, e.user(t, nil, "member")), map[string]any{"name": "Test"}).Expect(t, http.StatusOK)
+		res := e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test"}).Expect(t, http.StatusOK)
 		data := res.Data()
 		sort, _ := data["sort"].(map[string]any)
 		if !truthy(data["id"]) || data["name"] != "Test" || sort["field"] != "index" || sort["direction"] != "asc" || data["permission"] != nil {
 			t.Fatalf("created %v", data)
 		}
-		if len(res.JSON["policies"].([]any)) != 1 || !truthy(abilities(t, res, 0)["read"]) {
-			t.Fatalf("policies %v", res.JSON["policies"])
-		}
+		expectPolicies(t, res, 1, "read")
 	})
 
 	t.Run("should error when index is invalid", func(t *testing.T) {
-		create(t, e.as(t, e.user(t, nil, "member")), map[string]any{"name": "Test", "index": "يونيكود"}).Expect(t, http.StatusBadRequest)
+		e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test", "index": "يونيكود"}).Expect(t, http.StatusBadRequest)
 	})
 
 	t.Run("rejects providing both description and data", func(t *testing.T) {
-		create(t, e.as(t, e.user(t, nil, "member")), map[string]any{
+		e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{
 			"name": "Test", "description": "Test",
-			"data": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Test"}}}}},
+			"data": testDoc,
 		}).Expect(t, http.StatusBadRequest)
 	})
 
 	t.Run("should allow setting sharing to false", func(t *testing.T) {
-		data := create(t, e.as(t, e.user(t, nil, "member")), map[string]any{"name": "Test", "sharing": false}).Expect(t, http.StatusOK).Data()
+		data := e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test", "sharing": false}).Expect(t, http.StatusOK).Data()
 		if !truthy(data["id"]) || data["sharing"] != false {
 			t.Fatalf("created %v", data)
 		}
 	})
 
 	t.Run("should return correct policies with private collection", func(t *testing.T) {
-		res := create(t, e.as(t, e.user(t, nil, "member")), map[string]any{"name": "Test", "permission": nil}).Expect(t, http.StatusOK)
-		if res.Data()["permission"] != nil || len(res.JSON["policies"].([]any)) != 1 || !truthy(abilities(t, res, 0)["read"]) {
-			t.Fatalf("created %v with %v", res.Data(), res.JSON["policies"])
+		res := e.as(t, e.user(t, nil, "member")).Post("/api/collections.create", map[string]any{"name": "Test", "permission": nil}).Expect(t, http.StatusOK)
+		if res.Data()["permission"] != nil {
+			t.Fatalf("created %v", res.Data())
 		}
+		expectPolicies(t, res, 1, "read")
 	})
 
 	t.Run("should ensure unique index across the team", func(t *testing.T) {
 		team := e.team(t, nil)
-		a := create(t, e.as(t, e.user(t, team, "admin")), map[string]any{"name": "Test A"}).Expect(t, http.StatusOK).Data()
-		b := create(t, e.as(t, e.user(t, team, "admin")), map[string]any{"name": "Test B"}).Expect(t, http.StatusOK).Data()
+		a := e.as(t, e.user(t, team, "admin")).Post("/api/collections.create", map[string]any{"name": "Test A"}).Expect(t, http.StatusOK).Data()
+		b := e.as(t, e.user(t, team, "admin")).Post("/api/collections.create", map[string]any{"name": "Test B"}).Expect(t, http.StatusOK).Data()
 		if a["index"] == b["index"] {
 			t.Fatalf("both collections have index %v", a["index"])
 		}
@@ -131,8 +128,8 @@ func TestNodeCreate(t *testing.T) {
 
 	t.Run("if index collision, should updated index of other collection", func(t *testing.T) {
 		client := e.as(t, e.user(t, nil, "member"))
-		create(t, client, map[string]any{"name": "A", "sharing": false, "index": "a"}).Expect(t, http.StatusOK)
-		data := create(t, client, map[string]any{"name": "C", "sharing": false, "index": "a"}).Expect(t, http.StatusOK).Data()
+		client.Post("/api/collections.create", map[string]any{"name": "A", "sharing": false, "index": "a"}).Expect(t, http.StatusOK)
+		data := client.Post("/api/collections.create", map[string]any{"name": "C", "sharing": false, "index": "a"}).Expect(t, http.StatusOK).Data()
 		if data["index"] != "p" {
 			t.Fatalf("index = %v, want p", data["index"])
 		}
@@ -140,9 +137,9 @@ func TestNodeCreate(t *testing.T) {
 
 	t.Run("if index collision with an extra collection, should updated index of other collection", func(t *testing.T) {
 		client := e.as(t, e.user(t, nil, "member"))
-		create(t, client, map[string]any{"name": "A", "sharing": false, "index": "a"}).Expect(t, http.StatusOK)
-		create(t, client, map[string]any{"name": "B", "sharing": false, "index": "b"}).Expect(t, http.StatusOK)
-		data := create(t, client, map[string]any{"name": "C", "sharing": false, "index": "a"}).Expect(t, http.StatusOK).Data()
+		client.Post("/api/collections.create", map[string]any{"name": "A", "sharing": false, "index": "a"}).Expect(t, http.StatusOK)
+		client.Post("/api/collections.create", map[string]any{"name": "B", "sharing": false, "index": "b"}).Expect(t, http.StatusOK)
+		data := client.Post("/api/collections.create", map[string]any{"name": "C", "sharing": false, "index": "a"}).Expect(t, http.StatusOK).Data()
 		if data["index"] != "aP" {
 			t.Fatalf("index = %v, want aP", data["index"])
 		}
@@ -151,6 +148,7 @@ func TestNodeCreate(t *testing.T) {
 
 // TestNodeDuplicate ports describe("#collections.duplicate").
 func TestNodeDuplicate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should require authentication", func(t *testing.T) {
@@ -166,9 +164,7 @@ func TestNodeDuplicate(t *testing.T) {
 			data["sharing"] != false || data["permission"] != c.GetString("permission") {
 			t.Fatalf("duplicated %v", data)
 		}
-		if len(res.JSON["policies"].([]any)) != 1 || !truthy(abilities(t, res, 0)["read"]) {
-			t.Fatalf("policies %v", res.JSON["policies"])
-		}
+		expectPolicies(t, res, 1, "read")
 	})
 
 	t.Run("should allow overriding the name", func(t *testing.T) {
@@ -217,6 +213,7 @@ func TestNodeDuplicate(t *testing.T) {
 
 // TestNodeImport ports describe("#collections.import").
 func TestNodeImport(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should error if no attachmentId is passed", func(t *testing.T) {
@@ -230,6 +227,7 @@ func TestNodeImport(t *testing.T) {
 
 // TestNodeMove ports describe("#collections.move").
 func TestNodeMove(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should require authentication", func(t *testing.T) {
@@ -296,6 +294,7 @@ func TestNodeMove(t *testing.T) {
 // TestNodeExport ports describe("#collections.export") and
 // describe("#collections.export_all").
 func TestNodeExport(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should not allow export of private collection not a member", func(t *testing.T) {
@@ -356,27 +355,24 @@ func TestNodeExport(t *testing.T) {
 
 // TestNodeDelete ports describe("#collections.delete").
 func TestNodeDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
-	tooLong := strings.Repeat("x", collections.MaxReasonLength+1)
 
 	for _, c := range []struct {
-		name   string
-		reason any
-		want   string
+		name string
+		body map[string]any
+		want string
 	}{
 		{"undefined", nil, "Archived reason"},
-		{`"  Replaced by a new guide.  "`, "  Replaced by a new guide.  ", "Replaced by a new guide."},
-		{"null", nil, ""},
-		{`"   "`, "   ", ""},
+		{`"  Replaced by a new guide.  "`, map[string]any{"reason": "  Replaced by a new guide.  "}, "Replaced by a new guide."},
+		{"null", map[string]any{"reason": nil}, ""},
+		{`"   "`, map[string]any{"reason": "   "}, ""},
 	} {
 		t.Run("should delete with reason "+c.name, func(t *testing.T) {
 			user := e.user(t, nil, "member")
 			col := e.collection(t, nil, user, archived(map[string]any{"deprecatedReason": "Archived reason"}))
 			e.collection(t, e.teamOf(t, user), nil, nil)
-			body := map[string]any{"id": col.Id}
-			if c.name != "undefined" {
-				body["reason"] = c.reason
-			}
+			body := with(map[string]any{"id": col.Id}, c.body)
 			e.as(t, user).Post("/api/collections.delete", body).Expect(t, http.StatusOK)
 			got := e.reload(t, col)
 			if got.GetDateTime("deletedAt").IsZero() || got.GetString("deprecatedReason") != c.want {
@@ -388,7 +384,7 @@ func TestNodeDelete(t *testing.T) {
 	t.Run("should reject an oversized reason before delete", func(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, nil, user, nil)
-		e.as(t, user).Post("/api/collections.delete", map[string]any{"id": c.Id, "reason": tooLong}).Expect(t, http.StatusBadRequest)
+		e.as(t, user).Post("/api/collections.delete", map[string]any{"id": c.Id, "reason": tooLongReason}).Expect(t, http.StatusBadRequest)
 		if got := e.reload(t, c); !got.GetDateTime("deletedAt").IsZero() || got.GetString("deprecatedReason") != "" {
 			t.Fatalf("collection changed: %v", got)
 		}
@@ -435,7 +431,7 @@ func TestNodeDelete(t *testing.T) {
 		if res.JSON["success"] != true {
 			t.Fatalf("unexpected body %v", res.JSON)
 		}
-		if n := e.count(t, "documents", dbx.HashExp{"outlineCollectionId": c.Id, "deletedAt": ""}); n != 1 {
+		if n := testutil.Count(t, e.app, "documents", dbx.HashExp{"outlineCollectionId": c.Id, "deletedAt": ""}); n != 1 {
 			t.Fatalf("expected the archived document to be kept, %d left", n)
 		}
 	})
@@ -455,25 +451,23 @@ func TestNodeDelete(t *testing.T) {
 
 // TestNodeArchive ports describe("#collections.archive").
 func TestNodeArchive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	for _, c := range []struct {
-		name   string
-		reason any
-		want   any
+		name string
+		body map[string]any
+		want any
 	}{
 		{"undefined", nil, nil},
-		{`"  Replaced by a new guide.  "`, "  Replaced by a new guide.  ", "Replaced by a new guide."},
-		{"null", nil, nil},
-		{`"   "`, "   ", nil},
+		{`"  Replaced by a new guide.  "`, map[string]any{"reason": "  Replaced by a new guide.  "}, "Replaced by a new guide."},
+		{"null", map[string]any{"reason": nil}, nil},
+		{`"   "`, map[string]any{"reason": "   "}, nil},
 	} {
 		t.Run("should archive with reason "+c.name, func(t *testing.T) {
 			user := e.user(t, nil, "member")
 			col := e.collection(t, nil, user, nil)
-			body := map[string]any{"id": col.Id}
-			if c.name != "undefined" {
-				body["reason"] = c.reason
-			}
+			body := with(map[string]any{"id": col.Id}, c.body)
 			data := e.as(t, user).Post("/api/collections.archive", body).Expect(t, http.StatusOK).Data()
 			got := e.reload(t, col)
 			want, _ := c.want.(string)
@@ -486,7 +480,7 @@ func TestNodeArchive(t *testing.T) {
 	t.Run("should reject an oversized reason before archive", func(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, nil, user, nil)
-		e.as(t, user).Post("/api/collections.archive", map[string]any{"id": c.Id, "reason": strings.Repeat("x", collections.MaxReasonLength+1)}).Expect(t, http.StatusBadRequest)
+		e.as(t, user).Post("/api/collections.archive", map[string]any{"id": c.Id, "reason": tooLongReason}).Expect(t, http.StatusBadRequest)
 		if got := e.reload(t, c); !got.GetDateTime("archivedAt").IsZero() || got.GetString("deprecatedReason") != "" {
 			t.Fatalf("collection changed: %v", got)
 		}
@@ -509,6 +503,7 @@ func TestNodeArchive(t *testing.T) {
 
 // TestNodeRestore ports describe("#collections.restore").
 func TestNodeRestore(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should restore collection", func(t *testing.T) {

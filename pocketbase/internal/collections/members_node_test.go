@@ -5,13 +5,16 @@ import (
 	"testing"
 
 	"github.com/pocketbase/dbx"
+
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // TestNodeAddUser ports describe("#collections.add_user").
 func TestNodeAddUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	users := func(t *testing.T, id string) int {
-		return e.count(t, "user_permissions", dbx.HashExp{"outlineCollectionId": id})
+		return testutil.Count(t, e.app, "user_permissions", dbx.HashExp{"outlineCollectionId": id})
 	}
 
 	t.Run("should preserve existing permission when permission is omitted", func(t *testing.T) {
@@ -75,6 +78,7 @@ func TestNodeAddUser(t *testing.T) {
 
 // TestNodeAddGroup ports describe("#collections.add_group").
 func TestNodeAddGroup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should preserve existing permission when permission is omitted", func(t *testing.T) {
@@ -93,7 +97,7 @@ func TestNodeAddGroup(t *testing.T) {
 		c := e.collection(t, nil, admin, map[string]any{"permission": ""})
 		g := e.group(t, e.teamOf(t, admin), "")
 		e.as(t, admin).Post("/api/collections.add_group", map[string]any{"id": c.Id, "groupId": g.Id}).Expect(t, http.StatusOK)
-		if n := e.count(t, "group_permissions", dbx.HashExp{"outlineCollectionId": c.Id}); n != 1 {
+		if n := testutil.Count(t, e.app, "group_permissions", dbx.HashExp{"outlineCollectionId": c.Id}); n != 1 {
 			t.Fatalf("expected 1 group, got %d", n)
 		}
 	})
@@ -127,6 +131,7 @@ func TestNodeAddGroup(t *testing.T) {
 
 // TestNodeRemoveGroup ports describe("#collections.remove_group").
 func TestNodeRemoveGroup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should remove group from collection", func(t *testing.T) {
@@ -136,7 +141,7 @@ func TestNodeRemoveGroup(t *testing.T) {
 		client := e.as(t, admin)
 		client.Post("/api/collections.add_group", map[string]any{"id": c.Id, "groupId": g.Id}).Expect(t, http.StatusOK)
 		groups := func() int {
-			return e.count(t, "group_permissions", dbx.HashExp{"outlineCollectionId": c.Id, "deletedAt": ""})
+			return testutil.Count(t, e.app, "group_permissions", dbx.HashExp{"outlineCollectionId": c.Id, "deletedAt": ""})
 		}
 		if n := groups(); n != 1 {
 			t.Fatalf("expected 1 group, got %d", n)
@@ -168,6 +173,7 @@ func TestNodeRemoveGroup(t *testing.T) {
 
 // TestNodeRemoveUser ports describe("#collections.remove_user").
 func TestNodeRemoveUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should remove user from collection", func(t *testing.T) {
@@ -177,7 +183,7 @@ func TestNodeRemoveUser(t *testing.T) {
 		client := e.as(t, admin)
 		client.Post("/api/collections.add_user", map[string]any{"id": c.Id, "userId": another.Id}).Expect(t, http.StatusOK)
 		client.Post("/api/collections.remove_user", map[string]any{"id": c.Id, "userId": another.Id}).Expect(t, http.StatusOK)
-		if n := e.count(t, "user_permissions", dbx.HashExp{"outlineCollectionId": c.Id}); n != 1 {
+		if n := testutil.Count(t, e.app, "user_permissions", dbx.HashExp{"outlineCollectionId": c.Id}); n != 1 {
 			t.Fatalf("expected 1 member, got %d", n)
 		}
 	})
@@ -211,6 +217,7 @@ func TestNodeRemoveUser(t *testing.T) {
 
 // TestNodeGroupMemberships ports describe("#collections.group_memberships").
 func TestNodeGroupMemberships(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	t.Run("should return groups in private collection", func(t *testing.T) {
 		user := e.user(t, nil, "member")
@@ -220,7 +227,7 @@ func TestNodeGroupMemberships(t *testing.T) {
 		e.addUser(t, c, user, "read_write")
 		m := e.addGroup(t, c, g, "read_write")
 		data := e.as(t, user).Post("/api/collections.group_memberships", map[string]any{"id": c.Id}).Expect(t, http.StatusOK).Data()
-		groups, memberships := list(data["groups"]), list(data["groupMemberships"])
+		groups, memberships := testutil.List(data["groups"]), testutil.List(data["groupMemberships"])
 		if len(groups) != 1 || groups[0]["id"] != g.Id {
 			t.Fatalf("groups %v", groups)
 		}
@@ -238,7 +245,7 @@ func TestNodeGroupMemberships(t *testing.T) {
 		e.addGroup(t, c, g, "read_write")
 		e.addGroup(t, c, e.group(t, team, "wont find"), "read_write")
 		data := e.as(t, user).Post("/api/collections.group_memberships", map[string]any{"id": c.Id, "query": "will"}).Expect(t, http.StatusOK).Data()
-		if groups := list(data["groups"]); len(groups) != 1 || groups[0]["id"] != g.Id {
+		if groups := testutil.List(data["groups"]); len(groups) != 1 || groups[0]["id"] != g.Id {
 			t.Fatalf("groups %v", groups)
 		}
 	})
@@ -252,7 +259,7 @@ func TestNodeGroupMemberships(t *testing.T) {
 		g2 := e.group(t, team, "")
 		e.addGroup(t, c, g2, "read")
 		data := e.as(t, user).Post("/api/collections.group_memberships", map[string]any{"id": c.Id, "permission": "read"}).Expect(t, http.StatusOK).Data()
-		if groups := list(data["groups"]); len(groups) != 1 || groups[0]["id"] != g2.Id {
+		if groups := testutil.List(data["groups"]); len(groups) != 1 || groups[0]["id"] != g2.Id {
 			t.Fatalf("groups %v", groups)
 		}
 	})
@@ -270,17 +277,18 @@ func TestNodeGroupMemberships(t *testing.T) {
 
 // TestNodeMemberships ports describe("#collections.memberships").
 func TestNodeMemberships(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should return members in private collection", func(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, nil, user, map[string]any{"permission": ""})
 		data := e.as(t, user).Post("/api/collections.memberships", map[string]any{"id": c.Id}).Expect(t, http.StatusOK).Data()
-		users, memberships := list(data["users"]), list(data["memberships"])
+		users, memberships := testutil.List(data["users"]), testutil.List(data["memberships"])
 		if len(users) != 1 || users[0]["id"] != user.Id {
 			t.Fatalf("users %v", users)
 		}
-		if len(memberships) != 1 || memberships[0]["id"] != e.membership(c, user).Id || memberships[0]["permission"] != "admin" {
+		if len(memberships) != 1 || memberships[0]["id"] != e.membership(t, c.Id, user).Id || memberships[0]["permission"] != "admin" {
 			t.Fatalf("memberships %v", memberships)
 		}
 	})
@@ -290,7 +298,7 @@ func TestNodeMemberships(t *testing.T) {
 		c := e.collection(t, nil, user, nil)
 		e.addUser(t, c, e.user(t, nil, "member", map[string]any{"name": "Won't find"}), "read_write")
 		data := e.as(t, user).Post("/api/collections.memberships", map[string]any{"id": c.Id, "query": "Ali"}).Expect(t, http.StatusOK).Data()
-		if users := list(data["users"]); len(users) != 1 || users[0]["id"] != user.Id {
+		if users := testutil.List(data["users"]); len(users) != 1 || users[0]["id"] != user.Id {
 			t.Fatalf("users %v", users)
 		}
 	})
@@ -301,7 +309,7 @@ func TestNodeMemberships(t *testing.T) {
 		user2 := e.user(t, nil, "member")
 		e.addUser(t, c, user2, "read")
 		data := e.as(t, user).Post("/api/collections.memberships", map[string]any{"id": c.Id, "permission": "read"}).Expect(t, http.StatusOK).Data()
-		if users := list(data["users"]); len(users) != 1 || users[0]["id"] != user2.Id {
+		if users := testutil.List(data["users"]); len(users) != 1 || users[0]["id"] != user2.Id {
 			t.Fatalf("users %v", users)
 		}
 	})

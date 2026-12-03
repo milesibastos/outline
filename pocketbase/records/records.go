@@ -4,6 +4,7 @@
 package records
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -64,10 +65,14 @@ func Changed(r *core.Record) bool {
 	return false
 }
 
-// KeepUpdatedAt writes updatedAt back after a save that Outline makes
-// silently ({ silent: true }): PocketBase's autodate field has no such
-// switch.
-func KeepUpdatedAt(app core.App, r *core.Record, updatedAt types.DateTime) error {
+// SaveSilent saves the record with ctx and keeps its updatedAt, as
+// Sequelize's save({ silent: true }): PocketBase's autodate field has no
+// such switch, so updatedAt is written back after the save.
+func SaveSilent(app core.App, ctx context.Context, r *core.Record) error {
+	updatedAt := r.GetDateTime("updatedAt")
+	if err := app.SaveWithContext(ctx, r); err != nil {
+		return err
+	}
 	_, err := app.NonconcurrentDB().Update(r.Collection().Name,
 		dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": r.Id}).Execute()
 	r.SetRaw("updatedAt", updatedAt)

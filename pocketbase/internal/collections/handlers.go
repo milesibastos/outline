@@ -268,17 +268,6 @@ func ReadColor(b api.Body) (string, error) {
 	return color, err
 }
 
-// readPermission reads the optional permission key, a collection
-// permission (z.enum(CollectionPermission)). null is refused unless
-// nullable (.nullish()), as zod does.
-func readPermission(b api.Body, nullable bool) (string, error) {
-	permission, _, err := b.OneOf("permission", policy.Permissions...)
-	if err != nil || b.IsNull("permission") && !nullable {
-		return "", api.ValidationError(`permission: Invalid option: expected one of "read"|"read_write"|"admin"`)
-	}
-	return permission, nil
-}
-
 func readIndex(b api.Body, required bool) (string, error) {
 	var index string
 	var err error
@@ -353,7 +342,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, err := readPermission(b, true)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -579,7 +568,7 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 // --- collections.import ----------------------------------------------------
 
 func (h *handlers) importCollection(r *service.Request, b api.Body) error {
-	permission, err := readPermission(b, true)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -642,7 +631,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, err := readPermission(b, false)
+	permission, _, err := b.Enum("permission", false, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -803,7 +792,7 @@ func (h *handlers) addGroup(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, err := readPermission(b, false)
+	permission, _, err := b.Enum("permission", false, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -968,7 +957,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	permission, err := readPermission(b, true)
+	permission, _, err := b.Enum("permission", true, policy.Permissions...)
 	if err != nil {
 		return err
 	}
@@ -1029,13 +1018,8 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			if reason == c.GetString("deprecatedReason") {
 				return nil
 			}
-			// Outline saves the reason silently, keeping updatedAt.
-			updatedAt := c.GetDateTime("updatedAt")
 			c.Set("deprecatedReason", reason)
-			if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c.Record); err != nil {
-				return err
-			}
-			return records.KeepUpdatedAt(tx, c.Record, updatedAt)
+			return records.SaveSilent(tx, r.Audited(reqctx.EventOptions{}), c.Record)
 		}
 
 		// Making the collection private gives the actor the manage

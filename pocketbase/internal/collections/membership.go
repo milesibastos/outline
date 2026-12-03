@@ -231,7 +231,7 @@ func ReadMembershipQuery(r *service.Request, b api.Body) (MembershipQuery, error
 	if q.Query, err = b.String("query"); err != nil {
 		return q, err
 	}
-	if q.Permission, _, err = b.OneOf("permission", policy.Permissions...); err != nil {
+	if q.Permission, _, err = b.Enum("permission", false, policy.Permissions...); err != nil {
 		return q, err
 	}
 	q.Page, err = api.Paginate(r.E, b)

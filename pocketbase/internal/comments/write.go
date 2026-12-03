@@ -187,13 +187,9 @@ func saveAnchored(r *service.Request, tx core.App, read *core.Record, a *content
 	if d.GetString("state") != read.GetString("state") || d.GetString("content") != read.GetString("content") {
 		return errDocumentChanged
 	}
-	updatedAt := d.GetDateTime("updatedAt")
 	d.Set("state", a.State)
 	d.Set("content", a.Content)
-	if err := tx.SaveWithContext(r.Ctx, d); err != nil {
-		return err
-	}
-	return records.KeepUpdatedAt(tx, d, updatedAt)
+	return records.SaveSilent(tx, r.Ctx, d)
 }
 
 func (h *handlers) update(r *service.Request, b api.Body) error {
@@ -325,11 +321,7 @@ func (h *handlers) setResolved(r *service.Request, b api.Body, action string, ch
 		if err := change(c); err != nil {
 			return err
 		}
-		updatedAt := c.GetDateTime("updatedAt")
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
-			return err
-		}
-		return records.KeepUpdatedAt(tx, c, updatedAt)
+		return records.SaveSilent(tx, r.Audited(reqctx.EventOptions{}), c)
 	})
 	if err != nil {
 		return err

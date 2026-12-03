@@ -1,11 +1,12 @@
 package collections_test
 
 import (
-	"database/sql"
-	"errors"
+	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -22,9 +23,9 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
-// env is one app shared by the subtests of a Node describe block. Like
-// Outline's factories, every subtest builds its own workspace, so subtests
-// do not see each other's records.
+// env is an app with the collections endpoints, shared by the subtests of
+// a Node describe block. Like Outline's factories, every subtest builds its
+// own workspace, so subtests do not see each other's records.
 type env struct {
 	app       core.App
 	handler   http.Handler
@@ -45,15 +46,31 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
+var (
+	// testDoc is a ProseMirror document with one paragraph, "Test".
+	testDoc = map[string]any{"type": "doc", "content": []any{
+		map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Test"}}},
+	}}
+
+	// tooLongReason is one character over DeprecationValidation.maxReasonLength.
+	tooLongReason = strings.Repeat("x", collections.MaxReasonLength+1)
+)
+
+// with returns a copy of base with extra's keys set.
+func with(base, extra map[string]any) map[string]any {
+	out := maps.Clone(base)
+	if out == nil {
+		out = map[string]any{}
+	}
+	maps.Copy(out, extra)
+	return out
+}
+
 // team is buildTeam.
 func (e *env) team(t *testing.T, data map[string]any) *core.Record {
 	t.Helper()
 	e.n++
-	values := map[string]any{"name": fmt.Sprintf("Team %d", e.n)}
-	for k, v := range data {
-		values[k] = v
-	}
-	return testutil.Save(t, e.app, "teams", values)
+	return testutil.Save(t, e.app, "teams", with(map[string]any{"name": fmt.Sprintf("Team %d", e.n)}, data))
 }
 
 // user is buildUser (role "member"), buildAdmin, buildViewer or
@@ -67,9 +84,7 @@ func (e *env) user(t *testing.T, team *core.Record, role string, data ...map[str
 	email := fmt.Sprintf("user%d@example.test", e.n)
 	values := map[string]any{"name": email, "email": email, "teamId": team.Id, "role": role}
 	for _, d := range data {
-		for k, v := range d {
-			values[k] = v
-		}
+		maps.Copy(values, d)
 	}
 	return testutil.Save(t, e.app, "users", values)
 }
@@ -100,27 +115,21 @@ func (e *env) collection(t *testing.T, team, creator *core.Record, data map[stri
 		creator = e.user(t, team, "member")
 	}
 	e.n++
-	values := map[string]any{
+	values := with(map[string]any{
 		"name":        fmt.Sprintf("Collection %d", e.n),
 		"description": "A collection",
 		"teamId":      team.Id,
 		"createdById": creator.Id,
 		"urlId":       urls.NewURLID(),
 		"permission":  "read_write",
-		"sort":        map[string]any{"field": "title", "direction": "asc"},
-	}
-	for k, v := range data {
-		values[k] = v
-	}
+		"sort":        collections.ColumnSort(),
+	}, data)
 	if _, ok := values["archivedAt"]; ok && values["archivedById"] == nil {
 		values["archivedById"] = creator.Id
 	}
 	if values["index"] == nil {
-		var first string
-		err := e.app.DB().Select("index").From("collections").
-			Where(dbx.HashExp{"teamId": team.Id, "deletedAt": ""}).AndWhere(dbx.NewExp("[[index]] != ''")).
-			OrderBy("[[index]] ASC").Limit(1).Row(&first)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		first, err := collections.FirstIndexOfTeam(e.app, team.Id)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if values["index"], err = fractional.Between("", first); err != nil {
@@ -128,8 +137,8 @@ func (e *env) collection(t *testing.T, team, creator *core.Record, data map[stri
 		}
 	}
 	c := testutil.Save(t, e.app, "collections", values)
-	if e.membership(c, creator) == nil {
-		e.addUser(t, c, creator, "admin")
+	if err := collections.EnsureManager(context.Background(), e.app, c.Id, creator.Id); err != nil {
+		t.Fatal(err)
 	}
 	return c
 }
@@ -142,11 +151,7 @@ func (e *env) personal(t *testing.T, owner *core.Record) *core.Record {
 
 // archived returns the data of an archived collection, with extra.
 func archived(extra map[string]any) map[string]any {
-	data := map[string]any{"archivedAt": types.NowDateTime()}
-	for k, v := range extra {
-		data[k] = v
-	}
-	return data
+	return with(map[string]any{"archivedAt": types.NowDateTime()}, extra)
 }
 
 // addUser is UserMembership.create on a collection.
@@ -158,12 +163,11 @@ func (e *env) addUser(t *testing.T, c, user *core.Record, permission string) *co
 }
 
 // membership returns the user's membership of the collection, or nil.
-func (e *env) membership(c, user *core.Record) *core.Record {
-	m := &core.Record{}
-	err := e.app.RecordQuery("user_permissions").
-		AndWhere(dbx.HashExp{"outlineCollectionId": c.Id, "userId": user.Id}).Limit(1).One(m)
+func (e *env) membership(t *testing.T, collectionID string, user *core.Record) *core.Record {
+	t.Helper()
+	m, err := collections.FindMembership(e.app, collections.UserMember, collections.CollectionScope(collectionID), user.Id)
 	if err != nil {
-		return nil
+		t.Fatal(err)
 	}
 	return m
 }
@@ -198,10 +202,6 @@ func (e *env) as(t *testing.T, user *core.Record) *testutil.Client {
 	return testutil.NewClient(t, e.app, e.handler, user)
 }
 
-func (e *env) anonymous(t *testing.T) *testutil.Client {
-	return testutil.Anonymous(t, e.handler)
-}
-
 func (e *env) reload(t *testing.T, r *core.Record) *core.Record {
 	t.Helper()
 	got, err := e.app.FindRecordById(r.Collection().Name, r.Id)
@@ -211,16 +211,29 @@ func (e *env) reload(t *testing.T, r *core.Record) *core.Record {
 	return got
 }
 
-// count counts the records of table that match where.
-func (e *env) count(t *testing.T, table string, where dbx.Expression) int {
-	return testutil.Count(t, e.app, table, where)
+// ownerEvents returns the collection's add_owner and remove_owner events,
+// as name and user pairs, oldest first.
+func (e *env) ownerEvents(t *testing.T, collectionID string) [][2]string {
+	t.Helper()
+	var evs []*core.Record
+	err := e.app.RecordQuery("events").
+		AndWhere(dbx.HashExp{"outlineCollectionId": collectionID, "name": []any{"collections.add_owner", "collections.remove_owner"}}).
+		OrderBy("createdAt ASC", "rowid ASC").All(&evs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([][2]string, len(evs))
+	for i, ev := range evs {
+		out[i] = [2]string{ev.GetString("name"), ev.GetString("userId")}
+	}
+	return out
 }
 
 // expectUnauthenticated is the "should require authentication" case of
 // every endpoint.
 func (e *env) expectUnauthenticated(t *testing.T, path string) {
 	t.Helper()
-	res := e.anonymous(t).Post(path, nil).ExpectError(t, http.StatusUnauthorized, "Authentication required")
+	res := testutil.Anonymous(t, e.handler).Post(path, nil).ExpectError(t, http.StatusUnauthorized, "Authentication required")
 	if res.JSON["error"] != "authentication_required" || res.JSON["ok"] != false {
 		t.Fatalf("unexpected body %v", res.JSON)
 	}
@@ -236,6 +249,29 @@ func expectForbidden(t *testing.T, res testutil.Response) {
 	}
 }
 
+// expectListed checks the ids a list response holds, in order.
+func expectListed(t *testing.T, res testutil.Response, want ...string) {
+	t.Helper()
+	if got := ids(res.List()); !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
+	}
+}
+
+// expectPolicies checks that the response has n policies and that the
+// first allows each of the abilities.
+func expectPolicies(t *testing.T, res testutil.Response, n int, allowed ...string) {
+	t.Helper()
+	policies := testutil.List(res.JSON["policies"])
+	if len(policies) != n {
+		t.Fatalf("expected %d policies, got %v", n, res.JSON["policies"])
+	}
+	for _, ability := range allowed {
+		if !truthy(abilities(t, res, 0)[ability]) {
+			t.Fatalf("expected %s, got %v", ability, res.JSON["policies"])
+		}
+	}
+}
+
 func ids(items []map[string]any) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
@@ -246,18 +282,30 @@ func ids(items []map[string]any) []string {
 
 func abilities(t *testing.T, res testutil.Response, i int) map[string]any {
 	t.Helper()
-	policies, _ := res.JSON["policies"].([]any)
+	policies := testutil.List(res.JSON["policies"])
 	if len(policies) <= i {
 		t.Fatalf("expected policy %d, got %v", i, res.JSON["policies"])
 	}
-	return policies[i].(map[string]any)["abilities"].(map[string]any)
+	a, _ := policies[i]["abilities"].(map[string]any)
+	return a
 }
 
-func list(v any) []map[string]any {
-	items, _ := v.([]any)
-	out := make([]map[string]any, len(items))
-	for i, it := range items {
-		out[i], _ = it.(map[string]any)
+// truthy is JavaScript's truthiness for decoded JSON.
+func truthy(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case float64:
+		return v != 0
 	}
-	return out
+	return true
+}
+
+func archivedByID(c map[string]any) any {
+	by, _ := c["archivedBy"].(map[string]any)
+	return by["id"]
 }

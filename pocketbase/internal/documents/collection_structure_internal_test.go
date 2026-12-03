@@ -7,6 +7,7 @@ package documents
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/google/uuid"
@@ -32,9 +33,7 @@ func newStructureFixture(t *testing.T) *exportFixture {
 func (f *exportFixture) child(t *testing.T, c *core.Record, parent, title string, extra map[string]any) *core.Record {
 	t.Helper()
 	data := map[string]any{"parentDocumentId": parent}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return testutil.Document(t, f.app, c, f.user, title, data)
 }
 
@@ -82,9 +81,8 @@ func (f *exportFixture) liveIn(t *testing.T, c *core.Record) int {
 	return testutil.Count(t, f.app, documentsName, dbx.HashExp{"outlineCollectionId": c.Id, "deletedAt": ""})
 }
 
-func at(i int) *int { return &i }
-
 func TestNodeCollectionDocumentTree(t *testing.T) {
+	t.Parallel()
 	f := newStructureFixture(t)
 
 	t.Run("should return document tree", func(t *testing.T) {
@@ -111,6 +109,7 @@ func TestNodeCollectionDocumentTree(t *testing.T) {
 }
 
 func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
+	t.Parallel()
 	f := newStructureFixture(t)
 
 	t.Run("should add as last element without index", func(t *testing.T) {
@@ -131,7 +130,7 @@ func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
 	t.Run("should add with an index", func(t *testing.T) {
 		c, other := f.collection(t, "Indexed"), f.collection(t, "Source")
 		d := f.child(t, other, "", "New end node", nil)
-		if nodes := Structure(f.addToStructure(t, c, d, at(1), false, nil)); len(nodes) != 1 || nodes[0].ID != d.Id {
+		if nodes := Structure(f.addToStructure(t, c, d, new(1), false, nil)); len(nodes) != 1 || nodes[0].ID != d.Id {
 			t.Fatalf("structure %+v", nodes)
 		}
 	})
@@ -140,7 +139,7 @@ func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
 		c, other := f.collection(t, "Parented"), f.collection(t, "Source")
 		parent := f.child(t, c, "", "Parent", nil)
 		d := f.child(t, other, parent.Id, "New end node", nil)
-		nodes := Structure(f.addToStructure(t, c, d, at(1), false, nil))
+		nodes := Structure(f.addToStructure(t, c, d, new(1), false, nil))
 		if len(nodes) != 1 || nodes[0].ID != parent.Id || len(nodes[0].Children) != 1 || nodes[0].Children[0].ID != d.Id {
 			t.Fatalf("structure %+v", nodes)
 		}
@@ -152,7 +151,7 @@ func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
 		first := f.child(t, other, parent.Id, "node", nil)
 		second := f.child(t, other, parent.Id, "New start node", nil)
 		f.addToStructure(t, c, first, nil, false, nil)
-		nodes := Structure(f.addToStructure(t, c, second, at(0), false, nil))
+		nodes := Structure(f.addToStructure(t, c, second, new(0), false, nil))
 		if len(nodes) != 1 || nodes[0].ID != parent.Id || len(nodes[0].Children) != 2 || nodes[0].Children[0].ID != second.Id {
 			t.Fatalf("structure %+v", nodes)
 		}
@@ -196,6 +195,7 @@ func TestNodeCollectionAddDocumentToStructure(t *testing.T) {
 // TestNodeCollectionUpdateDocument ports describe("#updateDocument"): the
 // Document model's save hook runs Collection.updateDocument here.
 func TestNodeCollectionUpdateDocument(t *testing.T) {
+	t.Parallel()
 	f := newStructureFixture(t)
 
 	t.Run("should update root document's data", func(t *testing.T) {
@@ -220,6 +220,7 @@ func TestNodeCollectionUpdateDocument(t *testing.T) {
 
 // TestNodeCollectionRemoveDocument ports describe("#removeDocument").
 func TestNodeCollectionRemoveDocument(t *testing.T) {
+	t.Parallel()
 	f := newStructureFixture(t)
 
 	t.Run("should save if removing", func(t *testing.T) {

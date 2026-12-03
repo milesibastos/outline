@@ -34,6 +34,7 @@ import (
 )
 
 func TestNodeCollectionModel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("#updateDeprecatedReason should reject a reason when a stale collection has already been restored", func(t *testing.T) {
@@ -90,6 +91,7 @@ func TestNodeCollectionModel(t *testing.T) {
 }
 
 func TestNodeCollectionFindByPk(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	find := func(t *testing.T, id string) *core.Record {
 		t.Helper()
@@ -157,6 +159,7 @@ func TestNodeCollectionFindByPk(t *testing.T) {
 // TestNodeCollectionSetIndex ports describe("#setIndex"), which runs on
 // every Collection.create: collections.create here.
 func TestNodeCollectionSetIndex(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should set index before creating a collection", func(t *testing.T) {
@@ -179,6 +182,7 @@ func TestNodeCollectionSetIndex(t *testing.T) {
 // TestNodeCollectionArchive ports describe("#archiveWithCtx") through
 // collections.archive.
 func TestNodeCollectionArchive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should archive the collection and its non-archived documents", func(t *testing.T) {
@@ -226,22 +230,8 @@ func TestNodeCollectionArchive(t *testing.T) {
 // collections.add_user and collections.update, which run addOwner and
 // removeOwner.
 func TestNodeCollectionOwnersModel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
-	ownerEvents := func(t *testing.T, c *core.Record) [][2]string {
-		t.Helper()
-		var evs []*core.Record
-		err := e.app.RecordQuery("events").
-			AndWhere(dbx.HashExp{"outlineCollectionId": c.Id, "name": []any{"collections.add_owner", "collections.remove_owner"}}).
-			OrderBy("createdAt ASC", "rowid ASC").All(&evs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := make([][2]string, len(evs))
-		for i, ev := range evs {
-			out[i] = [2]string{ev.GetString("name"), ev.GetString("userId")}
-		}
-		return out
-	}
 	addOwner := func(t *testing.T, actor, c, owner *core.Record) {
 		t.Helper()
 		e.as(t, actor).Post("/api/collections.add_user", map[string]any{"id": c.Id, "userId": owner.Id, "owner": true}).Expect(t, http.StatusOK)
@@ -255,10 +245,10 @@ func TestNodeCollectionOwnersModel(t *testing.T) {
 		if got := e.reload(t, c).GetStringSlice("ownerIds"); !slices.Equal(got, []string{owner.Id}) {
 			t.Fatalf("ownerIds = %v", got)
 		}
-		if m := e.membership(c, owner); m == nil || m.GetString("permission") != "admin" {
+		if m := e.membership(t, c.Id, owner); m == nil || m.GetString("permission") != "admin" {
 			t.Fatalf("membership %v", m)
 		}
-		if got := ownerEvents(t, c); !slices.Equal(got, [][2]string{{"collections.add_owner", owner.Id}}) {
+		if got := e.ownerEvents(t, c.Id); !slices.Equal(got, [][2]string{{"collections.add_owner", owner.Id}}) {
 			t.Fatalf("events %v", got)
 		}
 	})
@@ -272,11 +262,11 @@ func TestNodeCollectionOwnersModel(t *testing.T) {
 		if got := e.reload(t, c).GetStringSlice("ownerIds"); len(got) != 0 {
 			t.Fatalf("ownerIds = %v", got)
 		}
-		if n := e.count(t, "user_permissions", dbx.HashExp{"outlineCollectionId": c.Id, "userId": owner.Id}); n != 1 {
+		if n := testutil.Count(t, e.app, "user_permissions", dbx.HashExp{"outlineCollectionId": c.Id, "userId": owner.Id}); n != 1 {
 			t.Fatalf("expected the owner to keep their membership, got %d", n)
 		}
 		want := [][2]string{{"collections.add_owner", owner.Id}, {"collections.remove_owner", owner.Id}}
-		if got := ownerEvents(t, c); !slices.Equal(got, want) {
+		if got := e.ownerEvents(t, c.Id); !slices.Equal(got, want) {
 			t.Fatalf("events %v", got)
 		}
 	})
@@ -292,7 +282,7 @@ func TestNodeCollectionOwnersModel(t *testing.T) {
 			t.Fatalf("ownerIds = %v", got)
 		}
 		want := [][2]string{{"collections.add_owner", first.Id}, {"collections.add_owner", second.Id}}
-		if got := ownerEvents(t, c); !slices.Equal(got, want) {
+		if got := e.ownerEvents(t, c.Id); !slices.Equal(got, want) {
 			t.Fatalf("events %v", got)
 		}
 	})

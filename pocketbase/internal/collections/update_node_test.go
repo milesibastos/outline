@@ -11,11 +11,12 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/collections"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
 
 // TestNodeUpdate ports describe("#collections.update").
 func TestNodeUpdate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	update := func(t *testing.T, user *core.Record, body map[string]any) map[string]any {
 		t.Helper()
@@ -26,7 +27,7 @@ func TestNodeUpdate(t *testing.T) {
 		admin := e.user(t, nil, "admin")
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		update(t, admin, map[string]any{"id": c.Id, "name": "Renamed"})
-		if e.membership(c, admin) != nil {
+		if e.membership(t, c.Id, admin) != nil {
 			t.Fatal("expected no membership for the admin")
 		}
 	})
@@ -106,10 +107,7 @@ func TestNodeUpdate(t *testing.T) {
 		t.Run("deprecatedReason should reject updates to other fields with a reason: "+string(label), func(t *testing.T) {
 			user := e.user(t, nil, "member")
 			c := e.collection(t, nil, user, archived(nil))
-			body := map[string]any{"id": c.Id, "deprecatedReason": "Outdated"}
-			for k, v := range fields {
-				body[k] = v
-			}
+			body := with(map[string]any{"id": c.Id, "deprecatedReason": "Outdated"}, fields)
 			e.as(t, user).Post("/api/collections.update", body).Expect(t, http.StatusForbidden)
 			if got := e.reload(t, c).GetString("deprecatedReason"); got != "" {
 				t.Fatalf("stored reason %q", got)
@@ -132,7 +130,7 @@ func TestNodeUpdate(t *testing.T) {
 	t.Run("deprecatedReason should validate the reason length", func(t *testing.T) {
 		user := e.user(t, nil, "member")
 		c := e.collection(t, nil, user, archived(nil))
-		e.as(t, user).Post("/api/collections.update", map[string]any{"id": c.Id, "deprecatedReason": strings.Repeat("x", collections.MaxReasonLength+1)}).
+		e.as(t, user).Post("/api/collections.update", map[string]any{"id": c.Id, "deprecatedReason": tooLongReason}).
 			Expect(t, http.StatusBadRequest)
 	})
 
@@ -149,9 +147,10 @@ func TestNodeUpdate(t *testing.T) {
 		admin := e.user(t, nil, "admin")
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		res := e.as(t, admin).Post("/api/collections.update", map[string]any{"id": c.Id, "name": "Test"}).Expect(t, http.StatusOK)
-		if res.Data()["name"] != "Test" || len(res.JSON["policies"].([]any)) != 1 {
+		if res.Data()["name"] != "Test" {
 			t.Fatalf("updated %v", res.JSON)
 		}
+		expectPolicies(t, res, 1)
 	})
 
 	t.Run("allows editing description", func(t *testing.T) {
@@ -181,7 +180,7 @@ func TestNodeUpdate(t *testing.T) {
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		e.as(t, admin).Post("/api/collections.update", map[string]any{
 			"id": c.Id, "description": "Test",
-			"data": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Test"}}}}},
+			"data": testDoc,
 		}).Expect(t, http.StatusBadRequest)
 	})
 
@@ -190,7 +189,7 @@ func TestNodeUpdate(t *testing.T) {
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		data := update(t, admin, map[string]any{
 			"id":   c.Id,
-			"data": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Test"}}}}},
+			"data": testDoc,
 		})
 		if data["description"] != "Test" {
 			t.Fatalf("description = %v", data["description"])
@@ -222,9 +221,7 @@ func TestNodeUpdate(t *testing.T) {
 		if data := res.Data(); data["name"] != "Test" || data["permission"] != nil {
 			t.Fatalf("updated %v", data)
 		}
-		if len(res.JSON["policies"].([]any)) != 1 || !truthy(abilities(t, res, 0)["update"]) {
-			t.Fatalf("policies %v", res.JSON["policies"])
-		}
+		expectPolicies(t, res, 1, "update")
 	})
 
 	t.Run("allows editing from private to non-private collection", func(t *testing.T) {
@@ -235,9 +232,7 @@ func TestNodeUpdate(t *testing.T) {
 		if data := res.Data(); data["name"] != "Test" || data["permission"] != "read_write" {
 			t.Fatalf("updated %v", data)
 		}
-		if len(res.JSON["policies"].([]any)) != 1 || !truthy(abilities(t, res, 0)["update"]) {
-			t.Fatalf("policies %v", res.JSON["policies"])
-		}
+		expectPolicies(t, res, 1, "update")
 	})
 
 	t.Run("allows editing by read-write collection user", func(t *testing.T) {
@@ -284,6 +279,7 @@ func TestNodeUpdate(t *testing.T) {
 // case, "should filter documents by collection owner", is documents.list's
 // and is left to its tests.
 func TestNodeCollectionOwners(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	addUser := func(t *testing.T, admin *core.Record, body map[string]any) map[string]any {
 		t.Helper()
@@ -304,16 +300,12 @@ func TestNodeCollectionOwners(t *testing.T) {
 		if got := ownerIDs(data); !slices.Equal(got, []string{owner.Id}) {
 			t.Fatalf("ownerIds = %v", got)
 		}
-		c := e.reloadByID(t, data["id"].(string))
-		if m := e.membership(c, owner); m == nil || m.GetString("permission") != "admin" {
+		id := data["id"].(string)
+		if m := e.membership(t, id, owner); m == nil || m.GetString("permission") != "admin" {
 			t.Fatalf("owner membership %v", m)
 		}
-		var events []*core.Record
-		if err := e.app.RecordQuery("events").AndWhere(dbx.HashExp{"name": "collections.add_owner", "outlineCollectionId": c.Id}).All(&events); err != nil {
-			t.Fatal(err)
-		}
-		if len(events) != 1 || events[0].GetString("userId") != owner.Id {
-			t.Fatalf("expected one add_owner event for %s, got %v", owner.Id, events)
+		if got := e.ownerEvents(t, id); !slices.Equal(got, [][2]string{{"collections.add_owner", owner.Id}}) {
+			t.Fatalf("owner events %v", got)
 		}
 	})
 
@@ -329,7 +321,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		if got := e.reload(t, c).GetStringSlice("ownerIds"); !slices.Equal(got, []string{other.Id}) {
 			t.Fatalf("stored ownerIds %v", got)
 		}
-		if m := e.membership(c, other); m == nil || m.GetString("permission") != "admin" {
+		if m := e.membership(t, c.Id, other); m == nil || m.GetString("permission") != "admin" {
 			t.Fatalf("owner membership %v", m)
 		}
 	})
@@ -346,7 +338,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		guest := e.user(t, e.teamOf(t, admin), "guest")
 		c := e.collection(t, nil, admin, nil)
 		e.as(t, admin).Post("/api/collections.add_user", map[string]any{"id": c.Id, "userId": guest.Id, "owner": true}).Expect(t, http.StatusBadRequest)
-		if e.membership(c, guest) != nil {
+		if e.membership(t, c.Id, guest) != nil {
 			t.Fatal("expected no membership for the guest")
 		}
 	})
@@ -356,7 +348,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		owner := e.user(t, e.teamOf(t, admin), "member")
 		c := e.collection(t, nil, admin, nil)
 		data := addUser(t, admin, map[string]any{"id": c.Id, "userId": owner.Id, "owner": true})
-		if list(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(list(data["collections"])[0]), []string{owner.Id}) {
+		if testutil.List(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(testutil.List(data["collections"])[0]), []string{owner.Id}) {
 			t.Fatalf("added %v", data)
 		}
 	})
@@ -365,7 +357,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 		admin := e.user(t, nil, "admin")
 		c := e.collection(t, e.teamOf(t, admin), nil, nil)
 		data := addUser(t, admin, map[string]any{"id": c.Id, "userId": admin.Id, "owner": true})
-		if list(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(list(data["collections"])[0]), []string{admin.Id}) {
+		if testutil.List(data["memberships"])[0]["permission"] != "admin" || !slices.Equal(ownerIDs(testutil.List(data["collections"])[0]), []string{admin.Id}) {
 			t.Fatalf("added %v", data)
 		}
 	})
@@ -379,12 +371,9 @@ func TestNodeCollectionOwners(t *testing.T) {
 			owner := e.user(t, e.teamOf(t, admin), "member")
 			c := e.collection(t, nil, admin, map[string]any{"ownerIds": []string{owner.Id}})
 			e.addUser(t, c, owner, "admin")
-			body := map[string]any{"id": c.Id, "userId": owner.Id}
-			for k, v := range params {
-				body[k] = v
-			}
+			body := with(map[string]any{"id": c.Id, "userId": owner.Id}, params)
 			data := addUser(t, admin, body)
-			if got := ownerIDs(list(data["collections"])[0]); len(got) != 0 {
+			if got := ownerIDs(testutil.List(data["collections"])[0]); len(got) != 0 {
 				t.Fatalf("presented ownerIds %v", got)
 			}
 			if got := e.reload(t, c).GetStringSlice("ownerIds"); len(got) != 0 {
@@ -410,6 +399,7 @@ func TestNodeCollectionOwners(t *testing.T) {
 // documents, search, relationships and MCP lists of that block belong to
 // their own endpoints' tests.
 func TestNodePersonalCollections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 
 	t.Run("should not list the personal collection of another user", func(t *testing.T) {
@@ -496,13 +486,4 @@ func TestNodePersonalCollections(t *testing.T) {
 			}
 		}
 	})
-}
-
-func (e *env) reloadByID(t *testing.T, id string) *core.Record {
-	t.Helper()
-	c, err := e.app.FindRecordById("collections", id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
 }
