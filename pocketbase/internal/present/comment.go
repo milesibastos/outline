@@ -65,3 +65,14 @@ func Comments(app core.App, comments []*core.Record) ([]map[string]any, error) {
 	}
 	return out, nil
 }
+
+// CommentRecord is presentComment for a comments record outside a request,
+// such as for a live update or a webhook: without anchor text, with its
+// author and resolver read from the database.
+func CommentRecord(app core.App, c *core.Record) (map[string]any, error) {
+	out, err := Comments(app, []*core.Record{c})
+	if err != nil {
+		return nil, err
+	}
+	return out[0], nil
+}

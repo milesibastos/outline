@@ -76,3 +76,12 @@ func FileOperationName(op, collection, document *core.Record) string {
 	}
 	return ""
 }
+
+// FileOperationRecord is presentFileOperation for a file_operations record
+// outside a request, such as for a live update or a webhook, with its
+// collection, document and user read from the database, deleted ones
+// included.
+func FileOperationRecord(app core.App, op *core.Record) map[string]any {
+	name := FileOperationName(op, Find(app, "collections", op.GetString("outlineCollectionId")), Find(app, "documents", op.GetString("documentId")))
+	return FileOperation(op, name, Find(app, "users", op.GetString("userId")))
+}

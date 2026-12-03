@@ -133,6 +133,8 @@ instance: SECRET_KEY_FILE=/run/secrets/secret_key stands in for SECRET_KEY
     memberships from their sign-in provider, for providers that implement
     groupsync.Provider. ValidateSSOAccessTask, which re-checks a session's
     access with the providers and schedules it, is in internal/auth.
+  - internal/userauth/: the encrypted provider tokens of
+    user_authentications; read and write them only through it.
   - internal/notifications/: the notifications.* and subscriptions.*
     endpoints, the unsubscribe and tracking links in emails, and the
     processors that create notifications and subscriptions from events
@@ -480,8 +482,16 @@ does: content.ImageSources finds them, files.CopyToAttachments downloads
 them on the SSRF-safe client of attachments.createFromUrl, ten at a time and
 sharing REQUEST_TIMEOUT (files.Config.RequestTimeout) at up to 10 seconds
 each, and content.ReplaceImageSources points the document at them. A file
-that fails to download keeps its URL. documents.create and documents.update
-do not copy the images of their text yet. The sidecar takes bodies up to
+that fails to download keeps its URL. documents.create, documents.update
+and comments.create and update copy the images of their Markdown text the
+same way, as TextHelper.replaceImagesWithAttachments does: the sidecar
+parses the text, files.CopyToAttachments copies its images (only base64
+ones on documents.update), and each copied URL is replaced in the text
+before it is applied. Node saves the copies in the request's transaction,
+so a request that fails before saving the text deletes them. The MCP
+create_document and comment tools and the onboarding guides take their
+text as sent (documents.WithTextAsSent), as the Node tools and
+provisionFirstCollection do not copy images. The sidecar takes bodies up to
 50MB, the file base64 encoded, so a file over content.MaxImportSize is
 refused before it is read.
 
@@ -568,7 +578,10 @@ the details.
     hold the same email twice. auth.Provision checks which workspace a
     sign-in belongs to, allowed domains, invites, roles and disabled
     providers. It also keeps authentication_providers and
-    user_authentications as the Node server does.
+    user_authentications as the Node server does, with the provider's access
+    and refresh tokens encrypted under SECRET_KEY: internal/userauth reads
+    and writes them. Without a usable SECRET_KEY they are stored in plain
+    text.
   - The session is a PocketBase token. After sign-in, the accessToken cookie
     holds the account's PocketBase auth token with a teamId claim, so a
     session only opens the workspace it was issued for. Signing out rotates

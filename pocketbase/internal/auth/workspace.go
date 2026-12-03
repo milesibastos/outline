@@ -21,12 +21,6 @@ func TeamBaseURL(e *core.RequestEvent, cfg Config, team *core.Record) string {
 	return (&handlers{cfg: cfg}).teamBaseURL(e, team)
 }
 
-// EmailSigninEnabled is Team.emailSigninEnabled: the workspace allows email
-// sign-in and the deployment can send email.
-func EmailSigninEnabled(app core.App, team *core.Record) bool {
-	return emailSigninEnabled(app, team)
-}
-
 // AllowedDomains returns the names of the workspace's allowed domains, oldest
 // first (Team.allowedDomains).
 func AllowedDomains(app core.App, teamID string) ([]string, error) {
@@ -41,9 +35,24 @@ func AllowedDomains(app core.App, teamID string) ([]string, error) {
 func PresentTeam(e *core.RequestEvent, cfg Config, team *core.Record, domains []string) map[string]any {
 	return present.Team(team, present.TeamInfo{
 		URL:                TeamBaseURL(e, cfg, team),
-		EmailSigninEnabled: emailSigninEnabled(e.App, team),
+		EmailSigninEnabled: EmailSigninEnabled(e.App, team),
 		AllowedDomains:     domains,
 	})
+}
+
+// PresentTeamRecord is presentTeam outside a request, such as for a live
+// update or a webhook: with the workspace's configured URL and its allowed
+// domains.
+func PresentTeamRecord(app core.App, cfg Config, team *core.Record) (map[string]any, error) {
+	domains, err := AllowedDomains(app, team.Id)
+	if err != nil {
+		return nil, err
+	}
+	return present.Team(team, present.TeamInfo{
+		URL:                TeamURL(cfg, team),
+		EmailSigninEnabled: EmailSigninEnabled(app, team),
+		AllowedDomains:     domains,
+	}), nil
 }
 
 // NewTransferToken is User.getTransferToken: a one-minute token that GET
@@ -61,9 +70,10 @@ func RecordSignIn(tx core.App, e *core.RequestEvent, cfg Config, pub events.Publ
 }
 
 // StartSession is the second half of signIn: it sets the session cookie of
-// the account in the workspace and sends the browser to the workspace.
-func StartSession(e *core.RequestEvent, cfg Config, account, team *core.Record, service string) error {
-	return (&handlers{cfg: cfg}).startSession(e, account, team, service)
+// the account in the workspace and sends the browser to the landing page of
+// user, the account's user in the workspace.
+func StartSession(e *core.RequestEvent, cfg Config, account, user, team *core.Record, service string) error {
+	return (&handlers{cfg: cfg}).startSession(e, account, user, team, service)
 }
 
 // AvailableSubdomain is Team.findAvailableSubdomain.

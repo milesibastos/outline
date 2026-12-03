@@ -74,7 +74,9 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 		}
 
 		// The avatar copy is optional, so failing to queue it does not undo
-		// the link, as the Node server schedules it after the commit.
+		// the link, as the Node server schedules it after the commit. Figma
+		// serves avatars to anyone, so the copy goes without the token
+		// (no TokenDomain).
 		if err := p.deps.Jobs.Enqueue(tx, integrations.UploadLogoTask, integrations.LogoProps{
 			IntegrationID: rec.Id, LogoURL: m.ImgURL, SettingsPath: []string{"figma", "account", "avatarUrl"},
 		}); err != nil {

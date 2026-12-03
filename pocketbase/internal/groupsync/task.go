@@ -7,6 +7,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/userauth"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -38,13 +39,13 @@ func Schedule(app core.App, q Enqueuer, provider *core.Record, authenticationID 
 	return q.EnqueueWith(app, Task, Props{UserAuthenticationID: authenticationID}, jobs.Options{})
 }
 
-// RegisterTasks registers SyncUserGroupsTask on q. providers are the group
-// sync providers by authentication provider name (PluginManager's
-// GroupSyncProvider hooks).
-func RegisterTasks(q *jobs.Queue, providers map[string]Provider) {
+// RegisterTasks registers SyncUserGroupsTask on q. secretKey (SECRET_KEY)
+// decrypts the stored access tokens. providers are the group sync providers
+// by authentication provider name (PluginManager's GroupSyncProvider hooks).
+func RegisterTasks(q *jobs.Queue, secretKey string, providers map[string]Provider) {
 	jobs.Define(q, Task, jobs.TaskOptions{MaxAttempts: 3, Priority: jobs.PriorityBackground},
 		func(ctx context.Context, app core.App, p Props) error {
-			return syncUserGroups(ctx, app, providers, p.UserAuthenticationID)
+			return syncUserGroups(ctx, app, secretKey, providers, p.UserAuthenticationID)
 		})
 }
 
@@ -54,14 +55,14 @@ func RegisterTasks(q *jobs.Queue, providers map[string]Provider) {
 // sync is off for the provider, the provider does not support it, or the
 // workspace is not entitled to it. A provider error is returned, so the task
 // is retried.
-func syncUserGroups(ctx context.Context, app core.App, providers map[string]Provider, authenticationID string) error {
+func syncUserGroups(ctx context.Context, app core.App, secretKey string, providers map[string]Provider, authenticationID string) error {
 	authentication, err := records.FindByPk(app, "user_authentications", authenticationID, true)
 	if authentication == nil || err != nil {
 		return err
 	}
-	accessToken := authentication.GetString("accessToken")
-	if accessToken == "" {
-		return nil
+	accessToken, err := userauth.AccessToken(authentication, secretKey)
+	if accessToken == "" || err != nil {
+		return err
 	}
 	provider, err := records.FindByPk(app, "authentication_providers", authentication.GetString("authenticationProviderId"), true)
 	if provider == nil || err != nil {

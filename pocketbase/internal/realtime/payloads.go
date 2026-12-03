@@ -5,7 +5,6 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
-	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
@@ -46,26 +45,6 @@ func presentSubscription(s *core.Record) map[string]any {
 	}
 }
 
-// findUser returns a user by id, or nil.
-func findUser(app core.App, id string) *core.Record {
-	if id == "" {
-		return nil
-	}
-	u, _ := app.FindRecordById("users", id)
-	return u
-}
-
-// presentOne presents one record with a batch presenter such as
-// present.Comments (without anchor text, as WebsocketsProcessor sends
-// comments) or present.FileOperations.
-func presentOne(app core.App, r *core.Record, presentAll func(core.App, []*core.Record) ([]map[string]any, error)) (map[string]any, error) {
-	out, err := presentAll(app, []*core.Record{r})
-	if err != nil {
-		return nil, err
-	}
-	return out[0], nil
-}
-
 // presentImport is server/presenters/import.ts.
 func presentImport(app core.App, imp *core.Record) map[string]any {
 	return map[string]any{
@@ -77,43 +56,11 @@ func presentImport(app core.App, imp *core.Record) map[string]any {
 		"collectionId":  present.Nullable(imp.GetString("outlineCollectionId")),
 		"documentId":    present.Nullable(imp.GetString("documentId")),
 		"error":         present.Nullable(imp.GetString("error")),
-		"createdBy":     present.User(findUser(app, imp.GetString("createdById"))),
+		"createdBy":     present.User(present.Find(app, "users", imp.GetString("createdById"))),
 		"createdById":   imp.GetString("createdById"),
 		"createdAt":     present.Time(imp.GetDateTime("createdAt")),
 		"updatedAt":     present.Time(imp.GetDateTime("updatedAt")),
 	}
-}
-
-// presentTeam is present.Team with the team's allowed domains.
-func (p *Processor) presentTeam(app core.App, team *core.Record) (map[string]any, error) {
-	domains, err := auth.AllowedDomains(app, team.Id)
-	if err != nil {
-		return nil, err
-	}
-	return present.Team(team, present.TeamInfo{
-		URL:                auth.TeamURL(p.Auth, team),
-		EmailSigninEnabled: auth.EmailSigninEnabled(app, team),
-		AllowedDomains:     domains,
-	}), nil
-}
-
-// presentShare is server/presenters/share.ts for a team member who is not
-// an admin, so without lastAccessedAt.
-func (p *Processor) presentShare(app core.App, share *core.Record) (map[string]any, error) {
-	team, err := app.FindRecordById("teams", share.GetString("teamId"))
-	if err != nil {
-		return nil, err
-	}
-	m := present.ShareModels{
-		Share:      share,
-		Collection: findCollection(app, share.GetString("outlineCollectionId"), true),
-		User:       findUser(app, share.GetString("userId")),
-		URL:        auth.ShareURL(p.Auth, team, share),
-	}
-	if id := share.GetString("documentId"); id != "" {
-		m.Document, _ = app.FindRecordById("documents", id)
-	}
-	return present.Share(m, present.ShareOptions{}), nil
 }
 
 // presentNotification is presentNotification(undefined, notification),

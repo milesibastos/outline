@@ -215,7 +215,7 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 	}
 
 	ctx := reqctx.WithEvent(reqctx.WithActor(e.Request.Context(), reqctx.Actor{IP: e.RealIP()}), reqctx.EventOptions{})
-	var team, account *core.Record
+	var team, account, user *core.Record
 	err = e.App.RunInTransaction(func(tx core.App) error {
 		n, err := tx.CountRecords("teams", dbx.HashExp{"deletedAt": ""})
 		if err != nil {
@@ -227,8 +227,7 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 		if team, err = h.createTeam(ctx, tx, teamName, nil); err != nil {
 			return err
 		}
-		user, err := h.createAdmin(ctx, tx, team, userName, userEmail, "")
-		if err != nil {
+		if user, err = h.createAdmin(ctx, tx, team, userName, userEmail, ""); err != nil {
 			return err
 		}
 
@@ -240,7 +239,7 @@ func (h *handlers) installationCreate(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	return auth.StartSession(e, h.cfg, account, team, "email")
+	return auth.StartSession(e, h.cfg, account, user, team, "email")
 }
 
 // requiredLength returns a string key of 1 to max characters.

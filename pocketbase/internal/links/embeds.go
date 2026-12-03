@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/env"
@@ -155,18 +157,211 @@ func matchingEmbed(url string) string {
 // only the URL of a known embed becomes the link [url](url). The generic
 // iframe embed, which matches any URL, is not one (matchOnInput: false). As
 // in Node, the Markdown parser keeps the line a link: no rule makes embed
-// nodes from Markdown (see shared/editor/nodes/Embed.test.ts).
+// nodes from Markdown (see shared/editor/nodes/Embed.test.ts). Lines inside
+// fenced or indented code blocks are code and are left as they are.
 func ConvertBareEmbedURLs(text string) string {
 	if !strings.Contains(text, "://") {
 		return text
 	}
 	lines := strings.Split(text, "\n")
+	inCode := codeBlockLines(lines)
 	for i, line := range lines {
+		if inCode[i] {
+			continue
+		}
 		if url := strings.TrimFunc(line, urls.IsJSSpace); isBareURL(url) && matchingEmbed(url) != "embed" {
 			lines[i] = line[:strings.Index(line, url)] + "[" + url + "](" + url + ")"
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+var (
+	// codeFencePattern is codeFencePattern: the opening line of a fenced
+	// code block, its fence and info string.
+	codeFencePattern = regexp.MustCompile("^(`{3,}|~{3,})(.*)$")
+
+	// listMarkerPattern is listItemPattern without its \s, which differs
+	// in Go (see listItemMarker).
+	listMarkerPattern = regexp.MustCompile(`^(?:[-+*]|[0-9]{1,9}[.)])`)
+
+	// thematicBreakPattern is thematicBreakPattern: three or more *, - or _
+	// characters, which may be spaced.
+	thematicBreakPattern = regexp.MustCompile(`^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$`)
+
+	// setextUnderlinePattern is setextUnderlinePattern: the underline of a
+	// setext heading.
+	setextUnderlinePattern = regexp.MustCompile(`^(?:=+|-+)$`)
+
+	// headingPattern is headingPattern: the start of an ATX heading.
+	headingPattern = regexp.MustCompile(`^#{1,6}(?:[ \t]|$)`)
+)
+
+// openFence is OpenFence: a fenced code block that is open, the fence that
+// opened it and the content indentation of the list item that holds it, or
+// 0.
+type openFence struct {
+	marker string
+	indent int
+}
+
+// openingFence is openingFence: the fence of a line, without its
+// indentation and trailing whitespace, that opens a fenced code block, or
+// "".
+func openingFence(line string) string {
+	m := codeFencePattern.FindStringSubmatch(line)
+
+	// The info string of a backtick fence can not contain backticks.
+	if m == nil || (m[1][0] == '`' && strings.Contains(m[2], "`")) {
+		return ""
+	}
+	return m[1]
+}
+
+// listItemMarker is listItemMarker: the marker of a line, without its
+// indentation and trailing whitespace, that starts a list item, or "". The
+// marker is followed by JavaScript whitespace or nothing. After a paragraph
+// line, an empty item or an ordered one that does not start at 1 continues
+// the paragraph instead.
+func listItemMarker(line string, paragraphOpen bool) string {
+	loc := listMarkerPattern.FindStringIndex(line)
+	if loc == nil {
+		return ""
+	}
+	marker := line[:loc[1]]
+	if r, _ := utf8.DecodeRuneInString(line[loc[1]:]); loc[1] < len(line) && !urls.IsJSSpace(r) {
+		return ""
+	}
+	if !paragraphOpen {
+		return marker
+	}
+	if len(line) == len(marker) {
+		return ""
+	}
+	if marker[0] >= '0' && marker[0] <= '9' {
+		if n, _ := strconv.Atoi(marker[:len(marker)-1]); n != 1 {
+			return ""
+		}
+	}
+	return marker
+}
+
+// codeBlockLines is codeBlockLines: whether each line is inside a code
+// block as CommonMark parses it, a fenced one (fences included) or an
+// indented one, at the top level or in a list item. Lines in blockquotes
+// start with ">", so they are never bare URLs and are not followed.
+func codeBlockLines(lines []string) []bool {
+	result := make([]bool, len(lines))
+
+	// listIndents are the content indentation of each open list item, the
+	// innermost last.
+	var listIndents []int
+	var fence *openFence
+
+	// canStartCode is whether no paragraph is open, so that an indented
+	// line starts code; emptyItem whether the previous line was a list item
+	// without content.
+	canStartCode, emptyItem := true, false
+	for i, line := range lines {
+		width, rest := splitIndent(line)
+		trimmed := strings.TrimRightFunc(rest, urls.IsJSSpace)
+		blank := trimmed == ""
+
+		// A line indented less than the list item that holds a fence ends
+		// both.
+		if fence != nil && (blank || width >= fence.indent) {
+			// A closing fence has at least as many of the same character as
+			// the opening one, and nothing else, indented less than 4 columns.
+			if width-fence.indent < 4 && len(trimmed) >= len(fence.marker) && strings.Trim(trimmed, fence.marker[:1]) == "" {
+				fence = nil
+			}
+			result[i], canStartCode = true, true
+			continue
+		}
+		fence = nil
+
+		if blank {
+			// A list item can begin with at most one blank line.
+			if emptyItem {
+				listIndents = listIndents[:len(listIndents)-1]
+			}
+			emptyItem, canStartCode = false, true
+			continue
+		}
+		emptyItem = false
+
+		marker := openingFence(trimmed)
+		item := listItemMarker(trimmed, !canStartCode)
+		thematicBreak := thematicBreakPattern.MatchString(trimmed)
+		heading := headingPattern.MatchString(trimmed)
+
+		// A line that continues no paragraph, or starts a block, closes the
+		// list items it is not indented into.
+		if canStartCode || marker != "" || item != "" || thematicBreak || heading || strings.HasPrefix(trimmed, ">") {
+			for len(listIndents) > 0 && width < listIndents[len(listIndents)-1] {
+				listIndents = listIndents[:len(listIndents)-1]
+			}
+		}
+		indent := 0
+		if len(listIndents) > 0 {
+			indent = listIndents[len(listIndents)-1]
+		}
+
+		// Indented 4 columns into its list item, a line is code, unless it
+		// continues a paragraph.
+		if width-indent >= 4 {
+			result[i] = canStartCode
+			continue
+		}
+
+		switch {
+		case marker != "":
+			fence = &openFence{marker: marker, indent: indent}
+			result[i], canStartCode = true, true
+		case thematicBreak || (!canStartCode && width >= indent && setextUnderlinePattern.MatchString(trimmed)):
+			canStartCode = true
+		case item != "":
+			after, content := splitIndent(trimmed[len(item):])
+			spaces := after
+			if after == 0 || after > 4 || content == "" {
+				spaces = 1
+			}
+			itemIndent := width + len(item) + spaces
+			listIndents = append(listIndents, itemIndent)
+
+			// A list item can start with a fenced code block.
+			itemFence := ""
+			if after <= 4 {
+				itemFence = openingFence(content)
+			}
+			if itemFence != "" {
+				fence = &openFence{marker: itemFence, indent: itemIndent}
+				result[i] = true
+			}
+			emptyItem = content == ""
+			canStartCode = emptyItem || itemFence != ""
+		default:
+			canStartCode = heading
+		}
+	}
+	return result
+}
+
+// splitIndent is splitIndent: the indentation of line in columns, with tabs
+// stopping at multiples of 4 as in CommonMark, and the line without it.
+func splitIndent(line string) (width int, rest string) {
+	i := 0
+	for ; i < len(line); i++ {
+		switch line[i] {
+		case ' ':
+			width++
+		case '\t':
+			width += 4 - width%4
+		default:
+			return width, line[i:]
+		}
+	}
+	return width, ""
 }
 
 // isBareURL is bareUrlPattern (/^https?:\/\/\S+$/) on a trimmed line.
