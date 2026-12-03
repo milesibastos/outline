@@ -111,20 +111,10 @@ type ImageSource struct{ URL, Name string }
 // text or else "file". An ordinary link refers to a page, not a file the
 // document should take a copy of. Content that is not valid JSON has none.
 func ImageSources(data Data) []ImageSource {
-	var doc pmNode
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil
-	}
 	var media, links []ImageSource
-	var walk func(n pmNode)
-	walk = func(n pmNode) {
+	walkDoc(data, func(n pmNode) {
 		if isMedia(n.Type) {
-			src, _ := n.Attrs["src"].(string)
-			name, ok := n.Attrs["alt"].(string)
-			if !ok {
-				name = n.Type
-			}
-			media = append(media, ImageSource{src, name})
+			media = append(media, mediaSource(n))
 		}
 
 		// Only the first link mark counts, as in Outline.
@@ -137,42 +127,50 @@ func ImageSources(data Data) []ImageSource {
 			}
 			break
 		}
-		for _, c := range n.Content {
-			walk(c)
-		}
-	}
-	walk(doc)
+	})
 	return append(media, links...)
 }
 
-// Images is parseImages on parsed Markdown: the srcs of the document's
-// images, each once, named by their alt or else "image". Unlike
-// ImageSources, it leaves out videos and data: links, which
-// TextHelper.replaceImagesWithAttachments does not copy.
+// Images is parseImages on the parsed Markdown: the srcs of the document's
+// images, named as ImageSources names them. Unlike ImageSources, it leaves
+// out videos and data: links, which TextHelper.replaceImagesWithAttachments
+// does not copy.
 func Images(data Data) []ImageSource {
+	var images []ImageSource
+	walkDoc(data, func(n pmNode) {
+		if n.Type == "image" {
+			images = append(images, mediaSource(n))
+		}
+	})
+	return images
+}
+
+// mediaSource is an image's or video's src, named by its alt or else its
+// type.
+func mediaSource(n pmNode) ImageSource {
+	src, _ := n.Attrs["src"].(string)
+	name, ok := n.Attrs["alt"].(string)
+	if !ok {
+		name = n.Type
+	}
+	return ImageSource{src, name}
+}
+
+// walkDoc visits every node of data, parents first. Content that is not
+// valid JSON has none.
+func walkDoc(data Data, visit func(n pmNode)) {
 	var doc pmNode
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil
+		return
 	}
-	var images []ImageSource
-	seen := map[string]bool{}
 	var walk func(n pmNode)
 	walk = func(n pmNode) {
-		if n.Type == "image" {
-			src, _ := n.Attrs["src"].(string)
-			if !seen[src] {
-				seen[src] = true
-				alt, _ := n.Attrs["alt"].(string)
-				images = append(images, ImageSource{src, cmp.Or(alt, "image")})
-			}
-			return
-		}
+		visit(n)
 		for _, c := range n.Content {
 			walk(c)
 		}
 	}
 	walk(doc)
-	return images
 }
 
 // ReplaceImageSources is the rewrite of replaceImagesWithAttachments: the

@@ -55,11 +55,15 @@ func remote(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// localClient is a fetch client that may download from 127.0.0.1, where
+// remote serves.
+func localClient() *http.Client {
+	return fetch.NewClient(fetch.Options{AllowIPAddressList: []string{"127.0.0.1"}, Proxy: http.ProxyURL(nil)})
+}
+
 // newFromURLEnv is newEnv with downloads from 127.0.0.1 allowed.
 func newFromURLEnv(t *testing.T) *env {
-	return newEnvWith(t, func(c *files.Config) {
-		c.FetchClient = fetch.NewClient(fetch.Options{AllowIPAddressList: []string{"127.0.0.1"}, Proxy: http.ProxyURL(nil)})
-	})
+	return newEnvWith(t, func(c *files.Config) { c.FetchClient = localClient() })
 }
 
 func (e *env) countAttachments() int {

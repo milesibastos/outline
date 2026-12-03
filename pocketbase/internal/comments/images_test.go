@@ -3,9 +3,10 @@ package comments_test
 import (
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
 // comments.create and comments.update copy the images of the text to
@@ -14,11 +15,10 @@ func TestTextImagesCopiedToAttachments(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)
 	const pixel = "data:image/png;base64,iVBORw0KGgo="
-	copied := regexp.MustCompile(`"src":"/api/attachments\.redirect\?id=[0-9a-f-]{36}"`)
 	expectCopied := func(t *testing.T, data any) {
 		t.Helper()
 		out, _ := json.Marshal(data)
-		if strings.Contains(string(out), pixel) || !copied.Match(out) {
+		if strings.Contains(string(out), pixel) || len(content.AttachmentIDs(out)) != 1 {
 			t.Fatalf("data = %s", out)
 		}
 	}

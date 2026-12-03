@@ -37,11 +37,9 @@ func commentInput(b api.Body) (content.Data, string, error) {
 // images of the text are first copied to attachments of the actor, after
 // the comment is authorized and before any lock, as this can be slow.
 func (h *handlers) prepare(r *service.Request, data content.Data, text string) (content.Data, error) {
-	if text != "" {
-		var err error
-		if text, err = h.deps.ReplaceMarkdownImages(r, text, false); err != nil {
-			return nil, err
-		}
+	text, err := h.deps.ReplaceMarkdownImages(r, text, false)
+	if err != nil {
+		return nil, err
 	}
 	out, err := h.conv.PrepareComment(r.Ctx, data, text)
 	return out, sidecarError(err)

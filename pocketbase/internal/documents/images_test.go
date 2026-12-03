@@ -2,17 +2,16 @@ package documents_test
 
 import (
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/pocketbase/dbx"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
 )
 
 // pixel is a base64 image, which is copied without a download.
 const pixel = "data:image/png;base64,iVBORw0KGgo="
-
-var attachmentURL = regexp.MustCompile(`/api/attachments\.redirect\?id=[0-9a-f-]{36}`)
 
 // documents.create copies every image of the text to an attachment of the
 // writer (TextHelper.replaceImagesWithAttachments), and documents.update
@@ -25,7 +24,7 @@ func TestTextImagesCopiedToAttachments(t *testing.T) {
 		"title": "Images", "collectionId": f.open.Id, "text": "![pixel](" + pixel + ")",
 	}).Expect(t, http.StatusOK).Data()
 	text := f.find(t, "documents", data["id"].(string)).GetString("text")
-	if strings.Contains(text, pixel) || !attachmentURL.MatchString(text) {
+	if strings.Contains(text, pixel) || len(content.TextAttachmentIDs(text)) != 1 {
 		t.Fatalf("text = %q", text)
 	}
 	if n := f.count(t, "attachments", dbx.HashExp{"userId": f.member.Id}); n != 1 {
@@ -38,7 +37,7 @@ func TestTextImagesCopiedToAttachments(t *testing.T) {
 		"id": data["id"], "text": "![remote](" + remote + ") ![pixel](" + pixel + ")",
 	}).Expect(t, http.StatusOK)
 	text = f.find(t, "documents", data["id"].(string)).GetString("text")
-	if !strings.Contains(text, remote) || strings.Contains(text, pixel) || len(attachmentURL.FindAllString(text, -1)) != 1 {
+	if !strings.Contains(text, remote) || strings.Contains(text, pixel) || len(content.TextAttachmentIDs(text)) != 1 {
 		t.Fatalf("text = %q", text)
 	}
 	if n := f.count(t, "attachments", dbx.HashExp{"userId": f.member.Id}); n != 2 {

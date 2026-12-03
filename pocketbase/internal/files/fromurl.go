@@ -173,9 +173,10 @@ func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config
 // (CopyToAttachments) and every occurrence of each copied URL pointing at
 // its copy. With base64Only, only data: URLs are copied, as
 // documentUpdater asks. conv parses the Markdown, as parseImages does;
-// Markdown without "![" has no image, so it is not sent to be parsed.
+// Markdown without "![" has no image (and with base64Only, without "data:"
+// none to copy), so it is not sent to be parsed.
 func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, storage *Storage, conv content.Converter, actor *Actor, markdown string, base64Only bool) (string, error) {
-	if !strings.Contains(markdown, "![") {
+	if !strings.Contains(markdown, "![") || (base64Only && !strings.Contains(markdown, "data:")) {
 		return markdown, nil
 	}
 	doc, err := conv.MarkdownToProsemirror(ctx, markdown)
@@ -186,10 +187,14 @@ func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, stora
 	if base64Only {
 		images = slices.DeleteFunc(images, func(s content.ImageSource) bool { return !hasDataScheme(s.URL) })
 	}
+	var pairs []string
 	for from, to := range CopyToAttachments(ctx, app, cfg, storage, actor, images) {
-		markdown = strings.ReplaceAll(markdown, from, to)
+		pairs = append(pairs, from, to)
 	}
-	return markdown, nil
+	if len(pairs) == 0 {
+		return markdown, nil
+	}
+	return strings.NewReplacer(pairs...).Replace(markdown), nil
 }
 
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.

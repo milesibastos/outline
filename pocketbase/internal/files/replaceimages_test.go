@@ -3,16 +3,16 @@ package files_test
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
-	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
+
+// pixel is a base64 image, which is copied without a download.
+const pixel = "data:image/png;base64,iVBORw0KGgo="
 
 // Ports the ProsemirrorHelper.replaceImagesWithAttachments cases of
 // server/models/helpers/TextHelper.test.ts.
@@ -68,7 +68,7 @@ func TestReplaceImagesWithAttachments(t *testing.T) {
 		}
 	})
 	t.Run("points an image at its copy", func(t *testing.T) {
-		got := string(replace(t, content.Data(image("data:image/png;base64,iVBORw0KGgo=", "Pixel"))))
+		got := string(replace(t, content.Data(image(pixel, "Pixel"))))
 		if !strings.Contains(got, `"src":"/api/attachments.redirect?id=`) {
 			t.Fatalf("expected the image copied, got %s", got)
 		}
@@ -83,7 +83,7 @@ func TestReplaceImagesWithAttachments(t *testing.T) {
 func TestReplaceMarkdownImages(t *testing.T) {
 	e := newEnv(t)
 	srv := remote(t)
-	cfg := files.Config{URL: "https://outline.test", FetchClient: fetch.NewClient(fetch.Options{AllowIPAddressList: []string{"127.0.0.1"}, Proxy: http.ProxyURL(nil)})}
+	cfg := files.Config{URL: "https://outline.test", FetchClient: localClient()}
 	actor := &files.Actor{ID: e.owner.Id, TeamID: e.owner.GetString("teamId")}
 	replace := func(t *testing.T, markdown string, base64Only bool) string {
 		t.Helper()
@@ -93,13 +93,11 @@ func TestReplaceMarkdownImages(t *testing.T) {
 		}
 		return out
 	}
-	const pixel = "data:image/png;base64,iVBORw0KGgo="
-	copied := regexp.MustCompile(`/api/attachments\.redirect\?id=[0-9a-f-]{36}`)
 
 	t.Run("points every occurrence of a remote image at its copy", func(t *testing.T) {
 		image := srv.URL + "/image.png"
 		got := replace(t, "![a]("+image+") and again ![b]("+image+")", false)
-		if strings.Contains(got, image) || len(copied.FindAllString(got, -1)) != 2 {
+		if strings.Contains(got, image) || len(content.TextAttachmentIDs(got)) != 2 {
 			t.Fatalf("got %q", got)
 		}
 	})
@@ -115,7 +113,7 @@ func TestReplaceMarkdownImages(t *testing.T) {
 	t.Run("copies only base64 images with base64Only", func(t *testing.T) {
 		image := srv.URL + "/image.png"
 		got := replace(t, "![a]("+image+") ![b]("+pixel+")", true)
-		if !strings.Contains(got, image) || strings.Contains(got, pixel) || len(copied.FindAllString(got, -1)) != 1 {
+		if !strings.Contains(got, image) || strings.Contains(got, pixel) || len(content.TextAttachmentIDs(got)) != 1 {
 			t.Fatalf("got %q", got)
 		}
 	})

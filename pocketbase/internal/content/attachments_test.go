@@ -93,8 +93,10 @@ func TestImageSourcesParseImages(t *testing.T) {
 			if !json.Valid([]byte(doc)) {
 				t.Fatalf("invalid JSON %s", doc)
 			}
-			if got := content.ImageSources(content.Data(doc)); !slices.Equal(got, want) {
-				t.Fatalf("got %v, want %v", got, want)
+			for _, find := range []func(content.Data) []content.ImageSource{content.ImageSources, content.Images} {
+				if got := find(content.Data(doc)); !slices.Equal(got, want) {
+					t.Fatalf("got %v, want %v", got, want)
+				}
 			}
 		})
 	}
@@ -146,24 +148,17 @@ func TestMarkdownTitle(t *testing.T) {
 	}
 }
 
-// Images is parseImages: images only, each src once, nested ones too.
+// Images leaves out the videos and data: links that ImageSources lists.
 func TestImages(t *testing.T) {
 	doc := content.Data(`{"type":"doc","content":[
 		{"type":"paragraph","content":[
 			{"type":"image","attrs":{"src":"https://x.test/a.png","alt":"A"}},
-			{"type":"image","attrs":{"src":"https://x.test/a.png","alt":"again"}},
 			{"type":"text","text":"spec","marks":[{"type":"link","attrs":{"href":"data:application/pdf;base64,eA=="}}]}
 		]},
-		{"type":"video","attrs":{"src":"https://x.test/v.mp4"}},
-		{"type":"bullet_list","content":[{"type":"list_item","content":[
-			{"type":"paragraph","content":[{"type":"image","attrs":{"src":"data:image/png;base64,eA==","alt":null}}]}
-		]}]}
+		{"type":"video","attrs":{"src":"https://x.test/v.mp4"}}
 	]}`)
-	want := []content.ImageSource{{URL: "https://x.test/a.png", Name: "A"}, {URL: "data:image/png;base64,eA==", Name: "image"}}
+	want := []content.ImageSource{{URL: "https://x.test/a.png", Name: "A"}}
 	if got := content.Images(doc); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
-	}
-	if got := content.Images(content.Data("not json")); got != nil {
-		t.Fatalf("got %v", got)
 	}
 }
