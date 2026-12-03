@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -128,34 +129,15 @@ func listRelationships(r *service.Request, b api.Body) error {
 	}
 
 	// Document.findAllWithCtx({ includeDrafts: true }): the related
-	// documents the actor can read.
+	// documents the actor can read, drafts only their own or ones they are a
+	// member of.
 	related := make([]string, len(rels))
 	for i, rel := range rels {
 		related[i] = rel.GetString(relatedKey)
 	}
-	var docs []*policy.Document
-	if ids := list.NonzeroUniques(related); len(ids) > 0 {
-		var recs []*core.Record
-		err = r.E.App.RecordQuery("documents").
-			AndWhere(dbx.In("documents.id", list.ToInterfaceSlice(ids)...)).
-			AndWhere(dbx.HashExp{"documents.deletedAt": "", "documents.template": false}).
-			AndWhere(policy.AccessibleDocuments(r.Actor, false)).
-			All(&recs)
-		if err != nil {
-			return err
-		}
-		loaded, err := policy.LoadDocuments(r.E.App, r.Actor, recs, false)
-		if err != nil {
-			return err
-		}
-
-		// The access filter shares documents through their collection, which
-		// drafts are not: keep only the documents the read policy allows.
-		for _, d := range loaded {
-			if policy.CanDocument(r.Actor, "read", d) {
-				docs = append(docs, d)
-			}
-		}
+	docs, err := documents.FindAllByIDs(r, list.NonzeroUniques(related), true)
+	if err != nil {
+		return err
 	}
 	readableIDs := make(map[string]bool, len(docs))
 	for _, d := range docs {
