@@ -90,11 +90,11 @@ func saveSourcedCopies(ctx context.Context, app core.App, m *core.Record, key st
 	return nil
 }
 
-// copyMemberships is UserMembership.copy and GroupMembership.copy: the
+// CopyMemberships is UserMembership.copy and GroupMembership.copy: the
 // document gets the parent's live memberships, sourced from the parent's
 // (or their source). Deleted group memberships are left out, as
 // GroupMembership.findAll is paranoid.
-func copyMemberships(ctx context.Context, tx core.App, fromID, toID string) error {
+func CopyMemberships(ctx context.Context, tx core.App, fromID, toID string) error {
 	for _, kind := range membershipKinds {
 		var ms []*core.Record
 		if err := kind.live(tx).AndWhere(dbx.HashExp{"documentId": fromID}).All(&ms); err != nil {

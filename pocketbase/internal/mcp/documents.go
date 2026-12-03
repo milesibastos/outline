@@ -326,7 +326,7 @@ func withSourceMetadata(meta map[string]any) apiOption {
 // personal collection for "personal".
 func (c *call) collectionUUID(id string) (string, error) {
 	if id == documents.PersonalCollectionID {
-		col, err := documents.PersonalCollection(c.E.App, c.Actor)
+		col, err := collections.LoadPersonal(c.Request, c.E.App)
 		if err != nil {
 			return "", err
 		}
@@ -340,11 +340,6 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		// Importing HTML (DocumentImportTask) comes with documents.import.
 		return nil, api.InvalidRequestError("creating a document from HTML is not supported yet")
 	}
-	if args.Has("templateId") {
-		// Applying a template comes with documents.create, which refuses it
-		// too, but only after checking the location and the id's format.
-		return nil, api.InvalidRequestError("creating a document from a template is not supported yet")
-	}
 	body := args.copyTo(map[string]any{"publish": !args.Has("publish") || args.Bool("publish")},
 		"title", "text", "icon", "color", "fullWidth", "ownerIds")
 
@@ -356,8 +351,17 @@ func (c *call) createDocument(args Args) (*Result, error) {
 		if body["parentDocumentId"], err = c.uuidOf(id, documents.Find); err != nil {
 			return nil, err
 		}
-	} else if id := args.String("collectionId"); id != "" {
+	} else if id := args.String("collectionId"); id == documents.PersonalCollectionID {
+		// documents.create creates the personal collection in its own
+		// transaction.
+		body["collectionId"] = id
+	} else if id != "" {
 		if body["collectionId"], err = c.collectionUUID(id); err != nil {
+			return nil, err
+		}
+	}
+	if id := args.String("templateId"); id != "" {
+		if body["templateId"], err = c.uuidOf(id, documents.Find); err != nil {
 			return nil, err
 		}
 	}
@@ -397,7 +401,17 @@ func (c *call) moveDocument(args Args) (*Result, error) {
 		}
 		body["parentDocumentId"] = parentID
 	case args.Has("collectionId"):
-		if body["collectionId"], err = c.collectionUUID(args.String("collectionId")); err != nil {
+		target := args.String("collectionId")
+		if target == documents.PersonalCollectionID {
+			// The personal collection is created in a transaction of its
+			// own, so the move is authorized first, as the Node tool does,
+			// and the collection is only created for those who may move the
+			// document.
+			if _, err := documents.Load(c.Request, c.E.App, id, "move", false); err != nil {
+				return nil, err
+			}
+		}
+		if body["collectionId"], err = c.collectionUUID(target); err != nil {
 			return nil, err
 		}
 	default:
@@ -448,7 +462,7 @@ func (c *call) updateDocument(args Args) (*Result, error) {
 	}
 
 	// The document is read with the update check first, as the tool does,
-	// so the personal collection is only looked up for those who may
+	// so the personal collection is only created for those who may
 	// update it.
 	stored, err := documents.Load(c.Request, c.E.App, id, "update", false)
 	if err != nil {
@@ -462,6 +476,12 @@ func (c *call) updateDocument(args Args) (*Result, error) {
 	// is left out, as the Node tool ignores it.
 	if target := args.String("collectionId"); target != "" &&
 		args.Bool("publish") && stored.GetString("outlineCollectionId") == "" {
+		// The personal collection is created in a transaction of its own,
+		// so owners are authorized first, as the Node tool does.
+		if target == documents.PersonalCollectionID && args.Has("ownerIds") &&
+			!policy.CanDocument(c.Actor, "manageOwners", stored) {
+			return nil, api.AuthorizationError()
+		}
 		if body["collectionId"], err = c.collectionUUID(target); err != nil {
 			return nil, err
 		}

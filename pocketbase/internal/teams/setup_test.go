@@ -44,7 +44,7 @@ func setup(t *testing.T, cloudHosted bool) *fixture {
 	}
 	deps := service.Deps{Auth: cfg, Content: stub, Collab: stub, Jobs: jobs}.WithDefaults(app)
 	events.Register(app, deps.Events, collections.Audited...)
-	auth.Register(app, cfg)
+	auth.Register(app, cfg, nil)
 	collections.Register(app, deps)
 	teams.Register(app, deps)
 
