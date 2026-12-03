@@ -242,8 +242,12 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 		if err != nil {
 			return err
 		}
+		collectionID, err := personalCollection(r, tx, to.collectionID)
+		if err != nil {
+			return err
+		}
 		d.Load(map[string]any{
-			"outlineCollectionId": to.collectionID,
+			"outlineCollectionId": collectionID,
 			"parentDocumentId":    to.parentID,
 			"state":               state,
 			"sourceMetadata":      metadata,

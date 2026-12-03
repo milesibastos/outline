@@ -20,7 +20,7 @@ func (h *handlers) sitemap(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	id, err := readShareID(b, "id", false)
+	id, err := ReadID(b, "id", false)
 	if err != nil {
 		return err
 	}

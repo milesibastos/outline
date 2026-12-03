@@ -22,13 +22,19 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/emojis"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
+	"github.com/milesibastos/outline/pocketbase/internal/figma"
 	"github.com/milesibastos/outline/pocketbase/internal/fileoperations"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/gitea"
+	"github.com/milesibastos/outline/pocketbase/internal/github"
+	"github.com/milesibastos/outline/pocketbase/internal/gitlab"
 	"github.com/milesibastos/outline/pocketbase/internal/groups"
 	"github.com/milesibastos/outline/pocketbase/internal/iframely"
+	"github.com/milesibastos/outline/pocketbase/internal/imports"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/kv"
+	"github.com/milesibastos/outline/pocketbase/internal/linear"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
 	"github.com/milesibastos/outline/pocketbase/internal/mail"
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
@@ -42,6 +48,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/searches"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/shares"
+	"github.com/milesibastos/outline/pocketbase/internal/slack"
 	"github.com/milesibastos/outline/pocketbase/internal/stars"
 	"github.com/milesibastos/outline/pocketbase/internal/suggestions"
 	"github.com/milesibastos/outline/pocketbase/internal/teams"
@@ -74,7 +81,7 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	webConfig := web.ConfigFromEnv(authConfig)
-	auth.Register(app, authConfig)
+	auth.Register(app, authConfig, queue)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
@@ -97,6 +104,7 @@ func main() {
 	collections.Register(app, deps)
 	documents.Register(app, deps)
 	fileoperations.Register(app, deps)
+	imports.Register(app, deps)
 	documents.RegisterTasks(queue)
 	fileoperations.RegisterTasks(queue, deps, documents.ExportWriters(deps))
 	views.Register(app, deps)
@@ -104,7 +112,18 @@ func main() {
 	relationships.Register(app, deps)
 	emojis.Register(app, deps, filesConfig)
 	activity.Register(app, deps)
-	links.Register(app, deps, filesConfig, iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
+	githubPlugin, err := github.Register(app, deps, queue, github.ConfigFromEnv())
+	if err != nil {
+		log.Fatal(err)
+	}
+	gitlabPlugin := gitlab.Register(app, deps, queue, gitlab.ConfigFromEnv())
+	giteaPlugin := gitea.Register(app, deps, gitea.Config{})
+	linearPlugin := linear.Register(app, deps, linear.ConfigFromEnv())
+	figmaPlugin := figma.Register(app, deps, figma.ConfigFromEnv(webConfig.CDNURL))
+	integrations.RegisterLogoTask(queue, files.NewCreator(app, filesConfig, storage), deps.SecretKey)
+
+	// Unfurl providers, in the plugins' order; Iframely goes last.
+	links.Register(app, deps, filesConfig, figmaPlugin.UnfurlProvider(), githubPlugin.UnfurlProvider(), gitlabPlugin.UnfurlProvider(), giteaPlugin.UnfurlProvider(), linearPlugin.UnfurlProvider(), iframely.Provider(iframely.ConfigFromEnv(webConfig.CDNURL)))
 	revisions.Register(app, deps)
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
@@ -113,6 +132,8 @@ func main() {
 	notifications.Register(app, deps)
 	notifications.RegisterTasks(queue, deps)
 	integrations.Register(app, deps)
+	slack.Register(app, deps, queue, slack.ConfigFromEnv())
+	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations(), linearPlugin.Integrations())
 	webhooks.Register(app, deps)
 	webhooks.RegisterTasks(queue, deps, webhooks.DeliveryConfigFromEnv())
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))

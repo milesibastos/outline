@@ -11,11 +11,11 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
-	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // share is a share with the associations it is presented with: its
@@ -55,7 +55,7 @@ func findShare(app core.App, where ...dbx.Expression) (*core.Record, error) {
 // findDocument is Document.findByPk: a live document that is not a
 // template, drafts included, or nil.
 func findDocument(app core.App, id string) (*core.Record, error) {
-	rec, err := documents.Find(app, id, false)
+	rec, err := records.FindByPk(app, "documents", id, false)
 	if err != nil || rec == nil || rec.GetBool("template") {
 		return nil, err
 	}

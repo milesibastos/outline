@@ -14,6 +14,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // TeamValidation in shared/validations.ts.
@@ -173,9 +174,6 @@ func isStringArray(raw json.RawMessage) bool {
 	return true
 }
 
-// urlLike is containsUrl in shared/utils/urls.ts.
-var urlLike = regexp.MustCompile(`(www\.|file:|http:|https:)[^\s]+\w`)
-
 // subdomainChars is the Team.subdomain pattern.
 var subdomainChars = regexp.MustCompile(`(?i)^[a-z\d-]+$`)
 
@@ -191,7 +189,7 @@ func (h *handlers) validateTeam(team *core.Record) error {
 		if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLength {
 			return api.ValidationError("Team name must be between 1 and %d characters", maxNameLength)
 		}
-		if urlLike.MatchString(name) {
+		if urls.ContainsURL(name) {
 			return api.ValidationError("Must not contain a URL")
 		}
 	}

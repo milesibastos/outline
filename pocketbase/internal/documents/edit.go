@@ -2,7 +2,6 @@ package documents
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -227,6 +226,9 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if id != "" {
 			d.Id = id
 		}
+		if collectionID, err = personalCollection(r, tx, collectionID); err != nil {
+			return err
+		}
 		d.Load(map[string]any{"outlineCollectionId": collectionID, "parentDocumentId": parentID})
 		docID = d.Id
 		if d, err = insert(r, tx, d, publishNow, &index); err != nil {
@@ -265,6 +267,21 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		return err
 	}
 	return respondDocument(r, docID, false)
+}
+
+// personalCollection resolves the PersonalCollectionID that authorizeCreate
+// returned, creating the actor's personal collection in tx, as
+// documentCreator does with personalCollectionLoader. Other ids are
+// returned unchanged.
+func personalCollection(r *service.Request, tx core.App, collectionID string) (string, error) {
+	if collectionID != PersonalCollectionID {
+		return collectionID, nil
+	}
+	c, err := collections.LoadPersonal(r, tx)
+	if err != nil {
+		return "", err
+	}
+	return c.Id, authorizeCollection(r, tx, c, "createDocument")
 }
 
 // insert saves the new document d as documentCreator does, with a
@@ -349,7 +366,9 @@ func newDocument(tx core.App, r *service.Request, f fields, applied *content.Upd
 // authorizeCreate is authorizeDocumentCreate: a child document needs
 // createChildDocument on its parent, a document in a collection
 // createDocument on it, and a draft without a collection createDocument
-// on the workspace. It returns the id of the document's collection.
+// on the workspace. It returns the id of the document's collection, or
+// PersonalCollectionID for a personal collection to create
+// (personalCollection).
 func authorizeCreate(r *service.Request, collectionID, parentID string) (string, error) {
 	app := r.E.App
 	switch {
@@ -360,9 +379,18 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		}
 		return parent.GetString("outlineCollectionId"), nil
 	case collectionID == PersonalCollectionID:
-		c, err := PersonalCollection(app, r.Actor)
+		// A personal collection that does not exist yet is created in the
+		// document's transaction (personalCollection), so a failed create
+		// leaves none behind.
+		c, err := collections.FindPersonal(app, r.Actor)
 		if err != nil {
 			return "", err
+		}
+		if c == nil {
+			if !policy.CanCreatePersonalCollection(r.Actor) {
+				return "", api.AuthorizationError()
+			}
+			return PersonalCollectionID, nil
 		}
 		return c.Id, authorizeCollection(r, app, c, "createDocument")
 	case collectionID != "":
@@ -376,21 +404,6 @@ func authorizeCreate(r *service.Request, collectionID, parentID string) (string,
 		return "", api.AuthorizationError()
 	}
 	return "", nil
-}
-
-// PersonalCollection is personalCollectionLoader: the actor's personal
-// collection, the one PersonalCollectionId ("personal") names.
-func PersonalCollection(app core.App, actor *policy.Actor) (*core.Record, error) {
-	c := &core.Record{}
-	err := app.RecordQuery("collections").
-		AndWhere(dbx.HashExp{"ownerId": actor.ID(), "teamId": actor.TeamID(), "deletedAt": ""}).
-		Limit(1).One(c)
-	if errors.Is(err, sql.ErrNoRows) {
-		// personalCollectionLoader creates the collection, which comes with
-		// personal collections.
-		return nil, api.InvalidRequestError("creating a personal collection is not supported yet")
-	}
-	return c, err
 }
 
 // --- documents.update ------------------------------------------------------
