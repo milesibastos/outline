@@ -140,8 +140,9 @@ todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
 ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/collab/flatten.go # scheduled when the proxy closes the last connection
-todo    server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
+todo    server/queues/processors/{CollectionsProcessor,DocumentArchivedProcessor}.ts # F4.3
 ported  server/queues/processors/BacklinksProcessor.ts pocketbase/internal/relationships/backlinks.go
+ported  server/queues/processors/DocumentMovedProcessor.ts pocketbase/internal/documents/moved.go
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 ported  server/queues/processors/User*Processor.ts pocketbase/internal/users/processors.go
 ported  server/queues/processors/ApiKeyCleanupProcessor.ts pocketbase/internal/teams/processors.go
