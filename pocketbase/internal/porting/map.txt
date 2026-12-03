@@ -103,7 +103,7 @@ ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fet
 ported  server/utils/BaseSearchProvider.ts          pocketbase/internal/documents/search.go
 dropped server/utils/SearchProviderManager.ts       # one search implementation (FTS5)
 partial server/utils/permissions.ts                 pocketbase/internal/policy
-ported  server/utils/ZipHelper.ts                   pocketbase/internal/files # files.Archive
+ported  server/utils/ZipHelper.ts                   pocketbase/internal/files pocketbase/internal/imports/zip.go # writing is files.Archive, reading for imports is in internal/imports
 ported  server/utils/oauth/OAuthHelper.ts           pocketbase/internal/oauth/helper.go
 ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/grants.go # the @node-oauth/oauth2-server model
 ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
@@ -126,12 +126,16 @@ ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/re
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
 todo    server/queues/tasks/DuplicateCollectionDocumentsTask.ts # F4.3; collections.duplicate already enqueues it
-todo    server/queues/tasks/{*APIImportTask,UploadAttachmentsForImportTask}.ts # F2.11
+todo    server/queues/tasks/*APIImportTask.ts      # F2.11
+ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
+ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
 ported  server/queues/tasks/DocumentImportTask.ts   pocketbase/internal/documents/import.go # runs in the documents.import request
 ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go
 ported  server/queues/tasks/{ExportDocumentTreeTask,ExportMarkdownZipTask,ExportHTMLZipTask,ExportTextBundleZipTask,ExportOKFZipTask}.ts pocketbase/internal/documents/exporttasks.go pocketbase/internal/documents/okf.go
 ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/documents/json.go
 todo    server/queues/processors/*ImportsProcessor.ts # F2.11
+ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports/processor.go # saves outside the task's transaction what it can work out first
+ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
 todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
