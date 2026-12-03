@@ -23,6 +23,12 @@ import type { Backend } from "../Backend";
 export class SessionExtension implements Extension {
   constructor(private backend: Backend) {}
 
+  /**
+   * Keep the instance, and start refreshing the sessions of open rooms.
+   *
+   * @param data the configure payload.
+   * @returns a promise resolving once configured.
+   */
   async onConfigure({ instance }: onConfigurePayload) {
     this.instance = instance;
     this.refreshInterval ??= setInterval(
@@ -31,6 +37,12 @@ export class SessionExtension implements Extension {
     ).unref();
   }
 
+  /**
+   * Record the session of an authenticated connection.
+   *
+   * @param data the connected payload.
+   * @returns a promise resolving when the session is recorded.
+   */
   async connected({ documentName }: connectedPayload) {
     const { documentId } = parseDocumentName(documentName) ?? {};
     if (documentId) {
@@ -39,10 +51,12 @@ export class SessionExtension implements Extension {
   }
 
   /**
-   * End the session when the last connection to the document leaves.
+   * End the session when the last connection to the document leaves. The Go
+   * server is told without waiting for its answer: Hocuspocus stores and
+   * unloads the room only once this hook resolves.
    *
    * @param data the disconnect payload.
-   * @returns a promise resolving when the session is ended.
+   * @returns a promise resolving once the session's end is reported.
    */
   async onDisconnect({ documentName, clientsCount }: onDisconnectPayload) {
     const { documentId } = parseDocumentName(documentName) ?? {};
@@ -54,9 +68,14 @@ export class SessionExtension implements Extension {
     if (this.loadedDocumentIds(documentName).has(documentId)) {
       return;
     }
-    await this.record([documentId], false);
+    void this.record([documentId], false);
   }
 
+  /**
+   * Stop refreshing sessions.
+   *
+   * @returns a promise resolving once stopped.
+   */
   async onDestroy() {
     clearInterval(this.refreshInterval);
     this.refreshInterval = undefined;

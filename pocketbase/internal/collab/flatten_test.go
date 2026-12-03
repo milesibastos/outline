@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pocketbase/dbx"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -166,6 +169,52 @@ func TestCollaborationSessionsExpire(t *testing.T) {
 	s.open([]string{"abc"}, time.Now().Add(-sessionTTL))
 	if SessionExists(app, "abc") {
 		t.Fatal("the session did not expire")
+	}
+}
+
+// The sidecar's reports record sessions, and a closed one counts for
+// closeGrace only. Unlike TestSessionsAreRecordedByTheSidecar, the server
+// has not started serving, so no reconnect window hides the records.
+func TestRecordSessions(t *testing.T) {
+	app := testutil.App(t)
+	r, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.POST("/collaboration.sessions", (&handlers{}).recordSessions)
+	mux, err := r.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/collaboration.sessions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if status := post(`{"documentIds":["abc"]}`); status != http.StatusBadRequest {
+		t.Fatalf("without open: status %d", status)
+	}
+	if SessionExists(app, "abc") {
+		t.Fatal("a request without open recorded a session")
+	}
+	if status := post(`{"documentIds":["abc","def"],"open":true}`); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if !SessionExists(app, "abc") || !SessionExists(app, "def") || SessionExists(app, "other") {
+		t.Fatal("expected sessions of abc and def only")
+	}
+
+	post(`{"documentIds":["abc"],"open":false}`)
+	s := sessionsOf(app)
+	s.mu.Lock()
+	expires := s.expires["abc"]
+	s.mu.Unlock()
+	if !SessionExists(app, "abc") || expires.After(time.Now().Add(closeGrace)) {
+		t.Fatalf("the closed session expires at %v, want within closeGrace", expires)
 	}
 }
 

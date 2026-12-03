@@ -71,6 +71,11 @@ func (h *handlers) authenticate(e *core.RequestEvent) error {
 		return fail(e, http.StatusForbidden, "authorization_required", "Authorization required")
 	}
 
+	// The connection counts as a session from here, as the proxy counted it
+	// from the upgrade: the sidecar reports it only once the room's state has
+	// loaded, and state must not be flattened in between.
+	sessionsOf(e.App).open([]string{doc.Id}, time.Now())
+
 	res := map[string]any{
 		"user": map[string]any{
 			"id":     s.User.Id,

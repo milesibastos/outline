@@ -437,6 +437,9 @@ func TestSessionsAreRecordedByTheSidecar(t *testing.T) {
 	if status, _ := e.post("collaboration.sessions", map[string]any{"open": true}, secret); status != http.StatusBadRequest {
 		t.Fatalf("no documents: status %d", status)
 	}
+	if status, _ := e.post("collaboration.sessions", map[string]any{"documentIds": []string{"abc"}}, secret); status != http.StatusBadRequest {
+		t.Fatalf("without open: status %d", status)
+	}
 	if status, _ := e.post("collaboration.sessions", map[string]any{"documentIds": []string{"abc", "def"}, "open": true}, secret); status != http.StatusOK {
 		t.Fatalf("status %d", status)
 	}

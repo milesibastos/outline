@@ -81,6 +81,15 @@ export function serveTasks(port: MessagePort) {
         },
       };
     }
-    port.postMessage(response);
+    try {
+      port.postMessage(response);
+    } catch (err) {
+      // A result that cannot be cloned fails its task, not the worker and the
+      // other tasks it has.
+      port.postMessage({
+        id,
+        error: { message: toError(err).message },
+      } satisfies TaskResponse);
+    }
   });
 }

@@ -14,7 +14,9 @@ import (
 // until nobody has the document open. The sidecar's SessionExtension
 // reports the same records to collaboration.sessions once Hocuspocus has
 // authenticated a connection, and one server owns the database, so they are
-// kept in memory.
+// kept in memory. collaboration.authenticate records a session as well:
+// the sidecar loads the room's state before it reports the connection, and
+// state flattened in between would reset the editor that just opened.
 //
 // As in Redis, a record expires sessionTTL after the sidecar last refreshed
 // it, so the documents of a sidecar that stopped count as closed in time.
@@ -130,9 +132,11 @@ func (s *sessions) serving(now time.Time) {
 
 type sessionsRequest struct {
 	DocumentIDs []string `json:"documentIds"`
+
 	// Open is true to record or refresh the sessions, and false when the
-	// last connection to the documents closed.
-	Open bool `json:"open"`
+	// last connection to the documents closed. It is required, so that a
+	// request without it does not end open sessions.
+	Open *bool `json:"open"`
 }
 
 // recordSessions is the sidecar's SessionExtension writing its records:
@@ -140,11 +144,11 @@ type sessionsRequest struct {
 // and ends them when their last connection closes.
 func (h *handlers) recordSessions(e *core.RequestEvent) error {
 	var req sessionsRequest
-	if err := e.BindBody(&req); err != nil || len(req.DocumentIDs) == 0 {
-		return fail(e, http.StatusBadRequest, "validation_error", "documentIds are required")
+	if err := e.BindBody(&req); err != nil || len(req.DocumentIDs) == 0 || req.Open == nil {
+		return fail(e, http.StatusBadRequest, "validation_error", "documentIds and open are required")
 	}
 	s, now := sessionsOf(e.App), time.Now()
-	if req.Open {
+	if *req.Open {
 		s.open(req.DocumentIDs, now)
 	} else {
 		for _, id := range req.DocumentIDs {

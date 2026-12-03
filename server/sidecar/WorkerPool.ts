@@ -17,6 +17,8 @@ import type {
  */
 export class WorkerPool implements TaskRunner {
   /**
+   * Creates a pool whose worker starts with the first task.
+   *
    * @param filename the worker's script, which calls serveTasks.
    * @param options options for the Worker, such as eval in tests.
    */
@@ -25,6 +27,14 @@ export class WorkerPool implements TaskRunner {
     private options: ConstructorParameters<typeof Worker>[1] = {}
   ) {}
 
+  /**
+   * Runs a task on the worker, starting it if needed.
+   *
+   * @param name the name of the task.
+   * @param args the arguments of the task.
+   * @returns a promise resolving to the task's result, or rejecting with its
+   * error, or when the worker exits first.
+   */
   run<K extends TaskName>(
     name: K,
     ...args: Parameters<(typeof tasks)[K]>
@@ -33,6 +43,7 @@ export class WorkerPool implements TaskRunner {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, {
+        worker,
         resolve: (value) =>
           resolve(value as Awaited<ReturnType<(typeof tasks)[K]>>),
         reject,
@@ -73,10 +84,14 @@ export class WorkerPool implements TaskRunner {
       if (this.worker === worker) {
         this.worker = undefined;
       }
-      const failed = Array.from(this.pending.values());
-      this.pending.clear();
-      for (const task of failed) {
-        task.reject(new Error(`The worker exited with code ${code}`));
+
+      // Only the tasks sent to this worker: one started after close() has
+      // its own.
+      for (const [id, task] of this.pending) {
+        if (task.worker === worker) {
+          this.pending.delete(id);
+          task.reject(new Error(`The worker exited with code ${code}`));
+        }
       }
     });
     this.worker = worker;
@@ -89,6 +104,10 @@ export class WorkerPool implements TaskRunner {
 
   private pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      worker: Worker;
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+    }
   >();
 }
