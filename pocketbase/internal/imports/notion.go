@@ -5,6 +5,7 @@ package imports
 // Notion workspace through its API.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -110,7 +111,7 @@ func (n *notionImporter) tasksInput(ctx context.Context, run *Run) ([]json.RawMe
 		if roots[0].Permission != "" {
 			input[i]["permission"] = roots[0].Permission
 		}
-		if items[i], err = json.Marshal(notionTaskItem{TaskItem: TaskItem{ExternalID: page.ID}, Type: page.Type}); err != nil {
+		if items[i], err = json.Marshal(notionItem(page.ID, page.Type)); err != nil {
 			return nil, err
 		}
 	}
@@ -118,12 +119,8 @@ func (n *notionImporter) tasksInput(ctx context.Context, run *Run) ([]json.RawMe
 	return items, nil
 }
 
-// notionParsed is a page that a task read, with the pages it holds.
-type notionParsed struct {
-	Output
-	root      string
-	ancestors []string
-	children  []notionTaskItem
+func notionItem(id, typ string) notionTaskItem {
+	return notionTaskItem{TaskItem: TaskItem{ExternalID: id}, Type: typ}
 }
 
 // processPage is NotionAPIImportTask.processPage: the task's pages and
@@ -134,17 +131,22 @@ func (n *notionImporter) processPage(ctx context.Context, run *Run) (*Processed,
 	if err != nil {
 		return nil, err
 	}
+	conv, ok := run.Deps.Content.(content.Notion)
+	if !ok {
+		return nil, errors.New("the content converter cannot convert Notion pages")
+	}
 	var items []notionTaskItem
 	if err := run.Items(&items); err != nil {
 		return nil, err
 	}
 
 	// Every page settles before the task fails, so no request outlives it.
-	parsed := make([]*notionParsed, len(items))
+	outputs := make([]*Output, len(items))
+	children := make([][]notionTaskItem, len(items))
 	errs := make([]error, len(items))
 	var wg sync.WaitGroup
 	for i, item := range items {
-		wg.Go(func() { parsed[i], errs[i] = n.parsePage(ctx, run, client, item) })
+		wg.Go(func() { outputs[i], children[i], errs[i] = n.parsePage(ctx, run, client, conv, item) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -154,26 +156,25 @@ func (n *notionImporter) processPage(ctx context.Context, run *Run) (*Processed,
 	}
 
 	out := &Processed{Output: []Output{}}
-	for i, page := range parsed {
+	for i, item := range items {
 		// Pages and databases that could not be read are left out.
-		if page == nil {
+		if outputs[i] == nil {
 			continue
 		}
-		page.ancestors = append(slices.Clone(items[i].AncestorExternalIDs), items[i].ExternalID)
-		out.Output = append(out.Output, page.Output)
+		out.Output = append(out.Output, *outputs[i])
+		ancestors := append(slices.Clone(item.AncestorExternalIDs), item.ExternalID)
+		root := cmp.Or(item.root(), item.ExternalID)
 		seen := map[string]bool{}
-		for _, child := range page.children {
+		for _, child := range children[i] {
 			if seen[child.ExternalID] {
 				continue
 			}
 			seen[child.ExternalID] = true
-			if slices.Contains(page.ancestors, child.ExternalID) {
-				run.App.Logger().Warn(fmt.Sprintf("Skipping Notion page %s - it is an ancestor of %s", child.ExternalID, page.ExternalID), "importId", run.Import.Id)
+			if slices.Contains(ancestors, child.ExternalID) {
+				run.App.Logger().Warn(fmt.Sprintf("Skipping Notion page %s - it is an ancestor of %s", child.ExternalID, item.ExternalID), "importId", run.Import.Id)
 				continue
 			}
-			child.ParentExternalID = page.ExternalID
-			child.RootExternalID = page.root
-			child.AncestorExternalIDs = page.ancestors
+			child.ParentExternalID, child.RootExternalID, child.AncestorExternalIDs = item.ExternalID, root, ancestors
 			raw, err := json.Marshal(child)
 			if err != nil {
 				return nil, err
@@ -184,51 +185,42 @@ func (n *notionImporter) processPage(ctx context.Context, run *Run) (*Processed,
 	return out, nil
 }
 
-// parsePage is parsePage: a database becomes an empty page holding the
-// database's pages. A page or database that cannot be read is nil.
-func (n *notionImporter) parsePage(ctx context.Context, run *Run, client notionAPI, item notionTaskItem) (*notionParsed, error) {
-	root := item.root()
-	if root == "" {
-		root = item.ExternalID
-	}
-
+// parsePage is parsePage: the page or database read, and the pages it
+// holds. A database becomes an empty page holding the database's pages.
+// A page or database that cannot be read has no output.
+func (n *notionImporter) parsePage(ctx context.Context, run *Run, client notionAPI, conv content.Notion, item notionTaskItem) (*Output, []notionTaskItem, error) {
 	// A root page becomes a collection or a root document.
 	titleMaxLength := notion.MaxDocumentTitleLength
-	if item.ExternalID == root {
+	if item.ExternalID == cmp.Or(item.root(), item.ExternalID) {
 		titleMaxLength = notion.MaxCollectionNameLength
 	}
-	p := &notionParsed{root: root}
-	var (
-		info *notion.PageInfo
-		err  error
-	)
 	if item.Type == notion.TypeDatabase {
-		var db *notion.DatabaseContent
-		if db, err = client.FetchDatabase(ctx, item.ExternalID, titleMaxLength); err == nil {
-			info, p.Content = &db.PageInfo, content.EmptyDoc
-			for _, page := range db.Pages {
-				p.children = append(p.children, notionTaskItem{TaskItem: TaskItem{ExternalID: page.ID}, Type: page.Type})
-			}
+		db, err := client.FetchDatabase(ctx, item.ExternalID, titleMaxLength)
+		if err != nil {
+			return nil, nil, n.skip(run, item, err)
 		}
-	} else {
-		var page *notion.PageContent
-		if page, err = client.FetchPage(ctx, item.ExternalID, titleMaxLength); err == nil {
-			info, p.children = &page.PageInfo, childPages(page.Blocks)
-			blocks := page.Blocks
-			if blocks == nil {
-				blocks = []notion.Block{}
-			}
-			p.Content, err = run.Deps.Content.NotionToProsemirror(ctx, blocks)
+		var children []notionTaskItem
+		for _, page := range db.Pages {
+			children = append(children, notionItem(page.ID, page.Type))
 		}
+		return notionOutput(item, &db.PageInfo, content.EmptyDoc), children, nil
 	}
+	page, err := client.FetchPage(ctx, item.ExternalID, titleMaxLength)
 	if err != nil {
-		return nil, n.skip(run, item, err)
+		return nil, nil, n.skip(run, item, err)
 	}
-	p.Output = Output{
-		ExternalID: item.ExternalID, Title: info.Title, Icon: info.Emoji, Content: p.Content,
+	data, err := conv.NotionToProsemirror(ctx, page.Blocks)
+	if err != nil {
+		return nil, nil, err
+	}
+	return notionOutput(item, &page.PageInfo, data), childPages(page.Blocks), nil
+}
+
+func notionOutput(item notionTaskItem, info *notion.PageInfo, data content.Data) *Output {
+	return &Output{
+		ExternalID: item.ExternalID, Title: info.Title, Icon: info.Emoji, Content: data,
 		Author: info.Author, CreatedAt: info.CreatedAt, UpdatedAt: info.UpdatedAt,
 	}
-	return p, nil
 }
 
 // skip returns nil for an error of a page or database the API cannot
@@ -256,17 +248,17 @@ func (n *notionImporter) skip(run *Run, item notionTaskItem, err error) error {
 	return err
 }
 
+// childTypes are the blocks that are other pages, by the type of page.
+var childTypes = map[string]string{"child_page": notion.TypePage, "child_database": notion.TypeDatabase}
+
 // childPages is parseChildPages: the pages and databases in the blocks,
 // at any depth.
 func childPages(blocks []notion.Block) []notionTaskItem {
 	var out []notionTaskItem
 	for _, block := range blocks {
-		switch block.Type() {
-		case "child_page":
-			out = append(out, notionTaskItem{TaskItem: TaskItem{ExternalID: block.ID()}, Type: notion.TypePage})
-		case "child_database":
-			out = append(out, notionTaskItem{TaskItem: TaskItem{ExternalID: block.ID()}, Type: notion.TypeDatabase})
-		default:
+		if typ, ok := childTypes[block.Type()]; ok {
+			out = append(out, notionItem(block.ID(), typ))
+		} else {
 			out = append(out, childPages(block.Children())...)
 		}
 	}

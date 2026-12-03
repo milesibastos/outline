@@ -158,6 +158,11 @@ type Converter interface {
 	// SerializeImport returns the text and state of imported content, the
 	// second half of documentImporter, once its images are copied.
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+}
+
+// Notion converts the pages of a Notion import. The sidecar and the Stub
+// implement it beside Converter.
+type Notion interface {
 	// NotionToProsemirror converts the blocks of a Notion page, with the
 	// blocks they hold under "children", as NotionConverter.page.
 	NotionToProsemirror(ctx context.Context, blocks any) (Data, error)

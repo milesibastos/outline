@@ -11,10 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,15 +67,7 @@ func (e *APIError) Error() string {
 // IsCode reports whether err is an APIError with one of the codes.
 func IsCode(err error, codes ...string) bool {
 	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.Code == "" {
-		return false
-	}
-	for _, c := range codes {
-		if apiErr.Code == c {
-			return true
-		}
-	}
-	return false
+	return errors.As(err, &apiErr) && apiErr.Code != "" && slices.Contains(codes, apiErr.Code)
 }
 
 // Page is Page: a page or database, by its id, with its title and emoji.
@@ -126,6 +118,10 @@ type Client struct {
 	next        time.Time
 	pausedUntil time.Time
 
+	// names caches the users' names by id, as the pages of a workspace
+	// have few authors.
+	names sync.Map
+
 	// now and sleep are the clock, for tests.
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -171,8 +167,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (c *Client) logger() *slog.Logger { return c.cfg.Logger }
-
 // do sends a request, retried as fetchWithRetry retries it, and decodes
 // the answer into out.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
@@ -191,13 +185,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			if retries < maxRetries {
 				retries++
 				delay := c.retryDelay * time.Duration(retries)
-				c.logger().Info(fmt.Sprintf("Notion API timed out, retrying in %dms (retry %d/%d)", delay.Milliseconds(), retries, maxRetries))
+				c.cfg.Logger.Info(fmt.Sprintf("Notion API timed out, retrying in %dms (retry %d/%d)", delay.Milliseconds(), retries, maxRetries))
 				if err := c.sleep(ctx, delay); err != nil {
 					return err
 				}
 				continue
 			}
-			c.logger().Warn(fmt.Sprintf("Notion API timed out after %d retries", maxRetries), "error", err.Error())
+			c.cfg.Logger.Warn(fmt.Sprintf("Notion API timed out after %d retries", maxRetries), "error", err.Error())
 			return err
 		}
 
@@ -220,10 +214,10 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			c.mu.Unlock()
 			if rateLimitRetries < maxRateLimitRetries {
 				rateLimitRetries++
-				c.logger().Info(fmt.Sprintf("Notion API rate limit hit, retrying in %dms (retry %d/%d)", delay.Milliseconds(), rateLimitRetries, maxRateLimitRetries))
+				c.cfg.Logger.Info(fmt.Sprintf("Notion API rate limit hit, retrying in %dms (retry %d/%d)", delay.Milliseconds(), rateLimitRetries, maxRateLimitRetries))
 				continue
 			}
-			c.logger().Warn(fmt.Sprintf("Notion API rate limit exceeded after %d retries", maxRateLimitRetries), "error", err.Error())
+			c.cfg.Logger.Warn(fmt.Sprintf("Notion API rate limit exceeded after %d retries", maxRateLimitRetries), "error", err.Error())
 		}
 
 		// Notion's API fails now and then, so server errors are retried
@@ -232,13 +226,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			if serverErrorRetries < maxServerErrorRetry {
 				serverErrorRetries++
 				delay := c.retryDelay << (serverErrorRetries - 1)
-				c.logger().Info(fmt.Sprintf("Notion API returned %d, retrying in %dms (retry %d/%d)", apiErr.Status, delay.Milliseconds(), serverErrorRetries, maxServerErrorRetry))
+				c.cfg.Logger.Info(fmt.Sprintf("Notion API returned %d, retrying in %dms (retry %d/%d)", apiErr.Status, delay.Milliseconds(), serverErrorRetries, maxServerErrorRetry))
 				if err := c.sleep(ctx, delay); err != nil {
 					return err
 				}
 				continue
 			}
-			c.logger().Warn(fmt.Sprintf("Notion API returned %d after %d retries", apiErr.Status, maxServerErrorRetry), "error", err.Error())
+			c.cfg.Logger.Warn(fmt.Sprintf("Notion API returned %d after %d retries", apiErr.Status, maxServerErrorRetry), "error", err.Error())
 		}
 		return err
 	}
@@ -312,14 +306,15 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		return err
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBodyBytes))
-	if err != nil {
-		return err
-	}
+	limited := io.LimitReader(res.Body, maxResponseBodyBytes)
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		raw, err := io.ReadAll(limited)
+		if err != nil {
+			return err
+		}
 		return newAPIError(res, raw)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(limited)
 	dec.UseNumber()
 	return dec.Decode(out)
 }
@@ -351,10 +346,9 @@ type list[T any] struct {
 
 // paginate calls a list endpoint until its last page.
 func paginate[T any](fetch func(cursor string) (*list[T], error)) ([]T, error) {
-	var (
-		out    []T
-		cursor string
-	)
+	// An empty list is [], as the sidecar takes a page's blocks.
+	out := []T{}
+	var cursor string
 	for {
 		page, err := fetch(cursor)
 		if err != nil {
@@ -389,46 +383,38 @@ type object struct {
 		Type  string `json:"type"`
 		Emoji string `json:"emoji"`
 	} `json:"icon"`
-	Title      []richText                 `json:"title"`
+
+	// URL and Title are kept raw: an object without them is not complete
+	// (isFullPage and isFullDatabase).
+	URL        json.RawMessage            `json:"url"`
+	Title      json.RawMessage            `json:"title"`
 	Properties map[string]json.RawMessage `json:"properties"`
 	CreatedBy  struct {
 		ID string `json:"id"`
 	} `json:"created_by"`
 	CreatedTime    string `json:"created_time"`
 	LastEditedTime string `json:"last_edited_time"`
-
-	// full is whether the object is complete, not only its id
-	// (isFullPage and isFullDatabase).
-	full bool
 }
 
 type richText struct {
 	PlainText string `json:"plain_text"`
 }
 
-func (o *object) UnmarshalJSON(raw []byte) error {
-	type plain object
-	if err := json.Unmarshal(raw, (*plain)(o)); err != nil {
-		return err
-	}
-	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		return err
-	}
+// full reports whether the object is complete, not only its id.
+func (o *object) full() bool {
 	if o.Object == "database" {
-		_, o.full = keys["title"]
-	} else {
-		_, o.full = keys["url"]
+		return o.Title != nil
 	}
-	return nil
+	return o.URL != nil
 }
 
 // title is parseTitle: the page's title property, or the database's
 // title, cut to maxLength.
 func (o *object) title(maxLength int) string {
-	texts := o.Title
-	if o.Object == "page" {
-		texts = nil
+	var texts []richText
+	if o.Object != "page" {
+		_ = json.Unmarshal(o.Title, &texts)
+	} else {
 		for _, raw := range o.Properties {
 			var prop struct {
 				Type  string     `json:"type"`
@@ -482,7 +468,7 @@ func (c *Client) FetchRootPages(ctx context.Context) ([]Page, error) {
 	}
 	var pages []Page
 	for _, item := range results {
-		if !item.full || item.Parent.Type != "workspace" {
+		if !item.full() || item.Parent.Type != "workspace" {
 			continue
 		}
 		pages = append(pages, Page{Type: item.pageType(), ID: item.ID, Name: item.title(MaxCollectionNameLength), Emoji: item.emoji()})
@@ -569,13 +555,14 @@ func (c *Client) blockChildren(ctx context.Context, id string) ([]Block, error) 
 		return &page, c.do(ctx, http.MethodGet, "blocks/"+url.PathEscape(id)+"/children", q, nil, &page)
 	})
 	if err == nil {
-		var g errgroup.Group
+		// A failure stops the other blocks' reads, as the page fails.
+		g, gctx := errgroup.WithContext(ctx)
 		for _, block := range blocks {
 			if !block.hasChildren() || skipChildrenOf[block.Type()] {
 				continue
 			}
 			g.Go(func() error {
-				children, err := c.blockChildren(ctx, block.ID())
+				children, err := c.blockChildren(gctx, block.ID())
 				block["children"] = children
 				return err
 			})
@@ -583,7 +570,7 @@ func (c *Client) blockChildren(ctx context.Context, id string) ([]Block, error) 
 		err = g.Wait()
 	}
 	if IsCode(err, CodeObjectNotFound, CodeUnauthorized) {
-		c.logger().Warn(fmt.Sprintf("Skipping Notion block children for %s - Error code: %s", id, err.(*APIError).Code))
+		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion block children for %s - Error code: %s", id, err.(*APIError).Code))
 		return []Block{}, nil
 	}
 	return blocks, err
@@ -597,7 +584,7 @@ func (c *Client) queryDatabase(ctx context.Context, id string) ([]Page, error) {
 		return &page, c.do(ctx, http.MethodPost, "databases/"+url.PathEscape(id)+"/query", url.Values{"filter_properties": {"title"}}, pagedBody(cursor), &page)
 	})
 	if IsCode(err, CodeObjectNotFound, CodeUnauthorized) {
-		c.logger().Warn(fmt.Sprintf("Skipping Notion database query for %s - Error code: %s", id, err.(*APIError).Code))
+		c.cfg.Logger.Warn(fmt.Sprintf("Skipping Notion database query for %s - Error code: %s", id, err.(*APIError).Code))
 		return []Page{}, nil
 	}
 	if err != nil {
@@ -605,7 +592,7 @@ func (c *Client) queryDatabase(ctx context.Context, id string) ([]Page, error) {
 	}
 	pages := []Page{}
 	for _, item := range results {
-		if item.Object == "page" && item.full {
+		if item.Object == "page" && item.full() {
 			pages = append(pages, Page{Type: TypePage, ID: item.ID, Name: item.title(MaxDocumentTitleLength), Emoji: item.emoji()})
 		}
 	}
@@ -630,6 +617,17 @@ type user struct {
 // username is fetchUsername: a person's name, or the name of the user who
 // owns a bot. An unknown user is "Unknown".
 func (c *Client) username(ctx context.Context, id string) (string, error) {
+	if name, ok := c.names.Load(id); ok {
+		return name.(string), nil
+	}
+	name, err := c.fetchUsername(ctx, id)
+	if err == nil {
+		c.names.Store(id, name)
+	}
+	return name, err
+}
+
+func (c *Client) fetchUsername(ctx context.Context, id string) (string, error) {
 	var u user
 	err := c.do(ctx, http.MethodGet, "users/"+url.PathEscape(id), nil, nil, &u)
 	if IsCode(err, CodeObjectNotFound) {

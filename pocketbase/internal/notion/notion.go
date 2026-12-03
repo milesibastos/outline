@@ -10,7 +10,6 @@ package notion
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +25,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -94,10 +94,10 @@ func Register(app core.App, deps service.Deps, cfg Config) {
 	cfg = cfg.withDefaults()
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		se.Router.GET(callbackPath, integrations.OAuthCallback(deps, integrations.Callback{
-			Name: "Notion", SettingsPath: settingsPath, NonceCookie: nonceCookie,
+			Name: "Notion", NonceCookie: nonceCookie,
 			Authorize: policy.CanCreateIntegration, FailureReason: "unknown", ErrorURL: errorURL,
 			Install: func(r *service.Request, code string) (string, error) { return install(r, deps, cfg, code) },
-		})).Bind(auth.PluginCallbackTo(deps.Auth, callbackPath, errorURL("unauthenticated"), integrations.ValidateExclusiveCallback)...)
+		})).Bind(auth.PluginCallback(deps.Auth, callbackPath, errorURL("unauthenticated"), integrations.ValidateExclusiveCallback)...)
 		return se.Next()
 	})
 }
@@ -172,8 +172,7 @@ func (t *accessToken) workspaceIcon() string {
 	if t.WorkspaceIcon == nil {
 		return ""
 	}
-	icon := *t.WorkspaceIcon
-	if u, err := url.Parse(icon); err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https") || hasEmoji(icon) {
+	if icon := *t.WorkspaceIcon; urls.IsURL(icon) || hasEmoji(icon) {
 		return icon
 	}
 	return ""
@@ -205,7 +204,7 @@ func oauthAccess(ctx context.Context, cfg Config, redirectURI, code string) (*ac
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(cfg.ClientID+":"+cfg.ClientSecret)))
+	req.SetBasicAuth(cfg.ClientID, cfg.ClientSecret)
 	res, err := cfg.HTTP.Do(req)
 	if err != nil {
 		return nil, err

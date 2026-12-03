@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
 
 // Register binds the urls.* endpoints. files signs the preview images of
@@ -62,23 +62,6 @@ func userOrIP(e *core.RequestEvent) string {
 	return "ip:" + e.RealIP()
 }
 
-// isURL is isUrl in shared/utils/urls.ts with its default options: an
-// absolute URL with a host, of any protocol but the script and file ones.
-func isURL(s string) bool {
-	if strings.Contains(s, "\n") {
-		return false
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme == "" {
-		return false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "javascript", "file", "vbscript", "data":
-		return false
-	}
-	return u.Host != "" || strings.HasPrefix(u.Opaque, "//") || strings.HasPrefix(u.Opaque, "http")
-}
-
 func readURL(b api.Body) (string, error) {
 	s, err := b.Required("url")
 	if err != nil {
@@ -87,7 +70,7 @@ func readURL(b api.Body) (string, error) {
 
 	// z.url() trims the url before checking it, and passes on the trimmed one.
 	s = strings.TrimSpace(s)
-	if !isURL(s) {
+	if !urls.IsURL(s) {
 		return "", api.ValidationError("url: Must be a valid url")
 	}
 	return s, nil

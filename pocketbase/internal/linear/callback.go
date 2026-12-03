@@ -28,9 +28,9 @@ const (
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
-		Name: "Linear", SettingsPath: settingsPath, NonceCookie: nonceCookie,
+		Name: "Linear", ErrorURL: integrations.SettingsErrors(settingsPath), NonceCookie: nonceCookie,
 		Authorize: policy.CanCreateIntegration, FailureReason: "unknown", Install: p.install,
-	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateExclusiveCallback)...)
+	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, integrations.SettingsError(settingsPath, "unauthenticated"), integrations.ValidateExclusiveCallback)...)
 }
 
 // install is the end of linear.callback: it stores the token and the

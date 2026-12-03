@@ -111,14 +111,9 @@ func ParseOAuthState[S any](raw string) *S {
 // the user back to at path, at the end of a plugin's OAuth flow: the API
 // envelope, the optional session, validate (the route's query schema),
 // then ApexAuthRedirect to the workspace named by the state's teamId,
-// which finishes at path there, or to settingsPath?error=unauthenticated.
-func PluginCallback(cfg Config, path, settingsPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
-	return PluginCallbackTo(cfg, path, settingsPath+"?error=unauthenticated", validate)
-}
-
-// PluginCallbackTo is PluginCallback for a plugin whose settings page
-// takes more than the error, which lands on errorPath instead.
-func PluginCallbackTo(cfg Config, path, errorPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
+// which finishes at path there, or to errorPath, the plugin's settings
+// page with the unauthenticated error.
+func PluginCallback(cfg Config, path, errorPath string, validate func(e *core.RequestEvent) error) []*hook.Handler[*core.RequestEvent] {
 	return []*hook.Handler[*core.RequestEvent]{
 		api.Envelope(),
 		OptionalUser(cfg),
