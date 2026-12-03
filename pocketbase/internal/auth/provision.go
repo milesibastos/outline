@@ -248,25 +248,21 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	if err != nil {
 		return nil, nil, false, err
 	}
-	team, err = records.NewIn(tx, "teams")
-	if err != nil {
-		return nil, nil, false, err
-	}
 	name := p.TeamName
 	if name == "" {
 		name = "Wiki"
 	}
+	team, err = NewTeam(tx, name, subdomain)
+	if err != nil {
+		return nil, nil, false, err
+	}
 	team.Load(map[string]any{
-		"name":                   name,
-		"subdomain":              subdomain,
 		"avatarUrl":              teamAvatarURL(p.TeamAvatarURL),
 		"defaultUserRole":        "member",
 		"sharing":                true,
 		"documentEmbeds":         true,
-		"guestSignin":            true,
 		"memberCollectionCreate": true,
 		"memberTeamCreate":       true,
-		"passkeysEnabled":        true,
 	})
 	if err := tx.Save(team); err != nil {
 		return nil, nil, false, err

@@ -3,8 +3,10 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strings"
 
@@ -114,6 +116,12 @@ func Envelope() *hook.Handler[*core.RequestEvent] {
 				return err
 			}
 			ae := ToError(e, err)
+
+			// RFC 6750 §3: a 401 carries a challenge for the Bearer scheme,
+			// unless the route set its own.
+			if ae.Status == http.StatusUnauthorized && e.Response.Header().Get("WWW-Authenticate") == "" {
+				e.Response.Header().Set("WWW-Authenticate", "Bearer")
+			}
 			if jsonErr := e.JSON(ae.Status, map[string]any{
 				"ok": false, "error": ae.ID, "status": ae.Status, "message": ae.Message,
 			}); jsonErr != nil {
@@ -149,8 +157,29 @@ func ToError(e *core.RequestEvent, err error) *Error {
 	if ae := KnownError(err); ae != nil {
 		return ae
 	}
+	if ae := transformedError(err); ae != nil {
+		return ae
+	}
 	e.App.Logger().Error("Outline API error", "path", e.Request.URL.Path, "error", err)
 	return &Error{http.StatusInternalServerError, "internal_server_error", "Internal error"}
+}
+
+// transformedError is the API error that apiErrorHandler answers a plain
+// error with: a missing row or file, or an error that says so, is a 404, and
+// an error that says it is an authorization error is one. It applies to API
+// responses only, so KnownError, which also gives the message of an MCP
+// tool's error, leaves these errors alone.
+func transformedError(err error) *Error {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, fs.ErrNotExist) {
+		return NotFoundError().(*Error)
+	}
+	switch msg := strings.ToLower(err.Error()); {
+	case strings.Contains(msg, "not found"):
+		return NotFoundError().(*Error)
+	case strings.Contains(msg, "authorization error"):
+		return AuthorizationError().(*Error)
+	}
+	return nil
 }
 
 // KnownError is the Outline API error of an error the API knows how to
