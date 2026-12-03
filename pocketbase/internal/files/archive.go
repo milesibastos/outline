@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"path"
 	"strings"
@@ -93,6 +94,43 @@ func Extension(contentType string) string {
 		return exts[0]
 	}
 	return ""
+}
+
+// contentTypeOverrides are the content types mime-types gives the
+// extensions that several types of commonExtensions share, the extensions
+// whose type in commonExtensions is not the one mime-types prefers (.js,
+// .aac), and other common extensions.
+var contentTypeOverrides = map[string]string{
+	".xml": "application/xml", ".ico": "image/vnd.microsoft.icon", ".m4a": "audio/mp4",
+	".wav": "audio/wav", ".rar": "application/vnd.rar", ".rtf": "application/rtf",
+	".jpg": "image/jpeg", ".jpe": "image/jpeg", ".tiff": "image/tiff", ".htm": "text/html",
+	".markdown": "text/markdown", ".mp3": "audio/mpeg", ".mpg": "video/mpeg", ".ogg": "audio/ogg",
+	".js": "text/javascript", ".aac": "audio/aac",
+}
+
+// contentTypes is the content type of each extension: commonExtensions
+// inverted, with contentTypeOverrides.
+var contentTypes = func() map[string]string {
+	out := maps.Clone(contentTypeOverrides)
+	for t, ext := range commonExtensions {
+		if _, ok := contentTypeOverrides[ext]; !ok {
+			out[ext] = t
+		}
+	}
+	return out
+}()
+
+// ContentTypeByName is mime.lookup on a file name: the content type of its
+// extension, or "application/octet-stream" when it has no known one.
+func ContentTypeByName(name string) string {
+	ext := strings.ToLower(path.Ext(name))
+	if t, ok := contentTypes[ext]; ok {
+		return t
+	}
+	if t, _, err := mime.ParseMediaType(mime.TypeByExtension(ext)); err == nil {
+		return t
+	}
+	return "application/octet-stream"
 }
 
 // compressed reports whether files of the content type are compressed

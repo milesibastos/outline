@@ -70,15 +70,6 @@ var ssoHTTPClient = &http.Client{Timeout: 30 * time.Second}
 // their email sign-in and transfer tokens.
 func NewJWTSecret() string { return security.RandomStringWithAlphabet(128, "0123456789abcdef") }
 
-// RegisterTasks registers ValidateSSOAccessTask on q. cfg tells whether
-// Outline is cloud hosted, which picks the Azure token endpoint.
-func RegisterTasks(q *jobs.Queue, cfg Config) {
-	jobs.Define(q, ValidateSSOAccessTask, jobs.TaskOptions{MaxAttempts: 2, Priority: jobs.PriorityBackground},
-		func(ctx context.Context, app core.App, p ValidateSSOAccessProps) error {
-			return ValidateSSOAccess(ctx, app, cfg, q, p.UserID)
-		})
-}
-
 // touchValidated is UserAuthentication's setValidated and updateValidated
 // hooks: a new access token counts as a validation of the person's access.
 func touchValidated(e *core.RecordEvent) error {

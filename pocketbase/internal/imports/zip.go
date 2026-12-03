@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -120,9 +121,11 @@ func walkZip(path string, limits zipLimits, onEntry func(e *zipEntry) error) err
 	return nil
 }
 
-// zipNode is a ZipTreeNode.
+// zipNode is a ZipTreeNode. Title is the name, without its extension for a
+// file, with the encodings of files.SerializeFilename decoded.
 type zipNode struct {
 	Name      string
+	Title     string
 	PathInZip string
 	Children  []*zipNode
 }
@@ -150,9 +153,15 @@ func zipTree(path string, limits zipLimits, onFile func(n *zipNode, e *zipEntry)
 			}
 			next, ok := byPath[pathSoFar]
 			if !ok {
-				next = &zipNode{Name: segment, PathInZip: pathSoFar}
+				next = &zipNode{Name: segment, Title: nodeTitle(segment), PathInZip: pathSoFar}
 				current.Children = append(current.Children, next)
 				byPath[pathSoFar] = next
+
+				// A folder's name has no extension: "v1.2/" is titled
+				// "v1.2", as its "v1.2.md" is.
+				if current != root {
+					current.Title = files.DeserializeFilename(current.Name)
+				}
 			}
 			current, found = next, true
 		}
@@ -169,6 +178,11 @@ func zipTree(path string, limits zipLimits, onFile func(n *zipNode, e *zipEntry)
 		return onFile(n, e)
 	})
 	return root, err
+}
+
+// nodeTitle is the title of a zip node named name.
+func nodeTitle(name string) string {
+	return files.DeserializeFilename(strings.TrimSuffix(name, path.Ext(name)))
 }
 
 // normalizeZipPath is an entry name as a pathInZip: its segments joined

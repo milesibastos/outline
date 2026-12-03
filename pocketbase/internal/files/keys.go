@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -184,4 +185,16 @@ func SerializeFilename(text string) string {
 	}
 	text = unsafeZipNameChars.ReplaceAllStringFunc(text, encode)
 	return trailingZipNameChars.ReplaceAllStringFunc(text, encode)
+}
+
+// encodedZipNameChars are the encodings DeserializeFilename decodes.
+var encodedZipNameChars = regexp.MustCompile(`(?i)%(?:2F|5C|3A|2A|3F|22|3C|3E|7C|2E|20|25)`)
+
+// DeserializeFilename is deserializeFilename: a file name read from a ZIP,
+// with the encodings of SerializeFilename decoded.
+func DeserializeFilename(text string) string {
+	return encodedZipNameChars.ReplaceAllStringFunc(text, func(m string) string {
+		b, _ := strconv.ParseUint(m[1:], 16, 8)
+		return string(rune(b))
+	})
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -183,7 +184,8 @@ func setup(t *testing.T, cfg auth.Config) *env {
 	return setupWithQueue(t, cfg, nil)
 }
 
-// setupWithQueue is setup with q as the sign-ins' queue.
+// setupWithQueue is setup with q as the queue that records the events of
+// sign-ins and passkeys.
 func setupWithQueue(t *testing.T, cfg auth.Config, q auth.Queue) *env {
 	t.Helper()
 	if cfg.SecretKey == "" {
@@ -202,6 +204,9 @@ func setupWithQueue(t *testing.T, cfg auth.Config, q auth.Queue) *env {
 	e.configureOIDC(nil)
 
 	auth.Register(app, cfg, q)
+	if q != nil {
+		events.Register(app, q, auth.Audited...)
+	}
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)

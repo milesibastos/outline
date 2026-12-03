@@ -166,6 +166,22 @@ type Converter interface {
 	// SerializeImport returns the text and state of imported content, the
 	// second half of documentImporter, once its images are copied.
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+
+	// ConvertDocument is DocumentConverter.convert, which the Markdown
+	// importer runs on each page: the title is the YAML frontmatter's, or
+	// with ExtractTitle a leading heading's, or "" without either. A
+	// Transform then reshapes the document.
+	ConvertDocument(ctx context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error)
+}
+
+// ConvertOptions are the options of ConvertDocument.
+type ConvertOptions struct {
+	// ExtractTitle lifts a leading heading out as the title.
+	ExtractTitle bool `json:"extractTitle"`
+
+	// Transform is the name of an importer's transformDocument, which
+	// the sidecar applies, or "" for none.
+	Transform string `json:"transform,omitempty"`
 }
 
 // Notion converts the pages of a Notion import. The sidecar and the Stub
@@ -441,6 +457,18 @@ func (s *Sidecar) ApplyTemplate(ctx context.Context, t TemplateApplication) (*Ap
 func (s *Sidecar) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImport, error) {
 	out := &ConvertedImport{}
 	if err := s.callImport(ctx, "documents.convertImport", f, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Sidecar) ConvertDocument(ctx context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error) {
+	in := struct {
+		ImportFile
+		ConvertOptions
+	}{f, opts}
+	out := &ConvertedImport{}
+	if err := s.callImport(ctx, "documents.convert", in, out); err != nil {
 		return nil, err
 	}
 	return out, nil

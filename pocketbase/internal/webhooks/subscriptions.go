@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -32,6 +31,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/internal/vault"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -183,7 +183,7 @@ func (h *handlers) readInput(b api.Body) (input, error) {
 		}
 		in.secret = &s
 	}
-	if strings.TrimFunc(in.name, isJSSpace) == "" {
+	if strings.TrimFunc(in.name, urls.IsJSSpace) == "" {
 		return in, api.ValidationError("name: Validation notEmpty on name failed")
 	}
 	if len([]rune(in.name)) > maxNameLength {
@@ -206,7 +206,7 @@ func (h *handlers) checkURL(raw string) error {
 	if h.deps.Auth.CloudHosted && u.Scheme != "https" {
 		return api.ValidationError("url: Webhook url must use https")
 	}
-	if strings.ContainsFunc(raw, isJSSpace) || strings.ContainsAny(raw, "<>") ||
+	if strings.ContainsFunc(raw, urls.IsJSSpace) || strings.ContainsAny(raw, "<>") ||
 		!validPort(u.Port()) || !validHost(u.Hostname(), h.deps.Auth.CloudHosted) {
 		return api.ValidationError("url: Must be a valid url")
 	}
@@ -247,10 +247,6 @@ func validPort(port string) bool {
 	n, err := strconv.Atoi(port)
 	return err == nil && n > 0 && n <= 65535
 }
-
-// isJSSpace is JavaScript's \s, which Sequelize's notEmpty and validator's
-// isURL test for.
-func isJSSpace(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
 	in, err := h.readInput(b)
