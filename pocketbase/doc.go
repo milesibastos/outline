@@ -485,7 +485,11 @@ and comments.create and update copy the images of their Markdown text the
 same way, as TextHelper.replaceImagesWithAttachments does: the sidecar
 parses the text, files.CopyToAttachments copies its images (only base64
 ones on documents.update), and each copied URL is replaced in the text
-before it is applied. The sidecar takes bodies up to
+before it is applied. Node saves the copies in the request's transaction,
+so a request that fails before saving the text deletes them. The MCP
+create_document and comment tools and the onboarding guides take their
+text as sent (documents.WithTextAsSent), as the Node tools and
+provisionFirstCollection do not copy images. The sidecar takes bodies up to
 50MB, the file base64 encoded, so a file over content.MaxImportSize is
 refused before it is read.
 

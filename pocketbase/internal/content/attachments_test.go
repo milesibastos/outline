@@ -148,8 +148,9 @@ func TestMarkdownTitle(t *testing.T) {
 	}
 }
 
-// Images leaves out the videos and data: links that ImageSources lists, and
-// lists a src once, as parseImages does.
+// Images leaves out the videos and data: links that ImageSources lists,
+// and lists a src once, with the name of its first image, as parseImages
+// does.
 func TestImages(t *testing.T) {
 	doc := content.Data(`{"type":"doc","content":[
 		{"type":"paragraph","content":[

@@ -30,4 +30,18 @@ func TestTextImagesCopiedToAttachments(t *testing.T) {
 	if n, err := f.app.CountRecords("attachments"); err != nil || n != 2 {
 		t.Fatalf("attachments = %d, %v", n, err)
 	}
+
+	// A refused comment leaves no copy behind: invalid data is refused
+	// before the copy, as the route's schema does, and a comment that
+	// cannot be anchored after it, as Node rolls the copy back.
+	for _, body := range []map[string]any{
+		{"data": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "heading"}}}},
+		{"anchorText": "not in the document"},
+	} {
+		body["documentId"], body["text"] = f.doc.Id, "look ![pixel]("+pixel+")"
+		member.Post("/api/comments.create", body).Expect(t, http.StatusBadRequest)
+		if n, err := f.app.CountRecords("attachments"); err != nil || n != 2 {
+			t.Fatalf("%v: attachments = %d, %v", body, n, err)
+		}
+	}
 }

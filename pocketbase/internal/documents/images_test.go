@@ -43,4 +43,22 @@ func TestTextImagesCopiedToAttachments(t *testing.T) {
 	if n := f.count(t, "attachments", dbx.HashExp{"userId": f.member.Id}); n != 2 {
 		t.Fatalf("attachments = %d", n)
 	}
+
+	// A refused update leaves no copy behind, as Node's are rolled back
+	// with its transaction.
+	for _, c := range []struct {
+		body   map[string]any
+		status int
+	}{
+		// updateInsights is authorized before documentUpdater copies.
+		{map[string]any{"insightsEnabled": false}, http.StatusForbidden},
+		// The text is applied after the copy.
+		{map[string]any{"editMode": "patch", "findText": "missing"}, http.StatusBadRequest},
+	} {
+		c.body["id"], c.body["text"] = data["id"], "![pixel]("+pixel+")"
+		member.Post("/api/documents.update", c.body).Expect(t, c.status)
+		if n := f.count(t, "attachments", dbx.HashExp{"userId": f.member.Id}); n != 2 {
+			t.Fatalf("%v: attachments = %d", c.body, n)
+		}
+	}
 }

@@ -369,10 +369,16 @@ func perUser(e *core.RequestEvent) string {
 // actor sent to attachments of theirs, and points the Markdown at the
 // copies (files.ReplaceMarkdownImages). The sidecar refusing to parse the
 // Markdown is a validation error.
-func (d Deps) ReplaceMarkdownImages(r *Request, markdown string, base64Only bool) (string, error) {
-	out, err := files.ReplaceMarkdownImages(r.Ctx, r.E.App, d.Files, d.Storage, d.Content, files.ActorFor(r.Actor), markdown, base64Only)
+//
+// discard deletes the copies: Node saves them in the request's
+// transaction, so a request that fails before it saves the Markdown calls
+// it, to leave none behind.
+func (d Deps) ReplaceMarkdownImages(r *Request, markdown string, base64Only bool) (out string, discard func(), err error) {
+	actor := files.ActorFor(r.Actor)
+	out, ids, err := files.ReplaceMarkdownImages(r.Ctx, r.E.App, d.Files, d.Storage, d.Content, actor, markdown, base64Only)
+	discard = func() { files.DeleteAttachments(r.E.App, actor.TeamID, ids) }
 	if msg, ok := content.ValidationMessage(err); ok {
-		return "", api.ValidationError("%s", msg)
+		return "", discard, api.ValidationError("%s", msg)
 	}
-	return out, err
+	return out, discard, err
 }

@@ -204,15 +204,26 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 	}
+
+	// The copies of the text's images are deleted unless the document is
+	// saved, as Node's are rolled back with its transaction.
+	discard, saved := func() {}, false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
+
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
 		text := *f.text
-		if asSent, _ := r.E.Request.Context().Value(textAsSentKey{}).(bool); !asSent {
+
+		// The route's preprocessing, which documentCreator does not do.
+		if !TextAsSent(r.E.Request.Context()) {
 			text = links.ConvertBareEmbedURLs(text)
-		}
-		text, err := h.deps.ReplaceMarkdownImages(r, text, false)
-		if err != nil {
-			return err
+			if text, discard, err = h.deps.ReplaceMarkdownImages(r, text, false); err != nil {
+				return err
+			}
 		}
 		u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
 		if applied, err = h.applyText(r, u); err != nil {
@@ -299,6 +310,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respondDocument(r, docID, false)
 }
 
@@ -419,12 +431,20 @@ type textAsSentKey struct{}
 
 // WithTextAsSent returns ctx for a documents.create that takes its text as
 // sent, as documentCreator does: the text preprocessing that only the Node
-// route does (convertBareUrlsToEmbedMarkdown, and replaceImagesWithAttachments
-// once ported) is skipped. The MCP create_document tool sets it, as the Node
-// tool calls documentCreator directly, and so do the onboarding guides, which
-// Node saves with Document.createWithCtx.
+// route does (convertBareUrlsToEmbedMarkdown and replaceImagesWithAttachments)
+// is skipped. The MCP create_document tool sets it, as the Node tool calls
+// documentCreator directly, and so do the onboarding guides, which Node
+// saves with Document.createWithCtx. The MCP comment tools set it for
+// comments.create and comments.update, whose images the Node tools do not
+// copy either.
 func WithTextAsSent(ctx context.Context) context.Context {
 	return context.WithValue(ctx, textAsSentKey{}, true)
+}
+
+// TextAsSent reports whether ctx was returned by WithTextAsSent.
+func TextAsSent(ctx context.Context) bool {
+	asSent, _ := ctx.Value(textAsSentKey{}).(bool)
+	return asSent
 }
 
 // newDocument builds a draft of the actor with the request's fields and
@@ -582,6 +602,15 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		base    *core.Record
 		applied *content.Updated
 	)
+
+	// The copies of the text's images are deleted unless the update is
+	// saved, as Node's are rolled back with its transaction.
+	discard, saved := func() {}, false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
 	if u.text != nil {
 		// The whole request is authorized before the images of the text
 		// are copied, as the route does before documentUpdater. The
@@ -591,11 +620,11 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			return err
 		}
 
-		// documentUpdater copies only the base64 images of the text. The
-		// copy can be slow, so the base is read again after it: a change
+		// documentUpdater copies only the base64 images of the text. A
+		// copy can be slow, so the base is read again after one: a change
 		// saved meanwhile is not refused as a conflict.
-		text, err := h.deps.ReplaceMarkdownImages(r, *u.text, true)
-		if err != nil {
+		var text string
+		if text, discard, err = h.deps.ReplaceMarkdownImages(r, *u.text, true); err != nil {
 			return err
 		}
 		if text != *u.text {
@@ -639,6 +668,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respondDocument(r, docID, u.reasonOnly)
 }
 

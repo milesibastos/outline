@@ -87,9 +87,12 @@ func TestReplaceMarkdownImages(t *testing.T) {
 	actor := &files.Actor{ID: e.owner.Id, TeamID: e.owner.GetString("teamId")}
 	replace := func(t *testing.T, markdown string, base64Only bool) string {
 		t.Helper()
-		out, err := files.ReplaceMarkdownImages(context.Background(), e.app, &cfg, e.storage, &content.Stub{}, actor, markdown, base64Only)
+		out, ids, err := files.ReplaceMarkdownImages(context.Background(), e.app, &cfg, e.storage, &content.Stub{}, actor, markdown, base64Only)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Equal(content.TextAttachmentIDs(out), content.TextAttachmentIDs(markdown)) && len(ids) == 0 {
+			t.Fatalf("%q was copied without returning the ids", markdown)
 		}
 		return out
 	}
@@ -101,17 +104,27 @@ func TestReplaceMarkdownImages(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	})
-	t.Run("points a URL that starts another at its own copy", func(t *testing.T) {
-		image := srv.URL + "/image.png"
-
-		// The copies come in no set order: a few runs would show one URL
-		// replaced inside the other.
-		for range 5 {
-			got := replace(t, "![a]("+image+") ![b]("+image+"?v=2)", false)
+	t.Run("does not cut short a URL that another starts", func(t *testing.T) {
+		// The order of the replacements is random, so a few runs would
+		// catch the shorter URL replaced first.
+		short, long := srv.URL+"/image.png", srv.URL+"/image.png?v=2"
+		for range 8 {
+			got := replace(t, "![a]("+short+") ![b]("+long+")", false)
 			ids := content.TextAttachmentIDs(got)
-			if strings.Contains(got, image) || strings.Contains(got, "?v=2") || len(ids) != 2 || ids[0] == ids[1] {
+			if strings.Contains(got, srv.URL) || strings.Contains(got, "?v=2") || len(ids) != 2 || ids[0] == ids[1] {
 				t.Fatalf("got %q", got)
 			}
+		}
+	})
+	t.Run("returns the ids of the copies, which DeleteAttachments deletes", func(t *testing.T) {
+		before := e.countAttachments()
+		_, ids, err := files.ReplaceMarkdownImages(context.Background(), e.app, &cfg, e.storage, &content.Stub{}, actor, "![a]("+pixel+")", false)
+		if err != nil || len(ids) != 1 || e.countAttachments() != before+1 {
+			t.Fatalf("ids = %v, %v", ids, err)
+		}
+		files.DeleteAttachments(e.app, actor.TeamID, ids)
+		if e.countAttachments() != before {
+			t.Fatalf("the copy was not deleted")
 		}
 	})
 	t.Run("leaves internal, invalid and failed images as they are", func(t *testing.T) {
@@ -129,11 +142,17 @@ func TestReplaceMarkdownImages(t *testing.T) {
 		if !strings.Contains(got, image) || strings.Contains(got, pixel) || len(content.TextAttachmentIDs(got)) != 1 {
 			t.Fatalf("got %q", got)
 		}
+
+		// documentUpdater matches "data:" as written.
+		upper := "![c](DATA:" + strings.TrimPrefix(pixel, "data:") + ") data:"
+		if got := replace(t, upper, true); got != upper {
+			t.Fatalf("%q became %q", upper, got)
+		}
 	})
 	t.Run("does not parse Markdown without images", func(t *testing.T) {
-		out, err := files.ReplaceMarkdownImages(context.Background(), e.app, &cfg, e.storage, nil, actor, "no images", false)
-		if err != nil || out != "no images" {
-			t.Fatalf("got %q, %v", out, err)
+		out, ids, err := files.ReplaceMarkdownImages(context.Background(), e.app, &cfg, e.storage, nil, actor, "no images", false)
+		if err != nil || out != "no images" || ids != nil {
+			t.Fatalf("got %q, %v, %v", out, ids, err)
 		}
 	})
 }

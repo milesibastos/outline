@@ -108,8 +108,15 @@ func (h *handlers) createFromURL(e *core.RequestEvent) error {
 // download are left out. Downloads run ten at a time and share
 // cfg.RequestTimeout, at most 10 seconds each.
 func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, sources []content.ImageSource) map[string]string {
+	redirects, _ := copyToAttachments(ctx, app, cfg, storage, actor, sources)
+	return redirects
+}
+
+// copyToAttachments is CopyToAttachments, which also returns the ids of the
+// attachments it saved.
+func copyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, sources []content.ImageSource) (map[string]string, []string) {
 	if len(sources) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// A copy with the defaults, so a configuration that missed them neither
@@ -149,12 +156,14 @@ func CopyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 	wg.Wait()
 
 	redirects := map[string]string{}
+	var saved []string
 	for i, s := range pending {
 		if ids[i] != "" {
 			redirects[s.URL] = RedirectURL(ids[i])
+			saved = append(saved, ids[i])
 		}
 	}
-	return redirects
+	return redirects, saved
 }
 
 // ReplaceImagesWithAttachments is ProsemirrorHelper.replaceImagesWithAttachments:
@@ -172,36 +181,54 @@ func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config
 // ReplaceMarkdownImages is TextHelper.replaceImagesWithAttachments: the
 // Markdown with the files of its images copied to attachments of actor
 // (CopyToAttachments) and every occurrence of each copied URL pointing at
-// its copy. With base64Only, only data: URLs are copied, as
-// documentUpdater asks. conv parses the Markdown, as parseImages does;
-// Markdown without "![" has no image (and with base64Only, without "data:"
-// none to copy), so it is not sent to be parsed.
-func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, storage *Storage, conv content.Converter, actor *Actor, markdown string, base64Only bool) (string, error) {
+// its copy, and the ids of the copies. With base64Only, only data: URLs are
+// copied, as documentUpdater asks. conv parses the Markdown, as parseImages
+// does; Markdown without "![" has no image (and with base64Only, without
+// "data:" none to copy), so it is not sent to be parsed.
+//
+// Node saves the copies in the request's transaction, which rolls them
+// back when the request fails afterwards; a caller that fails before it
+// saves the Markdown deletes them with DeleteAttachments instead.
+func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, storage *Storage, conv content.Converter, actor *Actor, markdown string, base64Only bool) (string, []string, error) {
 	if !strings.Contains(markdown, "![") || (base64Only && !strings.Contains(markdown, "data:")) {
-		return markdown, nil
+		return markdown, nil, nil
 	}
 	doc, err := conv.MarkdownToProsemirror(ctx, markdown)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	images := content.Images(doc)
 	if base64Only {
 		// Case-sensitive, as documentUpdater's startsWith("data:").
 		images = slices.DeleteFunc(images, func(s content.ImageSource) bool { return !strings.HasPrefix(s.URL, "data:") })
 	}
-	copies := CopyToAttachments(ctx, app, cfg, storage, actor, images)
+	copies, ids := copyToAttachments(ctx, app, cfg, storage, actor, images)
 	if len(copies) == 0 {
-		return markdown, nil
+		return markdown, nil, nil
 	}
 
-	// The Replacer prefers earlier pairs where several match, so the longer
-	// URLs come first: a URL that starts another does not cut it short.
-	froms := slices.SortedFunc(maps.Keys(copies), func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	// Where several URLs match at one place, the Replacer takes the one
+	// passed first, so the longer URLs come first: a URL that starts
+	// another does not cut it short.
+	froms := slices.SortedFunc(maps.Keys(copies), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
+	})
 	pairs := make([]string, 0, 2*len(froms))
 	for _, from := range froms {
 		pairs = append(pairs, from, copies[from])
 	}
-	return strings.NewReplacer(pairs...).Replace(markdown), nil
+	return strings.NewReplacer(pairs...).Replace(markdown), ids, nil
+}
+
+// DeleteAttachments deletes the attachments of the team teamID with ids,
+// and their files, such as the copies of ReplaceMarkdownImages for a
+// request that failed. Failures are logged.
+func DeleteAttachments(app core.App, teamID string, ids []string) {
+	for _, id := range ids {
+		if err := DeleteAttachment(app, DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}); err != nil {
+			app.Logger().Warn("Failed to delete a copied image", "id", id, "error", err)
+		}
+	}
 }
 
 // maxConcurrentCopies is how many files CopyToAttachments downloads at once.
