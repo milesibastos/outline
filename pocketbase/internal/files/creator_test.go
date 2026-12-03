@@ -1,26 +1,39 @@
 package files_test
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
+// Ports server/models/helpers/ImageHelper.test.ts (detectType).
 func TestDetectImageType(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{"\x89PNG\r\n\x1a\n", "png"},
-		{"\xff\xd8\xff\xe0", "jpg"},
-		{"GIF87a", "gif"},
-		{"GIF89a", "gif"},
-		{"RIFF\x00\x00\x00\x00WEBPVP8 ", "webp"},
-		{"<svg></svg>", ""},
-		{"", ""},
-	} {
-		if _, ext := files.DetectImageType([]byte(tc.body)); ext != tc.want {
-			t.Errorf("DetectImageType(%q) = %q, want %q", tc.body, ext, tc.want)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+	// check also compares the extension, which names stored OAuth client
+	// logos.
+	check := func(t *testing.T, want, wantExt string, bodies ...string) {
+		t.Helper()
+		for _, body := range bodies {
+			if got, ext := files.DetectImageType([]byte(body)); got != want || ext != wantExt {
+				t.Errorf("DetectImageType(%q) = %q, %q, want %q, %q", body, got, ext, want, wantExt)
+			}
 		}
 	}
+	t.Run("should detect raster images from their leading bytes", func(t *testing.T) {
+		check(t, "image/png", "png", string(png))
+		check(t, "image/jpeg", "jpg", "\xff\xd8\xff\xe0")
+		check(t, "image/gif", "gif", "GIF89a...", "GIF87a")
+		check(t, "image/webp", "webp", "RIFF\x00\x00\x00\x00WEBPVP8 ")
+	})
+	t.Run("should not detect SVG or HTML", func(t *testing.T) {
+		check(t, "", "", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, "<html><script>alert(1)</script></html>")
+	})
+	t.Run("should not detect an empty or truncated buffer", func(t *testing.T) {
+		check(t, "", "", "", string(png[:4]))
+	})
 }
 
 func TestRedirectID(t *testing.T) {

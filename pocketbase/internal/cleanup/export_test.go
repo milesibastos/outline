@@ -34,6 +34,7 @@ func PopularityDue(c PopularityConfig, at, now time.Time) bool { return c.due(at
 var (
 	OAuthClientLogoKey = oauthClientLogoKey
 	DateTime           = dateTime
+	RollupPeriod       = rollupPeriod
 
 	// Destroying is held while a team is destroyed.
 	Destroying = &destroying
