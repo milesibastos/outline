@@ -47,7 +47,7 @@ func bindHooks(app core.App, deps service.Deps) {
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
 		d, orig := e.Record, e.Record.Original()
-		if d.GetBool("template") {
+		if d.GetBool("template") || e.Context.Value(withoutHooksKey{}) != nil {
 			return e.Next()
 		}
 		deleted := setDeletedBy(e)
@@ -242,6 +242,15 @@ func updateStructure(e *core.RecordEvent) error {
 }
 
 type keepStructureKey struct{}
+
+type withoutHooksKey struct{}
+
+// WithoutHooks returns a context whose document updates skip the Document
+// model's update hook, like Sequelize's hooks: false. Callers set what the
+// hook would have set themselves.
+func WithoutHooks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutHooksKey{}, true)
+}
 
 // KeepStructure returns a context whose document creations leave the
 // collection's documentStructure as it is, for writers that build it once

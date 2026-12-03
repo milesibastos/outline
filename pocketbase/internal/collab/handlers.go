@@ -20,6 +20,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -279,9 +280,11 @@ func (h *handlers) store(e *core.RequestEvent) error {
 			doc.Set("text", *req.Text)
 		}
 
-		// Like hooks: false in Node, this write is not audited as a record
-		// change. The collaborative update event follows it instead.
-		ctx := reqctx.WithoutEvent(e.Request.Context())
+		// Like hooks: false in Node, this write skips the Document hooks,
+		// which would count the revision a second time, and is not audited
+		// as a record change. The collaborative update event follows it
+		// instead.
+		ctx := documents.WithoutHooks(reqctx.WithoutEvent(e.Request.Context()))
 		if err := tx.SaveNoValidateWithContext(ctx, doc); err != nil {
 			return err
 		}
