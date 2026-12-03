@@ -173,13 +173,9 @@ func copyToAttachments(ctx context.Context, app core.App, cfg *Config, storage *
 // delete with DeleteAttachments when the work they were made for fails.
 // On error no copy is left.
 func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config, storage *Storage, actor *Actor, doc content.Data) (content.Data, []string, error) {
-	copies := CopyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
+	copies, ids := copyToAttachments(ctx, app, cfg, storage, actor, content.ImageSources(doc))
 	if len(copies) == 0 {
 		return doc, nil, nil
-	}
-	ids := make([]string, 0, len(copies))
-	for _, u := range copies {
-		ids = append(ids, RedirectID(u))
 	}
 	out, err := content.Apply(doc, content.ReplaceImageSources(copies))
 	if err != nil {
@@ -187,18 +183,6 @@ func ReplaceImagesWithAttachments(ctx context.Context, app core.App, cfg *Config
 		return nil, nil, err
 	}
 	return out, ids, nil
-}
-
-// DeleteAttachments deletes the attachments ids of the team teamID, with
-// their files (DeleteAttachment). It cleans up the copies of an import that
-// failed after copying its images, which Outline leaves behind. Failures
-// are logged.
-func DeleteAttachments(app core.App, teamID string, ids []string) {
-	for _, id := range ids {
-		if err := DeleteAttachment(app, DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}); err != nil {
-			app.Logger().Warn("Failed to delete an unused attachment", "id", id, "error", err)
-		}
-	}
 }
 
 // ReplaceMarkdownImages is TextHelper.replaceImagesWithAttachments: the
@@ -245,7 +229,8 @@ func ReplaceMarkdownImages(ctx context.Context, app core.App, cfg *Config, stora
 
 // DeleteAttachments deletes the attachments of the team teamID with ids,
 // and their files, such as the copies of ReplaceMarkdownImages for a
-// request that failed. Failures are logged.
+// request that failed, or of an import that failed after copying its
+// images, which Outline leaves behind. Failures are logged.
 func DeleteAttachments(app core.App, teamID string, ids []string) {
 	for _, id := range ids {
 		if err := DeleteAttachment(app, DeleteAttachmentProps{TeamID: teamID, AttachmentID: id}); err != nil {

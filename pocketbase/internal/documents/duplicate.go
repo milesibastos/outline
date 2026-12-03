@@ -20,7 +20,6 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
-	"github.com/milesibastos/outline/pocketbase/internal/relationships"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -289,6 +288,11 @@ func (h *handlers) duplicateDocuments(r *service.Request, app core.App, roots []
 	return created, nil
 }
 
+// BacklinksProcessor is the name of the jobs of relationships'
+// BacklinksProcessor, which imports this package. Their payload is the
+// event.
+const BacklinksProcessor = "BacklinksProcessor"
+
 // relinkDuplicates queues BacklinksProcessor again for the published
 // duplicates ids, which were written before the last transaction: when
 // their documents.publish job ran, the duplicates they link to in a later
@@ -304,7 +308,7 @@ func (h *handlers) relinkDuplicates(r *service.Request, app core.App, ids []stri
 				Name: "documents.publish", DocumentID: id, CollectionID: collectionID,
 				TeamID: r.Actor.TeamID(), ActorID: r.Actor.ID(), CreatedAt: time.Now(),
 			}
-			if err := h.deps.Jobs.Enqueue(tx, relationships.BacklinksProcessor, ev); err != nil {
+			if err := h.deps.Jobs.Enqueue(tx, BacklinksProcessor, ev); err != nil {
 				return err
 			}
 		}
