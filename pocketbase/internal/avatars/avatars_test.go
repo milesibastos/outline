@@ -16,6 +16,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 )
 
 // These tests mirror server/queues/tasks/UploadUserAvatarTask.test.ts and
@@ -82,6 +83,9 @@ func (f *fixture) checkDuring(t *testing.T) {
 	}
 }
 
+// secretKey is SECRET_KEY, which encrypts the stored provider tokens.
+const secretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 type fixture struct {
 	app   core.App
 	queue *jobs.Queue
@@ -97,7 +101,7 @@ func setup(t *testing.T) *fixture {
 	web.Handle(avatarURL, testutil.WebResponse{Body: png, Header: map[string]string{"Content-Type": "application/octet-stream"}})
 
 	q := jobs.New(app, jobs.Config{PollInterval: 10 * time.Millisecond})
-	avatars.Register(q, files.Config{URL: "https://docs.example.com", FetchClient: &http.Client{Transport: web}}, files.NewStorage(app, ""))
+	avatars.Register(q, files.Config{URL: "https://docs.example.com", SecretKey: secretKey, FetchClient: &http.Client{Transport: web}}, files.NewStorage(app, ""))
 	if err := q.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +165,7 @@ func (f *fixture) authentication(t *testing.T, user *core.Record, token string) 
 func TestUploadUserAvatarTask(t *testing.T) {
 	t.Run("fetches the avatar with the stored access token", func(t *testing.T) {
 		f := setup(t)
-		authn := f.authentication(t, f.user, "token")
+		authn := f.authentication(t, f.user, vault.EncryptToken(secretKey, "token"))
 		f.enqueue(t, avatars.UploadUserAvatarTask, avatars.UserProps{UserID: f.user.Id, AvatarURL: avatarURL, UserAuthenticationID: authn.Id})
 
 		if len(f.web.auth) != 1 || f.web.auth[0] != "Bearer token" {
