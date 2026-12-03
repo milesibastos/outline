@@ -21,7 +21,7 @@ func TestFromDuration(t *testing.T) {
 	for s, want := range map[string]time.Time{
 		"-P1D":     time.Date(2024, 3, 30, 12, 0, 0, 0, time.UTC),
 		"P1W":      time.Date(2024, 4, 7, 12, 0, 0, 0, time.UTC),
-		"-P1M":     base.AddDate(0, -1, 0),
+		"-P1M":     time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
 		"PT1H30M":  time.Date(2024, 3, 31, 13, 30, 0, 0, time.UTC),
 		"-P1YT10S": time.Date(2023, 3, 31, 11, 59, 50, 0, time.UTC),
 	} {
