@@ -26,13 +26,13 @@ func Register(app core.App, deps service.Deps) {
 	perHour := func(n int) *service.Limit { return &service.Limit{Requests: n, Window: time.Hour} }
 	routes := []service.Route{
 		{Name: "documents.list", Fn: h.list, Limit: perMinute(100)},
-		{Name: "documents.search", Fn: h.search, Limit: perMinute(100)},
+		{Name: "documents.search", Fn: h.search, Limit: perMinute(100), Optional: true},
 		{Name: "documents.search_titles", Fn: h.searchTitles, Limit: perMinute(100)},
 		{Name: "documents.archived", Fn: h.archived, Role: policy.RoleMember},
 		{Name: "documents.deleted", Fn: h.deleted, Role: policy.RoleMember},
 		{Name: "documents.viewed", Fn: h.viewed},
 		{Name: "documents.drafts", Fn: h.drafts},
-		{Name: "documents.info", Fn: h.info},
+		{Name: "documents.info", Fn: h.info, Optional: true},
 		{Name: "documents.insights", Fn: h.insights},
 		{Name: "documents.users", Fn: h.users},
 		{Name: "documents.documents", Fn: h.documents},
