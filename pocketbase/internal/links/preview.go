@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
@@ -210,10 +211,10 @@ func previewImage(n pmNode) string {
 	return ""
 }
 
-// signAttachments is TextHelper.attachmentsToSignedUrls with the URLs
-// valid for an hour.
+// signAttachments signs the team's attachment links in text for an hour.
 func (u *unfurler) signAttachments(app core.App, text, teamID string) (string, error) {
-	return content.SignAttachments(app, text, teamID, func(key string) (string, error) {
+	p := &present.Presenter{App: app}
+	return p.SignText(text, teamID, func(key string) (string, error) {
 		return u.files.SignedURL(key, time.Hour)
 	})
 }

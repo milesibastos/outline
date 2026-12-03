@@ -48,7 +48,7 @@ func LoadPersonal(r *service.Request, app core.App) (*core.Record, error) {
 				"name":       "Personal",
 				"ownerId":    r.Actor.ID(),
 				"permission": "",
-				"sort":       defaultSort,
+				"sort":       ColumnSort(),
 			})
 		}
 		personal = c

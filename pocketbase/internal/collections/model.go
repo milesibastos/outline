@@ -32,8 +32,17 @@ const (
 	MaxOwners = 5
 )
 
-// defaultSort is the sort of a new collection, the model's default.
-var defaultSort = map[string]any{"field": "title", "direction": "asc"}
+// defaultSort is the sort of a collection created without one:
+// Collection.DEFAULT_SORT, which collections.create's schema prefaults.
+var defaultSort = map[string]any{"field": "index", "direction": "asc"}
+
+// ColumnSort is the model's column default sort, by title, which Node gives
+// a collection created outside collections.create's schema: a personal
+// collection (findOrCreatePersonal), or one from the MCP tool
+// create_collection (Collection.build).
+//
+// @return a new sort value.
+func ColumnSort() map[string]any { return map[string]any{"field": "title", "direction": "asc"} }
 
 // FirstIndex is the index of the first collection in the user's sidebar
 // (findFirstCollectionForUser), or "" when there is none.

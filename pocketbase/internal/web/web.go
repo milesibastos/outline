@@ -70,11 +70,14 @@ type Config struct {
 	// attachments of a share's markdown, and limits imports.
 	Files files.Config
 
-	// Content converts a shared document to markdown and plain text.
+	// Content converts a shared document to markdown, plain text and the
+	// static HTML that bots get.
 	Content content.Converter
 
 	// Root is the directory holding build/app, public and
-	// shared/i18n/locales (WEB_ROOT). When empty it is the working directory
+	// shared/i18n/locales (WEB_ROOT), and server/onboarding, which a new
+	// workspace's Welcome collection is read from (see RootDir and
+	// internal/onboarding). When empty it is the working directory
 	// or, if only its parent has a public/ directory, the parent, so the
 	// server finds the files when run from pocketbase/ in a checkout.
 	Root string
@@ -152,6 +155,14 @@ func Register(app core.App, cfg Config) {
 		se.Router.Any("/{path...}", s.app).Bind(headers)
 		return se.Next()
 	})
+}
+
+// RootDir is Root, or the default directory when Root is empty.
+func (c Config) RootDir() string {
+	if c.Root != "" {
+		return c.Root
+	}
+	return defaultRoot()
 }
 
 func (c Config) isProduction() bool { return c.Environment == "production" }

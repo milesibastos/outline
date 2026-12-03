@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/cache"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
+	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -71,7 +72,8 @@ func (c *Context) snippet(teamID string, s content.EmailSnippet) (string, error)
 	if err != nil || html == "" || c.previews.SignURL == nil {
 		return html, err
 	}
-	return content.SignAttachments(c.App, html, teamID, func(key string) (string, error) {
+	p := &present.Presenter{App: c.App}
+	return p.SignText(html, teamID, func(key string) (string, error) {
 		return c.previews.SignURL(key, signedURLExpiry)
 	})
 }

@@ -79,6 +79,23 @@ func (s *Stub) ProsemirrorToHTML(_ context.Context, content Data, opts HTMLOptio
 	return b.String(), err
 }
 
+// ProsemirrorToStaticHTML renders the text of content as paragraphs in an
+// article, with the title as a heading.
+func (s *Stub) ProsemirrorToStaticHTML(_ context.Context, content Data, opts HTMLOptions) (string, error) {
+	text, err := plainText(content)
+	var b strings.Builder
+	b.WriteString("<article>")
+	if opts.Title != "" {
+		b.WriteString(`<h1 dir="ltr">` + html.EscapeString(opts.Title) + "</h1>")
+	}
+	b.WriteString(`<div id="content" class="ProseMirror exported">`)
+	for _, p := range strings.Split(text, "\n\n") {
+		b.WriteString("<p>" + html.EscapeString(p) + "</p>")
+	}
+	b.WriteString("</div></article>")
+	return b.String(), err
+}
+
 func (s *Stub) ProsemirrorToPlainText(_ context.Context, content Data) (string, error) {
 	return plainText(content)
 }

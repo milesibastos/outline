@@ -21,6 +21,15 @@ type membershipKind struct {
 // membershipKinds are the document membership tables.
 var membershipKinds = []membershipKind{{"user_permissions", "userId", false}, {"group_permissions", "groupId", true}}
 
+// live queries the kind's memberships that are not deleted.
+func (k membershipKind) live(app core.App) *dbx.SelectQuery {
+	q := app.RecordQuery(k.table)
+	if k.paranoid {
+		q.AndWhere(dbx.HashExp{"deletedAt": ""})
+	}
+	return q
+}
+
 // bindMembershipHooks binds the hooks of UserMembership and GroupMembership
 // that keep sourced memberships in step: a document membership is copied
 // to the document's published descendants (createSourcedMemberships), a
@@ -34,7 +43,11 @@ func bindMembershipHooks(app core.App) {
 			if err := e.Next(); err != nil || !isSource(e.Record) {
 				return err
 			}
-			return createSourcedMemberships(e, kind.key)
+			ids, err := childDocumentIDs(e.App, e.Record.GetString("documentId"), "documents.publishedAt != ''")
+			if err != nil {
+				return err
+			}
+			return saveSourcedCopies(e.Context, e.App, e.Record, kind.key, ids)
 		})
 		app.OnRecordUpdate(kind.table).BindFunc(func(e *core.RecordEvent) error {
 			m, orig := e.Record, e.Record.Original()
@@ -66,15 +79,11 @@ func isSource(m *core.Record) bool {
 	return m.GetString("documentId") != "" && m.GetString("sourceId") == ""
 }
 
-// createSourcedMemberships copies a new document membership to the
-// document's published descendants.
-func createSourcedMemberships(e *core.RecordEvent, key string) error {
-	ids, err := childDocumentIDs(e.App, e.Record.GetString("documentId"), "documents.publishedAt != ''")
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := saveSourcedCopy(e.Context, e.App, e.Record, key, id, e.Record.Id); err != nil {
+// saveSourcedCopies is createSourcedMemberships: the source membership m
+// is copied to the documents.
+func saveSourcedCopies(ctx context.Context, app core.App, m *core.Record, key string, documentIDs []string) error {
+	for _, id := range documentIDs {
+		if err := saveSourcedCopy(ctx, app, m, key, id, m.Id); err != nil {
 			return err
 		}
 	}
@@ -88,11 +97,7 @@ func createSourcedMemberships(e *core.RecordEvent, key string) error {
 func CopyMemberships(ctx context.Context, tx core.App, fromID, toID string) error {
 	for _, kind := range membershipKinds {
 		var ms []*core.Record
-		q := tx.RecordQuery(kind.table).AndWhere(dbx.HashExp{"documentId": fromID})
-		if kind.paranoid {
-			q.AndWhere(dbx.HashExp{"deletedAt": ""})
-		}
-		if err := q.All(&ms); err != nil {
+		if err := kind.live(tx).AndWhere(dbx.HashExp{"documentId": fromID}).All(&ms); err != nil {
 			return err
 		}
 		for _, m := range ms {
