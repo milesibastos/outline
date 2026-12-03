@@ -13,6 +13,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
 	"github.com/milesibastos/outline/pocketbase/internal/activity"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/avatars"
 	"github.com/milesibastos/outline/pocketbase/internal/batch"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -85,6 +86,7 @@ func main() {
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
 	files.RegisterTasks(queue)
+	avatars.Register(queue, filesConfig, storage)
 	cleanup.Register(queue, cleanup.Config{Storage: storage, Auth: authConfig, Popularity: cleanup.PopularityConfigFromEnv()})
 	collabConfig := collab.ConfigFromEnv(authConfig)
 	collabConfig.Publisher = queue
@@ -129,6 +131,7 @@ func main() {
 	revisions.RegisterTasks(app, queue, deps)
 	collab.RegisterTasks(app, queue, deps)
 	users.Register(app, deps)
+	users.RegisterTasks(queue, authConfig)
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
 	notifications.RegisterTasks(queue, deps)
@@ -149,6 +152,7 @@ func main() {
 	shares.Register(app, deps, shares.ConfigFromEnv())
 	shares.RegisterTasks(queue, deps.Auth)
 	teams.Register(app, deps)
+	teams.RegisterTasks(queue)
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)
 	suggestions.Register(app, deps)
