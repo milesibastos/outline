@@ -142,6 +142,13 @@ func main() {
 	groups.Register(app, deps)
 	notifications.Register(app, deps)
 	notifications.RegisterTasks(queue, deps)
+	renderer, ok := deps.Content.(mail.Renderer)
+	if !ok {
+		log.Fatal("the content converter cannot render email snippets")
+	}
+	if err := mail.UsePreviews(app, mail.Previews{Content: renderer, SignURL: filesConfig.SignedURL}); err != nil {
+		log.Fatal(err)
+	}
 	integrations.Register(app, deps)
 	slack.Register(app, deps, queue, slack.ConfigFromEnv())
 	integrations.RegisterTasks(queue, githubPlugin.Integrations(), gitlabPlugin.Integrations(), giteaPlugin.Integrations(), linearPlugin.Integrations())
@@ -150,6 +157,7 @@ func main() {
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
 	shares.Register(app, deps, shares.ConfigFromEnv())
+	shares.RegisterTasks(queue, deps.Auth)
 	teams.Register(app, deps)
 	teams.RegisterTasks(queue)
 	accessrequests.Register(app, deps)

@@ -16,7 +16,7 @@ import (
 
 // Notifications about collections and documents being created or shared,
 // ports of server/emails/templates. The ones that show document content
-// (comments, mentions, updates) are in F6.2.
+// (comments, mentions, updates) are in templates_content.go.
 
 func init() {
 	register(

@@ -16,6 +16,9 @@ type Stub struct {
 	Reloaded     []string
 	Disconnected []DisconnectTarget
 
+	// Snippets are the email snippets asked for.
+	Snippets []EmailSnippet
+
 	// ImportError, when set, is what ConvertImport fails with.
 	ImportError error
 

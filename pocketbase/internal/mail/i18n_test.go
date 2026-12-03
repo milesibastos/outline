@@ -1,6 +1,9 @@
 package mail
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestTranslations(t *testing.T) {
 	tr := newTranslations("../../../shared/i18n/locales")
@@ -41,14 +44,16 @@ func TestTemplatesAreRegistered(t *testing.T) {
 		"WelcomeEmail", "ShareSubscriptionConfirmEmail", "PasskeyCreatedEmail", "InviteEmail", "InviteReminderEmail",
 		"InviteAcceptedEmail", "ExportSuccessEmail", "ExportFailureEmail", "WebhookDisabledEmail", "CollectionCreatedEmail",
 		"CollectionOwnerAddedEmail", "CollectionSharedEmail", "DocumentAccessRequestEmail", "DocumentOwnerAddedEmail",
-		"DocumentSharedEmail",
+		"DocumentSharedEmail", "CommentCreatedEmail", "CommentMentionedEmail", "CommentResolvedEmail",
+		"GroupCommentMentionedEmail", "DocumentMentionedEmail", "GroupDocumentMentionedEmail",
+		"DocumentPublishedOrUpdatedEmail", "ShareDocumentUpdatedEmail",
 	} {
 		if _, ok := templates[name]; !ok {
 			t.Errorf("%s is not registered", name)
 		}
 	}
 	m := New(Config{}, nil)
-	if err := m.perform(nil, taskProps{TemplateName: "NoSuchEmail"}); err == nil {
+	if err := m.perform(context.Background(), nil, taskProps{TemplateName: "NoSuchEmail"}); err == nil {
 		t.Fatal("expected an error for an unknown template")
 	}
 }

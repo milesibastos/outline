@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProsemirrorData } from "@shared/types";
-import { TextEditMode } from "@shared/types";
+import { MentionType, TextEditMode } from "@shared/types";
 import { toError } from "@shared/utils/error";
 import {
   AuthenticationError,
@@ -17,6 +17,8 @@ import type {
   MarkdownUpdate,
   TemplateApplication,
 } from "./content";
+import type { EmailSnippetKind } from "./emails";
+import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
@@ -71,6 +73,9 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  *   attachments. The file travels base64 encoded as data.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
+ * - emails.snippet renders the document content of a notification email,
+ *   with its CSS inlined, see ./emails. html is null when there is nothing
+ *   to show.
  * - notion.toProsemirror is NotionConverter.page, for the Notion import:
  *   blocks are a page's blocks as Notion's API returns them, each with the
  *   blocks it holds under children.
@@ -121,6 +126,16 @@ export class Api {
           content(body, "after"),
           htmlOptions(body)
         ),
+      }),
+      "emails.snippet": async (body) => ({
+        html:
+          (await emailSnippet({
+            kind: snippetKind(body),
+            content: content(body, "content"),
+            before: body.before ? content(body, "before") : undefined,
+            mention: mentionFilter(body),
+            options: htmlOptions(body),
+          })) ?? null,
       }),
       "documents.applyUpdate": (body) => applyMarkdownUpdate(update(body)),
       "documents.restoreRevision": (body) =>
@@ -311,6 +326,39 @@ function htmlOptions(body: Body): HTMLOptions {
     headingPrefix: optionalString(body, "headingPrefix") as
       | HTMLOptions["headingPrefix"]
       | undefined,
+  };
+}
+
+function snippetKind(body: Body): EmailSnippetKind {
+  const kind = string(body, "kind");
+  const match = emailSnippetKinds.find((item) => item === kind);
+  if (!match) {
+    throw ValidationError(
+      `kind must be one of ${emailSnippetKinds.join(", ")}`
+    );
+  }
+  return match;
+}
+
+/** The type and modelId of the mentions to look for, for emails.snippet. */
+function mentionFilter(body: Body) {
+  const value = body.mention;
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isBody(value)) {
+    throw ValidationError("mention must be an object");
+  }
+  const type = optionalString(value, "type");
+  const mentionType = Object.values(MentionType).find((item) => item === type);
+  if (type !== undefined && !mentionType) {
+    throw ValidationError(
+      `mention.type must be one of ${Object.values(MentionType).join(", ")}`
+    );
+  }
+  return {
+    type: mentionType,
+    modelId: optionalString(value, "modelId"),
   };
 }
 

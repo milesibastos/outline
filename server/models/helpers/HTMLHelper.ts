@@ -3,7 +3,9 @@ import { escapeRegExp } from "es-toolkit/compat";
 import fs from "fs-extra";
 import env from "@server/env";
 
-let initialized = false;
+// The CSS inliner's WebAssembly, loaded once. Concurrent first calls share
+// the promise, as initWasm throws when it is called a second time.
+let initialization: Promise<void> | undefined;
 
 export default class HTMLHelper {
   /**
@@ -98,13 +100,20 @@ export default class HTMLHelper {
    * @returns The HTML with CSS styles inlined.
    */
   public static async inlineCSS(html: string): Promise<string> {
-    if (!initialized) {
-      const path = require.resolve("@css-inline/css-inline-wasm/index_bg.wasm");
-      await initWasm(fs.readFileSync(path));
-      initialized = true;
-    }
+    initialization ??= initWasm(
+      fs.readFileSync(
+        require.resolve("@css-inline/css-inline-wasm/index_bg.wasm")
+      )
+    ).catch((err) => {
+      // Let the next call try again.
+      initialization = undefined;
+      throw err;
+    });
+    await initialization;
     return inline(html, {
-      baseUrl: env.URL,
+      // The collaboration sidecar has no URL; remote stylesheets are not
+      // loaded, so the base URL is then not needed.
+      baseUrl: env.URL || undefined,
       inlineStyleTags: true,
       keepLinkTags: false,
       keepStyleTags: false,
