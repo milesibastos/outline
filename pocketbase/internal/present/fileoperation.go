@@ -1,6 +1,12 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import (
+	"path"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/milesibastos/outline/pocketbase/internal/content"
+)
 
 // FileOperation is presentFileOperation. name is the operation's display
 // name, which callers derive from its collection, document or file.
@@ -19,4 +25,22 @@ func FileOperation(op *core.Record, name string, user *core.Record) map[string]a
 		"createdAt":    Time(op.GetDateTime("createdAt")),
 		"updatedAt":    Time(op.GetDateTime("updatedAt")),
 	}
+}
+
+// FileOperationRecord is presentFileOperation for a file_operations record
+// outside a request, such as for a live update or a webhook, with its
+// collection, document and user read from the database, deleted ones
+// included. The name is the collection's name, the document's display
+// title, or the file's base name.
+func FileOperationRecord(app core.App, op *core.Record) map[string]any {
+	var name string
+	if c := Find(app, "collections", op.GetString("outlineCollectionId")); c != nil && c.GetString("name") != "" {
+		name = c.GetString("name")
+	} else if d := Find(app, "documents", op.GetString("documentId")); d != nil {
+		name = content.DisplayTitle(d)
+	} else if key := op.GetString("key"); key != "" {
+		// path.basename("") is "", where path.Base("") is ".".
+		name = path.Base(key)
+	}
+	return FileOperation(op, name, Find(app, "users", op.GetString("userId")))
 }

@@ -35,7 +35,7 @@ kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditH
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold; parseDocumentIds is content.DocumentIDs; the toJSON options of public shares are content.Public
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
 partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
-partial server/models/{Document,Template}.ts        pocketbase/internal/documents pocketbase/internal/policy/access.go pocketbase/internal/policy/members.go # scopes, hooks, paths, publish/archive/move behavior; accessibleWhere, membershipWhere and membershipUserIds are in policy, findAllParentDocumentIds is in shares/info.go, tasks is present.Tasks; Document.test.ts is ported
+partial server/models/{Document,Template}.ts        pocketbase/internal/documents pocketbase/internal/policy/access.go pocketbase/internal/policy/members.go # scopes, hooks, paths, publish/archive/move behavior; accessibleWhere, membershipWhere, membershipUserIds and the includeDrafts condition of withAccess (VisibleDrafts) are in policy, findAllParentDocumentIds is in shares/info.go, tasks is present.Tasks; Document.test.ts is ported
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls pocketbase/internal/documents/structure.go # index, sort, url, hooks; documentStructure is internal/documents; Collection.test.ts is model_node_test.go and documents/collection_structure_internal_test.go; getDocumentParents is unused in Node
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
@@ -108,7 +108,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls poc
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
-ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create; both skip lines in code blocks, a fix this fork made to the Node file too (upstream converts them: keep it when merging upstream)
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -177,11 +177,11 @@ ported  server/queues/tasks/{CollectionSubscriptionAddOwnerTask,CollectionSubscr
 ported  server/queues/processors/WebsocketsProcessor.ts pocketbase/internal/realtime # F5.2: PocketBase realtime
 ported  server/queues/processors/EmailsProcessor.ts pocketbase/internal/notifications/emails.go
 ported  server/queues/tasks/EmailTask.ts            pocketbase/internal/mail
-ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # the unfurl cache is cleared by a record hook in internal/links
+ported  server/queues/processors/IntegrationCreatedProcessor.ts pocketbase/internal/integrations/processor.go # the unfurl cache is cleared by a record hook in internal/links, which also clears a user's unfurls when they link an account (Node keeps them)
 ported  server/queues/processors/IntegrationDeletedProcessor.ts pocketbase/internal/integrations/processor.go # plugins pass their uninstall hook to RegisterTasks in an integrations.Plugin; the unfurl cache is cleared by a record hook in internal/links
 ported  server/queues/processors/{OAuthClientDeletedProcessor,OAuthClientUnpublishedProcessor}.ts pocketbase/internal/oauth/register.go
 ported  server/queues/tasks/CacheIssueSourcesTask.ts pocketbase/internal/integrations/processor.go
-ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go
+ported  server/queues/tasks/UploadIntegrationLogoTask.ts pocketbase/internal/integrations/logo.go # the token goes only to LogoProps.TokenDomain (none for Figma's public avatars; Linear's for jobs queued without one); Node always sends it
 ported  server/queues/tasks/SyncUserGroupsTask.ts   pocketbase/internal/groupsync/task.go # providers are passed to groupsync.RegisterTasks; none implements group sync yet
 ported  server/queues/tasks/ValidateSSOAccessTask.ts pocketbase/internal/auth/sso.go # the job key stands in for the mutex; revoking rotates the account's token key, so every workspace's session ends
 ported  server/queues/tasks/{Cleanup*Task,ErrorTimedOut*Task,InviteReminderTask,Rollup*Task,UpdateDocumentsPopularityScoreTask}.ts pocketbase/internal/cleanup
@@ -365,12 +365,12 @@ ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/tem
 ported  plugins/passkeys/server/processors/**      pocketbase/internal/auth/passkeytasks.go
 ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
-ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
+ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks # payloads use internal/present and auth.Present*Record, shared with internal/realtime
 ported  plugins/webhooks/server/tasks/CleanupWebhookDeliveriesTask.ts pocketbase/internal/cleanup
 ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab pocketbase/internal/web/env.go # the mention provider is the editor's, in the sidecar
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
-ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env
+ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env; a transient Figma failure (408, 429, 5xx) is cached as an unfurl error for a minute where Node falls through to Iframely
 ported  plugins/diagrams/server/**                  pocketbase/internal/integrations/settings.go pocketbase/internal/present/integration.go # the settings schema is in pluginSchemas, guest visibility in present.IntegrationPlugins; diagrams.test.ts is internal/integrations/diagrams_test.go
 ported  plugins/slab/server/**                      pocketbase/internal/imports/slab.go server/sidecar/slab.ts # convertSlabFileLinks runs in the sidecar as the slab transform of documents.convert, copied without the task's database imports
 ported  plugins/notion/server/**                    pocketbase/internal/notion pocketbase/internal/imports/notion.go pocketbase/internal/web/env.go # client and notion.callback in internal/notion, the importer with the others; NOTION_CLIENT_ID is also public in window.env

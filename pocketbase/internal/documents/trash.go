@@ -54,7 +54,7 @@ func RegisterTasks(q *jobs.Queue) {
 func (h *handlers) emptyTrash(r *service.Request, _ api.Body) error {
 	// Read access alone does not allow a permanent delete, and the task
 	// deletes without a policy check.
-	docs, err := trash(r.Actor.ID()).find(r, 0, -1)
+	docs, err := trash().find(r, 0, -1)
 	if err != nil {
 		return err
 	}

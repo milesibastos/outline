@@ -353,7 +353,7 @@ func TestCallbackInstalls(t *testing.T) {
 	if !reflect.DeepEqual(scopes, []string{"read", "issues:create"}) {
 		t.Errorf("scopes %v", scopes)
 	}
-	want := integrations.LogoProps{IntegrationID: i.Id, LogoURL: "https://cdn.linear.test/logo.png", SettingsPath: []string{"linear", "workspace", "logoUrl"}}
+	want := integrations.LogoProps{IntegrationID: i.Id, LogoURL: "https://cdn.linear.test/logo.png", SettingsPath: []string{"linear", "workspace", "logoUrl"}, TokenDomain: "linear.app"}
 	if jobs := f.jobs.Named(integrations.UploadLogoTask); len(jobs) != 1 || !reflect.DeepEqual(jobs[0], want) {
 		t.Errorf("logo jobs %#v", jobs)
 	}

@@ -128,7 +128,6 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return api.ValidationError("statusFilter: Invalid option")
 		}
 	}
-	userID := r.Actor.ID()
 	schema := listFilters(r.Actor.TeamID())
 	filters, err := readFilters(b, schema)
 	if err != nil {
@@ -146,7 +145,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		parentID = filter.TopLevelEq(filters, "parentDocumentId")
 	}
 	if parentID != "" && legacyCollectionID != "" {
-		member, err := isMember(r.E.App, parentID, userID)
+		member, err := isMember(r.E.App, parentID, r.Actor.ID())
 		if err != nil {
 			return err
 		}
@@ -223,19 +222,16 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		)`, dbx.Params{"backlink": backlinkID}))
 	}
 
-	// A filter on publishedAt can list drafts, which only their creator and
-	// members may see.
+	// A filter on publishedAt can list drafts (the replacement for the
+	// deprecated statusFilter=draft).
 	filterIncludesDrafts := !statusSet && filter.HasField(filters, "publishedAt")
-	if filterIncludesDrafts {
-		q.where = append(q.where, readable(userID))
-	}
 	if statusSet {
 		var shapes []dbx.Expression
 		if slices.Contains(statusFilter, "published") {
 			shapes = append(shapes, dbx.NewExp("[[documents.publishedAt]] != '' AND [[documents.archivedAt]] = ''"))
 		}
 		if slices.Contains(statusFilter, "draft") {
-			shapes = append(shapes, dbx.And(dbx.NewExp("[[documents.publishedAt]] = '' AND [[documents.archivedAt]] = ''"), draftVisible(userID)))
+			shapes = append(shapes, dbx.NewExp("[[documents.publishedAt]] = '' AND [[documents.archivedAt]] = ''"))
 		}
 		if slices.Contains(statusFilter, "archived") {
 			shapes = append(shapes, dbx.NewExp("[[documents.archivedAt]] != ''"))
@@ -394,16 +390,16 @@ func (h *handlers) archived(r *service.Request, b api.Body) error {
 
 // trash is the user's trash: the deleted documents they can read, drafts
 // only their own or ones they are a member of.
-func trash(userID string) query {
+func trash() query {
 	return query{
-		where:         []dbx.Expression{dbx.NewExp("[[documents.deletedAt]] != ''"), readable(userID)},
+		where:         []dbx.Expression{dbx.NewExp("[[documents.deletedAt]] != ''")},
 		includeDrafts: true,
 		withDeleted:   true,
 	}
 }
 
 func (h *handlers) deleted(r *service.Request, b api.Body) error {
-	return filteredPage(r, b, trash(r.Actor.ID()), false, deletedFilters)
+	return filteredPage(r, b, trash(), false, deletedFilters)
 }
 
 func (h *handlers) viewed(r *service.Request, b api.Body) error {
@@ -416,7 +412,7 @@ func (h *handlers) viewed(r *service.Request, b api.Body) error {
 
 	// View.findAccessibleIds: the actor's views of documents they can read,
 	// drafts only when they created them or are members.
-	visible := query{where: []dbx.Expression{readable(r.Actor.ID())}, includeDrafts: true}
+	visible := query{includeDrafts: true}
 	var recs []*core.Record
 	err = app.RecordQuery(documentsName).
 		InnerJoin("views", dbx.NewExp("[[views.documentId]] = [[documents.id]]")).

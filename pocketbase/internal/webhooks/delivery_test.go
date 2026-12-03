@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -828,25 +830,113 @@ func TestDeliveryThroughTheQueue(t *testing.T) {
 func TestDeliveryOfGroupMembershipEvents(t *testing.T) {
 	r := receive(t, nil)
 	f := setupDelivery(t, r.Client())
-	sub := f.subscription(t, map[string]any{"url": r.URL})
 	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Eng", "teamId": f.team.Id, "createdById": f.admin.Id})
-	gu := testutil.Save(t, f.app, "group_users", map[string]any{
+	testutil.Save(t, f.app, "group_users", map[string]any{
 		"groupId": group.Id, "userId": f.member.Id, "createdById": f.admin.Id, "permission": "member",
 	})
-	for _, modelID := range []string{group.Id, gu.Id} {
-		r.mu.Lock()
-		r.requests = nil
-		r.mu.Unlock()
-		ev := events.Event{Name: "groups.add_user", ModelID: modelID, UserID: f.member.Id, TeamID: f.team.Id, ActorID: f.admin.Id}
-		if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
-			t.Fatal(err)
-		}
-		payload, _ := r.body(t)["payload"].(map[string]any)
-		g, _ := payload["group"].(map[string]any)
-		u, _ := payload["user"].(map[string]any)
+
+	// GroupUser.modelId is the group.
+	payload := deliver(t, f, r, events.Event{Name: "groups.add_user", ModelID: group.Id, UserID: f.member.Id, TeamID: f.team.Id, ActorID: f.admin.Id})
+	g, _ := payload["group"].(map[string]any)
+	u, _ := payload["user"].(map[string]any)
+	m, _ := payload["model"].(map[string]any)
+	if payload["id"] != f.member.Id+"-"+group.Id || g["id"] != group.Id || u["id"] != f.member.Id || m["groupId"] != group.Id {
+		t.Fatalf("payload %v", payload)
+	}
+}
+
+// deliver performs the event for a new subscription and returns the
+// payload it sent.
+func deliver(t *testing.T, f *deliveryFixture, r *receiver, ev events.Event) map[string]any {
+	t.Helper()
+	sub := f.subscription(t, map[string]any{"url": r.URL})
+	r.mu.Lock()
+	r.requests = nil
+	r.mu.Unlock()
+	if err := f.d.Perform(f.app, sub.Id, ev); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := r.body(t)["payload"].(map[string]any)
+	return payload
+}
+
+// Revisions are presented as presentRevision does: an emoji that older
+// revisions kept in the title becomes the icon (parseTitle), and the text is
+// headed by the stored title as DocumentHelper.toMarkdown heads it.
+func TestDeliveryOfARevisionStripsTheTitleEmoji(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	doc := f.document(t, f.member, f.collection(t, f.member, false))
+	revision := testutil.Save(t, f.app, "revisions", map[string]any{
+		"documentId": doc.Id, "userId": f.member.Id, "title": "🚀 Launch", "content": content.EmptyDoc,
+	})
+	payload := deliver(t, f, r, events.Event{Name: "revisions.create", ModelID: revision.Id, DocumentID: doc.Id, TeamID: f.team.Id, ActorID: f.member.Id})
+	model, _ := payload["model"].(map[string]any)
+	if model["title"] != "Launch" || model["icon"] != "🚀" {
+		t.Fatalf("title %v, icon %v", model["title"], model["icon"])
+	}
+	if text, _ := model["text"].(string); !strings.HasPrefix(text, "# 🚀 Launch\n\n") {
+		t.Fatalf("text %q", text)
+	}
+}
+
+// A collection's group membership event carries the group as modelId
+// (GroupMembership.modelId) and the membership's id in data.membershipId.
+func TestDeliveryOfCollectionGroupMembershipEvents(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	c := f.collection(t, f.member, false)
+	group := testutil.Save(t, f.app, "groups", map[string]any{"name": "Eng", "teamId": f.team.Id, "createdById": f.admin.Id})
+	gm := testutil.Save(t, f.app, "group_permissions", map[string]any{
+		"groupId": group.Id, "outlineCollectionId": c.Id, "createdById": f.admin.Id, "permission": "read",
+	})
+	for _, data := range []map[string]any{nil, {"membershipId": gm.Id}} {
+		ev := events.Event{Name: "collections.add_group", ModelID: group.Id, CollectionID: c.Id, TeamID: f.team.Id, ActorID: f.admin.Id, Data: data}
+		payload := deliver(t, f, r, ev)
 		m, _ := payload["model"].(map[string]any)
-		if payload["id"] != f.member.Id+"-"+group.Id || g["id"] != group.Id || u["id"] != f.member.Id || m["groupId"] != group.Id {
-			t.Fatalf("modelId %s: payload %v", modelID, payload)
+		g, _ := payload["group"].(map[string]any)
+		col, _ := payload["collection"].(map[string]any)
+		if payload["id"] != group.Id || m["id"] != gm.Id || g["id"] != group.Id || col["id"] != c.Id {
+			t.Fatalf("data %v: payload %v", data, payload)
+		}
+	}
+}
+
+// Teams are presented as presentTeam does, with the allowed domains.
+func TestDeliveryOfATeamUpdate(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	testutil.Save(t, f.app, "team_domains", map[string]any{"teamId": f.team.Id, "name": "example.com", "createdById": f.admin.Id})
+	payload := deliver(t, f, r, events.Event{Name: "teams.update", TeamID: f.team.Id, ActorID: f.admin.Id})
+	model, _ := payload["model"].(map[string]any)
+	if payload["id"] != f.team.Id || model["id"] != f.team.Id || !reflect.DeepEqual(model["allowedDomains"], []any{"example.com"}) {
+		t.Fatalf("payload %v", payload)
+	}
+}
+
+// File operations are named after their collection, else their document's
+// display title, else their file.
+func TestDeliveryOfAFileOperation(t *testing.T) {
+	r := receive(t, nil)
+	f := setupDelivery(t, r.Client())
+	c := f.collection(t, f.member, false)
+	doc := testutil.Document(t, f.app, c, f.member, "", nil)
+	for _, tc := range []struct {
+		fields map[string]any
+		name   string
+	}{
+		{map[string]any{"outlineCollectionId": c.Id}, "Collection"},
+		{map[string]any{"documentId": doc.Id}, "Untitled"},
+		{map[string]any{"key": "uploads/export.zip"}, "export.zip"},
+	} {
+		data := map[string]any{"type": "export", "format": "outline-markdown", "state": "complete", "teamId": f.team.Id, "userId": f.member.Id}
+		maps.Copy(data, tc.fields)
+		op := testutil.Save(t, f.app, "file_operations", data)
+		payload := deliver(t, f, r, events.Event{Name: "fileOperations.update", ModelID: op.Id, TeamID: f.team.Id, ActorID: f.member.Id})
+		model, _ := payload["model"].(map[string]any)
+		user, _ := model["user"].(map[string]any)
+		if model["name"] != tc.name || user["id"] != f.member.Id {
+			t.Fatalf("%v: payload %v", tc.fields, payload)
 		}
 	}
 }

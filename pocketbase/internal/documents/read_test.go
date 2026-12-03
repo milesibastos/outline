@@ -425,3 +425,14 @@ func TestUsersAndTrialImports(t *testing.T) {
 	trial := f.doc(t, f.open, f.admin, "Trial", map[string]any{"importId": "00000000-0000-4000-8000-000000000001", "sourceMetadata": map[string]any{"trial": true}})
 	admin.Post("/api/documents.info", map[string]any{"id": trial.Id}).Expect(t, http.StatusPaymentRequired)
 }
+
+// Since upstream #14882, Document.withAccess hides other users' drafts from
+// every listing that includes drafts, so an archived draft no longer shows
+// through the archived shape of statusFilter.
+func TestListHidesOtherUsersArchivedDrafts(t *testing.T) {
+	f := setup(t)
+	d := f.doc(t, f.open, f.other, "Archived draft", map[string]any{"publishedAt": "", "archivedAt": types.NowDateTime()})
+	body := map[string]any{"statusFilter": []string{"draft", "archived"}}
+	expectList(t, f.list(t, f.member, body))
+	expectList(t, f.list(t, f.other, body), d.Id)
+}

@@ -122,7 +122,8 @@ type query struct {
 	where []dbx.Expression
 
 	// includeDrafts drops the default scope's published and trial
-	// conditions. Templates stay out.
+	// conditions, and shows drafts only to their creator and members
+	// (policy.VisibleDrafts), unless access is set. Templates stay out.
 	includeDrafts bool
 
 	// withDeleted is paranoid: false, for deleted documents and documents
@@ -134,14 +135,20 @@ type query struct {
 
 	// access is which documents the query may see: by default those the
 	// actor can access, else such as a team's for a search of a public
-	// share that was authorized before (searchForTeam).
+	// share that was authorized before (searchForTeam). It replaces all of
+	// withAccess, the draft rule of includeDrafts too, so where must leave
+	// out the drafts the actor may not see.
 	access dbx.Expression
 }
 
 func (q query) conditions(actor *policy.Actor) dbx.Expression {
 	access := q.access
 	if access == nil {
+		// Document.withAccess.
 		access = policy.AccessibleDocuments(actor, q.withDeleted)
+		if q.includeDrafts {
+			access = dbx.And(access, policy.VisibleDrafts(actor.ID()))
+		}
 	}
 	conds := append([]dbx.Expression{access}, q.where...)
 	if q.includeDrafts {
@@ -153,6 +160,17 @@ func (q query) conditions(actor *policy.Actor) dbx.Expression {
 		conds = append(conds, dbx.HashExp{"documents.deletedAt": ""})
 	}
 	return dbx.And(conds...)
+}
+
+// FindAllByIDs is Document.findAllWithCtx({ where: { id: ids },
+// includeDrafts }): the live documents among ids that the actor can read,
+// in no particular order.
+func FindAllByIDs(r *service.Request, ids []string, includeDrafts bool) ([]*policy.Document, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	q := query{where: []dbx.Expression{dbx.In("documents.id", list.ToInterfaceSlice(ids)...)}, includeDrafts: includeDrafts}
+	return q.find(r, 0, -1)
 }
 
 // find returns a page of the documents with the actor's memberships.
@@ -221,16 +239,6 @@ func orderBy(table, column, direction string) []string {
 		return []string{col + " = '' " + direction, col + " " + direction}
 	}
 	return []string{col + " " + direction}
-}
-
-// readable is a published document, or a draft the user may see
-// (draftVisibilityClauses): their own, or one they are a member of.
-func readable(userID string) dbx.Expression {
-	return dbx.Or(isPublished, draftVisible(userID))
-}
-
-func draftVisible(userID string) dbx.Expression {
-	return dbx.Or(dbx.HashExp{"documents.createdById": userID}, policy.MembershipDocuments(userID))
 }
 
 // inValues is an expression whose text holds "{in}", each replaced by

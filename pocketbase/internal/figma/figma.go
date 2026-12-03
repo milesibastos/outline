@@ -10,7 +10,9 @@ package figma
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -132,8 +134,11 @@ func parseKey(raw string) string {
 }
 
 // unfurl is Figma.unfurl: the file's metadata, read with the first of the
-// user's linked Figma accounts that can open it. Without one, or when Figma
-// fails, the link falls through to the next provider.
+// user's linked Figma accounts that can open it. Without one, the link falls
+// through to the next provider. When Figma itself fails instead
+// (StatusError.Transient, or no answer), the failure is cached for a minute.
+// Node falls through then too, so Iframely's preview of a file the user can
+// open would be cached for a day.
 func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *policy.Actor) (links.Unfurl, error) {
 	key := parseKey(raw)
 	if key == "" || actor == nil {
@@ -146,10 +151,12 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 	if err != nil {
 		return nil, err
 	}
+	unavailable := false
 	for _, integration := range list {
 		file, err := p.fileMetadata(ctx, app, integration, key)
 		if err != nil {
 			app.Logger().Error("Error fetching Figma file metadata for integration "+integration.Id, "error", err)
+			unavailable = unavailable || errors.Is(err, errUnavailable)
 			continue
 		}
 		if file == nil {
@@ -164,8 +171,15 @@ func (p *Plugin) unfurl(ctx context.Context, app core.App, raw string, actor *po
 			"faviconUrl":   p.cfg.CDNURL + "/images/figma.png",
 		}, nil
 	}
+	if unavailable {
+		return nil, &links.UnfurlError{Message: "Figma is unavailable", CacheExpiry: time.Minute}
+	}
 	return nil, nil
 }
+
+// errUnavailable marks a failure of Figma rather than of the account: a
+// timeout, a rate limit, a server error, or no answer.
+var errUnavailable = errors.New("Figma is unavailable")
 
 // file is the metadata of a Figma file.
 type file struct {
@@ -188,13 +202,20 @@ func (p *Plugin) fileMetadata(ctx context.Context, app core.App, integration *co
 		File *file `json:"file"`
 	}
 	_, err = p.api.Get(ctx, p.cfg.APIURL, "/v1/files/"+url.PathEscape(key)+"/meta", token, &meta)
-	// Another answer than a success means the account cannot open the
-	// file, which Node does not log.
-	if statusErr := (*integrations.StatusError)(nil); errors.As(err, &statusErr) {
+	statusErr := (*integrations.StatusError)(nil)
+	syntaxErr := (*json.SyntaxError)(nil)
+	typeErr := (*json.UnmarshalTypeError)(nil)
+	switch {
+	case errors.As(err, &statusErr) && !statusErr.Transient():
+		// Another client error means the account cannot open the file,
+		// which Node does not log.
 		return nil, nil
-	}
-	if err != nil {
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+		// A success that is not the file's metadata is no outage: like Node,
+		// the next account is tried, and then the next provider.
 		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", errUnavailable, err)
 	}
 
 	// Node fails to read a success without them, and tries the next account.
