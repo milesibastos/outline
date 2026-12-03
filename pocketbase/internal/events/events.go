@@ -345,7 +345,8 @@ func updateChanges(rec, orig *core.Record) *Changes {
 // it signs email sign-in and email change tokens and derives the account
 // deletion code, so it must never be logged. A webhook subscription's
 // signing secret is an encrypted BLOB column too. A view's count changes
-// with every visit.
+// with every visit. A passkey's public key is a BLOB column, and UserPasskey
+// skips it with its signature counter and last use.
 var skippedChanges = map[string][]string{
 	"documents": {"summary", "text", "content", "state", "stateGeneration", "popularityScore"},
 	"comments":  {"data"},
@@ -357,6 +358,7 @@ var skippedChanges = map[string][]string{
 	"webhook_subscriptions": {"secret"},
 	"oauth_clients":         {"lastActiveAt", "metadataExpiresAt"},
 	"oauth_authentications": {"grantId", "lastActiveAt"},
+	"user_passkeys":         {"credentialPublicKey", "counter", "lastActiveAt"},
 }
 
 func skipField(rec *core.Record, f core.Field) bool {

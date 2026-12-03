@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,6 +25,8 @@ func TestSidecarClient(t *testing.T) {
 		case "/documents.convertImport":
 			// The file arrives base64 encoded.
 			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": in["data"]})
+		case "/documents.convert":
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": fmt.Sprint(in["extractTitle"], " ", in["transform"], " ", in["data"])})
 		case "/documents.serializeImport":
 			_ = json.NewEncoder(w).Encode(map[string]any{"text": in["title"], "state": "c3RhdGU="})
 		case "/documents.applyUpdate":
@@ -46,6 +49,15 @@ func TestSidecarClient(t *testing.T) {
 	converted, err := s.ConvertImport(context.Background(), ImportFile{Data: []byte("hi"), FileName: "a.md", MimeType: "text/markdown"})
 	if err != nil || converted.Title != "a.md" || converted.Icon != "aGk=" || string(converted.Content) != `{"type":"doc"}` {
 		t.Fatalf("%+v %v", converted, err)
+	}
+	for opts, want := range map[ConvertOptions]string{
+		{ExtractTitle: true}:                     "true <nil> aGk=",
+		{ExtractTitle: false, Transform: "slab"}: "false slab aGk=",
+	} {
+		doc, err := s.ConvertDocument(context.Background(), ImportFile{Data: []byte("hi"), FileName: "b.md", MimeType: "text/markdown"}, opts)
+		if err != nil || doc.Title != "b.md" || doc.Icon != want {
+			t.Fatalf("%+v: %+v %v", opts, doc, err)
+		}
 	}
 	serialized, err := s.SerializeImport(context.Background(), converted.Content, "Title")
 	if err != nil || serialized.Text != "Title" || serialized.State != "c3RhdGU=" {

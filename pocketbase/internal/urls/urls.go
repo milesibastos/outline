@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/tools/security"
@@ -48,11 +47,6 @@ var multicharLengths = func() []int {
 	return slices.Compact(out)
 }()
 
-// isJSSpace reports whether r matches \s in a JavaScript regular expression.
-func isJSSpace(r rune) bool {
-	return unicode.IsSpace(r) || r == 0xFEFF
-}
-
 // Slugify converts text to the kebab-case slug used in frontend paths, like
 // Outline's slugify. Unlike Outline it does not convert Chinese characters to
 // Pinyin first, so a title written only in Han characters gets the slug
@@ -84,12 +78,12 @@ next:
 			b.WriteString(strings.Replace(charmap[r], "-", " ", 1))
 		case r == '-':
 			b.WriteByte(' ')
-		case r == '_' || r == '.' || r == '~' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z', isJSSpace(r):
+		case r == '_' || r == '.' || r == '~' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z', IsJSSpace(r):
 			b.WriteRune(r)
 		}
 	}
 	s := strings.ReplaceAll(b.String(), ".", "")
-	return strings.ToLower(strings.Join(strings.FieldsFunc(s, isJSSpace), "-"))
+	return strings.ToLower(strings.Join(strings.FieldsFunc(s, IsJSSpace), "-"))
 }
 
 // NewURLID returns a random 10 character alphanumeric urlId, like

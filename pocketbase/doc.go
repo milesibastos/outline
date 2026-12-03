@@ -62,7 +62,8 @@ storage, search and collaboration follow.
   - internal/imports/: the imports.* endpoints, the Import model's rule
     of one running import per workspace, and the processor and tasks that
     read an import's source a few pages at a time and save it (JSON
-    exports and Notion workspaces so far).
+    exports, zips of markdown files, OKF exports or Slab exports, and Notion
+    workspaces).
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints, and
     BacklinksProcessor, which stores a published document's links and
