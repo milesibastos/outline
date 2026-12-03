@@ -17,13 +17,36 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
+// ReadID reads a zodShareIdType key: a uuid, in the lowercase form ids
+// are stored in, or a share slug. It is "" when the key is not set and
+// optional.
+//
+// @param b the request body.
+// @param key the key the share id is sent in.
+// @param optional whether the key may be left out.
+// @return the share id, or "" when an optional key is not set.
+// @throws a validation error when the value is neither a uuid nor a slug.
+func ReadID(b api.Body, key string, optional bool) (string, error) {
+	if optional && !b.Set(key) {
+		return "", nil
+	}
+	id, _, _ := api.Get[string](b, key)
+	if canonical, ok := urls.CanonicalUUID(id); ok {
+		return canonical, nil
+	}
+	if !slugRe.MatchString(id) {
+		return "", api.ValidationError("%s: Must be a valid UUID or share slug", key)
+	}
+	return id, nil
+}
+
 // --- shares.info -----------------------------------------------------------
 
 // info answers a public link's share with what its page shows when id is
 // sent, and otherwise the share of a collection or document, with the
 // share it inherits from a parent, for the share popover.
 func (h *handlers) info(r *service.Request, b api.Body) error {
-	id, err := readShareID(b, "id", true)
+	id, err := ReadID(b, "id", true)
 	if err != nil {
 		return err
 	}
@@ -68,23 +91,6 @@ func (h *handlers) info(r *service.Request, b api.Body) error {
 	})
 }
 
-// readShareID reads a zodShareIdType key: a uuid, in the lowercase form ids
-// are stored in, or a share slug. It is "" when the key is not set and
-// optional.
-func readShareID(b api.Body, key string, optional bool) (string, error) {
-	if optional && !b.Set(key) {
-		return "", nil
-	}
-	id, _, _ := api.Get[string](b, key)
-	if canonical, ok := urls.CanonicalUUID(id); ok {
-		return canonical, nil
-	}
-	if !slugRe.MatchString(id) {
-		return "", api.ValidationError("%s: Must be a valid UUID or share slug", key)
-	}
-	return id, nil
-}
-
 // canonicalID is the stored id of the collection or document that id, a
 // uuid in any letter case or a slug, names, deleted ones included. An id
 // that names nothing is returned as it was sent.
@@ -123,13 +129,7 @@ func (h *handlers) publicInfo(r *service.Request, id, collectionID, documentID s
 			return err
 		}
 	}
-	pub := present.PublicOptions{
-		ShareID:          ps.share.Id,
-		IncludeUpdatedAt: ps.share.GetBool("showLastUpdated"),
-		SignURL: func(key string) (string, error) {
-			return h.cfg.Files.SignedURL(key, present.SignedURLExpiry)
-		},
-	}
+	pub := presentOptions(ps.share, ps.share.Id, h.cfg.Files)
 	var collectionData, documentData any
 	if ps.collection != nil {
 		if policy.CanCollection(r.Actor, "read", collection) {

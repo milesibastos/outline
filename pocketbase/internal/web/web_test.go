@@ -83,7 +83,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 	authCfg := auth.Config{URL: env["URL"], CloudHosted: env["DEPLOYMENT"] == "hosted", DefaultLanguage: env["DEFAULT_LANGUAGE"]}
 
 	app := testutil.App(t)
-	auth.Register(app, authCfg)
+	auth.Register(app, authCfg, nil)
 	collab.Register(app, collab.Config{})
 	cfg := configFromLookup(authCfg, files.Config{SecretKey: "secret", URL: env["URL"]}, getenv)
 	cfg.Content = &content.Stub{}
