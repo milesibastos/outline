@@ -124,4 +124,21 @@ func TestLoadPublicSharedDraftBySlug(t *testing.T) {
 			t.Fatalf("%s: unexpected share %v, %v", id, p, err)
 		}
 	}
+
+	// A draft in a collection is not in its tree either, and another draft
+	// is still refused.
+	c := testutil.Collection(t, app, user, "Open", "read_write")
+	testutil.Set(t, app, c, "sharing", true)
+	inCollection := testutil.Document(t, app, c, user, "Draft in a collection", map[string]any{"publishedAt": ""})
+	other := testutil.Document(t, app, c, user, "Other draft", map[string]any{"publishedAt": ""})
+	share = testutil.Save(t, app, "shares", map[string]any{
+		"teamId": team.Id, "userId": user.Id, "documentId": inCollection.Id, "published": true, "includeChildDocuments": true,
+	})
+	slug := "draft-" + inCollection.GetString("urlId")
+	if p, err := shares.LoadPublic(app, share.Id, "", slug); err != nil || p.Document.Id != inCollection.Id {
+		t.Fatalf("%s: unexpected share %v, %v", slug, p, err)
+	}
+	if _, err := shares.LoadPublic(app, share.Id, "", "other-"+other.GetString("urlId")); status(err) != http.StatusForbidden {
+		t.Fatalf("expected another draft refused, got %v", err)
+	}
 }
