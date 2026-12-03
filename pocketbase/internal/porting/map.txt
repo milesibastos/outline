@@ -27,7 +27,7 @@ dropped server/config/**                            # Sequelize config; PocketBa
 partial server/models/**                            pocketbase/migrations pocketbase/records pocketbase/checks # columns come from server/migrations; hooks, scopes and validations live with the Go package that ports the model
 dropped server/models/decorators/**                 # Sequelize decorators
 ported  server/models/decorators/Encrypted.ts       pocketbase/internal/vault # webhook and OAuth client secrets; other encrypted columns still store plain values
-partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx # insertEvent and hook context
+partial server/models/base/**                       pocketbase/internal/events pocketbase/internal/reqctx pocketbase/internal/documents/hooks.go # changeset and insertEvent in events, hook context in reqctx, ParanoidModel's deletedById in the documents' hooks; fill, findOrCreateWithCtx and findAllInBatches are Sequelize helpers
 ported  server/models/helpers/Filters.ts            pocketbase/internal/filter pocketbase/internal/documents/read.go pocketbase/internal/documents/search.go pocketbase/internal/users/list.go # legacyParamsToFilter, authorizeFilterFields and expandDocumentIdInFilter live with the endpoints; Postgres date range errors (apiErrorHandler) are filter.InRange
 ported  server/models/oauth/**                      pocketbase/internal/oauth/model.go pocketbase/internal/oauth/grants.go pocketbase/internal/oauth/tasks.go pocketbase/migrations # validators, credential generation, token lookups and copied logo cleanup
 ported  server/models/helpers/FamiliarityHelper.ts  pocketbase/internal/suggestions

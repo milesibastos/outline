@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Collection is the name of the audit log collection.
@@ -330,12 +332,48 @@ func updateChanges(rec, orig *core.Record) *Changes {
 		}
 		name := f.GetName()
 		now, before := rec.Get(name), orig.Get(name)
-		if !equal(now, before) {
-			c.Attributes[name] = now
-			c.Previous[name] = before
+		if equal(now, before) {
+			continue
 		}
+		if _, isJSON := f.(*core.JSONField); isJSON {
+			if a, b, ok := objects(records.JSON(rec, name), records.JSON(orig, name)); ok {
+				a, b = changedKeys(a, b)
+
+				// Equal objects stored with another key order: Sequelize
+				// compares them deeply and lists no change.
+				if len(a) == 0 && len(b) == 0 {
+					continue
+				}
+				now, before = a, b
+			}
+		}
+		c.Attributes[name] = now
+		c.Previous[name] = before
 	}
 	return orNil(c)
+}
+
+// objects decodes two stored JSON field values that are both objects, as
+// Outline's changeset compares only objects key by key.
+func objects(x, y json.RawMessage) (map[string]any, map[string]any, bool) {
+	var a, b map[string]any
+	if json.Unmarshal(x, &a) != nil || a == nil || json.Unmarshal(y, &b) != nil || b == nil {
+		return nil, nil, false
+	}
+	return a, b, true
+}
+
+// changedKeys keeps the keys whose values differ between objects a and b:
+// as in Outline's changeset, a changed object field lists only the keys
+// that changed, on both sides.
+func changedKeys(a, b map[string]any) (map[string]any, map[string]any) {
+	for k, v := range a {
+		if w, ok := b[k]; ok && reflect.DeepEqual(v, w) {
+			delete(a, k)
+			delete(b, k)
+		}
+	}
+	return a, b
 }
 
 // skippedChanges are the fields Outline marks @SkipChangeset, by
