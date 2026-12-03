@@ -13,7 +13,6 @@ import (
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
@@ -127,7 +126,7 @@ func (h *handlers) createAdmin(ctx context.Context, tx core.App, team *core.Reco
 		"role":      "admin",
 		"language":  language,
 		"accountId": accountID,
-		"jwtSecret": security.RandomStringWithAlphabet(128, "0123456789abcdef"),
+		"jwtSecret": auth.NewJWTSecret(),
 	})
 	if err := tx.Save(user); err != nil {
 		return nil, err

@@ -116,7 +116,7 @@ func (h *handlers) createTestUsers(r *service.Request, b api.Body) error {
 		// which saves without hooks. Sequelize still bumps updatedAt then,
 		// which PocketBase's autodate does only through hooks (and only
 		// SetRaw writes an autodate field).
-		now, ip := types.NowDateTime(), r.E.RealIP()
+		now, ip := types.NowDateTime(), reqctx.NormalizeIP(r.E.RealIP())
 		for _, u := range created {
 			u.Set("lastActiveAt", now)
 			u.Set("lastActiveIp", ip)
