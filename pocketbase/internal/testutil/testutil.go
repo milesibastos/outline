@@ -28,6 +28,7 @@ import (
 func App(t testing.TB) core.App {
 	t.Helper()
 	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir()})
+	records.Register(app)
 	if err := app.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}

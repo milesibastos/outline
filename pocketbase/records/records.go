@@ -153,3 +153,32 @@ func SoftDelete(app core.App, table string, where dbx.Expression) (int64, error)
 	}
 	return res.RowsAffected()
 }
+
+// Register binds the hooks every Outline collection needs. Call it once,
+// before the app serves.
+//
+// A new record's createdAt and updatedAt get one timestamp, as Sequelize
+// gives them. PocketBase's autodate fields each read the clock, so the two
+// differ, by a millisecond once stored when the clock ticks in between, and
+// a record never updated would read as updated (links.lastActivity tells
+// them apart). The hook runs before
+// the autodate fields, which keep a value set this way.
+func Register(app core.App) {
+	app.OnRecordCreateExecute().BindFunc(func(e *core.RecordEvent) error {
+		r := e.Record
+		if isAutodate(r.Collection(), "createdAt") && isAutodate(r.Collection(), "updatedAt") &&
+			r.GetDateTime("createdAt").IsZero() && r.GetDateTime("updatedAt").IsZero() {
+			now := types.NowDateTime()
+			r.SetRaw("createdAt", now)
+			r.SetRaw("updatedAt", now)
+		}
+		return e.Next()
+	})
+}
+
+// isAutodate reports whether the collection's field is an autodate field
+// set on create.
+func isAutodate(c *core.Collection, name string) bool {
+	f, ok := c.Fields.GetByName(name).(*core.AutodateField)
+	return ok && f.OnCreate
+}

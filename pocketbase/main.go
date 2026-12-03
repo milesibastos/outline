@@ -63,6 +63,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/web"
 	"github.com/milesibastos/outline/pocketbase/internal/webhooks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 func main() {
@@ -71,6 +72,9 @@ func main() {
 	// Enforce the CHECK constraints of Outline's schema, which collections
 	// cannot express.
 	checks.Register(app)
+
+	// New records get one createdAt and updatedAt, as in Sequelize.
+	records.Register(app)
 
 	// Automigrate only while running through "go run", so collection changes
 	// made in the dashboard during development are written as migrations.
