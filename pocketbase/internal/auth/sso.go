@@ -23,6 +23,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
@@ -153,12 +154,14 @@ func ValidateSSOAccess(ctx context.Context, app core.App, cfg Config, q Queue, u
 		return lastErr
 	}
 
-	user, err := records.FindByPk(app, "users", userID, false)
-	if user == nil || err != nil {
-		return err
-	}
-	app.Logger().Info("Authentication token no longer valid", "userId", user.Id)
+	// The user is read in the transaction, so saving it cannot undo a change
+	// made since.
 	return app.RunInTransaction(func(tx core.App) error {
+		user, err := records.FindByPk(tx, "users", userID, false)
+		if user == nil || err != nil {
+			return err
+		}
+		tx.Logger().Info("Authentication token no longer valid", "userId", user.Id)
 		return revokeSessions(tx, q, user)
 	})
 }
@@ -204,9 +207,9 @@ func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *
 
 	client := oauthClientFor(app, cfg, provider)
 	if client != nil {
-		err = refreshAccessTokenIfNeeded(ctx, app, client, a)
+		err = refreshAccessTokenIfNeeded(ctx, app, cfg, client, a)
 		if err == nil {
-			err = client.userInfo(ctx, a.GetString("accessToken"))
+			err = client.userInfo(ctx, storedToken(cfg, a, "accessToken"))
 		}
 	}
 	if errors.Is(err, errAccessRevoked) {
@@ -215,24 +218,46 @@ func validateAccess(ctx context.Context, app core.App, cfg Config, a, provider *
 	if err != nil {
 		return false, true, err
 	}
-	a.Set("lastValidatedAt", types.NowDateTime())
-	return true, true, app.Save(a)
+
+	// Only lastValidatedAt is written: saving a would put back the tokens it
+	// was read with over any a sign-in stored while the provider was asked.
+	now := types.NowDateTime()
+	if _, err := app.NonconcurrentDB().Update("user_authentications",
+		dbx.Params{"lastValidatedAt": now.String()}, dbx.HashExp{"id": a.Id}).Execute(); err != nil {
+		return true, true, err
+	}
+	a.Set("lastValidatedAt", now)
+	return true, true, nil
+}
+
+// storedToken reads a token column of a user_authentications record. This
+// server stores tokens as they are, but those import-postgres copied from the
+// Node server are encrypted like its @Encrypted columns, so a value that
+// decrypts with SECRET_KEY is read decrypted.
+func storedToken(cfg Config, a *core.Record, field string) string {
+	stored := a.GetString(field)
+	var token string
+	if stored == "" || vault.Decrypt(cfg.SecretKey, stored, &token) != nil {
+		return stored
+	}
+	return token
 }
 
 // refreshAccessTokenIfNeeded is UserAuthentication.refreshAccessTokenIfNeeded:
 // an access token that expires within five minutes is exchanged with the
 // refresh token, when there is one. The new tokens are saved right away, as
 // the provider may have rotated the refresh token.
-func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, client *oauthClient, a *core.Record) error {
+func refreshAccessTokenIfNeeded(ctx context.Context, app core.App, cfg Config, client *oauthClient, a *core.Record) error {
 	expiresAt := a.GetDateTime("expiresAt")
+	refreshToken := storedToken(cfg, a, "refreshToken")
 
 	// Some providers send no expiry, in which case the token cannot be
 	// refreshed and is assumed valid until signed out.
-	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) || a.GetString("refreshToken") == "" {
+	if expiresAt.IsZero() || expiresAt.Time().After(time.Now().Add(validationInterval)) || refreshToken == "" {
 		return nil
 	}
 	app.Logger().Info("Refreshing expiring access token", "id", a.Id, "userId", a.GetString("userId"))
-	token, err := client.rotateToken(ctx, a.GetString("refreshToken"))
+	token, err := client.rotateToken(ctx, refreshToken)
 	if err != nil {
 		return err
 	}
@@ -270,11 +295,15 @@ func oauthClientFor(app core.App, cfg Config, record *core.Record) *oauthClient 
 	if spec.refreshURL != nil {
 		tokenURL = cmp.Or(spec.refreshURL(cfg, record), tokenURL)
 	}
+
+	// The client's credentials go to the token endpoint the way sign-in sends
+	// them (PocketBase's client detects it), so a provider that only accepts
+	// them in the Authorization header can refresh too.
 	return &oauthClient{
 		config: oauth2.Config{
 			ClientID:     provider.ClientId(),
 			ClientSecret: provider.ClientSecret(),
-			Endpoint:     oauth2.Endpoint{TokenURL: tokenURL, AuthStyle: oauth2.AuthStyleInParams},
+			Endpoint:     oauth2.Endpoint{TokenURL: tokenURL},
 		},
 		userInfoURL: provider.UserInfoURL(),
 	}
@@ -327,6 +356,12 @@ func (c *oauthClient) rotateToken(ctx context.Context, refreshToken string) (*oa
 	if errors.As(err, &retrieveErr) && retrieveErr.Response != nil {
 		if statusErr := providerStatus(retrieveErr.Response); statusErr != nil {
 			return nil, statusErr
+		}
+
+		// Some servers answer a refused refresh with a success status and an
+		// OAuth error in the body.
+		if retrieveErr.ErrorCode != "" {
+			return nil, errAccessRevoked
 		}
 	}
 	return token, err

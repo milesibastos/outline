@@ -14,6 +14,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
+	"github.com/milesibastos/outline/pocketbase/internal/vault"
 )
 
 // These tests port server/queues/tasks/ValidateSSOAccessTask.test.ts, the
@@ -202,6 +203,95 @@ func TestValidateSSOAccessRevokesWhenRefreshIsRefused(t *testing.T) {
 	}
 	if status, _ := e.b.info(); status != http.StatusUnauthorized {
 		t.Fatalf("auth.info with a revoked session: %d", status)
+	}
+}
+
+func TestValidateSSOAccessRefreshesWithBasicAuth(t *testing.T) {
+	e := setupSSO(t, "refresh-1")
+	e.idp.mu.Lock()
+	e.idp.basicOnly = true
+	e.idp.mu.Unlock()
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute), "expiresAt": types.NowDateTime().Add(time.Minute)})
+
+	if err := e.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.authentication().GetString("accessToken"); got != "refreshed-refresh-1" {
+		t.Fatalf("access token %q", got)
+	}
+	if e.queue.Events.Has("users.signout") {
+		t.Fatal("signed out by a provider that takes the client's credentials in the header")
+	}
+}
+
+func TestValidateSSOAccessReadsTokensCopiedFromNode(t *testing.T) {
+	const key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	e := setupSSO(t, "refresh-1")
+	encrypt := func(s string) string {
+		t.Helper()
+		v, err := vault.Encrypt(key, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	validate := func() {
+		t.Helper()
+		if err := auth.ValidateSSOAccess(context.Background(), e.app, auth.Config{SecretKey: key}, e.queue, e.user.Id); err != nil {
+			t.Fatal(err)
+		}
+		if e.queue.Events.Has("users.signout") {
+			t.Fatal("signed out with tokens import-postgres copied")
+		}
+	}
+
+	// A new access token counts as validated, so the check is made due after.
+	e.set(map[string]any{"accessToken": encrypt(e.authentication().GetString("accessToken"))})
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
+	validate()
+
+	e.set(map[string]any{
+		"refreshToken": encrypt("refresh-1"), "lastValidatedAt": ago(10 * time.Minute),
+		"expiresAt": types.NowDateTime().Add(time.Minute),
+	})
+	validate()
+	a := e.authentication()
+	if a.GetString("accessToken") != "refreshed-refresh-1" || a.GetString("refreshToken") != "refresh-1" {
+		t.Fatalf("tokens %q %q", a.GetString("accessToken"), a.GetString("refreshToken"))
+	}
+}
+
+func TestValidateSSOAccessKeepsTokensOfAConcurrentSignIn(t *testing.T) {
+	e := setupSSO(t, "")
+	e.set(map[string]any{"lastValidatedAt": ago(10 * time.Minute)})
+
+	// The person signs in again while the provider is asked. The handler
+	// runs on the IdP's goroutine, so it sends its error back instead of
+	// failing the test there.
+	signIn := e.authentication()
+	signedIn := make(chan error, 1)
+	e.idp.mu.Lock()
+	e.idp.onUserInfo = func() {
+		e.idp.mu.Lock()
+		e.idp.onUserInfo = nil
+		e.idp.mu.Unlock()
+		signIn.Set("accessToken", "from-sign-in")
+		signedIn <- e.app.Save(signIn)
+	}
+	e.idp.mu.Unlock()
+
+	if err := e.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-signedIn; err != nil {
+		t.Fatal(err)
+	}
+	a := e.authentication()
+	if got := a.GetString("accessToken"); got != "from-sign-in" {
+		t.Fatalf("access token %q, want the sign-in's", got)
+	}
+	if time.Since(a.GetDateTime("lastValidatedAt").Time()) > time.Minute {
+		t.Fatalf("lastValidatedAt not updated: %v", a.GetDateTime("lastValidatedAt"))
 	}
 }
 

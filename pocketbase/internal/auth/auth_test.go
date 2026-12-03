@@ -53,6 +53,13 @@ type fakeIdP struct {
 	refresh   string
 	refreshes map[string]identity
 
+	// basicOnly makes /token take the client's credentials only from the
+	// Authorization header (client_secret_basic), not from the form.
+	basicOnly bool
+
+	// onUserInfo, when set, runs while /userinfo handles a request.
+	onUserInfo func()
+
 	// fail makes a path answer with a status, as a provider that is down.
 	fail       map[string]int
 	codes      map[string]identity
@@ -94,8 +101,15 @@ func newIdP(t *testing.T) *fakeIdP {
 		defer idp.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.PostForm.Get("grant_type") == "refresh_token" {
+			secret := r.PostForm.Get("client_secret")
+			if idp.basicOnly {
+				secret = ""
+			}
+			if _, s, basic := r.BasicAuth(); basic {
+				secret = s
+			}
 			who, ok := idp.refreshes[r.PostForm.Get("refresh_token")]
-			if !ok || r.PostForm.Get("client_secret") != "secret" {
+			if !ok || secret != "secret" {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
 				return
@@ -127,7 +141,11 @@ func newIdP(t *testing.T) *fakeIdP {
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		idp.mu.Lock()
 		who, ok := idp.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+		onUserInfo := idp.onUserInfo
 		idp.mu.Unlock()
+		if onUserInfo != nil {
+			onUserInfo()
+		}
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

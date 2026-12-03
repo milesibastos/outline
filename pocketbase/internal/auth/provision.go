@@ -155,10 +155,11 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 			}
 		}
 
-		// Sync group memberships from the provider, if it is turned on.
+		// Sync group memberships from the provider, if it is turned on. The
+		// sync is optional, so failing to queue it does not fail the sign-in.
 		if q != nil && authentication != nil && p.AccessToken != "" {
 			if err := groupsync.Schedule(tx, q, provider, authentication.Id); err != nil {
-				return err
+				tx.Logger().Warn("Failed to schedule group sync", "userId", user.Id, "error", err)
 			}
 		}
 
