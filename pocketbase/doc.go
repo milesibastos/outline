@@ -407,9 +407,12 @@ documents.create and documents.update send text to the sidecar
 transaction then refuses, with Outline's document_conflict error, to save
 text over a document whose state or content changed meanwhile, as well as
 a stale lastRevision; editors are told to reload new state after the
-commit. Creating from a template is refused, as Outline formats its
-{date} and {time} placeholders in the user's locale with Intl. The
-collectionId "personal" names the actor's personal collection, which
+commit. Creating from a template (templateId, which the actor must be able
+to read) fills in its {date}, {time}, {datetime} and {author} variables in
+the sidecar (content.Converter.ApplyTemplate), which formats dates with
+Intl in the user's language and its own time zone, as Outline's server
+does; sent text, title, icon, color and fullWidth win over the template's.
+The collectionId "personal" names the actor's personal collection, which
 collections.LoadPersonal (personalCollectionLoader) creates on first use,
 inside the new document's transaction, when the workspace allows personal
 documents. It is audited as collections.create and managed by its owner,
