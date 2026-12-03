@@ -44,7 +44,7 @@ const (
 )
 
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
-	se.Router.GET("/api/github.callback", p.callback).Bind(auth.PluginCallback(p.deps.Auth, "/api/github.callback", settingsPath, validateCallback)...)
+	se.Router.GET("/api/github.callback", p.callback).Bind(auth.PluginCallback(p.deps.Auth, "/api/github.callback", integrations.SettingsError(settingsPath, "unauthenticated"), validateCallback)...)
 	se.Router.POST("/api/github.webhooks", p.receiveWebhook).Bind(
 		api.Envelope(),
 		integrations.ValidateWebhook(integrations.WebhookCheck{

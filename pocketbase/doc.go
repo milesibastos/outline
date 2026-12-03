@@ -62,7 +62,7 @@ storage, search and collaboration follow.
   - internal/imports/: the imports.* endpoints, the Import model's rule
     of one running import per workspace, and the processor and tasks that
     read an import's source a few pages at a time and save it (JSON
-    exports so far).
+    exports and Notion workspaces so far).
   - internal/views/, internal/searches/, internal/relationships/: the
     views.*, searches.* and relationships.* endpoints, and
     BacklinksProcessor, which stores a published document's links and
@@ -105,6 +105,10 @@ storage, search and collaboration follow.
     logo is copied by integrations.RegisterLogoTask (UploadIntegrationLogoTask).
   - internal/figma/: the Figma plugin (linking a user's Figma account and
     unfurling the files it can open).
+  - internal/notion/: the Notion plugin (connecting a workspace for an
+    import, and the paced, retried client of Notion's API that the
+    importer in internal/imports reads it with). The sidecar converts the
+    pages' blocks (notion.toProsemirror).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.

@@ -200,6 +200,46 @@ func (s *Stub) SerializeImport(ctx context.Context, content Data, _ string) (*Se
 	return &SerializedImport{Text: text, State: state}, nil
 }
 
+// NotionToProsemirror makes a paragraph of the text of each block, and an
+// image of each image block.
+func (s *Stub) NotionToProsemirror(_ context.Context, blocks any) (Data, error) {
+	raw, err := json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	var list []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	doc := map[string]any{"type": "doc", "content": []any{}}
+	for _, block := range list {
+		var typ string
+		_ = json.Unmarshal(block["type"], &typ)
+		var body struct {
+			RichText []struct {
+				PlainText string `json:"plain_text"`
+			} `json:"rich_text"`
+			File     struct{ URL string } `json:"file"`
+			External struct{ URL string } `json:"external"`
+		}
+		_ = json.Unmarshal(block[typ], &body)
+		if typ == "image" {
+			doc["content"] = append(doc["content"].([]any), map[string]any{"type": "image", "attrs": map[string]any{"src": body.File.URL + body.External.URL, "alt": ""}})
+			continue
+		}
+		var text strings.Builder
+		for _, t := range body.RichText {
+			text.WriteString(t.PlainText)
+		}
+		para := map[string]any{"type": "paragraph"}
+		if text.Len() > 0 {
+			para["content"] = []any{map[string]any{"type": "text", "text": text.String()}}
+		}
+		doc["content"] = append(doc["content"].([]any), para)
+	}
+	return json.Marshal(doc)
+}
+
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 	current := u.Text
 	if len(u.Content) > 0 {

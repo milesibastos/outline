@@ -17,8 +17,9 @@ type Callback struct {
 	// Name names the service in logs, such as "Gitlab".
 	Name string
 
-	// SettingsPath is the plugin's settings page, which errors land on.
-	SettingsPath string
+	// ErrorURL is where an error lands: the plugin's settings page with
+	// the error, as SettingsErrors makes it.
+	ErrorURL func(reason string) string
 
 	// NonceCookie holds the nonce the flow's state must carry.
 	NonceCookie string
@@ -28,7 +29,7 @@ type Callback struct {
 	// mistake: one that any member may connect passes AnyMember.
 	Authorize func(*policy.Actor) bool
 
-	// FailureReason is the error a failed Install lands on SettingsPath
+	// FailureReason is the error a failed Install lands on ErrorURL
 	// with, such as "unauthenticated" or "unknown".
 	FailureReason string
 
@@ -51,10 +52,13 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 	if c.Authorize == nil {
 		panic("integrations: the " + c.Name + " callback has no Authorize")
 	}
+	if c.ErrorURL == nil {
+		panic("integrations: the " + c.Name + " callback has no ErrorURL")
+	}
 	return func(e *core.RequestEvent) error {
 		q := e.Request.URL.Query()
 		if errParam := q.Get("error"); errParam != "" {
-			return e.Redirect(http.StatusFound, SettingsError(c.SettingsPath, errParam))
+			return e.Redirect(http.StatusFound, c.ErrorURL(errParam))
 		}
 		state := auth.ParseOAuthState[struct {
 			Nonce string `json:"nonce"`
@@ -72,7 +76,7 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 		to, err := c.Install(r, q.Get("code"))
 		if err != nil {
 			e.App.Logger().Error("Encountered error during "+c.Name+" OAuth callback", "error", err)
-			to = SettingsError(c.SettingsPath, c.FailureReason)
+			to = c.ErrorURL(c.FailureReason)
 		}
 		return e.Redirect(http.StatusFound, to)
 	}
@@ -82,6 +86,12 @@ func OAuthCallback(deps service.Deps, c Callback) func(e *core.RequestEvent) err
 // (GitLabUtils.errorUrl and the like).
 func SettingsError(settingsPath, reason string) string {
 	return settingsPath + "?error=" + url.QueryEscape(reason)
+}
+
+// SettingsErrors is the Callback.ErrorURL of a plugin whose errors land on
+// its settings page with only the error.
+func SettingsErrors(settingsPath string) func(reason string) string {
+	return func(reason string) string { return SettingsError(settingsPath, reason) }
 }
 
 // ValidateCallback is the query schema of the GitLab and Gitea callbacks:
