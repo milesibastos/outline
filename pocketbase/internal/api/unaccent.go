@@ -2,17 +2,49 @@ package api
 
 import (
 	"database/sql/driver"
+	_ "embed"
+	"strconv"
 	"strings"
-	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
-	"golang.org/x/text/runes"
-	"golang.org/x/text/transform"
-	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 )
+
+// Unaccent lowercases s and removes its accents, as unaccent(LOWER(s))
+// does in Postgres: each character with a rule in Postgres' unaccent.rules
+// is replaced by its rule's text, or removed when the rule has none, and
+// other characters are kept. Like Postgres, it does not normalize s, and it
+// applies each rule once, so its output may hold capitals (ʀ becomes R).
+func Unaccent(s string) string {
+	s = strings.ToLower(s)
+	if isASCII(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if to, ok := unaccentRules[r]; ok {
+			b.WriteString(to)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// UnaccentContains is unaccent(LOWER(column)) like
+// unaccent(LOWER(QueryHelper.likeContains(query))): the column contains
+// query, ignoring case and accents. Both sides are folded by Unaccent, so
+// it compares with instr rather than LIKE: instr needs no escaping, and
+// SQLite's LIKE fails on patterns longer than 50,000 bytes. Each call binds
+// its text under its own parameter name, so several of them can be
+// combined in one query.
+func UnaccentContains(column, query string) dbx.Expression {
+	param := "unaccentContains" + strconv.FormatUint(likeParams.Add(1), 10)
+	return dbx.NewExp("instr("+unaccentLower+"([["+column+"]]), {:"+param+"}) > 0",
+		dbx.Params{param: Unaccent(query)})
+}
 
 // unaccentLower is the SQLite function of UnaccentContains: Postgres'
 // unaccent(LOWER(text)), which SQLite lacks, as its lower() folds ASCII
@@ -35,38 +67,35 @@ func init() {
 	})
 }
 
-// unaccentLetters are the letters of Postgres' unaccent rules that do not
-// decompose into a base letter and marks.
-const unaccentLetters = "ßæœøłđðþıŧħ"
+// unaccentRulesFile is PostgreSQL 16's contrib/unaccent/unaccent.rules,
+// unchanged: one character per line, then the text it becomes, if any.
+// Every source is a single non-ASCII character.
+//
+//go:embed unaccent.rules
+var unaccentRulesFile string
 
-var unaccentReplacer = strings.NewReplacer(
-	"ß", "ss", "æ", "ae", "œ", "oe", "ø", "o", "ł", "l", "đ", "d", "ð", "d", "þ", "th", "ı", "i", "ŧ", "t", "ħ", "h",
-)
-
-// stripMarks removes the combining marks of decomposed text. A chain is
-// not safe for concurrent use and is costly to build for each row, so they
-// are pooled.
-var stripMarks = sync.Pool{New: func() any {
-	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
-}}
-
-// Unaccent lowercases s and removes its accents, as unaccent(LOWER(s))
-// does in Postgres.
-func Unaccent(s string) string {
-	if isASCII(s) {
-		return strings.ToLower(s)
+// unaccentRules are the rules of unaccentRulesFile by character. As
+// Postgres does, a target is the first word after the source, so leading
+// spaces are dropped (" 1/4" is "1/4").
+var unaccentRules = func() map[rune]string {
+	rules := map[rune]string{}
+	for _, line := range strings.Split(unaccentRulesFile, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(fields[0])
+		if size != len(fields[0]) {
+			panic("unaccent.rules: source is not one character: " + line)
+		}
+		to := ""
+		if len(fields) > 1 {
+			to = fields[1]
+		}
+		rules[r] = to
 	}
-	s = strings.ToLower(s)
-	t := stripMarks.Get().(transform.Transformer)
-	if out, _, err := transform.String(t, s); err == nil {
-		s = out
-	}
-	stripMarks.Put(t)
-	if strings.ContainsAny(s, unaccentLetters) {
-		s = unaccentReplacer.Replace(s)
-	}
-	return s
-}
+	return rules
+}()
 
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -75,11 +104,4 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
-}
-
-// UnaccentContains is unaccent(LOWER(column)) like
-// unaccent(LOWER(QueryHelper.likeContains(query))): the column contains
-// query, ignoring case and accents.
-func UnaccentContains(column, query string) dbx.Expression {
-	return likeContains(unaccentLower+"([["+column+"]])", Unaccent(query))
 }

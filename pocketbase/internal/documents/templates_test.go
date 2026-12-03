@@ -77,6 +77,7 @@ func TestTemplatesCreateAndRead(t *testing.T) {
 	if got := titles(admin.Post("/api/templates.list", map[string]any{"query": "eet"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Meeting"}) {
 		t.Fatalf("unexpected search %v", got)
 	}
+
 	// The query ignores case and accents, as unaccent(LOWER()) does.
 	if got := titles(admin.Post("/api/templates.list", map[string]any{"query": "MÉE"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Meeting"}) {
 		t.Fatalf("unexpected accented search %v", got)
