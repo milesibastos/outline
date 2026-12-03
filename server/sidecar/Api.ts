@@ -25,6 +25,7 @@ import {
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
+  prosemirrorToStaticHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
@@ -96,6 +97,12 @@ export class Api {
       }),
       "prosemirror.toHTML": async (body) => ({
         html: await prosemirrorToHTML(
+          content(body, "content"),
+          htmlOptions(body)
+        ),
+      }),
+      "prosemirror.toStaticHTML": async (body) => ({
+        html: await prosemirrorToStaticHTML(
           content(body, "content"),
           htmlOptions(body)
         ),

@@ -36,9 +36,13 @@
 //
 // Public share pages (server/routes/shares.ts) are in share.go: /s/...,
 // the legacy /share/... links, and a cloud-hosted share on its own domain.
+// The pages that the editor frames to embed GitLab snippets, GitHub gists,
+// Dropbox files and Pinterest boards (server/routes/embeds.ts) are in
+// embeds.go: /embeds/gitlab, /embeds/github, /embeds/dropbox and
+// /embeds/pinterest.
 //
-// Not ported yet: the embeds routes (/embeds/...), and the sessions cookie
-// that sends a cloud-hosted root domain to a signed-in workspace.
+// Not ported yet: the sessions cookie that sends a cloud-hosted root domain
+// to a signed-in workspace.
 package web
 
 import (
@@ -51,6 +55,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -70,7 +75,8 @@ type Config struct {
 	// attachments of a share's markdown, and limits imports.
 	Files files.Config
 
-	// Content converts a shared document to markdown and plain text.
+	// Content converts a shared document to markdown, plain text and the
+	// static HTML that bots get.
 	Content content.Converter
 
 	// Root is the directory holding build/app, public and
@@ -142,6 +148,9 @@ func Register(app core.App, cfg Config) {
 		get("/locales/{file}", s.locale)
 		get("/share/{path...}", legacyShare)
 		get("/s/{path...}", s.sharePage)
+		for path := range embedProviders {
+			se.Router.GET(path, s.embed).Bind(headers, api.Envelope())
+		}
 		get("/robots.txt", s.robots)
 		get("/opensearch.xml", s.opensearch)
 		get("/sse", notFound)
