@@ -204,11 +204,26 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 	}
+
+	// The copies of the text's images are deleted unless the document is
+	// saved, as Node's are rolled back with its transaction.
+	discard, saved := func() {}, false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
+
 	var applied *content.Updated
 	if f.text != nil && *f.text != "" {
 		text := *f.text
-		if asSent, _ := r.E.Request.Context().Value(textAsSentKey{}).(bool); !asSent {
+
+		// The route's preprocessing, which documentCreator does not do.
+		if !TextAsSent(r.E.Request.Context()) {
 			text = links.ConvertBareEmbedURLs(text)
+			if text, discard, err = h.deps.ReplaceMarkdownImages(r, text, false); err != nil {
+				return err
+			}
 		}
 		u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
 		if applied, err = h.applyText(r, u); err != nil {
@@ -295,6 +310,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respondDocument(r, docID, false)
 }
 
@@ -415,12 +431,20 @@ type textAsSentKey struct{}
 
 // WithTextAsSent returns ctx for a documents.create that takes its text as
 // sent, as documentCreator does: the text preprocessing that only the Node
-// route does (convertBareUrlsToEmbedMarkdown, and replaceImagesWithAttachments
-// once ported) is skipped. The MCP create_document tool sets it, as the Node
-// tool calls documentCreator directly, and so do the onboarding guides, which
-// Node saves with Document.createWithCtx.
+// route does (convertBareUrlsToEmbedMarkdown and replaceImagesWithAttachments)
+// is skipped. The MCP create_document tool sets it, as the Node tool calls
+// documentCreator directly, and so do the onboarding guides, which Node
+// saves with Document.createWithCtx. The MCP comment tools set it for
+// comments.create and comments.update, whose images the Node tools do not
+// copy either.
 func WithTextAsSent(ctx context.Context) context.Context {
 	return context.WithValue(ctx, textAsSentKey{}, true)
+}
+
+// TextAsSent reports whether ctx was returned by WithTextAsSent.
+func TextAsSent(ctx context.Context) bool {
+	asSent, _ := ctx.Value(textAsSentKey{}).(bool)
+	return asSent
 }
 
 // newDocument builds a draft of the actor with the request's fields and
@@ -570,6 +594,31 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+
+	// The copies of the text's images are deleted unless the update is
+	// saved, as Node's are rolled back with its transaction.
+	discard, saved := func() {}, false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
+	text := u.text
+	if text != nil {
+		// The whole request is authorized before the images of the text
+		// are copied, as the route does before documentUpdater. The
+		// transaction authorizes it again. documentUpdater copies only the
+		// base64 images of the text.
+		if _, _, err := authorizeUpdate(r, r.E.App, u); err != nil {
+			return err
+		}
+		var copied string
+		if copied, discard, err = h.deps.ReplaceMarkdownImages(r, *text, true); err != nil {
+			return err
+		}
+		text = &copied
+	}
+
 	// The sidecar applies the text before the transaction, so SQLite's
 	// write lock is not held while it runs. When the document changed
 	// meanwhile, such as the collaboration server creating its first
@@ -577,32 +626,33 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	// for the row lock. Like Node, a later state generation is refused.
 	var docID string
 	err = retryWhileChanged("Document was modified during the update", func() (err error) {
-		docID, err = h.tryUpdate(r, u)
+		docID, err = h.tryUpdate(r, u, text)
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respondDocument(r, docID, u.reasonOnly)
 }
 
-// tryUpdate runs documents.update once and returns the document's id. It
-// returns errDocumentChanged when the document changed after the text was
-// applied.
-func (h *handlers) tryUpdate(r *service.Request, u update) (string, error) {
+// tryUpdate runs documents.update once, with text, the request's text with
+// its images copied, and returns the document's id. It returns
+// errDocumentChanged when the document changed after the text was applied.
+func (h *handlers) tryUpdate(r *service.Request, u update, text *string) (string, error) {
 	var (
 		base    *core.Record
 		applied *content.Updated
 	)
-	if u.text != nil {
-		// The transaction authorizes the whole request; reading the base
-		// needs update.
+	if text != nil {
+		// Read after the images were copied, which can be slow, so that a
+		// change saved meanwhile is not refused as a conflict.
 		d, err := Load(r, r.E.App, u.id, "update", false)
 		if err != nil {
 			return "", err
 		}
 		base = d.Record
-		req := content.Update{Markdown: *u.text, EditMode: u.mode, FindText: u.findText}
+		req := content.Update{Markdown: *text, EditMode: u.mode, FindText: u.findText}
 		switch {
 		case d.GetString("state") != "":
 			req.State = d.GetString("state")
