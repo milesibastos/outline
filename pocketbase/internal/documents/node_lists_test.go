@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
@@ -25,23 +26,41 @@ func expectLen(t *testing.T, res testutil.Response, n int) []map[string]any {
 	return data
 }
 
-// abilities returns the abilities of the response's ith policy.
-func abilities(res testutil.Response, i int) map[string]any {
+// abilities returns the abilities of the response's first policy.
+func abilities(res testutil.Response) map[string]any {
 	policies, _ := res.JSON["policies"].([]any)
-	if i >= len(policies) {
+	if len(policies) == 0 {
 		return nil
 	}
-	a, _ := policies[i].(map[string]any)["abilities"].(map[string]any)
+	a, _ := policies[0].(map[string]any)["abilities"].(map[string]any)
 	return a
 }
 
-func listIDs(data []map[string]any) []string {
-	out := make([]string, len(data))
-	for i, item := range data {
-		out[i], _ = item["id"].(string)
+// pluck returns the key of each item.
+func pluck(items []map[string]any, key string) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i], _ = it[key].(string)
 	}
 	return out
 }
+
+func listIDs(data []map[string]any) []string { return pluck(data, "id") }
+
+// expectSameIDs fails unless got and want hold the same ids, in any order.
+func expectSameIDs(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(sorted(got), sorted(want)) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+}
+
+// cond is a filter condition.
+func cond(field, operator string, value any) map[string]any {
+	return map[string]any{"field": field, "operator": operator, "value": value}
+}
+
+func eq(field string, value any) map[string]any { return cond(field, "eq", value) }
 
 func TestNodeDocumentsDrafts(t *testing.T) {
 	f := setup(t)
@@ -86,7 +105,7 @@ func TestNodeDocumentsDrafts(t *testing.T) {
 
 	t.Run("should not return drafts in private collections not a member of", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		c := f.buildCollection(t, f.buildUser(t, f.teamOf(t, user), ""), "", "")
+		c := f.buildCollection(t, f.teammate(t, user, ""), "", "")
 		f.buildDraftDocument(t, user, map[string]any{"collectionId": c.Id})
 		expectLen(t, f.as(t, user).Post("/api/documents.drafts", nil), 0)
 	})
@@ -135,7 +154,7 @@ func TestNodeDocumentsArchived(t *testing.T) {
 
 	t.Run("should not return documents in private collections not a member of", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		owner := f.buildUser(t, f.teamOf(t, user), "")
+		owner := f.teammate(t, user, "")
 		c := f.buildCollection(t, owner, "", "")
 		f.archive(t, f.buildDocument(t, owner, map[string]any{"collectionId": c.Id}), owner)
 		expectLen(t, f.as(t, user).Post("/api/documents.archived", nil), 0)
@@ -155,7 +174,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	expectTrashAbilities := func(t *testing.T, res testutil.Response, permanentDelete bool) {
 		t.Helper()
-		a := abilities(res, 0)
+		a := abilities(res)
 		if a["delete"] != false || a["restore"] != true || a["permanentDelete"] != permanentDelete {
 			t.Fatalf("unexpected abilities %v", a)
 		}
@@ -193,7 +212,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should not return documents in private collections not a member of", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		owner := f.buildUser(t, f.teamOf(t, user), "")
+		owner := f.teammate(t, user, "")
 		c := f.buildCollection(t, owner, "", "")
 		f.destroy(t, f.buildDocument(t, owner, map[string]any{"collectionId": c.Id}), user)
 		expectLen(t, f.as(t, user).Post("/api/documents.deleted", nil), 0)
@@ -201,7 +220,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should filter documents by the user that deleted them", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		other := f.buildUser(t, f.teamOf(t, user), "")
+		other := f.teammate(t, user, "")
 		c := f.buildCollection(t, user, "read_write", "")
 		document := f.buildDocument(t, user, map[string]any{"collectionId": c.Id})
 		otherDocument := f.buildDocument(t, other, map[string]any{"collectionId": c.Id})
@@ -209,7 +228,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 		f.destroy(t, otherDocument, other)
 
 		by := func(u string) map[string]any {
-			return map[string]any{"filters": []any{map[string]any{"field": "deletedById", "operator": "eq", "value": u}}}
+			return map[string]any{"filters": []any{eq("deletedById", u)}}
 		}
 		data := expectLen(t, f.as(t, user).Post("/api/documents.deleted", by(user.Id)), 1)
 		if data[0]["id"] != document.Id || data[0]["updatedBy"].(map[string]any)["id"] != user.Id {
@@ -223,7 +242,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should record the deleting user on nested documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		other := f.buildUser(t, f.teamOf(t, user), "")
+		other := f.teammate(t, user, "")
 		c := f.buildCollection(t, user, "read_write", "")
 		document := f.buildDocument(t, other, map[string]any{"collectionId": c.Id})
 		child := f.buildDocument(t, other, map[string]any{"collectionId": c.Id, "parentDocumentId": document.Id})
@@ -234,7 +253,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 			t.Fatalf("unexpected child %v", child)
 		}
 		data := expectLen(t, f.as(t, user).Post("/api/documents.deleted", map[string]any{
-			"filters": []any{map[string]any{"field": "deletedById", "operator": "eq", "value": user.Id}},
+			"filters": []any{eq("deletedById", user.Id)},
 		}), 2)
 		deletedBy := data[0]["deletedBy"].(map[string]any)
 		if deletedBy["id"] != user.Id || deletedBy["name"] != user.GetString("name") {
@@ -245,7 +264,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 	t.Run("should present the deleting user on a single document", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		c := f.buildCollection(t, user, "read_write", "")
-		document := f.buildDocument(t, f.buildUser(t, f.teamOf(t, user), ""), map[string]any{"collectionId": c.Id})
+		document := f.buildDocument(t, f.teammate(t, user, ""), map[string]any{"collectionId": c.Id})
 		f.destroy(t, document, user)
 		deletedBy := f.as(t, user).Post("/api/documents.info", map[string]any{"id": document.Id}).Expect(t, http.StatusOK).Data()["deletedBy"].(map[string]any)
 		if deletedBy["id"] != user.Id || deletedBy["name"] != user.GetString("name") {
@@ -265,7 +284,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 	t.Run("should reject filters on fields outside the allowlist", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.as(t, user).Post("/api/documents.deleted", map[string]any{
-			"filters": []any{map[string]any{"field": "title", "operator": "eq", "value": "secret"}},
+			"filters": []any{eq("title", "secret")},
 		}).Expect(t, http.StatusBadRequest)
 	})
 
@@ -277,7 +296,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 		f.setColumns(t, f.find(t, "documents", document.Id), map[string]any{"deletedAt": ago(10)})
 
 		since := func(d string) map[string]any {
-			return map[string]any{"filters": []any{map[string]any{"field": "deletedAt", "operator": "gte", "value": d}}}
+			return map[string]any{"filters": []any{cond("deletedAt", "gte", d)}}
 		}
 		expectLen(t, f.as(t, user).Post("/api/documents.deleted", since("-P1D")), 0)
 		expectLen(t, f.as(t, user).Post("/api/documents.deleted", since("-P1M")), 1)
@@ -285,7 +304,7 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should not return deleted drafts created by other collection members", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		other := f.buildUser(t, f.teamOf(t, user), "")
+		other := f.teammate(t, user, "")
 		c := f.buildCollection(t, user, "read_write", "")
 		ownDraft := f.buildDraftDocument(t, user, map[string]any{"collectionId": c.Id})
 		otherDraft := f.buildDraftDocument(t, other, map[string]any{"collectionId": c.Id})
@@ -302,10 +321,10 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should return deleted drafts the user has a direct membership on", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		other := f.buildUser(t, f.teamOf(t, user), "")
+		other := f.teammate(t, user, "")
 		c := f.buildCollection(t, user, "read_write", "")
 		shared := f.buildDraftDocument(t, other, map[string]any{"collectionId": c.Id})
-		f.documentMembership(t, shared, user, other, "read_write")
+		f.membership(t, shared, user, other, "read_write")
 		f.destroy(t, shared, other)
 		if data := expectLen(t, f.as(t, user).Post("/api/documents.deleted", nil), 1); data[0]["id"] != shared.Id {
 			t.Fatalf("unexpected result %v", data[0])
@@ -314,11 +333,11 @@ func TestNodeDocumentsDeleted(t *testing.T) {
 
 	t.Run("should return deleted drafts shared with a group of the user", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		other := f.buildUser(t, f.teamOf(t, user), "")
+		other := f.teammate(t, user, "")
 		group := f.buildGroup(t, other, user)
 		c := f.buildCollection(t, user, "read_write", "")
 		shared := f.buildDraftDocument(t, other, map[string]any{"collectionId": c.Id})
-		f.documentMembership(t, shared, group, other, "read_write")
+		f.membership(t, shared, group, other, "read_write")
 		f.destroy(t, shared, other)
 		if data := expectLen(t, f.as(t, user).Post("/api/documents.deleted", nil), 1); data[0]["id"] != shared.Id {
 			t.Fatalf("unexpected result %v", data[0])
@@ -353,9 +372,9 @@ func TestNodeDocumentsViewed(t *testing.T) {
 	t.Run("should return recently viewed documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, nil)
-		f.view(t, d, user, nil)
+		f.view(t, d, user)
 		res := f.as(t, user).Post("/api/documents.viewed", nil)
-		if data := expectLen(t, res, 1); data[0]["id"] != d.Id || abilities(res, 0)["update"] != true {
+		if data := expectLen(t, res, 1); data[0]["id"] != d.Id || abilities(res)["update"] != true {
 			t.Fatalf("unexpected result %v %v", data[0], res.JSON["policies"])
 		}
 	})
@@ -366,7 +385,7 @@ func TestNodeDocumentsViewed(t *testing.T) {
 		for i := range 4 {
 			d := f.buildDocument(t, user, nil)
 			docs = append(docs, d.Id)
-			v := f.view(t, d, user, nil)
+			v := f.view(t, d, user)
 			f.setColumns(t, v, map[string]any{"updatedAt": types.NowDateTime().Add(-time.Duration(i) * time.Second)})
 		}
 		f.setColumns(t, f.find(t, "documents", docs[1]), map[string]any{"deletedAt": types.NowDateTime()})
@@ -383,7 +402,7 @@ func TestNodeDocumentsViewed(t *testing.T) {
 	t.Run("should not return recently viewed but deleted documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, nil)
-		f.view(t, d, user, nil)
+		f.view(t, d, user)
 		f.setColumns(t, d, map[string]any{"deletedAt": types.NowDateTime()})
 		expectLen(t, f.as(t, user).Post("/api/documents.viewed", nil), 0)
 	})
@@ -392,9 +411,8 @@ func TestNodeDocumentsViewed(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		c := f.buildCollection(t, user, "", "")
 		d := f.buildDocument(t, user, map[string]any{"collectionId": c.Id})
-		f.view(t, d, user, nil)
-		if _, err := f.app.DB().NewQuery("DELETE FROM user_permissions WHERE userId = {:u} AND outlineCollectionId = {:c}").
-			Bind(map[string]any{"u": user.Id, "c": c.Id}).Execute(); err != nil {
+		f.view(t, d, user)
+		if _, err := f.app.DB().Delete("user_permissions", dbx.HashExp{"userId": user.Id, "outlineCollectionId": c.Id}).Execute(); err != nil {
 			t.Fatal(err)
 		}
 		expectLen(t, f.as(t, user).Post("/api/documents.viewed", nil), 0)
@@ -402,9 +420,9 @@ func TestNodeDocumentsViewed(t *testing.T) {
 
 	t.Run("should not return viewed drafts created by other collection members", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		user := f.buildUser(t, f.teamOf(t, owner), "")
+		user := f.teammate(t, owner, "")
 		d := f.buildDocument(t, owner, nil)
-		f.view(t, d, user, nil)
+		f.view(t, d, user)
 		testutil.Set(t, f.app, d, "publishedAt", "")
 		expectLen(t, f.as(t, user).Post("/api/documents.viewed", nil), 0)
 	})
@@ -412,74 +430,62 @@ func TestNodeDocumentsViewed(t *testing.T) {
 	t.Run("should return viewed drafts created by the user", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDraftDocument(t, user, nil)
-		f.view(t, d, user, nil)
-		if got := viewedIDs(t, f.as(t, user), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.view(t, d, user)
+		expectSameIDs(t, viewedIDs(t, f.as(t, user), nil), d.Id)
 	})
 
 	t.Run("should return viewed documents shared directly with the user", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		user := f.buildUser(t, f.teamOf(t, owner), "")
+		user := f.teammate(t, owner, "")
 		c := f.buildCollection(t, owner, "", "")
 		d := f.buildDocument(t, owner, map[string]any{"collectionId": c.Id})
-		f.documentMembership(t, d, user, owner, "read")
-		f.view(t, d, user, nil)
-		if got := viewedIDs(t, f.as(t, user), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.membership(t, d, user, owner, "read")
+		f.view(t, d, user)
+		expectSameIDs(t, viewedIDs(t, f.as(t, user), nil), d.Id)
 	})
 
 	t.Run("should return viewed documents shared with a group of the user", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		user := f.buildUser(t, f.teamOf(t, owner), "")
+		user := f.teammate(t, owner, "")
 		group := f.buildGroup(t, owner, user)
 		c := f.buildCollection(t, owner, "", "")
 		d := f.buildDocument(t, owner, map[string]any{"collectionId": c.Id})
-		f.documentMembership(t, d, group, owner, "read")
-		f.view(t, d, user, nil)
-		if got := viewedIDs(t, f.as(t, user), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.membership(t, d, group, owner, "read")
+		f.view(t, d, user)
+		expectSameIDs(t, viewedIDs(t, f.as(t, user), nil), d.Id)
 	})
 
 	t.Run("should return viewed drafts shared with a group of the user", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		user := f.buildUser(t, f.teamOf(t, owner), "")
+		user := f.teammate(t, owner, "")
 		group := f.buildGroup(t, owner, user)
 		d := f.buildDraftDocument(t, owner, nil)
-		f.documentMembership(t, d, group, owner, "read")
-		f.view(t, d, user, nil)
-		if got := viewedIDs(t, f.as(t, user), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.membership(t, d, group, owner, "read")
+		f.view(t, d, user)
+		expectSameIDs(t, viewedIDs(t, f.as(t, user), nil), d.Id)
 	})
 
 	t.Run("should return viewed documents shared with a guest", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		guest := f.buildUser(t, f.teamOf(t, owner), "guest")
+		guest := f.teammate(t, owner, "guest")
 		d := f.buildDocument(t, owner, nil)
-		f.documentMembership(t, d, guest, owner, "read")
-		f.view(t, d, guest, nil)
-		if got := viewedIDs(t, f.as(t, guest), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.membership(t, d, guest, owner, "read")
+		f.view(t, d, guest)
+		expectSameIDs(t, viewedIDs(t, f.as(t, guest), nil), d.Id)
 	})
 
 	t.Run("should return viewed drafts with no collection", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDraftDocument(t, user, map[string]any{"collectionId": nil})
-		f.view(t, d, user, nil)
-		if got := viewedIDs(t, f.as(t, user), nil); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.view(t, d, user)
+		expectSameIDs(t, viewedIDs(t, f.as(t, user), nil), d.Id)
 	})
 
 	t.Run("should not return drafts with no collection created by another user", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		user := f.buildUser(t, f.teamOf(t, owner), "")
+		user := f.teammate(t, owner, "")
 		d := f.buildDraftDocument(t, owner, map[string]any{"collectionId": nil})
-		f.view(t, d, user, nil)
+		f.view(t, d, user)
 		expectLen(t, f.as(t, user).Post("/api/documents.viewed", nil), 0)
 	})
 

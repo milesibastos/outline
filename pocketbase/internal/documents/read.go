@@ -431,8 +431,8 @@ var dateFilters = map[string]string{"day": "-P1D", "week": "-P1W", "month": "-P1
 // readDateFilter reads DateFilterSchema's dateFilter, a union of literals
 // that zod refuses with "Invalid input".
 func readDateFilter(b api.Body) (string, error) {
-	v, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
-	if err != nil {
+	v, _, err := api.Get[string](b, "dateFilter")
+	if _, ok := dateFilters[v]; err != nil || v != "" && !ok {
 		return "", api.ValidationError("dateFilter: Invalid input")
 	}
 	return v, nil

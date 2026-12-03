@@ -12,30 +12,12 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )
-
-// named is buildUser with a name.
-func (f *fixture) named(t *testing.T, team *core.Record, name, role string) *core.Record {
-	t.Helper()
-	u := f.buildUser(t, team, role)
-	testutil.Set(t, f.app, u, "name", name)
-	return u
-}
-
-// collectionMembership is UserMembership.create (GroupMembership.create
-// for a group) on collection c.
-func (f *fixture) collectionMembership(t *testing.T, c, member, creator *core.Record, permission string) *core.Record {
-	t.Helper()
-	table, key := "user_permissions", "userId"
-	if member.Collection().Name == "groups" {
-		table, key = "group_permissions", "groupId"
-	}
-	return testutil.Save(t, f.app, table, map[string]any{key: member.Id, "outlineCollectionId": c.Id, "createdById": creator.Id, "permission": permission})
-}
 
 // ownerEvents returns the name and userId of the document's owner events.
 func (f *fixture) ownerEvents(t *testing.T, documentID string, names ...string) [][2]string {
@@ -43,7 +25,7 @@ func (f *fixture) ownerEvents(t *testing.T, documentID string, names ...string) 
 	var recs []*core.Record
 	err := f.app.RecordQuery("events").
 		Where(dbx.HashExp{"documentId": documentID}).
-		AndWhere(dbx.In("name", toAny(names)...)).
+		AndWhere(dbx.In("name", list.ToInterfaceSlice(names)...)).
 		OrderBy("createdAt ASC", "rowid ASC").All(&recs)
 	if err != nil {
 		t.Fatal(err)
@@ -55,17 +37,12 @@ func (f *fixture) ownerEvents(t *testing.T, documentID string, names ...string) 
 	return out
 }
 
-func toAny(s []string) []any {
-	out := make([]any, len(s))
-	for i, v := range s {
-		out[i] = v
-	}
-	return out
-}
-
-func ownerIDsOf(t *testing.T, f *fixture, d *core.Record) []string {
+// expectOwners fails unless d's ownerIds are want, in order.
+func (f *fixture) expectOwners(t *testing.T, d *core.Record, want ...string) {
 	t.Helper()
-	return f.find(t, "documents", d.Id).GetStringSlice("ownerIds")
+	if got := f.find(t, "documents", d.Id).GetStringSlice("ownerIds"); !slices.Equal(got, want) {
+		t.Fatalf("expected owners %v, got %v", want, got)
+	}
 }
 
 func TestNodeDocumentsUsers(t *testing.T) {
@@ -92,8 +69,8 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		d := f.buildDocument(t, user, map[string]any{"collectionId": c.Id})
 		alan, ken := f.named(t, team, "Alan Kay", ""), f.named(t, team, "Ken", "")
 		f.named(t, team, "Bret Victor", "")
-		f.collectionMembership(t, c, alan, alan, "read_write")
-		f.documentMembership(t, d, ken, ken, "read_write")
+		f.membership(t, c, alan, alan, "read_write")
+		f.membership(t, d, ken, ken, "read_write")
 		ids := listIDs(expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id}), 3))
 		for _, u := range []*core.Record{user, alan, ken} {
 			if !slices.Contains(ids, u.Id) {
@@ -120,9 +97,9 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		}
 		group := f.buildGroup(t, user, members...)
 		for _, name := range []string{"alan", "bret", "ken"} {
-			f.collectionMembership(t, c, people[name], user, "read")
+			f.membership(t, c, people[name], user, "read")
 		}
-		f.collectionMembership(t, c, group, user, "read_write")
+		f.membership(t, c, group, user, "read_write")
 		return user, d, people
 	}
 
@@ -133,7 +110,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 			t.Fatalf("unexpected result %v", data[0])
 		}
 		data = expectLen(t, f.as(t, user).Post("/api/documents.users", map[string]any{"id": d.Id, "query": "e"}), 3)
-		names := titlesOf(data, "name")
+		names := pluck(data, "name")
 		for _, name := range []string{"bret", "ken", "jamie"} {
 			if !slices.Contains(listIDs(data), people[name].Id) || !slices.Contains(names, people[name].GetString("name")) {
 				t.Fatalf("expected %s in %v", name, names)
@@ -158,7 +135,7 @@ func TestNodeDocumentsUsers(t *testing.T) {
 		alan, bret, ken := f.named(t, team, "Alan Kay", ""), f.named(t, team, "Bret Victor", ""), f.named(t, team, "Ken Thompson", "")
 		f.named(t, team, "Guest", "guest")
 		for _, u := range []*core.Record{alan, bret, ken} {
-			f.collectionMembership(t, c, u, user, "read")
+			f.membership(t, c, u, user, "read")
 		}
 		testutil.Set(t, f.app, alan, "suspendedAt", types.NowDateTime())
 
@@ -170,20 +147,12 @@ func TestNodeDocumentsUsers(t *testing.T) {
 
 	t.Run("should not allow guests to list users", func(t *testing.T) {
 		owner := f.buildUser(t, nil, "")
-		guest := f.buildUser(t, f.teamOf(t, owner), "guest")
+		guest := f.teammate(t, owner, "guest")
 		c := f.buildCollection(t, owner, "read_write", "")
 		d := f.buildDocument(t, owner, map[string]any{"collectionId": c.Id})
-		f.documentMembership(t, d, guest, owner, "read")
+		f.membership(t, d, guest, owner, "read")
 		f.as(t, guest).Post("/api/documents.users", map[string]any{"id": d.Id}).Expect(t, http.StatusForbidden)
 	})
-}
-
-func titlesOf(items []map[string]any, key string) []string {
-	out := make([]string, len(items))
-	for i, it := range items {
-		out[i], _ = it[key].(string)
-	}
-	return out
 }
 
 // "document permission management authorization"
@@ -193,22 +162,20 @@ func TestNodeDocumentPermissionManagement(t *testing.T) {
 	type subject struct{ actor, document, member, group *core.Record }
 	expectManage := func(t *testing.T, s subject, can bool) {
 		t.Helper()
-		status, permission := http.StatusOK, any(nil)
+		addUser := map[string]any{"id": s.document.Id, "userId": s.member.Id}
+		addGroup := map[string]any{"id": s.document.Id, "groupId": s.group.Id}
+		status := http.StatusOK
 		if !can {
-			status, permission = http.StatusForbidden, "read_write"
-			f.documentMembership(t, s.document, s.member, s.actor, "read")
-			f.documentMembership(t, s.document, s.group, s.actor, "read")
+			// expectCannotManageDocumentPermissions starts from read
+			// memberships and tries to raise them.
+			status, addUser["permission"], addGroup["permission"] = http.StatusForbidden, "read_write", "read_write"
+			f.membership(t, s.document, s.member, s.actor, "read")
+			f.membership(t, s.document, s.group, s.actor, "read")
 		}
 		client := f.as(t, s.actor)
-		with := func(body map[string]any) map[string]any {
-			if permission != nil {
-				body["permission"] = permission
-			}
-			return body
-		}
-		client.Post("/api/documents.add_user", with(map[string]any{"id": s.document.Id, "userId": s.member.Id})).Expect(t, status)
+		client.Post("/api/documents.add_user", addUser).Expect(t, status)
 		client.Post("/api/documents.remove_user", map[string]any{"id": s.document.Id, "userId": s.member.Id}).Expect(t, status)
-		client.Post("/api/documents.add_group", with(map[string]any{"id": s.document.Id, "groupId": s.group.Id})).Expect(t, status)
+		client.Post("/api/documents.add_group", addGroup).Expect(t, status)
 		client.Post("/api/documents.remove_group", map[string]any{"id": s.document.Id, "groupId": s.group.Id}).Expect(t, status)
 	}
 	// build is the shared setup: a document in a collection of permission
@@ -230,7 +197,7 @@ func TestNodeDocumentPermissionManagement(t *testing.T) {
 		actor := f.buildUser(t, team, "")
 		s := build(t, team, actor, "")
 		c := f.find(t, "collections", s.document.GetString("outlineCollectionId"))
-		f.collectionMembership(t, c, actor, f.find(t, "users", s.document.GetString("createdById")), "admin")
+		f.membership(t, c, actor, f.find(t, "users", s.document.GetString("createdById")), "admin")
 		expectManage(t, s, true)
 	})
 
@@ -243,7 +210,7 @@ func TestNodeDocumentPermissionManagement(t *testing.T) {
 		team := f.buildTeam(t)
 		actor := f.buildUser(t, team, "")
 		s := build(t, team, actor, "")
-		f.documentMembership(t, s.document, actor, actor, "admin")
+		f.membership(t, s.document, actor, actor, "admin")
 		expectManage(t, s, true)
 	})
 
@@ -251,7 +218,7 @@ func TestNodeDocumentPermissionManagement(t *testing.T) {
 		team := f.buildTeam(t)
 		actor := f.buildUser(t, team, "")
 		s := build(t, team, actor, "")
-		f.documentMembership(t, s.document, actor, actor, "read_write")
+		f.membership(t, s.document, actor, actor, "read_write")
 		expectManage(t, s, false)
 	})
 }
@@ -317,7 +284,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	t.Run("should set owners when creating a document", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		owner := f.buildUser(t, f.teamOf(t, user), "")
+		owner := f.teammate(t, user, "")
 		data := f.as(t, user).Post("/api/documents.create", map[string]any{"title": "Owned", "ownerIds": []string{owner.Id, owner.Id}}).Expect(t, http.StatusOK).Data()
 		if !jsonEqual(t, data["ownerIds"], []string{owner.Id}) {
 			t.Fatalf("unexpected ownerIds %v", data["ownerIds"])
@@ -329,7 +296,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	t.Run("should not allow an editor to create a document they own", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		c := f.buildCollection(t, f.buildUser(t, f.teamOf(t, user), ""), "read_write", "")
+		c := f.buildCollection(t, f.teammate(t, user, ""), "read_write", "")
 		f.as(t, user).Post("/api/documents.create", map[string]any{"title": "Owned", "collectionId": c.Id, "publish": true, "ownerIds": []string{user.Id}}).
 			Expect(t, http.StatusForbidden)
 		if n := f.count(t, "documents", dbx.HashExp{"outlineCollectionId": c.Id}); n != 0 {
@@ -344,12 +311,10 @@ func TestNodeDocumentOwners(t *testing.T) {
 		d := f.buildDocument(t, admin, map[string]any{"ownerIds": []string{owner.Id}})
 
 		res := f.as(t, admin).Post("/api/documents.update", map[string]any{"id": d.Id, "ownerIds": []string{other.Id}}).Expect(t, http.StatusOK)
-		if !jsonEqual(t, res.Data()["ownerIds"], []string{other.Id}) || abilities(res, 0)["manageOwners"] != true {
+		if !jsonEqual(t, res.Data()["ownerIds"], []string{other.Id}) || abilities(res)["manageOwners"] != true {
 			t.Fatalf("unexpected response %v", res.JSON)
 		}
-		if got := ownerIDsOf(t, f, d); !slices.Equal(got, []string{other.Id}) {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, other.Id)
 		got := f.ownerEvents(t, d.Id, "documents.add_owner", "documents.remove_owner")
 		if len(got) != 2 || !slices.Contains(got, [2]string{"documents.add_owner", other.Id}) || !slices.Contains(got, [2]string{"documents.remove_owner", owner.Id}) {
 			t.Fatalf("unexpected events %v", got)
@@ -387,9 +352,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 			candidate := tc.build(t, f.teamOf(t, admin))
 			d := f.buildDocument(t, admin, nil)
 			f.as(t, admin).Post("/api/documents.update", map[string]any{"id": d.Id, "ownerIds": []string{candidate.Id}}).Expect(t, http.StatusBadRequest)
-			if got := ownerIDsOf(t, f, d); len(got) != 0 {
-				t.Fatalf("unexpected ownerIds %v", got)
-			}
+			f.expectOwners(t, d)
 		})
 	}
 
@@ -402,18 +365,14 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 		client := f.as(t, admin)
 		client.Post("/api/documents.update", map[string]any{"id": d.Id, "ownerIds": []string{suspended.Id, other.Id}}).Expect(t, http.StatusOK)
-		if got := ownerIDsOf(t, f, d); !slices.Equal(got, []string{suspended.Id, other.Id}) {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, suspended.Id, other.Id)
 		client.Post("/api/documents.update", map[string]any{"id": d.Id, "ownerIds": []string{other.Id}}).Expect(t, http.StatusOK)
-		if got := ownerIDsOf(t, f, d); !slices.Equal(got, []string{other.Id}) {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, other.Id)
 	})
 
 	t.Run("should give added owners the manage permission", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		owner := f.buildUser(t, f.teamOf(t, admin), "")
+		owner := f.teammate(t, admin, "")
 		d := f.buildDocument(t, admin, nil)
 		f.as(t, admin).Post("/api/documents.update", map[string]any{"id": d.Id, "ownerIds": []string{owner.Id, admin.Id}}).Expect(t, http.StatusOK)
 
@@ -432,12 +391,9 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	// addUser posts documents.add_user and returns the membership's
 	// permission and the document's ownerIds from the response.
-	addUser := func(t *testing.T, actor *core.Record, body map[string]any, status int) (string, []any) {
+	addUser := func(t *testing.T, actor *core.Record, body map[string]any) (string, []any) {
 		t.Helper()
-		data := f.as(t, actor).Post("/api/documents.add_user", body).Expect(t, status).Data()
-		if status != http.StatusOK {
-			return "", nil
-		}
+		data := f.as(t, actor).Post("/api/documents.add_user", body).Expect(t, http.StatusOK).Data()
 		membership := data["memberships"].([]any)[0].(map[string]any)
 		doc := data["documents"].([]any)[0].(map[string]any)
 		ownerIDs, _ := doc["ownerIds"].([]any)
@@ -446,22 +402,20 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	t.Run("should add an owner with documents.add_user", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		owner := f.buildUser(t, f.teamOf(t, admin), "")
+		owner := f.teammate(t, admin, "")
 		d := f.buildDocument(t, admin, nil)
-		f.documentMembership(t, d, owner, admin, "read")
-		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": owner.Id, "owner": true}, http.StatusOK)
+		f.membership(t, d, owner, admin, "read")
+		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": owner.Id, "owner": true})
 		if permission != "admin" || !jsonEqual(t, ownerIDs, []string{owner.Id}) {
 			t.Fatalf("unexpected %s %v", permission, ownerIDs)
 		}
-		if got := ownerIDsOf(t, f, d); !slices.Equal(got, []string{owner.Id}) {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, owner.Id)
 	})
 
 	t.Run("should allow a user to make themselves an owner", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		d := f.buildDocument(t, f.buildUser(t, f.teamOf(t, admin), ""), nil)
-		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": admin.Id, "owner": true}, http.StatusOK)
+		d := f.buildDocument(t, f.teammate(t, admin, ""), nil)
+		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": admin.Id, "owner": true})
 		if permission != "admin" || !jsonEqual(t, ownerIDs, []string{admin.Id}) {
 			t.Fatalf("unexpected %s %v", permission, ownerIDs)
 		}
@@ -469,9 +423,9 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	t.Run("should allow an owner to stop being an owner and keep their access", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		d := f.buildDocument(t, f.buildUser(t, f.teamOf(t, admin), ""), map[string]any{"ownerIds": []string{admin.Id}})
-		f.documentMembership(t, d, admin, admin, "admin")
-		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": admin.Id, "permission": "admin", "owner": false}, http.StatusOK)
+		d := f.buildDocument(t, f.teammate(t, admin, ""), map[string]any{"ownerIds": []string{admin.Id}})
+		f.membership(t, d, admin, admin, "admin")
+		permission, ownerIDs := addUser(t, admin, map[string]any{"id": d.Id, "userId": admin.Id, "permission": "admin", "owner": false})
 		if permission != "admin" || len(ownerIDs) != 0 {
 			t.Fatalf("unexpected %s %v", permission, ownerIDs)
 		}
@@ -479,8 +433,8 @@ func TestNodeDocumentOwners(t *testing.T) {
 
 	t.Run("should not allow a user to change their own access", func(t *testing.T) {
 		user := f.buildUser(t, nil, "admin")
-		d := f.buildDocument(t, f.buildUser(t, f.teamOf(t, user), ""), nil)
-		f.documentMembership(t, d, user, user, "read_write")
+		d := f.buildDocument(t, f.teammate(t, user, ""), nil)
+		f.membership(t, d, user, user, "read_write")
 		f.as(t, user).Post("/api/documents.add_user", map[string]any{"id": d.Id, "userId": user.Id, "permission": "admin", "owner": false}).Expect(t, http.StatusOK)
 		m, err := f.app.FindFirstRecordByFilter("user_permissions", "documentId = {:d} && userId = {:u}", dbx.Params{"d": d.Id, "u": user.Id})
 		if err != nil || m.GetString("permission") != "read_write" {
@@ -498,21 +452,19 @@ func TestNodeDocumentOwners(t *testing.T) {
 		}
 		d := f.buildDocument(t, admin, map[string]any{"ownerIds": owners})
 		f.as(t, admin).Post("/api/documents.add_user", map[string]any{"id": d.Id, "userId": owner.Id, "owner": true}).Expect(t, http.StatusBadRequest)
-		if got := ownerIDsOf(t, f, d); len(got) != collections.MaxOwners {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, owners...)
 	})
 
 	t.Run("should require the manage permission for owners", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		owner := f.buildUser(t, f.teamOf(t, admin), "")
+		owner := f.teammate(t, admin, "")
 		d := f.buildDocument(t, admin, nil)
 		f.as(t, admin).Post("/api/documents.add_user", map[string]any{"id": d.Id, "userId": owner.Id, "owner": true, "permission": "read"}).Expect(t, http.StatusBadRequest)
 	})
 
 	t.Run("should not add a guest as an owner with documents.add_user", func(t *testing.T) {
 		admin := f.buildUser(t, nil, "admin")
-		guest := f.buildUser(t, f.teamOf(t, admin), "guest")
+		guest := f.teammate(t, admin, "guest")
 		d := f.buildDocument(t, admin, nil)
 		f.as(t, admin).Post("/api/documents.add_user", map[string]any{"id": d.Id, "userId": guest.Id, "owner": true}).Expect(t, http.StatusBadRequest)
 		if n := f.count(t, "user_permissions", dbx.HashExp{"documentId": d.Id}); n != 0 {
@@ -529,20 +481,18 @@ func TestNodeDocumentOwners(t *testing.T) {
 	} {
 		t.Run("should remove an owner when documents.add_user is called with "+tc.name, func(t *testing.T) {
 			admin := f.buildUser(t, nil, "admin")
-			owner := f.buildUser(t, f.teamOf(t, admin), "")
+			owner := f.teammate(t, admin, "")
 			d := f.buildDocument(t, admin, map[string]any{"ownerIds": []string{owner.Id}})
-			f.documentMembership(t, d, owner, admin, "admin")
+			f.membership(t, d, owner, admin, "admin")
 			body := map[string]any{"id": d.Id, "userId": owner.Id}
 			for k, v := range tc.params {
 				body[k] = v
 			}
-			permission, ownerIDs := addUser(t, admin, body, http.StatusOK)
+			permission, ownerIDs := addUser(t, admin, body)
 			if permission != tc.params["permission"] || len(ownerIDs) != 0 {
 				t.Fatalf("unexpected %s %v", permission, ownerIDs)
 			}
-			if got := ownerIDsOf(t, f, d); len(got) != 0 {
-				t.Fatalf("unexpected ownerIds %v", got)
-			}
+			f.expectOwners(t, d)
 			if got := f.ownerEvents(t, d.Id, "documents.remove_owner"); !slices.Equal(got, [][2]string{{"documents.remove_owner", owner.Id}}) {
 				t.Fatalf("unexpected events %v", got)
 			}
@@ -554,29 +504,23 @@ func TestNodeDocumentOwners(t *testing.T) {
 		team := f.teamOf(t, admin)
 		owner, other := f.buildUser(t, team, ""), f.buildUser(t, team, "")
 		d := f.buildDocument(t, admin, map[string]any{"ownerIds": []string{owner.Id, other.Id}})
-		f.documentMembership(t, d, owner, admin, "admin")
+		f.membership(t, d, owner, admin, "admin")
 		f.as(t, admin).Post("/api/documents.remove_user", map[string]any{"id": d.Id, "userId": owner.Id}).Expect(t, http.StatusOK)
-		if got := ownerIDsOf(t, f, d); !slices.Equal(got, []string{other.Id}) {
-			t.Fatalf("unexpected ownerIds %v", got)
-		}
+		f.expectOwners(t, d, other.Id)
 	})
 
 	t.Run("should filter documents by owner", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		owner := f.buildUser(t, f.teamOf(t, user), "")
+		owner := f.teammate(t, user, "")
 		owned := f.buildDocument(t, user, map[string]any{"title": "Ownership handbook", "ownerIds": []string{owner.Id}})
 		f.buildDocument(t, user, map[string]any{"title": "Ownership notes"})
-		filters := []any{map[string]any{"field": "ownerIds", "operator": "eq", "value": owner.Id}}
+		filters := []any{eq("ownerIds", owner.Id)}
 
 		client := f.as(t, user)
 		if got := listIDs(client.Post("/api/documents.list", map[string]any{"filters": filters}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{owned.Id}) {
 			t.Fatalf("unexpected list %v", got)
 		}
-		var found []string
-		for _, r := range client.Post("/api/documents.search", map[string]any{"query": "ownership", "filters": filters}).Expect(t, http.StatusOK).List() {
-			found = append(found, r["document"].(map[string]any)["id"].(string))
-		}
-		if !slices.Equal(found, []string{owned.Id}) {
+		if found := resultIDs(t, client.Post("/api/documents.search", map[string]any{"query": "ownership", "filters": filters})); !slices.Equal(found, []string{owned.Id}) {
 			t.Fatalf("unexpected search %v", found)
 		}
 	})
@@ -584,7 +528,7 @@ func TestNodeDocumentOwners(t *testing.T) {
 	t.Run("should reject unsupported operators for the owner filter", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.as(t, user).Post("/api/documents.list", map[string]any{
-			"filters": []any{map[string]any{"field": "ownerIds", "operator": "neq", "value": user.Id}},
+			"filters": []any{cond("ownerIds", "neq", user.Id)},
 		}).Expect(t, http.StatusBadRequest)
 	})
 }

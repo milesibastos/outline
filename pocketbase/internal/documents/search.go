@@ -273,8 +273,12 @@ func (h *handlers) searchTitles(r *service.Request, b api.Body) error {
 		return err
 	}
 	// query is z.string().refine(non-blank): required, then not blank.
-	if !b.Has("query") {
-		return api.ValidationError("query: Invalid input: expected string, received undefined")
+	if !b.Set("query") {
+		received := "undefined"
+		if b.Has("query") {
+			received = "null"
+		}
+		return api.ValidationError("query: Invalid input: expected string, received %s", received)
 	}
 	s, err := readSearch(r, b, nil)
 	if err != nil {

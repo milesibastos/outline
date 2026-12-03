@@ -30,10 +30,6 @@ func resultIDs(t *testing.T, res testutil.Response) []string {
 	return ids
 }
 
-func eq(field string, value any) map[string]any {
-	return map[string]any{"field": field, "operator": "eq", "value": value}
-}
-
 func group(operator string, filters ...any) map[string]any {
 	return map[string]any{"operator": operator, "filters": filters}
 }
@@ -65,7 +61,7 @@ func (f *fixture) sharedWithMember(t *testing.T, draft bool) (d, member *core.Re
 	if draft {
 		testutil.Set(t, f.app, d, "publishedAt", "")
 	}
-	member = f.buildUser(t, f.teamOf(t, user), "")
+	member = f.teammate(t, user, "")
 	f.as(t, user).Post("/api/documents.add_user", map[string]any{"id": d.Id, "userId": member.Id}).Expect(t, http.StatusOK)
 	return d, member
 }
@@ -80,16 +76,12 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 
 	t.Run("should include individually shared drafts with a user in search results", func(t *testing.T) {
 		d, member := f.sharedWithMember(t, true)
-		if got := titleIDs(t, member, map[string]any{"query": "title", "statusFilter": []string{"draft"}}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, member, map[string]any{"query": "title", "statusFilter": []string{"draft"}}), d.Id)
 	})
 
 	t.Run("should include individually shared docs with a user in search results", func(t *testing.T) {
 		d, member := f.sharedWithMember(t, false)
-		if got := titleIDs(t, member, map[string]any{"query": "title"}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, member, map[string]any{"query": "title"}), d.Id)
 	})
 
 	t.Run("should fail without query", func(t *testing.T) {
@@ -100,51 +92,39 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 	t.Run("should return case insensitive results for partial query", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "Super secret"})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET"}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET"}), d.Id)
 	})
 
 	t.Run("should allow filtering of results by date", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "Super secret"})
 		f.setColumns(t, d, map[string]any{"createdAt": ago(365), "updatedAt": ago(365)})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET", "dateFilter": "day"}); len(got) != 0 {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET", "dateFilter": "day"}))
 	})
 
 	t.Run("should allow filtering to include archived", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "Super secret", "archivedAt": types.NowDateTime()})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"archived"}}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"archived"}}), d.Id)
 	})
 
 	t.Run("should allow filtering to include drafts", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDraftDocument(t, user, map[string]any{"title": "Super secret"})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"draft"}}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"draft"}}), d.Id)
 	})
 
 	t.Run("should allow filtering to include a user", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "Super secret"})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET", "userId": user.Id}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET", "userId": user.Id}), d.Id)
 	})
 
 	t.Run("should not include archived or deleted documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, user, map[string]any{"title": "Super secret", "archivedAt": types.NowDateTime()})
 		f.buildDocument(t, user, map[string]any{"title": "Super secret", "deletedAt": types.NowDateTime()})
-		if got := titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"published", "draft"}}); len(got) != 0 {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "SECRET", "statusFilter": []string{"published", "draft"}}))
 	})
 
 	t.Run("should require authentication", func(t *testing.T) {
@@ -156,10 +136,8 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 	t.Run("should filter by userId via collaboratorIds", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "match title"})
-		f.buildDocument(t, f.buildUser(t, f.teamOf(t, user), ""), map[string]any{"title": "match title"})
-		if got := titleIDs(t, user, map[string]any{"query": "match", "filters": []any{eq("userId", user.Id)}}); !slices.Equal(got, []string{d.Id}) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		f.buildDocument(t, f.teammate(t, user, ""), map[string]any{"title": "match title"})
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "match", "filters": []any{eq("userId", user.Id)}}), d.Id)
 	})
 
 	t.Run("should filter by documentId scope", func(t *testing.T) {
@@ -167,9 +145,7 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 		parent := f.buildDocument(t, user, map[string]any{"title": "parent match"})
 		child := f.buildDocument(t, user, map[string]any{"title": "child match", "parentDocumentId": parent.Id, "collectionId": parent.GetString("outlineCollectionId")})
 		f.buildDocument(t, user, map[string]any{"title": "unrelated match"})
-		if got := sorted(titleIDs(t, user, map[string]any{"query": "match", "filters": []any{eq("documentId", parent.Id)}})); !slices.Equal(got, sorted([]string{parent.Id, child.Id})) {
-			t.Fatalf("unexpected results %v", got)
-		}
+		expectSameIDs(t, titleIDs(t, user, map[string]any{"query": "match", "filters": []any{eq("documentId", parent.Id)}}), parent.Id, child.Id)
 	})
 
 	t.Run("should reject filters combined with legacy userId", func(t *testing.T) {
@@ -181,7 +157,7 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 	t.Run("must not leak titles via OR with collectionId+title", func(t *testing.T) {
 		v := f.setupVictim(t, "TOP SECRET match", "")
 		got := titleIDs(t, v.viewer, map[string]any{"query": "match", "filters": []any{
-			group("OR", eq("collectionId", v.ownCollection.Id), map[string]any{"field": "title", "operator": "contains", "value": "match"}),
+			group("OR", eq("collectionId", v.ownCollection.Id), cond("title", "contains", "match")),
 		}})
 		if slices.Contains(got, v.secretDoc.Id) {
 			t.Fatalf("leaked %v", got)
@@ -191,8 +167,8 @@ func TestNodeDocumentsSearchTitles(t *testing.T) {
 	t.Run("must not leak titles via collectionId in[] sibling to a permissive leaf", func(t *testing.T) {
 		v := f.setupVictim(t, "TOP SECRET match", "")
 		got := titleIDs(t, v.viewer, map[string]any{"query": "match", "filters": []any{
-			group("OR", map[string]any{"field": "collectionId", "operator": "in", "value": []string{v.ownCollection.Id}},
-				map[string]any{"field": "title", "operator": "contains", "value": ""}),
+			group("OR", cond("collectionId", "in", []string{v.ownCollection.Id}),
+				cond("title", "contains", "")),
 		}})
 		if slices.Contains(got, v.secretDoc.Id) {
 			t.Fatalf("leaked %v", got)
@@ -220,16 +196,10 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		t.Helper()
 		return resultIDs(t, f.as(t, user).Post("/api/documents.search", body))
 	}
-	expectIDs := func(t *testing.T, got []string, want ...string) {
-		t.Helper()
-		if !slices.Equal(sorted(got), sorted(want)) {
-			t.Fatalf("expected %v, got %v", want, got)
-		}
-	}
 	// teammate is another user of user's workspace, whose documents
 	// buildDocument puts in a new collection of theirs that user can read.
 	teammate := func(t *testing.T, user *core.Record) *core.Record {
-		return f.buildUser(t, f.teamOf(t, user), "")
+		return f.teammate(t, user, "")
 	}
 
 	t.Run("should return results", func(t *testing.T) {
@@ -250,7 +220,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		f.buildDocument(t, user, map[string]any{"title": "random text", "text": "search term"})
 		data := f.as(t, user).Post("/api/documents.search", map[string]any{"query": "search term"}).Expect(t, http.StatusOK).List()
 		if len(data) != 3 {
-			t.Fatalf("expected 3 results, got %v", titlesOf(data, "context"))
+			t.Fatalf("expected 3 results, got %v", pluck(data, "context"))
 		}
 		for i := 1; i < len(data); i++ {
 			if data[i-1]["ranking"].(float64) < data[i]["ranking"].(float64) {
@@ -265,57 +235,57 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, user, map[string]any{"title": "search term", "text": "random text"})
 		first := f.buildDocument(t, user, map[string]any{"title": "title text", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search -random"}), first.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search -random"}), first.Id)
 	})
 
 	t.Run("quoted search operator", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, user, map[string]any{"title": "document one", "text": "term search"})
 		first := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "content"})
-		expectIDs(t, search(t, user, map[string]any{"query": `"search term"`}), first.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": `"search term"`}), first.Id)
 	})
 
 	t.Run("should not return draft documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, user, map[string]any{"title": "search term", "text": "search term", "publishedAt": ""})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"published", "archived"}}))
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"published", "archived"}}))
 	})
 
 	t.Run("should not error when search term is very long", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
-		expectIDs(t, search(t, user, map[string]any{"query": strings.Repeat("much ", 100) + "longer search term"}))
+		expectSameIDs(t, search(t, user, map[string]any{"query": strings.Repeat("much ", 100) + "longer search term"}))
 	})
 
 	t.Run("should return draft documents created by user if chosen", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "search term", "publishedAt": ""})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"draft"}}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"draft"}}), d.Id)
 	})
 
 	t.Run("should return drafts without collection too", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDraftDocument(t, user, map[string]any{"title": "some title", "text": "some text"})
-		expectIDs(t, search(t, user, map[string]any{"query": "text", "statusFilter": []string{"draft"}}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "text", "statusFilter": []string{"draft"}}), d.Id)
 	})
 
 	t.Run("should not return draft documents created by other users", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term", "publishedAt": ""})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"draft"}}))
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"draft"}}))
 	})
 
 	t.Run("should not return archived documents", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term"})
 		f.archive(t, d, user)
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"published", "draft"}}))
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"published", "draft"}}))
 	})
 
 	t.Run("should return archived documents if chosen", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term"})
 		f.archive(t, d, user)
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"archived"}}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "statusFilter": []string{"archived"}}), d.Id)
 	})
 
 	t.Run("should return documents for a specific user", func(t *testing.T) {
@@ -323,16 +293,16 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		d := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "search term"})
 		// This one will be filtered out
 		f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "userId": user.Id}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "userId": user.Id}), d.Id)
 	})
 
 	t.Run("should return documents for a specific private collection", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		owner := teammate(t, user)
 		c := f.buildCollection(t, owner, "", "")
-		f.collectionMembership(t, c, user, user, "read")
+		f.membership(t, c, user, user, "read")
 		d := f.buildDocument(t, owner, map[string]any{"title": "search term", "text": "search term", "collectionId": c.Id})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "collectionId": c.Id}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "collectionId": c.Id}), d.Id)
 	})
 
 	t.Run("should return documents for a specific collection", func(t *testing.T) {
@@ -341,7 +311,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		d := f.buildDocument(t, other, map[string]any{"title": "search term", "text": "search term"})
 		// This one will be filtered out
 		f.buildDocument(t, other, map[string]any{"title": "search term", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "collectionId": d.GetString("outlineCollectionId")}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "collectionId": d.GetString("outlineCollectionId")}), d.Id)
 	})
 
 	t.Run("should not return documents in private collections not a member of", func(t *testing.T) {
@@ -349,7 +319,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		owner := teammate(t, user)
 		c := f.buildCollection(t, owner, "", "")
 		f.buildDocument(t, owner, map[string]any{"title": "search term", "text": "search term", "publishedAt": "", "collectionId": c.Id})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term"}))
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term"}))
 	})
 
 	t.Run("should not allow unknown dateFilter values", func(t *testing.T) {
@@ -377,12 +347,12 @@ func TestNodeDocumentsSearch(t *testing.T) {
 
 	t.Run("should include individually shared docs with a user in search results", func(t *testing.T) {
 		d, member := f.sharedWithMember(t, false)
-		expectIDs(t, search(t, member, map[string]any{"query": "title"}), d.Id)
+		expectSameIDs(t, search(t, member, map[string]any{"query": "title"}), d.Id)
 	})
 
 	t.Run("should include individually shared drafts with a user in search results", func(t *testing.T) {
 		d, member := f.sharedWithMember(t, true)
-		expectIDs(t, search(t, member, map[string]any{"query": "title", "statusFilter": []string{"draft"}}), d.Id)
+		expectSameIDs(t, search(t, member, map[string]any{"query": "title", "statusFilter": []string{"draft"}}), d.Id)
 	})
 
 	t.Run("should not return documents from other collections when filtering by specific collection without search term", func(t *testing.T) {
@@ -396,7 +366,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		for _, title := range []string{"document 1 in collection 2", "document 2 in collection 2"} {
 			f.buildDocument(t, user, map[string]any{"collectionId": c2.Id, "title": title})
 		}
-		expectIDs(t, search(t, user, map[string]any{"collectionId": c1.Id}), want...)
+		expectSameIDs(t, search(t, user, map[string]any{"collectionId": c1.Id}), want...)
 	})
 
 	// filter DSL
@@ -407,21 +377,21 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		c := d.GetString("outlineCollectionId")
 		legacy := search(t, user, map[string]any{"query": "search term", "collectionId": c})
 		filtered := search(t, user, map[string]any{"query": "search term", "filters": []any{eq("collectionId", c)}})
-		expectIDs(t, filtered, legacy...)
+		expectSameIDs(t, filtered, legacy...)
 	})
 
 	t.Run("should filter by userId via collaboratorIds", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		d := f.buildDocument(t, user, map[string]any{"title": "search term", "text": "search term"})
 		f.buildDocument(t, teammate(t, user), map[string]any{"title": "search term", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{eq("userId", user.Id)}}), d.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{eq("userId", user.Id)}}), d.Id)
 	})
 
 	// tree is a parent with a child and an unrelated document, all matching
 	// "search term".
 	tree := func(t *testing.T, user *core.Record, parentTitle string) (parent, child *core.Record) {
 		parent = f.buildDocument(t, user, map[string]any{"title": parentTitle, "text": "search term"})
-		child = f.buildDocument(t, user, map[string]any{"title": "child" + strings.TrimPrefix(parentTitle, "parent"), "text": "search term",
+		child = f.buildDocument(t, user, map[string]any{"title": "child", "text": "search term",
 			"parentDocumentId": parent.Id, "collectionId": parent.GetString("outlineCollectionId")})
 		return parent, child
 	}
@@ -430,7 +400,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		parent, child := tree(t, user, "parent")
 		f.buildDocument(t, user, map[string]any{"title": "unrelated", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{eq("documentId", parent.Id)}}), parent.Id, child.Id)
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{eq("documentId", parent.Id)}}), parent.Id, child.Id)
 	})
 
 	t.Run("should filter by documentId in[] scope", func(t *testing.T) {
@@ -438,8 +408,8 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		parentA, childA := tree(t, user, "parentA")
 		parentB := f.buildDocument(t, user, map[string]any{"title": "parentB", "text": "search term"})
 		f.buildDocument(t, user, map[string]any{"title": "unrelated", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{
-			map[string]any{"field": "documentId", "operator": "in", "value": []string{parentA.Id, parentB.Id}},
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{
+			cond("documentId", "in", []string{parentA.Id, parentB.Id}),
 		}}), parentA.Id, childA.Id, parentB.Id)
 	})
 
@@ -448,7 +418,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		parentA := f.buildDocument(t, user, map[string]any{"title": "parentA", "text": "search term"})
 		parentB := f.buildDocument(t, user, map[string]any{"title": "parentB", "text": "search term"})
 		f.buildDocument(t, user, map[string]any{"title": "unrelated", "text": "search term"})
-		expectIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{
+		expectSameIDs(t, search(t, user, map[string]any{"query": "search term", "filters": []any{
 			group("OR", eq("documentId", parentA.Id), eq("documentId", parentB.Id)),
 		}}), parentA.Id, parentB.Id)
 	})
@@ -461,7 +431,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 	t.Run("should reject unsupported operators for userId", func(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		f.as(t, user).Post("/api/documents.search", map[string]any{"query": "search term",
-			"filters": []any{map[string]any{"field": "userId", "operator": "neq", "value": user.Id}}}).Expect(t, http.StatusBadRequest)
+			"filters": []any{cond("userId", "neq", user.Id)}}).Expect(t, http.StatusBadRequest)
 	})
 
 	t.Run("should re-run authorize for collectionId in filter", func(t *testing.T) {
@@ -481,7 +451,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		user := f.buildUser(t, nil, "")
 		match := f.buildDocument(t, user, map[string]any{"title": "match needle", "text": "search term"})
 		f.buildDocument(t, user, map[string]any{"title": "no needle here", "text": "search term"})
-		got := search(t, user, map[string]any{"query": "search term", "filters": []any{map[string]any{"field": "title", "operator": "contains", "value": "match"}}})
+		got := search(t, user, map[string]any{"query": "search term", "filters": []any{cond("title", "contains", "match")}})
 		if !slices.Contains(got, match.Id) {
 			t.Fatalf("expected %s in %v", match.Id, got)
 		}
@@ -503,13 +473,13 @@ func TestNodeDocumentsSearch(t *testing.T) {
 		filter func(v victim) map[string]any
 	}{
 		{"must not leak docs across collections via OR with collectionId+title", func(v victim) map[string]any {
-			return group("OR", eq("collectionId", v.ownCollection.Id), map[string]any{"field": "title", "operator": "contains", "value": "secret"})
+			return group("OR", eq("collectionId", v.ownCollection.Id), cond("title", "contains", "secret"))
 		}},
 		{"must not leak docs via OR with collectionId+userId of teammate", func(v victim) map[string]any {
 			return group("OR", eq("collectionId", v.ownCollection.Id), eq("userId", v.otherUser.Id))
 		}},
 		{"must not leak docs via deeply nested AND-of-OR with collectionId", func(v victim) map[string]any {
-			return group("AND", group("OR", eq("collectionId", v.ownCollection.Id), map[string]any{"field": "title", "operator": "contains", "value": ""}))
+			return group("AND", group("OR", eq("collectionId", v.ownCollection.Id), cond("title", "contains", "")))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -535,7 +505,7 @@ func TestNodeDocumentsSearch(t *testing.T) {
 	t.Run("must 403 when in[] contains both an authorized and unauthorized collection", func(t *testing.T) {
 		v := f.setupVictim(t, "TOP SECRET PAYROLL", "secret material body")
 		f.as(t, v.viewer).Post("/api/documents.search", map[string]any{"query": "x", "filters": []any{
-			map[string]any{"field": "collectionId", "operator": "in", "value": []string{v.ownCollection.Id, v.privateCollection.Id}},
+			cond("collectionId", "in", []string{v.ownCollection.Id, v.privateCollection.Id}),
 		}}).Expect(t, http.StatusForbidden)
 	})
 }

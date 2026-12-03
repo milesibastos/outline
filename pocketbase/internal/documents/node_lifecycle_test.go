@@ -34,7 +34,7 @@ func TestNodeDocumentsUnpublish(t *testing.T) {
 		if data["createdBy"].(map[string]any)["id"] != user.Id {
 			t.Fatalf("unexpected createdBy %v", data["createdBy"])
 		}
-		if a := abilities(res, 0); a["createChildDocument"] != false || a["update"] != true {
+		if a := abilities(res); a["createChildDocument"] != false || a["update"] != true {
 			t.Fatalf("unexpected abilities %v", a)
 		}
 		if f.find(t, "documents", d.Id).GetString("createdById") != user.Id {
@@ -115,16 +115,27 @@ func TestNodeDocumentsUnpublish(t *testing.T) {
 func TestNodeDocumentsTemplatize(t *testing.T) {
 	f := setup(t)
 
-	templatize := func(t *testing.T, role string, body func(c, d string) map[string]any, wantPublished bool, wantCollection bool) {
+	// templatize templatizes a document of a collection of the actor's,
+	// published or not, into that collection or, as a workspace admin,
+	// into the workspace.
+	templatize := func(t *testing.T, publish, inCollection bool) {
 		t.Helper()
+		role := "admin"
+		if inCollection {
+			role = ""
+		}
 		user := f.buildUser(t, nil, role)
 		c := f.buildCollection(t, user, "read_write", "")
 		d := f.buildDocument(t, user, map[string]any{"collectionId": c.Id})
-		data := f.as(t, user).Post("/api/documents.templatize", body(c.Id, d.Id)).Expect(t, http.StatusOK).Data()
-		if (data["publishedAt"] != nil) != wantPublished {
+		body := map[string]any{"id": d.Id, "publish": publish}
+		if inCollection {
+			body["collectionId"] = c.Id
+		}
+		data := f.as(t, user).Post("/api/documents.templatize", body).Expect(t, http.StatusOK).Data()
+		if (data["publishedAt"] != nil) != publish {
 			t.Fatalf("unexpected publishedAt %v", data["publishedAt"])
 		}
-		if wantCollection && data["collectionId"] != c.Id || !wantCollection && data["collectionId"] != nil {
+		if inCollection && data["collectionId"] != c.Id || !inCollection && data["collectionId"] != nil {
 			t.Fatalf("unexpected collectionId %v", data["collectionId"])
 		}
 	}
@@ -141,19 +152,19 @@ func TestNodeDocumentsTemplatize(t *testing.T) {
 	})
 
 	t.Run("should create a published non-workspace template", func(t *testing.T) {
-		templatize(t, "", func(c, d string) map[string]any { return map[string]any{"id": d, "collectionId": c, "publish": true} }, true, true)
+		templatize(t, true, true)
 	})
 
 	t.Run("should create a published workspace template", func(t *testing.T) {
-		templatize(t, "admin", func(c, d string) map[string]any { return map[string]any{"id": d, "publish": true} }, true, false)
+		templatize(t, true, false)
 	})
 
 	t.Run("should create a draft non-workspace template", func(t *testing.T) {
-		templatize(t, "", func(c, d string) map[string]any { return map[string]any{"id": d, "collectionId": c, "publish": false} }, false, true)
+		templatize(t, false, true)
 	})
 
 	t.Run("should create a draft workspace template", func(t *testing.T) {
-		templatize(t, "admin", func(c, d string) map[string]any { return map[string]any{"id": d, "publish": false} }, false, false)
+		templatize(t, false, false)
 	})
 
 	t.Run("should create a template in a different collection", func(t *testing.T) {

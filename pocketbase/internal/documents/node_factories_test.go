@@ -8,6 +8,7 @@ package documents_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -31,6 +32,12 @@ func (f *fixture) buildTeam(t *testing.T) *core.Record {
 // member): a user of team, or of a new team when team is nil.
 func (f *fixture) buildUser(t *testing.T, team *core.Record, role string) *core.Record {
 	t.Helper()
+	return f.named(t, team, "", role)
+}
+
+// named is buildUser with a name ("" for a generated one).
+func (f *fixture) named(t *testing.T, team *core.Record, name, role string) *core.Record {
+	t.Helper()
 	if team == nil {
 		team = f.buildTeam(t)
 	}
@@ -38,10 +45,18 @@ func (f *fixture) buildUser(t *testing.T, team *core.Record, role string) *core.
 		role = "member"
 	}
 	nodeUsers++
+	if name == "" {
+		name = fmt.Sprintf("User %d", nodeUsers)
+	}
 	return testutil.Save(t, f.app, "users", map[string]any{
-		"name": fmt.Sprintf("User %d", nodeUsers), "email": fmt.Sprintf("user%d@example.test", nodeUsers),
-		"teamId": team.Id, "role": role,
+		"name": name, "email": fmt.Sprintf("user%d@example.test", nodeUsers), "teamId": team.Id, "role": role,
 	})
+}
+
+// teammate is buildUser in user's workspace.
+func (f *fixture) teammate(t *testing.T, user *core.Record, role string) *core.Record {
+	t.Helper()
+	return f.buildUser(t, f.teamOf(t, user), role)
 }
 
 // teamOf returns the user's workspace.
@@ -70,11 +85,8 @@ func (f *fixture) buildDocument(t *testing.T, user *core.Record, extra map[strin
 	} else {
 		data["publishedAt"] = ""
 	}
-	for k, v := range extra {
-		if k != "collectionId" {
-			data[k] = v
-		}
-	}
+	maps.Copy(data, extra)
+	delete(data, "collectionId")
 	urlIDs++
 	if _, ok := data["title"]; !ok {
 		data["title"] = fmt.Sprintf("Document %d", urlIDs)
@@ -86,9 +98,7 @@ func (f *fixture) buildDocument(t *testing.T, user *core.Record, extra map[strin
 func (f *fixture) buildDraftDocument(t *testing.T, user *core.Record, extra map[string]any) *core.Record {
 	t.Helper()
 	data := map[string]any{"publishedAt": ""}
-	for k, v := range extra {
-		data[k] = v
-	}
+	maps.Copy(data, extra)
 	return f.buildDocument(t, user, data)
 }
 
@@ -103,25 +113,25 @@ func (f *fixture) buildGroup(t *testing.T, creator *core.Record, members ...*cor
 	return g
 }
 
-// documentMembership is UserMembership.create (or GroupMembership.create
-// when member is a group) on d.
-func (f *fixture) documentMembership(t *testing.T, d, member, creator *core.Record, permission string) *core.Record {
+// membership is UserMembership.create (GroupMembership.create when member
+// is a group) on target, a document or a collection.
+func (f *fixture) membership(t *testing.T, target, member, creator *core.Record, permission string) *core.Record {
 	t.Helper()
 	table, key := "user_permissions", "userId"
 	if member.Collection().Name == "groups" {
 		table, key = "group_permissions", "groupId"
 	}
-	return testutil.Save(t, f.app, table, map[string]any{key: member.Id, "documentId": d.Id, "createdById": creator.Id, "permission": permission})
+	scope := "documentId"
+	if target.Collection().Name == "collections" {
+		scope = "outlineCollectionId"
+	}
+	return testutil.Save(t, f.app, table, map[string]any{key: member.Id, scope: target.Id, "createdById": creator.Id, "permission": permission})
 }
 
 // view is View.incrementOrCreate.
-func (f *fixture) view(t *testing.T, d, user *core.Record, extra map[string]any) *core.Record {
+func (f *fixture) view(t *testing.T, d, user *core.Record) *core.Record {
 	t.Helper()
-	data := map[string]any{"documentId": d.Id, "userId": user.Id, "count": 1}
-	for k, v := range extra {
-		data[k] = v
-	}
-	return testutil.Save(t, f.app, "views", data)
+	return testutil.Save(t, f.app, "views", map[string]any{"documentId": d.Id, "userId": user.Id, "count": 1})
 }
 
 // destroy is Document.destroyWithCtx as user.
