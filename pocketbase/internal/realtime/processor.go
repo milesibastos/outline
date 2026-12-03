@@ -424,11 +424,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		data, err := presentOne(app, op, present.FileOperations)
-		if err != nil {
-			return err
-		}
-		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, data)
+		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, present.FileOperationRecord(app, op))
 
 	case "imports.create", "imports.update":
 		imp, err := app.FindRecordById("imports", ev.ModelID)
@@ -460,11 +456,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if ev.Name == "shares.revoke" {
 			return h.Emit(rooms, except, ev.Name, map[string]any{"modelId": ev.ModelID})
 		}
-		data, err := p.presentShare(app, share)
-		if err != nil {
-			return err
-		}
-		return h.Emit(rooms, except, ev.Name, data)
+		return h.Emit(rooms, except, ev.Name, auth.PresentShareRecord(app, p.Auth, share))
 
 	case "comments.create", "comments.update", "comments.delete", "comments.add_reaction", "comments.remove_reaction":
 		comment, err := app.FindRecordById("comments", ev.ModelID)
@@ -494,7 +486,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				"emoji": ev.Data["emoji"], "commentId": ev.ModelID, "user": present.User(actor),
 			})
 		}
-		data, err := presentOne(app, comment, present.Comments)
+		data, err := present.CommentRecord(app, comment)
 		if err != nil {
 			return err
 		}
@@ -539,7 +531,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, present.GroupUser(gu, findUser(app, gu.GetString("userId")), findUser(app, gu.GetString("createdById")))); err != nil {
+		if err := h.Emit([]string{membersRoom(ev.TeamID)}, nil, ev.Name, present.GroupUser(gu, present.Find(app, "users", gu.GetString("userId")), present.Find(app, "users", gu.GetString("createdById")))); err != nil {
 			return err
 		}
 		// The user gains the group's collection and document memberships.
@@ -612,7 +604,7 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		data, err := p.presentTeam(app, team)
+		data, err := auth.PresentTeamRecord(app, p.Auth, team)
 		if err != nil {
 			return err
 		}
