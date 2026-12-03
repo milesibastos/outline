@@ -342,7 +342,7 @@ ported  plugins/slack/server/auth/**                pocketbase/internal/auth poc
 partial plugins/{oidc,slack}/server/env.ts          pocketbase/internal/auth pocketbase/internal/web/env.go # env used by sign-in; @Public ones go in window.env
 ported  plugins/passkeys/server/{api,auth,presenters}/** pocketbase/internal/auth/passkeys.go
 ported  plugins/passkeys/server/email/**            pocketbase/internal/mail/templates_account.go
-todo    plugins/passkeys/server/processors/**       # F6.2 follow-up: needs passkeys.create events, which wait for auth to get the queue (#113)
+ported  plugins/passkeys/server/processors/**      pocketbase/internal/auth/passkeytasks.go
 ported  plugins/slack/server/{api,processors,presenters}/** pocketbase/internal/slack
 ported  plugins/slack/server/slack.ts               pocketbase/internal/slack
 ported  plugins/webhooks/server/**                  pocketbase/internal/webhooks
