@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -196,46 +195,72 @@ func readImportPublish(b api.Body) bool {
 	return false
 }
 
-// runImport is DocumentImportTask.perform with documentImporter and
-// documentCreator: it converts the file and creates the document,
-// returning its id.
-func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (string, error) {
-	// The conversion runs outside the transaction.
+// imported is a file converted by documentImporter, ready for
+// documentCreator.
+type imported struct {
+	applied     *content.Updated
+	title, icon string
+	state       string
+	metadata    map[string]any
+}
+
+// convertImport is documentImporter: it converts the file in the sidecar,
+// outside any transaction, copies its external images to attachments, and
+// builds the content from the converted text.
+func (h *handlers) convertImport(r *service.Request, file content.ImportFile) (*imported, error) {
 	converted, err := h.deps.Content.ConvertImport(r.Ctx, file)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
-	// documentImporter copies external images to attachments in between.
 	doc, err := files.ReplaceImagesWithAttachments(r.Ctx, r.E.App, h.deps.Files, h.deps.Storage, files.ActorFor(r.Actor), converted.Content)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	serialized, err := h.deps.Content.SerializeImport(r.Ctx, doc, converted.Title)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	// documentCreator builds the content from the text, and keeps the
 	// imported state.
-	var applied *content.Updated
+	im := &imported{
+		title: converted.Title, icon: converted.Icon, state: serialized.State,
+		metadata: map[string]any{"fileName": file.FileName, "mimeType": file.MimeType},
+	}
 	if serialized.Text != "" {
 		u := content.Update{Content: content.EmptyDoc, Markdown: serialized.Text, EditMode: content.EditReplace}
-		if applied, err = h.applyText(r, u); err != nil {
-			return "", err
+		if im.applied, err = h.applyText(r, u); err != nil {
+			return nil, err
 		}
 	}
-	title, icon := converted.Title, converted.Icon
-	f := fields{title: &title}
-	if icon != "" {
-		f.icon = &icon
+	return im, nil
+}
+
+// fill sets the title and icon that f does not have, as documentCreator
+// takes attributes?.title ?? title.
+func (im *imported) fill(f *fields) {
+	if f.title == nil {
+		f.title = &im.title
 	}
-	state := serialized.State
-	metadata := types.JSONMap[any]{"fileName": file.FileName, "mimeType": file.MimeType}
+	if f.icon == nil && im.icon != "" {
+		f.icon = &im.icon
+	}
+}
+
+// runImport is DocumentImportTask.perform with documentImporter and
+// documentCreator: it converts the file and creates the document,
+// returning its id.
+func (h *handlers) runImport(r *service.Request, file content.ImportFile, to importTarget) (string, error) {
+	im, err := h.convertImport(r, file)
+	if err != nil {
+		return "", err
+	}
+	var f fields
+	im.fill(&f)
 
 	var id string
 	err = r.E.App.RunInTransaction(func(tx core.App) error {
-		d, err := newDocument(tx, r, f, applied)
+		d, err := newDocument(tx, r, f, im.applied)
 		if err != nil {
 			return err
 		}
@@ -246,8 +271,8 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 		d.Load(map[string]any{
 			"outlineCollectionId": collectionID,
 			"parentDocumentId":    to.parentID,
-			"state":               state,
-			"sourceMetadata":      metadata,
+			"state":               im.state,
+			"sourceMetadata":      im.metadata,
 		})
 		if d, err = insert(r, tx, d, to.publish, nil); err != nil {
 			return err
@@ -256,6 +281,18 @@ func (h *handlers) runImport(r *service.Request, file content.ImportFile, to imp
 		return nil
 	})
 	return id, err
+}
+
+type importKey struct{}
+
+// WithImport returns ctx for a documents.create that imports file, as the
+// MCP create_document tool does for HTML with DocumentImportTask: the
+// document's content, title, icon and state come from the converted file,
+// with a sent title or icon taking precedence, and its sourceMetadata
+// names the file. A template is authorized but not used. The API's body
+// does not take a file, so only callers inside the server set it.
+func WithImport(ctx context.Context, file content.ImportFile) context.Context {
+	return context.WithValue(ctx, importKey{}, file)
 }
 
 // importTooLarge refuses a file larger than the sidecar accepts, before it

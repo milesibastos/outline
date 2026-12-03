@@ -46,3 +46,22 @@ func Reaction(r, user *core.Record) map[string]any {
 		"updatedAt": Time(r.GetDateTime("updatedAt")),
 	}
 }
+
+// Comments is presentComment for each comment, without anchor text, with
+// the authors and resolvers loaded as the Comment default scope does
+// (deleted users included).
+func Comments(app core.App, comments []*core.Record) ([]map[string]any, error) {
+	ids := make([]string, 0, 2*len(comments))
+	for _, c := range comments {
+		ids = append(ids, c.GetString("createdById"), c.GetString("resolvedById"))
+	}
+	users, err := ByID(app, "users", ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, len(comments))
+	for i, c := range comments {
+		out[i] = Comment(c, users, nil)
+	}
+	return out, nil
+}

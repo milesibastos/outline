@@ -9,8 +9,8 @@ import (
 )
 
 // The unfurl presenters of server/presenters/unfurl.ts. Their fields are
-// computed by the caller; strings are in English, as the Go server has no
-// translations.
+// computed by the caller; strings are in English, as date-fns' locales,
+// which the Node presenter formats times with, are not ported.
 
 // UnfurlDocument is presentDocument. thumbnailURL and lastActivity are left
 // out when empty.

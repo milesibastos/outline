@@ -424,7 +424,11 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 		if err != nil {
 			return err
 		}
-		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, presentFileOperation(app, op))
+		data, err := presentOne(app, op, present.FileOperations)
+		if err != nil {
+			return err
+		}
+		return h.Emit([]string{userRoom(ev.ActorID)}, nil, ev.Name, data)
 
 	case "imports.create", "imports.update":
 		imp, err := app.FindRecordById("imports", ev.ModelID)
@@ -490,7 +494,11 @@ func (p *Processor) perform(ctx context.Context, app core.App, ev events.Event) 
 				"emoji": ev.Data["emoji"], "commentId": ev.ModelID, "user": present.User(actor),
 			})
 		}
-		return h.Emit(channels, nil, ev.Name, presentComment(app, comment))
+		data, err := presentOne(app, comment, present.Comments)
+		if err != nil {
+			return err
+		}
+		return h.Emit(channels, nil, ev.Name, data)
 
 	case "notifications.create", "notifications.update":
 		n, err := app.FindRecordById("notifications", ev.ModelID)

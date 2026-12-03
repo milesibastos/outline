@@ -66,7 +66,7 @@ func readFields(r *service.Request, b api.Body) (f fields, err error) {
 		}
 		f.text = &v
 	}
-	icon, err := b.String("icon")
+	icon, err := b.Icon("icon")
 	if err != nil {
 		return f, err
 	}
@@ -204,33 +204,45 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 			return err
 		}
 	}
+	ctx := r.E.Request.Context()
+	meta, _ := ctx.Value(sourceMetadataKey{}).(map[string]any)
 	var applied *content.Updated
-	if f.text != nil && *f.text != "" {
-		text := *f.text
-		if asSent, _ := r.E.Request.Context().Value(textAsSentKey{}).(bool); !asSent {
-			text = links.ConvertBareEmbedURLs(text)
+	var state string
+	if file, ok := ctx.Value(importKey{}).(content.ImportFile); ok {
+		im, err := h.convertImport(r, file)
+		if err != nil {
+			return importError(r, err)
 		}
-		u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
-		if applied, err = h.applyText(r, u); err != nil {
-			return err
-		}
-	}
-	if template != nil {
-		// Sent text wins over the template's content, and a sent title
-		// over its title. The content is only sent when it is used.
-		if applied == nil || f.title == nil {
-			t, err := h.applyTemplate(r, template, applied == nil)
-			if err != nil {
+		applied, state, meta, template = im.applied, im.state, im.metadata, nil
+		im.fill(&f)
+	} else {
+		if f.text != nil && *f.text != "" {
+			text := *f.text
+			if asSent, _ := ctx.Value(textAsSentKey{}).(bool); !asSent {
+				text = links.ConvertBareEmbedURLs(text)
+			}
+			u := content.Update{Content: content.EmptyDoc, Markdown: text, EditMode: content.EditReplace}
+			if applied, err = h.applyText(r, u); err != nil {
 				return err
 			}
-			if applied == nil {
-				applied = &t.Updated
-			}
-			if f.title == nil {
-				f.title = &t.Title
-			}
 		}
-		f.fromTemplate(b, template)
+		if template != nil {
+			// Sent text wins over the template's content, and a sent title
+			// over its title. The content is only sent when it is used.
+			if applied == nil || f.title == nil {
+				t, err := h.applyTemplate(r, template, applied == nil)
+				if err != nil {
+					return err
+				}
+				if applied == nil {
+					applied = &t.Updated
+				}
+				if f.title == nil {
+					f.title = &t.Title
+				}
+			}
+			f.fromTemplate(b, template)
+		}
 	}
 
 	var ownerIDs []string
@@ -246,8 +258,11 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if err != nil {
 			return err
 		}
-		if meta, ok := r.E.Request.Context().Value(sourceMetadataKey{}).(map[string]any); ok {
+		if meta != nil {
 			d.Set("sourceMetadata", meta)
+		}
+		if state != "" {
+			d.Set("state", state)
 		}
 		if id != "" {
 			d.Id = id

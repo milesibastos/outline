@@ -630,6 +630,11 @@ What the deploy needs to know:
     network: the Go server proxies /collaboration to it at SIDECAR_URL. A
     reverse proxy in front of Outline must pass WebSocket upgrades for
     /collaboration and must not buffer /api/realtime (SSE).
+  - Without a reverse proxy, the server terminates HTTPS on port 3000 when
+    SSL_KEY and SSL_CERT (base64 PEM) are set, or when private.key (or
+    private.pem) and public.cert (or public.pem) are in /opt/outline, as
+    the Node server does (internal/web/ssl.go). PocketBase's own Let's
+    Encrypt certificates (serve --https or serve DOMAIN) take precedence.
   - Behind a reverse proxy, set the header it sends the client's address in
     (such as X-Forwarded-For) as a trusted proxy header in the dashboard's
     application settings, and do not publish port 3000 past the proxy.

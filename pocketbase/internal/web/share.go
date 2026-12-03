@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -250,58 +249,6 @@ func prefersMarkdown(r *http.Request, format string) bool {
 	if !strings.Contains(accept, "text/markdown") {
 		return false
 	}
-	md, html := acceptRank(accept, "text/markdown"), acceptRank(accept, "text/html")
-	return md.q > 0 && md.better(html)
-}
-
-// rank is how an Accept header ranks a media type: its quality, how
-// specific the matching entry is and where it is.
-type rank struct {
-	q           float64
-	specificity int
-	index       int
-}
-
-func (a rank) better(b rank) bool {
-	if a.q != b.q {
-		return a.q > b.q
-	}
-	if a.specificity != b.specificity {
-		return a.specificity > b.specificity
-	}
-	return a.index <= b.index
-}
-
-// acceptRank finds the Accept entry that best matches the media type, as
-// the negotiator package does.
-func acceptRank(accept, mediaType string) rank {
-	typ, sub, _ := strings.Cut(mediaType, "/")
-	best := rank{index: -1}
-	for i, entry := range strings.Split(accept, ",") {
-		params := strings.Split(strings.TrimSpace(entry), ";")
-		t, s, _ := strings.Cut(strings.ToLower(strings.TrimSpace(params[0])), "/")
-		q := 1.0
-		for _, p := range params[1:] {
-			if v, ok := strings.CutPrefix(strings.TrimSpace(p), "q="); ok {
-				q, _ = strconv.ParseFloat(v, 64)
-			}
-		}
-		specificity := 0
-		switch {
-		case t == typ && s == sub:
-			specificity = 2
-		case t == typ && s == "*":
-			specificity = 1
-		case t == "*" && s == "*":
-		default:
-			continue
-		}
-		if best.index < 0 || specificity > best.specificity || (specificity == best.specificity && q > best.q) {
-			best = rank{q: q, specificity: specificity, index: i}
-		}
-	}
-	if best.index < 0 {
-		return rank{index: 1 << 30}
-	}
-	return best
+	md, html := api.AcceptRank(accept, "text/markdown"), api.AcceptRank(accept, "text/html")
+	return md.Q > 0 && md.Better(html)
 }
