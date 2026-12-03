@@ -3,6 +3,8 @@ package onboarding_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +91,36 @@ func TestWelcomeCollection(t *testing.T) {
 	slices.Reverse(want)
 	if !slices.Equal(titles, want) {
 		t.Fatalf("structure = %v, want %v", titles, want)
+	}
+}
+
+// The guides are stored as written: Node creates them without the
+// documents.create route, so a bare video URL does not become a link.
+func TestWelcomeGuidesAsWritten(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "server", "onboarding")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const text = "Watch:\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	for _, title := range onboarding.Titles {
+		if err := os.WriteFile(filepath.Join(dir, title+".md"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, welcome, user, token := setup(t, root)
+	if err := welcome(signInRequest(app), token); err != nil {
+		t.Fatal(err)
+	}
+
+	docs, err := app.FindAllRecords("documents", dbx.HashExp{"createdById": user.Id})
+	if err != nil || len(docs) != len(onboarding.Titles) {
+		t.Fatalf("expected %d documents, got %d (%v)", len(onboarding.Titles), len(docs), err)
+	}
+	for _, d := range docs {
+		if got := d.GetString("text"); got != text {
+			t.Fatalf("text of %q = %q, want %q", d.GetString("title"), got, text)
+		}
 	}
 }
 

@@ -225,4 +225,16 @@ func TestNodeList(t *testing.T) {
 		map[string]any{"filters": []any{map[string]any{"field": "deletedAt", "operator": "isNotNull"}}})
 	rejected("should not allow pattern matching on a non-text field",
 		map[string]any{"filters": []any{map[string]any{"field": "createdById", "operator": "contains", "value": "abc"}}})
+
+	// Postgres refuses the date when the query runs, after every other check.
+	t.Run("reports an out-of-range date after the other checks", func(t *testing.T) {
+		client := e.as(t, e.user(t, nil, "member"))
+		far := []any{map[string]any{"field": "createdAt", "operator": "gte", "value": "-P999999999Y"}}
+		client.Post("/api/collections.list", map[string]any{"query": "test", "filters": far}).
+			ExpectError(t, http.StatusBadRequest, "filters cannot be combined with deprecated parameters query or statusFilter")
+		client.Post("/api/collections.list", map[string]any{"limit": 500, "filters": far}).
+			ExpectError(t, http.StatusBadRequest, "Pagination limit is too large (max 100)")
+		client.Post("/api/collections.list", map[string]any{"filters": far}).
+			ExpectError(t, http.StatusBadRequest, "Date value in request is out of range")
+	})
 }

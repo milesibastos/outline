@@ -236,6 +236,16 @@ func TestListGuests(t *testing.T) {
 	f.user(t, "member", nil)
 	guest := f.user(t, "guest", nil)
 	f.as(t, guest).Post("/api/users.list", nil).Expect(t, http.StatusForbidden)
+
+	// Postgres refuses the date when the query runs, after authorization.
+	far := map[string]any{"field": "createdAt", "operator": "gte", "value": "-P999999999Y"}
+	f.as(t, guest).Post("/api/users.list", map[string]any{"filters": []any{far}}).Expect(t, http.StatusForbidden)
+	viewer := f.user(t, "viewer", nil)
+	f.as(t, viewer).Post("/api/users.list", map[string]any{"filters": []any{
+		far, map[string]any{"field": "email", "operator": "eq", "value": "a@example.com"},
+	}}).Expect(t, http.StatusForbidden)
+	f.as(t, viewer).Post("/api/users.list", map[string]any{"filters": []any{far}}).
+		ExpectError(t, http.StatusBadRequest, "Date value in request is out of range")
 }
 
 func TestListEmailsAndDetails(t *testing.T) {

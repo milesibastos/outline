@@ -111,8 +111,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 	}
 	cond := teamScope(r.Actor.TeamID())
 	if query != "" {
-		// unaccent has no SQLite equivalent.
-		cond = dbx.And(cond, dbx.NewExp("instr(lower([[name]]), lower({:query})) > 0", dbx.Params{"query": query}))
+		cond = dbx.And(cond, api.UnaccentContains("name", query))
 	}
 	find := func(offset, limit int) ([]*core.Record, error) {
 		var rows []*core.Record

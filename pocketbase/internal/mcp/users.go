@@ -75,10 +75,9 @@ func (c *call) listUsers(args Args) (*Result, error) {
 		conds = append(conds, dbx.HashExp{"role": role})
 	}
 	if query := args.String("query"); query != "" {
-		// SQLite's LIKE ignores ASCII case only, and there is no unaccent.
-		search := []dbx.Expression{api.LikeContains("name", query)}
+		search := []dbx.Expression{api.UnaccentContains("name", query)}
 		if policy.CanReadTeamEmails(actor) {
-			search = append(search, api.LikeContains("email", query))
+			search = append(search, api.UnaccentContains("email", query))
 		}
 		conds = append(conds, dbx.Or(search...))
 	}

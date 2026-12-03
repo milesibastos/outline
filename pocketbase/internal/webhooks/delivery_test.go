@@ -716,24 +716,68 @@ func TestDeliveryOfAShare(t *testing.T) {
 	}
 }
 
-func TestMatchEvent(t *testing.T) {
-	for _, c := range []struct {
-		names []string
-		event string
-		want  bool
-	}{
-		{[]string{"*"}, "documents.create", true},
-		{[]string{"documents"}, "documents.create", true},
-		{[]string{"documents.create"}, "documents.create", true},
-		{[]string{"documents.create"}, "documents.update", false},
-		{[]string{"document"}, "documents.create", false},
-		{[]string{"users", "documents"}, "documents.update", true},
-		{nil, "documents.create", false},
-	} {
-		if got := webhooks.MatchEvent(c.names, c.event); got != c.want {
-			t.Errorf("MatchEvent(%v, %s) = %v", c.names, c.event, got)
+// Ports server/models/WebhookSubscription.test.ts. findEnabledByTeamId is
+// the query behind ShouldQueue, without Node's Redis cache.
+func TestWebhookSubscription(t *testing.T) {
+	t.Run("matchEvent", func(t *testing.T) {
+		for _, c := range []struct {
+			title string
+			names []string
+			event string
+			want  bool
+		}{
+			{"matches everything for a wildcard subscription", []string{"*"}, "users.signin", true},
+			{"matches an exact event name", []string{"users.signin"}, "users.signin", true},
+			{"matches a namespace prefix", []string{"users"}, "users.signin", true},
+			{"does not match unrelated events", []string{"documents"}, "users.signin", false},
+			{"does not match a partial namespace", []string{"document"}, "documents.create", false},
+			{"does not match a sibling event", []string{"documents.create"}, "documents.update", false},
+			{"matches any of several names", []string{"users", "documents"}, "documents.update", true},
+			{"matches nothing without names", nil, "documents.create", false},
+		} {
+			t.Run(c.title, func(t *testing.T) {
+				if got := webhooks.MatchEvent(c.names, c.event); got != c.want {
+					t.Errorf("MatchEvent(%v, %s) = %v", c.names, c.event, got)
+				}
+			})
 		}
-	}
+	})
+
+	t.Run("findEnabledByTeamId", func(t *testing.T) {
+		t.Run("returns only enabled subscriptions for the team", func(t *testing.T) {
+			f := setupDelivery(t, nil)
+			f.subscription(t, map[string]any{"events": []string{"users"}})
+			f.subscription(t, map[string]any{"events": []string{"documents"}, "enabled": false})
+			if !webhooks.ShouldQueue(f.app, f.signin(f.member)) || webhooks.ShouldQueue(f.app, events.Event{Name: "documents.create", TeamID: f.team.Id, ActorID: f.admin.Id}) {
+				t.Fatal("expected only the enabled subscription to match")
+			}
+		})
+		t.Run("returns an empty array when the team has no subscriptions", func(t *testing.T) {
+			f := setupDelivery(t, nil)
+			if webhooks.ShouldQueue(f.app, f.signin(f.member)) {
+				t.Fatal("queued for a team with no subscriptions")
+			}
+		})
+		for _, c := range []struct {
+			title, field string
+			value        any
+		}{
+			{"reflects changes after a subscription is disabled", "enabled", false},
+			{"reflects changes after a subscription is destroyed", "deletedAt", types.NowDateTime()},
+		} {
+			t.Run(c.title, func(t *testing.T) {
+				f := setupDelivery(t, nil)
+				sub := f.subscription(t, map[string]any{"events": []string{"users"}})
+				if !webhooks.ShouldQueue(f.app, f.signin(f.member)) {
+					t.Fatal("expected a match before the change")
+				}
+				testutil.Set(t, f.app, sub, c.field, c.value)
+				if webhooks.ShouldQueue(f.app, f.signin(f.member)) {
+					t.Fatalf("matched after setting %s", c.field)
+				}
+			})
+		}
+	})
 }
 
 // A change made through the API reaches the subscriber through the job

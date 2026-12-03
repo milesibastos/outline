@@ -74,7 +74,7 @@ func TestSearch(t *testing.T) {
 	}
 
 	// Each exclusion nests the query deeper, past what FTS5 parses.
-	member.Post("/api/documents.search", map[string]any{"query": "x" + strings.Repeat(" -a", 330)}).Expect(t, http.StatusBadRequest)
+	member.Post("/api/documents.search", map[string]any{"query": "x" + strings.Repeat(" -b", 330)}).Expect(t, http.StatusBadRequest)
 	if got := searchTitles(member.Post("/api/documents.search", map[string]any{"query": "e=42"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Quarterly report"}) {
 		t.Fatalf("expected a literal match when the terms match nothing, got %v", got)
 	}
@@ -103,6 +103,24 @@ func TestSearch(t *testing.T) {
 	data = member.Post("/api/documents.search", map[string]any{"collectionId": f.open.Id, "limit": 2}).Expect(t, http.StatusOK).List()
 	if len(data) != 2 || data[0]["ranking"] != nil || data[0]["context"] != nil {
 		t.Fatalf("unexpected results without a query %v", data)
+	}
+}
+
+// A query of only exclusions has no term FTS5 can match, but to_tsquery
+// keeps them, so it is still tried again as literal text.
+func TestSearchExclusionsOnly(t *testing.T) {
+	f := setup(t)
+	f.doc(t, f.open, f.admin, "Deploy", map[string]any{"text": "Run git push --force with care"})
+	if got := searchTitles(f.as(t, f.member).Post("/api/documents.search", map[string]any{"query": "--force"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Deploy"}) {
+		t.Fatalf("expected a literal match of the exclusion, got %v", got)
+	}
+
+	// Exclusions after only stop words follow the stop word, as FTS5
+	// cannot match them alone.
+	f.doc(t, f.open, f.admin, "Release", map[string]any{"text": "Ship the release"})
+	f.doc(t, f.open, f.admin, "Draft plan", map[string]any{"text": "The draft of the plan"})
+	if got := searchTitles(f.as(t, f.member).Post("/api/documents.search", map[string]any{"query": "the -draft"}).Expect(t, http.StatusOK).List()); !slices.Contains(got, "Release") || slices.Contains(got, "Draft plan") {
+		t.Fatalf("expected the documents without draft, got %v", got)
 	}
 }
 

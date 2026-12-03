@@ -214,7 +214,11 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		if err := authorizeFilterCollections(r, filters, indexed); err != nil {
 			return err
 		}
-		q.where = append(q.where, filter.Where(filters, schema))
+		exp, err := filter.Where(filters, schema)
+		if err != nil {
+			return err
+		}
+		q.where = append(q.where, exp)
 	}
 	if backlinkID != "" {
 		q.where = append(q.where, dbx.NewExp(`[[documents.id]] IN (
@@ -340,9 +344,23 @@ func sortByIDs(docs []*policy.Document, ids []string) {
 // sort columns), without a total. inCollection limits it to the body's
 // collectionId, when sent.
 func listPage(r *service.Request, b api.Body, q query, inCollection bool) error {
+	return filteredPage(r, b, q, inCollection, nil)
+}
+
+// filteredPage is listPage with the body's filters, read against s (none
+// when nil) after the sort as the schema orders them. They become
+// conditions after the request is validated, as Postgres checks their
+// dates when the query runs.
+func filteredPage(r *service.Request, b api.Body, q query, inCollection bool, s filter.Schema) error {
 	sort, direction, err := readSort(b, sortColumns)
 	if err != nil {
 		return err
+	}
+	var filters *filter.Node
+	if s != nil {
+		if filters, err = readFilters(b, s); err != nil {
+			return err
+		}
 	}
 	page, err := api.Paginate(r.E, b)
 	if err != nil {
@@ -356,6 +374,13 @@ func listPage(r *service.Request, b api.Body, q query, inCollection bool) error 
 		if scope != nil {
 			q.where = append(q.where, scope)
 		}
+	}
+	if filters != nil {
+		exp, err := filter.Where(filters, s)
+		if err != nil {
+			return err
+		}
+		q.where = append(q.where, exp)
 	}
 	q.order = orderBy(documentsName, sort, direction)
 	docs, err := q.find(r, page.Offset, page.Limit)
@@ -384,15 +409,7 @@ func trash(userID string) query {
 }
 
 func (h *handlers) deleted(r *service.Request, b api.Body) error {
-	filters, err := readFilters(b, deletedFilters)
-	if err != nil {
-		return err
-	}
-	q := trash(r.Actor.ID())
-	if filters != nil {
-		q.where = append(q.where, filter.Where(filters, deletedFilters))
-	}
-	return listPage(r, b, q, false)
+	return filteredPage(r, b, trash(r.Actor.ID()), false, deletedFilters)
 }
 
 func (h *handlers) viewed(r *service.Request, b api.Body) error {
@@ -428,8 +445,22 @@ func (h *handlers) viewed(r *service.Request, b api.Body) error {
 // dateFilters are DURATION_BY_DATE_FILTER.
 var dateFilters = map[string]string{"day": "-P1D", "week": "-P1W", "month": "-P1M", "year": "-P1Y"}
 
+// readDateFilter reads DateFilterSchema's dateFilter, an optional union of
+// literals: only a missing key is no filter, and zod refuses any other
+// value, null and "" included, with "Invalid input".
+func readDateFilter(b api.Body) (string, error) {
+	if !b.Has("dateFilter") {
+		return "", nil
+	}
+	v, _, err := api.Get[string](b, "dateFilter")
+	if _, ok := dateFilters[v]; err != nil || !ok {
+		return "", api.ValidationError("dateFilter: Invalid input")
+	}
+	return v, nil
+}
+
 func (h *handlers) drafts(r *service.Request, b api.Body) error {
-	dateFilter, _, err := b.OneOf("dateFilter", "day", "week", "month", "year")
+	dateFilter, err := readDateFilter(b)
 	if err != nil {
 		return err
 	}
@@ -622,10 +653,7 @@ func (h *handlers) users(r *service.Request, b api.Body) error {
 	}
 	where := dbx.And(dbx.HashExp{"users.teamId": d.GetString("teamId"), "users.suspendedAt": "", "users.deletedAt": ""}, members)
 	if query != "" {
-		// instr rather than LIKE: SQLite's LIKE has no escape character
-		// unless one is declared, so a query with % or _ would not match.
-		// lower() folds ASCII, as LIKE does.
-		where = dbx.And(where, dbx.NewExp("instr(lower([[users.name]]), lower({:query})) > 0", dbx.Params{"query": query}))
+		where = dbx.And(where, api.UnaccentContains("users.name", query))
 	}
 	if userID != "" {
 		where = dbx.And(where, dbx.HashExp{"users.id": userID})
@@ -664,11 +692,15 @@ func (h *handlers) documents(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	var tree *Node
+
+	// Node answers { data: undefined }, which JSON leaves out.
+	body := map[string]any{}
 	if d.Collection != nil {
-		tree = documentTree(d.Collection.Record, d.Id)
+		if tree := documentTree(d.Collection.Record, d.Id); tree != nil {
+			body["data"] = tree
+		}
 	}
-	return api.OK(r.E, map[string]any{"data": tree})
+	return api.OK(r.E, body)
 }
 
 // documentTree is Collection.getDocumentTree: the document's node in the
