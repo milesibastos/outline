@@ -110,7 +110,7 @@ func newDeliverer(q *jobs.Queue, deps service.Deps, cfg DeliveryConfig) *deliver
 	}
 	d := &deliverer{deps: deps, cfg: cfg}
 	d.deliver = jobs.Define(q, "DeliverWebhookTask", jobs.TaskOptions{}, d.perform)
-	q.ProcessorIf("WebhookProcessor", []string{"*"}, shouldQueue, d.process)
+	q.ProcessorWith("WebhookProcessor", []string{"*"}, jobs.ProcessorOptions{ShouldQueue: shouldQueue}, d.process)
 	return d
 }
 

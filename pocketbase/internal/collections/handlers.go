@@ -48,10 +48,10 @@ const (
 	// maxImportNameLength is ImportValidation.maxNameLength.
 	maxImportNameLength = 100
 
-	// maxNameLength and maxDescriptionLength are CollectionValidation's,
+	// maxNameLength and MaxDescriptionLength are CollectionValidation's,
 	// which the Collection model validates on every save.
 	maxNameLength        = 100
-	maxDescriptionLength = 100 * 1000
+	MaxDescriptionLength = 100 * 1000
 )
 
 // Audited are the collections the endpoints write with audit events. Pass
@@ -199,8 +199,8 @@ func readContent(b api.Body) (description string, data json.RawMessage, err erro
 	if description, err = b.String("description"); err != nil {
 		return
 	}
-	if len([]rune(description)) > maxDescriptionLength {
-		err = api.ValidationError("description must be %d characters or less", maxDescriptionLength)
+	if len([]rune(description)) > MaxDescriptionLength {
+		err = api.ValidationError("description must be %d characters or less", MaxDescriptionLength)
 		return
 	}
 	if b.Set("data") {
@@ -1002,7 +1002,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		// Making the collection private gives the actor the manage
 		// permission, so someone can still manage it.
 		if b.Has("permission") && permission != policy.PermissionReadWrite && c.GetString("permission") == policy.PermissionReadWrite {
-			if err := ensureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
+			if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {
 				return err
 			}
 		}
@@ -1220,19 +1220,26 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		if b.Has("reason") {
 			c.Set("deprecatedReason", reason)
 		}
-		if err := lastCollectionCheck(tx, c.GetString("teamId")); err != nil {
-			return err
-		}
-		if err := deleteDocuments(r, tx, c.Record); err != nil {
-			return err
-		}
-		c.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c.Record)
+		return Destroy(r, tx, c.Record)
 	})
 	if err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})
+}
+
+// Destroy is Collection.destroyWithCtx: unless it is the team's last
+// collection, the collection is deleted with its documents that are not
+// archived.
+func Destroy(r *service.Request, tx core.App, c *core.Record) error {
+	if err := lastCollectionCheck(tx, c.GetString("teamId")); err != nil {
+		return err
+	}
+	if err := deleteDocuments(r, tx, c); err != nil {
+		return err
+	}
+	c.Set("deletedAt", types.NowDateTime())
+	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c)
 }
 
 // deleteDocuments soft-deletes the collection's documents that are not
