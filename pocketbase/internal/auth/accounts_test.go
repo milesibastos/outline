@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/pocketbase/dbx"
@@ -62,6 +63,37 @@ func TestAccountCleanup(t *testing.T) {
 		}
 		if n := testutil.Count(t, f.app, core.CollectionNameExternalAuths, dbx.HashExp{"recordRef": f.accountID}); n != 0 {
 			t.Errorf("%d linked identities left", n)
+		}
+	})
+
+	t.Run("deletes the account a deleted user is unlinked from", func(t *testing.T) {
+		f := setupAccount(t)
+		user, err := f.app.FindRecordById("users", f.user.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user.Set("accountId", "")
+		testutil.Set(t, f.app, user, "deletedAt", types.NowDateTime())
+		if f.accountExists(t) {
+			t.Error("the account was kept")
+		}
+	})
+
+	t.Run("keeps the user when its account cannot be deleted", func(t *testing.T) {
+		f := setupAccount(t)
+		f.app.OnRecordDelete(auth.AccountsCollection).BindFunc(func(*core.RecordEvent) error {
+			return errors.New("refused")
+		})
+		f.user.Set("deletedAt", types.NowDateTime())
+		if err := f.app.Save(f.user); err == nil {
+			t.Fatal("deleted the user")
+		}
+		user, err := f.app.FindRecordById("users", f.user.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !user.GetDateTime("deletedAt").IsZero() {
+			t.Error("deleted the user without its account")
 		}
 	})
 
