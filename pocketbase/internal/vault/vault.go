@@ -18,10 +18,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ErrKey is returned when SECRET_KEY is not 32 bytes of hex.
 var ErrKey = errors.New("vault: SECRET_KEY must be 64 hex characters")
+
+// ErrMalformed is returned for a value that is not encrypted text at all.
+var ErrMalformed = errors.New("vault: malformed value")
+
+// ErrBadDecrypt is returned for encrypted text that does not decrypt with
+// the key: SECRET_KEY changed since it was written.
+var ErrBadDecrypt = errors.New("vault: bad decrypt, SECRET_KEY may have changed since the value was written")
 
 // CheckKey returns ErrKey when secretKey cannot encrypt values.
 func CheckKey(secretKey string) error {
@@ -69,14 +77,14 @@ func Decrypt(secretKey, stored string, dest any) error {
 	}
 	raw, err := base64.StdEncoding.DecodeString(stored)
 	if err != nil || len(raw) < 2*aes.BlockSize || len(raw)%aes.BlockSize != 0 {
-		return errors.New("vault: malformed value")
+		return ErrMalformed
 	}
 	plain := make([]byte, len(raw)-aes.BlockSize)
 	cipher.NewCBCDecrypter(b, raw[:aes.BlockSize]).CryptBlocks(plain, raw[aes.BlockSize:])
 	pad := int(plain[len(plain)-1])
 	if pad == 0 || pad > aes.BlockSize || !bytes.Equal(plain[len(plain)-pad:], bytes.Repeat([]byte{byte(pad)}, pad)) {
 		// Node's decipher fails here with "bad decrypt": the key changed.
-		return errors.New("vault: bad decrypt, SECRET_KEY may have changed since the value was written")
+		return ErrBadDecrypt
 	}
 	body := plain[:len(plain)-pad]
 	if isEmpty(body) {
@@ -108,4 +116,48 @@ func isEmpty(body []byte) bool {
 		return len(v) == 0
 	}
 	return false
+}
+
+// EncryptToken encrypts a provider token for a column the Node server
+// encrypts. Without a usable SECRET_KEY the token is kept as it is, so
+// sign-in still works; an empty token stays empty.
+func EncryptToken(secretKey, token string) string {
+	if token == "" {
+		return token
+	}
+
+	// A string always encodes, so the key is all that can fail.
+	encrypted, err := Encrypt(secretKey, token)
+	if err != nil {
+		return token
+	}
+	return encrypted
+}
+
+// DecryptToken reads a column EncryptToken wrote. A value that is not
+// encrypted text, or any value without a usable SECRET_KEY, is returned as
+// it is: it was written in plain text, before tokens were encrypted or
+// without SECRET_KEY. Hex digits alone are plain text too, though they are
+// also valid base64: opaque tokens often look like that (GitLab's are 64 hex
+// digits), while the base64 of an IV and ciphertext practically never does.
+// Encrypted text that does not decrypt is ErrBadDecrypt, so it is never sent
+// anywhere as a token.
+func DecryptToken(secretKey, stored string) (string, error) {
+	var token string
+	switch err := Decrypt(secretKey, stored, &token); {
+	case stored == "" || errors.Is(err, ErrKey) || errors.Is(err, ErrMalformed) || isHex(stored):
+		return stored, nil
+	case errors.Is(err, ErrBadDecrypt):
+		return "", err
+	case err != nil:
+		// Under another key, about one value in 256 still ends in valid
+		// padding and only fails to decode: the key changed all the same.
+		return "", fmt.Errorf("%w: %w", ErrBadDecrypt, err)
+	}
+	return token, nil
+}
+
+// isHex reports whether s is made of hex digits only.
+func isHex(s string) bool {
+	return strings.Trim(s, "0123456789abcdefABCDEF") == ""
 }

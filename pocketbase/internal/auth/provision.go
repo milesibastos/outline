@@ -19,6 +19,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/groupsync"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
+	"github.com/milesibastos/outline/pocketbase/internal/userauth"
 )
 
 // Profile is what a sign-in provider tells us about the person signing in,
@@ -367,7 +368,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 			// The provider moved (eg a new Google Workspace domain):
 			// migrate the authentication to the provider in use.
 			auth.Set("authenticationProviderId", provider.Id)
-			setTokens(auth, p)
+			setTokens(auth, cfg.SecretKey, p)
 			if err := tx.Save(auth); err != nil {
 				return nil, nil, false, false, err
 			}
@@ -461,7 +462,7 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 	auth.Set("userId", user.Id)
 	auth.Set("authenticationProviderId", provider.Id)
 	auth.Set("providerId", p.Subject)
-	setTokens(auth, p)
+	setTokens(auth, cfg.SecretKey, p)
 	return user, auth, isNew, isInvite, tx.Save(auth)
 }
 
@@ -480,14 +481,8 @@ func signedInFields(ip string) map[string]any {
 // setTokens keeps the provider's tokens on the workspace's authentication,
 // as Outline uses them later (eg group sync). PocketBase itself does not
 // store them.
-func setTokens(r *core.Record, p Profile) {
-	r.Set("accessToken", p.AccessToken)
-
-	// Providers often return a refresh token only when the person first
-	// consents, so keep the stored one when none came back.
-	if p.RefreshToken != "" {
-		r.Set("refreshToken", p.RefreshToken)
-	}
+func setTokens(r *core.Record, secretKey string, p Profile) {
+	userauth.SetTokens(r, secretKey, p.AccessToken, p.RefreshToken)
 	r.Set("scopes", p.Scopes)
 	if !p.Expiry.IsZero() {
 		r.Set("expiresAt", p.Expiry)
