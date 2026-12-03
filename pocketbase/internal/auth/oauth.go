@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/security"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -140,8 +141,9 @@ func oauthCanAccess(path string, scope []string) bool {
 
 // touchOAuth records that an access token and its client were used.
 func touchOAuth(e *core.RequestEvent, authn, client *core.Record) {
-	touchLastActive(e, authn)
-	touchLastActive(e, client)
+	now := types.NowDateTime()
+	_ = touchLastActive(e, authn, now, nil, false)
+	_ = touchLastActive(e, client, now, nil, false)
 }
 
 // IsCustomDomain is parseDomain(host).custom: whether host is neither the

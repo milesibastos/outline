@@ -10,6 +10,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
+	"github.com/milesibastos/outline/pocketbase/internal/documents"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
@@ -33,10 +34,29 @@ func commentInput(b api.Body) (content.Data, string, error) {
 	return data, text, nil
 }
 
-// prepare turns the request's text or data into the comment's data.
-func (h *handlers) prepare(r *service.Request, data content.Data, text string) (content.Data, error) {
-	out, err := h.conv.PrepareComment(r.Ctx, data, text)
-	return out, sidecarError(err)
+// prepare turns the request's text or data into the comment's data. The
+// images of the text are copied to attachments of the actor, after the
+// comment is authorized and before any lock, as this can be slow, unless
+// the text is taken as sent (documents.WithTextAsSent). The input is
+// validated first, as the route's schema does before the copy, and
+// prepared again only when images were copied. discard deletes the copies,
+// for a comment that is not saved.
+func (h *handlers) prepare(r *service.Request, data content.Data, text string) (out content.Data, discard func(), err error) {
+	discard = func() {}
+	if out, err = h.conv.PrepareComment(r.Ctx, data, text); err != nil {
+		return nil, discard, sidecarError(err)
+	}
+	if documents.TextAsSent(r.E.Request.Context()) {
+		return out, discard, nil
+	}
+	copied, discard, err := h.deps.ReplaceMarkdownImages(r, text, false)
+	if err != nil || copied == text {
+		return out, discard, err
+	}
+	if out, err = h.conv.PrepareComment(r.Ctx, data, copied); err != nil {
+		return nil, discard, sidecarError(err)
+	}
+	return out, discard, nil
 }
 
 func (h *handlers) create(r *service.Request, b api.Body) error {
@@ -71,7 +91,14 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if data, err = h.prepare(r, data, text); err != nil {
+	data, discard, err := h.prepare(r, data, text)
+	saved := false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
+	if err != nil {
 		return err
 	}
 	if id == "" {
@@ -79,6 +106,14 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	}
 	anchor.CommentID, anchor.UserID = id, r.Actor.ID()
 	anchored := anchor.AnchorText != "" || anchor.AnchorNodeID != ""
+
+	// Copying the images of the text can be slow: the mark is added to the
+	// document as it is now, not as it was read to authorize the comment.
+	if anchored {
+		if d, err = loadDocument(r, r.E.App, documentID, "comment"); err != nil {
+			return err
+		}
+	}
 
 	var comment *core.Record
 	for attempt := 0; ; attempt++ {
@@ -119,6 +154,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respond(r, []*core.Record{comment}, nil, nil)
 }
 
@@ -208,7 +244,14 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if _, err := authorizeComment(r, r.E.App, c, "update", "comment"); err != nil {
 		return err
 	}
-	if data, err = h.prepare(r, data, text); err != nil {
+	data, discard, err := h.prepare(r, data, text)
+	saved := false
+	defer func() {
+		if !saved {
+			discard()
+		}
+	}()
+	if err != nil {
 		return err
 	}
 
@@ -232,6 +275,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
+	saved = true
 	return respond(r, []*core.Record{c}, nil, nil)
 }
 

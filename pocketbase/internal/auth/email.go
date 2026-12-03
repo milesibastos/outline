@@ -39,8 +39,9 @@ const (
 	emailTokenMaxAge = 10 * time.Minute
 )
 
-// emailSigninEnabled is Team.emailSigninEnabled.
-func emailSigninEnabled(app core.App, team *core.Record) bool {
+// EmailSigninEnabled is Team.emailSigninEnabled: the workspace allows guest
+// sign-in and email is set up.
+func EmailSigninEnabled(app core.App, team *core.Record) bool {
 	return team != nil && team.GetBool("guestSignin") && mail.Enabled(app)
 }
 
@@ -64,7 +65,7 @@ func (h *handlers) emailStart(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	if !emailSigninEnabled(e.App, team) {
+	if !EmailSigninEnabled(e.App, team) {
 		return api.AuthorizationError()
 	}
 	user, err := findUserByEmail(e.App, team.Id, email)
@@ -182,7 +183,7 @@ func (h *handlers) emailCallback(e *core.RequestEvent) error {
 		if err != nil || !team.GetDateTime("deletedAt").IsZero() {
 			return errAuth("Unknown team")
 		}
-		if !emailSigninEnabled(tx, team) {
+		if !EmailSigninEnabled(tx, team) {
 			return errAuth("Disabled signin method")
 		}
 

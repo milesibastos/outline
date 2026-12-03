@@ -59,11 +59,17 @@ type fakeIdP struct {
 	// Authorization header (client_secret_basic), not from the form.
 	basicOnly bool
 
+	// rejectClient makes /token refuse refreshes with invalid_client, as a
+	// provider whose client secret was rotated.
+	rejectClient bool
+
 	// onUserInfo, when set, runs while /userinfo handles a request.
 	onUserInfo func()
 
-	// fail makes a path answer with a status, as a provider that is down.
+	// fail makes a path answer with a status, as a provider that is down,
+	// and failBody, when set, with that body instead of a JSON error.
 	fail       map[string]int
+	failBody   string
 	codes      map[string]identity
 	challenges map[string]string
 	tokens     map[string]identity
@@ -109,6 +115,11 @@ func newIdP(t *testing.T) *fakeIdP {
 			}
 			if _, s, basic := r.BasicAuth(); basic {
 				secret = s
+			}
+			if idp.rejectClient {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"error":"invalid_client"}`)
+				return
 			}
 			who, ok := idp.refreshes[r.PostForm.Get("refresh_token")]
 			if !ok || secret != "secret" {
@@ -161,10 +172,13 @@ func newIdP(t *testing.T) *fakeIdP {
 	})
 	idp.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		idp.mu.Lock()
-		status := idp.fail[r.URL.Path]
+		status, body := idp.fail[r.URL.Path], idp.failBody
 		idp.mu.Unlock()
 		if status != 0 {
-			http.Error(w, `{"error":"unavailable"}`, status)
+			if body == "" {
+				body = `{"error":"unavailable"}`
+			}
+			http.Error(w, body, status)
 			return
 		}
 		mux.ServeHTTP(w, r)

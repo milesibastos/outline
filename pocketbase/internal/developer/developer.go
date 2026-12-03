@@ -9,9 +9,6 @@
 // Differences from the Node server:
 //   - Sample notifications link documents of the actor's workspace only;
 //     Node picks any 25 documents in the database.
-//   - Test users get lastActiveAt and lastActiveIp, but not the client
-//     flags (desktop, mobile) that User.updateActiveAt also sets from the
-//     request's user agent.
 package developer
 
 import (
@@ -27,6 +24,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -117,9 +115,13 @@ func (h *handlers) createTestUsers(r *service.Request, b api.Body) error {
 		// which PocketBase's autodate does only through hooks (and only
 		// SetRaw writes an autodate field).
 		now, ip := types.NowDateTime(), reqctx.NormalizeIP(r.E.RealIP())
+		flag := auth.ClientFlag(r.E.Request.UserAgent())
 		for _, u := range created {
 			u.Set("lastActiveAt", now)
 			u.Set("lastActiveIp", ip)
+			if flag != "" {
+				users.SetFlag(u, flag, true)
+			}
 			u.SetRaw("updatedAt", now)
 			if err := tx.UnsafeWithoutHooks().Save(u); err != nil {
 				return err

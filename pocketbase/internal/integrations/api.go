@@ -26,6 +26,12 @@ type StatusError struct {
 	Status        int
 }
 
+// Transient reports whether the service failed rather than refused the
+// request: a timeout, a rate limit or a server error, which may pass.
+func (e *StatusError) Transient() bool {
+	return e.Status == http.StatusRequestTimeout || e.Status == http.StatusTooManyRequests || e.Status >= 500
+}
+
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("Error while requesting %s from %s; status: %d", e.Path, e.Service, e.Status)
 }

@@ -120,8 +120,10 @@ func (c *call) createComment(args Args) (*Result, error) {
 		keys = append(keys, "anchorPrefix", "anchorSuffix")
 	}
 	body := args.copyTo(map[string]any{"documentId": documentID, "text": args.String("text")}, keys...)
+
+	// The Node tool parses the text without copying its images.
 	var created map[string]any
-	if err := c.api("comments.create", body, &created); err != nil {
+	if err := c.api("comments.create", body, &created, textAsSent); err != nil {
 		return nil, err
 	}
 	return commentWritten(created), nil
@@ -165,9 +167,10 @@ func (c *call) updateComment(args Args) (*Result, error) {
 	var written map[string]any
 	if args.Has("text") {
 		// The route saves only a change, so unchanged stored data means the
-		// text was the comment's own.
+		// text was the comment's own. The Node tool parses the text without
+		// copying its images.
 		before := c.commentData(id)
-		if err := c.api("comments.update", map[string]any{"id": id, "text": args.String("text")}, &written); err != nil {
+		if err := c.api("comments.update", map[string]any{"id": id, "text": args.String("text")}, &written, textAsSent); err != nil {
 			return nil, err
 		}
 		if !hasStatus && before != "" && c.commentData(id) == before {
