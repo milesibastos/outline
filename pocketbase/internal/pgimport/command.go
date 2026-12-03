@@ -56,7 +56,7 @@ or at least expect changes made during the import to be left out.`,
 	f := cmd.Flags()
 	f.StringVar(&opts.DSN, "dsn", "", "Outline's Postgres connection string (default $DATABASE_URL)")
 	f.StringVar(&opts.FilesDir, "files-dir", "", "Outline's local file storage folder (FILE_STORAGE_LOCAL_ROOT_DIR) to copy; leave empty for S3")
-	f.BoolVar(&opts.AllowMissingColumns, "allow-missing-columns", false, "import from a Postgres an older Outline migrated, leaving the fields it has no columns for empty")
+	f.BoolVar(&opts.AllowMissingColumns, "allow-missing-columns", false, "import from a Postgres an older Outline migrated, leaving the collections it has no tables for empty and the fields it has no columns for at their defaults")
 	f.StringVar(&opts.FilesPrefix, "files-prefix", opts.FilesPrefix, "folder for Outline's files in PocketBase's storage (default $FILE_STORAGE_PREFIX or \"outline\")")
 	return cmd
 }

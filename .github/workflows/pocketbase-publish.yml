@@ -44,6 +44,7 @@ jobs:
           file: pocketbase/Dockerfile
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
           # The PocketBase workflow's cache from main (amd64 only). Tag runs
           # write none: no later tag could read it.
           cache-from: type=gha,scope=pocketbase
@@ -89,5 +90,10 @@ jobs:
           # shellcheck disable=SC2046  # word splitting is intentional here
           docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf '${{ env.IMAGE_NAME }}@sha256:%s ' *)
+
+      # Values reach the shell as variables, not interpolated into the script:
+      # a workflow_dispatch from a branch makes the branch name the version.
       - name: Inspect image
-        run: docker buildx imagetools inspect ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect "$IMAGE_NAME:$VERSION"

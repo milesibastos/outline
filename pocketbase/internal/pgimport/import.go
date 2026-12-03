@@ -17,6 +17,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/schema"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Options configures an import.
@@ -34,10 +35,11 @@ type Options struct {
 	// filesystem, as files.Config.KeyPrefix.
 	FilesPrefix string
 
-	// AllowMissingColumns imports from a Postgres that lacks columns the
-	// collections have, leaving those fields empty. Without it such a
-	// Postgres is refused: it was migrated by an older Outline, whose newer
-	// migrations would have filled them.
+	// AllowMissingColumns imports from a Postgres that lacks tables or
+	// columns the collections have, leaving those collections empty and
+	// those fields at their column's default, or empty without one. Without
+	// it such a Postgres is refused: it was migrated by an older Outline,
+	// whose newer migrations would have filled them.
 	AllowMissingColumns bool
 
 	// Log receives progress messages. Nil discards them.
@@ -85,6 +87,11 @@ type tablePlan struct {
 	columns    []sourceColumn
 	fields     []core.Field
 	hasID      bool
+
+	// defaults holds the Outline column defaults of the fields Postgres has
+	// no column for (with --allow-missing-columns), as the migration that
+	// added the column would have filled its rows.
+	defaults map[string]any
 }
 
 func (t tablePlan) name() string { return t.collection.Name }
@@ -176,9 +183,13 @@ func Run(ctx context.Context, app core.App, opts Options) (*Report, error) {
 
 // planTables maps each Outline table and column onto a collection and
 // field. A table or column without a counterpart is an error, as its data
-// would be lost. So is a field without a column, unless allowMissing.
+// would be lost. So is a collection without a table or a field without a
+// column, unless allowMissing.
 func planTables(app core.App, tables map[string][]sourceColumn, allowMissing bool, r *Report) ([]tablePlan, error) {
+	// empty lists what Postgres lacks: "table <name>" or "column
+	// <table>.<column>".
 	var missing, empty []string
+	defaulted := map[string]any{}
 	var plans []tablePlan
 	names := make([]string, 0, len(tables))
 	for name := range tables {
@@ -190,15 +201,15 @@ func planTables(app core.App, tables map[string][]sourceColumn, allowMissing boo
 		return nil, errors.New("Postgres has no tables in its current schema; is the DSN Outline's database, with its search_path if Outline uses DATABASE_SCHEMA?")
 	}
 
-	// A collection with no table is left empty, as a field with no column
-	// is below.
+	// A collection with no table is missing from Postgres, like a field with
+	// no column below.
 	collections, err := app.FindAllCollections(core.CollectionTypeBase)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range collections {
 		if _, ok := tables[c.Name]; !ok && !c.System {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("collection %s has no table in Postgres and stays empty", c.Name))
+			empty = append(empty, "table "+c.Name)
 		}
 	}
 
@@ -226,8 +237,17 @@ func planTables(app core.App, tables map[string][]sourceColumn, allowMissing boo
 		}
 		for _, f := range coll.Fields {
 			// The id of a table without one (group_users) is generated.
-			if !mapped[f.GetName()] && f.GetName() != core.FieldNameId && !filledByImport[name+"."+f.GetName()] {
-				empty = append(empty, name+"."+f.GetName())
+			if mapped[f.GetName()] || f.GetName() == core.FieldNameId || filledByImport[name+"."+f.GetName()] {
+				continue
+			}
+			column := "column " + name + "." + schema.ColumnName(f.GetName())
+			empty = append(empty, column)
+			if value, ok := records.Default(name, f.GetName()); ok {
+				if t.defaults == nil {
+					t.defaults = map[string]any{}
+				}
+				t.defaults[f.GetName()] = value
+				defaulted[column] = value
 			}
 		}
 		plans = append(plans, t)
@@ -236,10 +256,18 @@ func planTables(app core.App, tables map[string][]sourceColumn, allowMissing boo
 		return nil, fmt.Errorf("Postgres has data with nowhere to go (is the PocketBase schema behind Outline's?): %s", strings.Join(missing, ", "))
 	}
 	if len(empty) > 0 && !allowMissing {
-		return nil, fmt.Errorf("Postgres has no column for %s: migrate it with this version's Outline first, or pass --allow-missing-columns to leave them empty", strings.Join(empty, ", "))
+		return nil, fmt.Errorf("Postgres has no %s: migrate it with this version's Outline first, or pass --allow-missing-columns to import without them", strings.Join(empty, ", "))
 	}
-	for _, f := range empty {
-		r.Warnings = append(r.Warnings, f+" has no column in Postgres and stays empty")
+	for _, e := range empty {
+		if value, ok := defaulted[e]; ok {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is not in Postgres; its values are Outline's default, %v", e, value))
+			continue
+		}
+		if strings.HasPrefix(e, "table ") {
+			r.Warnings = append(r.Warnings, e+" is not in Postgres; its collection stays empty")
+			continue
+		}
+		r.Warnings = append(r.Warnings, e+" is not in Postgres; its values stay empty")
 	}
 	return plans, nil
 }
@@ -301,6 +329,9 @@ func copyTable(ctx context.Context, src pgx.Tx, tx core.App, t tablePlan) (int64
 			return n, err
 		}
 		record := core.NewRecord(t.collection)
+		for name, value := range t.defaults {
+			record.Set(name, value)
+		}
 		for i, v := range values {
 			if v == nil {
 				continue

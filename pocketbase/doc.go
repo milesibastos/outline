@@ -660,16 +660,22 @@ only read, so going back is starting the Node server again:
     decrypts the integration secrets the import copies) and the sign-in
     providers, add SIDECAR_SECRET, and set DATABASE_URL to the Node
     server's Postgres, reachable from a container: a Postgres on the Docker
-    host is host.docker.internal. For S3 storage, also set
-    FILE_STORAGE_PREFIX to empty, and after the import set the bucket in
-    the dashboard before people sign in.
- 3. Copy the data into the outline-data volume with the import service,
-    as shown below. For local storage, mount the Node server's files
+    host is host.docker.internal, if it listens on the Docker bridge
+    (listen_addresses) and pg_hba.conf lets the containers' addresses in.
+    For S3 storage, also set FILE_STORAGE_PREFIX to empty, and after the
+    import set the bucket in the dashboard before people sign in.
+ 3. Build this version's image with docker compose build (with
+    OUTLINE_IMAGE, pull it with docker compose pull instead), as the import
+    service reuses an image built or pulled before. Then copy the data into
+    the outline-data volume with the import service, as shown below. For
+    local storage, mount the Node server's files
     (FILE_STORAGE_LOCAL_ROOT_DIR, or its volume's directory on the host).
     It verifies the copy (see Importing from Postgres); after a failure,
     start again from an empty volume (docker compose down -v).
- 4. Start it with docker compose up -d, sign in and open a few documents
-    and files. Redirect the domain once it works.
+ 4. Remove DATABASE_URL from .env, which every service reads, so that the
+    Node server's Postgres password does not stay in the running
+    containers. Start it with docker compose up -d, sign in and open a few
+    documents and files. Redirect the domain once it works.
  5. To go back, stop this deploy and start the Node server: it still has
     every record from before the cutover, and changes made here since are
     not carried back. Retire Postgres and Redis once the cutover holds,

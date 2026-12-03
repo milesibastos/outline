@@ -61,13 +61,20 @@ services:
     <<: *image
     profiles: [import]
     entrypoint: ["outline-pocketbase", "import-postgres"]
+
     # DATABASE_URL is the Node server's Postgres, which import-postgres reads.
     env_file: .env
     volumes:
       - outline-data:/opt/outline/pb_data
+
     # So that a Postgres on the Docker host is host.docker.internal.
     extra_hosts:
       - host.docker.internal:host-gateway
+
+    # The image's healthcheck asks the Go server, which an import does not
+    # start.
+    healthcheck:
+      disable: true
 
 volumes:
   outline-data:
