@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milesibastos/outline/pocketbase/records"
 	"github.com/pocketbase/dbx"
 	validation "github.com/pocketbase/ozzo-validation/v4"
 	"github.com/pocketbase/pocketbase/core"
@@ -60,6 +61,10 @@ type Result struct {
 	Account *core.Record
 	User    *core.Record
 	Team    *core.Record
+
+	// Welcome is set when the workspace should get the onboarding
+	// collection (provisionFirstCollection in accountProvisioner.ts).
+	Welcome bool
 }
 
 // Provision applies Outline's workspace rules to a sign-in and returns the
@@ -149,7 +154,19 @@ func Provision(app core.App, cfg Config, q Queue, teamID string, p Profile, ip s
 				return err
 			}
 		}
-		result = &Result{Account: account, User: user, Team: team}
+
+		// A user new to the workspace (just created, or an invite signing in
+		// for the first time) gets the onboarding collection when the
+		// workspace has no shared collection: always for a new workspace.
+		welcome := false
+		if isNewUser || isInvite {
+			shared, err := tx.CountRecords("collections", dbx.HashExp{"teamId": team.Id, "ownerId": "", "deletedAt": ""})
+			if err != nil {
+				return err
+			}
+			welcome = shared == 0
+		}
+		result = &Result{Account: account, User: user, Team: team, Welcome: welcome}
 		return nil
 	})
 	if err != nil {
@@ -221,11 +238,10 @@ func provisionTeam(tx core.App, cloudHosted bool, teamID string, p Profile) (tea
 	if err != nil {
 		return nil, nil, false, err
 	}
-	teams, err := tx.FindCachedCollectionByNameOrId("teams")
+	team, err = records.NewIn(tx, "teams")
 	if err != nil {
 		return nil, nil, false, err
 	}
-	team = core.NewRecord(teams)
 	name := p.TeamName
 	if name == "" {
 		name = "Wiki"
@@ -273,15 +289,13 @@ func teamProvider(tx core.App, teamID, name string) (team, provider *core.Record
 }
 
 func createProvider(tx core.App, teamID string, p Profile) (*core.Record, error) {
-	c, err := tx.FindCachedCollectionByNameOrId("authentication_providers")
+	r, err := records.NewIn(tx, "authentication_providers")
 	if err != nil {
 		return nil, err
 	}
-	r := core.NewRecord(c)
 	r.Load(map[string]any{
 		"name":       p.Provider,
 		"providerId": p.ProviderID,
-		"enabled":    true,
 		"teamId":     teamID,
 	})
 	return r, tx.Save(r)
@@ -408,15 +422,13 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		} else if role == "" {
 			role = "member"
 		}
-		users, err := tx.FindCachedCollectionByNameOrId("users")
-		if err != nil {
-			return nil, false, false, err
-		}
 		language := p.Language
 		if language == "" {
 			language = cfg.DefaultLanguage
 		}
-		user = core.NewRecord(users)
+		if user, err = records.NewIn(tx, "users"); err != nil {
+			return nil, false, false, err
+		}
 		user.Load(map[string]any{
 			"email":     p.Email,
 			"language":  language,
@@ -438,11 +450,9 @@ func provisionUser(tx core.App, cfg Config, team, provider *core.Record, p Profi
 		return user, isNew, isInvite, nil
 	}
 
-	c, err := tx.FindCachedCollectionByNameOrId("user_authentications")
-	if err != nil {
+	if auth, err = records.NewIn(tx, "user_authentications"); err != nil {
 		return nil, false, false, err
 	}
-	auth = core.NewRecord(c)
 	auth.Set("userId", user.Id)
 	auth.Set("authenticationProviderId", provider.Id)
 	auth.Set("providerId", p.Subject)

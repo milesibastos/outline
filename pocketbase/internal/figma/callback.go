@@ -31,8 +31,8 @@ var scopes = []string{"current_user:read", "file_metadata:read"}
 // there is no admin check.
 func (p *Plugin) bindRoutes(se *core.ServeEvent) {
 	se.Router.GET(callbackPath, integrations.OAuthCallback(p.deps, integrations.Callback{
-		Name: "Figma", SettingsPath: settingsPath, NonceCookie: nonceCookie, Authorize: integrations.AnyMember, FailureReason: "unknown", Install: p.install,
-	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, settingsPath, integrations.ValidateExclusiveCallback)...)
+		Name: "Figma", ErrorURL: integrations.SettingsErrors(settingsPath), NonceCookie: nonceCookie, Authorize: integrations.AnyMember, FailureReason: "unknown", Install: p.install,
+	})).Bind(auth.PluginCallback(p.deps.Auth, callbackPath, integrations.SettingsError(settingsPath, "unauthenticated"), integrations.ValidateExclusiveCallback)...)
 }
 
 // install is the end of figma.callback: it stores the token and the

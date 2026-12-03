@@ -62,9 +62,11 @@ storage, search and collaboration follow.
   - internal/imports/: the imports.* endpoints, the Import model's rule
     of one running import per workspace, and the processor and tasks that
     read an import's source a few pages at a time and save it (JSON
-    exports so far).
+    exports and Notion workspaces so far).
   - internal/views/, internal/searches/, internal/relationships/: the
-    views.*, searches.* and relationships.* endpoints.
+    views.*, searches.* and relationships.* endpoints, and
+    BacklinksProcessor, which stores a published document's links and
+    mentions of other documents of its team as backlinks.
   - internal/emojis/: the emojis.* endpoints (custom emojis), and
     internal/shares/ what they need of public shares.
   - internal/activity/: the events.list endpoint (activity stream and
@@ -80,6 +82,7 @@ storage, search and collaboration follow.
   - internal/oauth/: Outline's OAuth provider for third-party apps and MCP
     clients; see the package doc.
   - internal/integrations/: the integrations.* endpoints.
+  - internal/onboarding/: the Welcome collection of a new workspace.
   - internal/webhooks/: the webhooks plugin; see the package doc.
   - internal/mcp/: the MCP server at /mcp, for AI clients; see the package
     doc.
@@ -102,6 +105,10 @@ storage, search and collaboration follow.
     logo is copied by integrations.RegisterLogoTask (UploadIntegrationLogoTask).
   - internal/figma/: the Figma plugin (linking a user's Figma account and
     unfurling the files it can open).
+  - internal/notion/: the Notion plugin (connecting a workspace for an
+    import, and the paced, retried client of Notion's API that the
+    importer in internal/imports reads it with). The sidecar converts the
+    pages' blocks (notion.toProsemirror).
   - internal/vault/: encrypted columns, as Outline's @Encrypted decorator.
   - internal/developer/: the development-only developer.* endpoints, which
     create sample users and notifications when NODE_ENV is development.
@@ -393,7 +400,9 @@ events are named templates.* and carry no documentId (events.Record).
 
 Hooks on user_permissions and group_permissions copy a
 document's membership to its published descendants (sourceId), as
-UserMembership and GroupMembership do.
+UserMembership and GroupMembership do. DocumentMovedProcessor
+(internal/documents/moved.go) rebuilds those copies when a move, a
+restore or an unarchive changes a document's place.
 
 Memberships of collections and documents share one implementation
 (collections.SaveMembership and friends, keyed by a Scope): the events take
@@ -472,6 +481,17 @@ content.ReplaceDocumentReferences points links and mentions of the
 duplicated documents at their copies), and asks the sidecar for the
 markdown text, all before its transaction. The duplicates are created like
 documents.create creates documents (insert in edit.go).
+
+documents.RegisterProcessors (internal/documents/processors.go) ports the
+background work that follows collection and document changes. Deleting or
+archiving a collection runs CollectionsProcessor: the collection stops
+being the team's default, and DetachDraftsFromCollectionTask moves its
+drafts out of it (move with no collection), deleted drafts too.
+Archiving a document runs DocumentArchivedProcessor, which unstars it for
+the actor. collections.duplicate schedules DuplicateCollectionDocumentsTask
+(collections.DuplicateDocumentsProps), which runs documentDuplicator once
+for all the original's published top-level documents, recursively, so that
+links between their trees point at the copies.
 
 documents.export (internal/documents/export.go) picks the format from the
 Accept header, as Outline does. Without one it answers the markdown as

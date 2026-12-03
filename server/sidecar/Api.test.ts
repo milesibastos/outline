@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import http from "node:http";
+import notionPage from "@server/test/fixtures/notion-page.json";
 import { Api } from "./Api";
 import type { AuthenticationExtension } from "./extensions/AuthenticationExtension";
 import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
@@ -61,6 +62,25 @@ describe("Api", () => {
     expect((await post("nope", {})).status).toBe(404);
   });
 
+  it("converts Notion blocks", async () => {
+    const res = await post("notion.toProsemirror", { blocks: notionPage });
+    expect(res.status).toEqual(200);
+    expect(res.body.content.type).toEqual("doc");
+    expect(res.body.content.content.length).toBeGreaterThan(0);
+
+    // The result is a document of the editor's schema.
+    const md = await post("prosemirror.toMarkdown", {
+      content: res.body.content,
+    });
+    expect(md.status).toEqual(200);
+    expect(md.body.markdown).toContain("Bulleted list item");
+
+    expect((await post("notion.toProsemirror", {})).status).toBe(400);
+    expect((await post("notion.toProsemirror", { blocks: [1] })).status).toBe(
+      400
+    );
+  });
+
   it("serves the comment routes", async () => {
     const prepared = await post("comments.prepare", { text: "Hi **there**" });
     expect(prepared.status).toEqual(200);
@@ -87,6 +107,38 @@ describe("Api", () => {
     });
     expect(marks.body.marks).toMatchObject([{ id: "c1", text: "world" }]);
   });
+
+  // The first snippet loads JSDOM and the CSS inliner's WebAssembly, which
+  // can take longer than the default timeout on a busy machine.
+  it("serves email snippets", async () => {
+    const { body } = await post("markdown.toProsemirror", { markdown: "Hi" });
+    const snippet = await post("emails.snippet", {
+      kind: "content",
+      content: body.content,
+    });
+    expect(snippet.status).toEqual(200);
+    expect(snippet.body.html).toContain("Hi");
+
+    const unchanged = await post("emails.snippet", {
+      kind: "diff",
+      content: body.content,
+      before: body.content,
+    });
+    expect(unchanged.body).toEqual({ html: null });
+
+    const invalid = await post("emails.snippet", {
+      kind: "nope",
+      content: body.content,
+    });
+    expect(invalid.status).toEqual(400);
+
+    const invalidMention = await post("emails.snippet", {
+      kind: "mention",
+      content: body.content,
+      mention: { type: "nope" },
+    });
+    expect(invalidMention.status).toEqual(400);
+  }, 60_000);
 
   it("applies an empty editMode as replace", async () => {
     const res = await post("documents.applyUpdate", {

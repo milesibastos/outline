@@ -6,6 +6,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 )
@@ -18,6 +19,12 @@ type Tasks = tasks
 // publishing to pub, with the content stub.
 func NewTasks(jobs queue, pub events.Publisher) *Tasks {
 	return &tasks{jobs: jobs, pub: pub, content: &content.Stub{}}
+}
+
+// WithAuth makes the tasks build team URLs with cfg.
+func (t *tasks) WithAuth(cfg auth.Config) *Tasks {
+	t.auth = cfg
+	return t
 }
 
 // WithContent makes the tasks convert content with conv.
@@ -35,6 +42,8 @@ func (t *tasks) Run(ctx context.Context, app core.App, name string, ev events.Ev
 		return t.subscriptions(ctx, app, ev)
 	case notificationsRevokeProcessor:
 		return t.revoke(ctx, app, ev)
+	case emailsProcessor:
+		return t.emails(ctx, app, ev)
 	}
 	def, ok := t.all()[name]
 	if !ok {

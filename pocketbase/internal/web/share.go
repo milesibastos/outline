@@ -20,9 +20,8 @@ import (
 )
 
 // This file ports the public share pages of server/routes/shares.ts and
-// renderShare in server/routes/app.ts. Not ported yet: the content rendered
-// into the page for bots (DocumentHelper.toStaticHTML), which needs a
-// static HTML conversion from the sidecar.
+// renderShare in server/routes/app.ts, with the content rendered into the
+// page for bots (renderShareContent, present.StaticHTML).
 
 // markdownLinkExpiry is how long the attachment links of a share's markdown
 // form work (signedUrls: 86400).
@@ -121,6 +120,7 @@ func (s *server) renderShare(e *core.RequestEvent, sp sharePath, root *core.Reco
 	if err != nil && !errors.As(err, &apiErr) {
 		e.App.Logger().Error("Failed to load a share page", "path", e.Request.URL.Path, "error", err)
 	}
+	isBot := auth.IsBot(e.Request.UserAgent())
 	if page != nil {
 		team = page.Team
 
@@ -140,7 +140,7 @@ func (s *server) renderShare(e *core.RequestEvent, sp sharePath, root *core.Reco
 			}
 			return e.Redirect(http.StatusTemporaryRedirect, to)
 		}
-		if !auth.IsBot(e.Request.UserAgent()) {
+		if !isBot {
 			if err := shares.RecordView(e.App, page.Share); err != nil {
 				return internalError(e, "Failed to count a share view", err)
 			}
@@ -171,13 +171,24 @@ func (s *server) renderShare(e *core.RequestEvent, sp sharePath, root *core.Reco
 		return s.render(e, opts)
 	}
 
+	p := &present.Presenter{App: e.App, Content: s.cfg.Content}
 	switch {
 	case page.Document != nil:
 		opts.title = page.Document.GetString("title")
-		p := &present.Presenter{App: e.App, Content: s.cfg.Content}
 		opts.description = cmp.Or(p.Summary(e.Request.Context(), page.Document), opts.description)
 	case page.Collection != nil:
 		opts.title = page.Collection.GetString("name")
+	}
+
+	// Only bots read the server-rendered content, so it is skipped for
+	// others. A page that cannot be rendered is served without it.
+	if isBot && (page.Document != nil || page.Collection != nil) {
+		opts.content, err = p.StaticHTML(e.Request.Context(), page.Document, page.Collection, func(key string) (string, error) {
+			return s.cfg.Files.SignedURL(key, present.SignedURLExpiry)
+		})
+		if err != nil {
+			e.App.Logger().Error("Failed to render a share's content", "path", e.Request.URL.Path, "error", err)
+		}
 	}
 	opts.canonical = page.URL(s.cfg.Auth)
 	if sp.documentSlug != "" {

@@ -64,7 +64,14 @@ func UserWith(u *core.Record, o UserOptions) map[string]any {
 		// Unrecognized keys are omitted so that clients can safely send the
 		// object back.
 		out["preferences"] = pick(u, "preferences", UserPreferences)
-		out["notificationSettings"] = pick(u, "notificationSettings", NotificationEventTypes)
+
+		// Outline's column is NOT NULL DEFAULT '{}', and the web app reads it as
+		// an object, so users saved with null before that default get {}.
+		settings := pick(u, "notificationSettings", NotificationEventTypes)
+		if settings == nil {
+			settings = map[string]json.RawMessage{}
+		}
+		out["notificationSettings"] = settings
 	}
 	if o.InvitedBy != nil {
 		out["invitedBy"] = User(o.InvitedBy)

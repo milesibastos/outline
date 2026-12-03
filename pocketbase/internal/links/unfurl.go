@@ -65,7 +65,7 @@ func parseMention(raw string) (id, mentionType, modelID string) {
 
 // isValidMention is ValidateURL.isValidMentionUrl.
 func isValidMention(raw string) bool {
-	if !isURL(raw) {
+	if !urls.IsURL(raw) {
 		return false
 	}
 	id, mentionType, modelID := parseMention(raw)
@@ -107,7 +107,7 @@ func readUnfurl(b api.Body) (raw, documentID string, err error) {
 		return "", "", api.ValidationError("url: Invalid URL")
 	}
 	mention := strings.HasPrefix(strings.ToLower(raw), "mention:")
-	if mention && !isValidMention(raw) || !mention && !isURL(raw) {
+	if mention && !isValidMention(raw) || !mention && !urls.IsURL(raw) {
 		return "", "", api.ValidationError("url: Must be a valid url")
 	}
 	if documentID, err = b.String("documentId"); err != nil {

@@ -76,7 +76,7 @@ func (r *runner) process(ctx context.Context, app core.App, ev events.Event) err
 	)
 	switch ev.Name {
 	case "imports.create":
-		err = r.onCreation(app, ev.ModelID)
+		err = r.onCreation(ctx, app, ev.ModelID)
 	case "imports.processed":
 		source, err = r.onProcessed(ctx, app, ev.ModelID)
 	case "imports.delete":
@@ -131,40 +131,49 @@ func (r *runner) loadActive(app core.App, id string) (*core.Record, error) {
 }
 
 // onCreation handles imports.create: the import's first tasks are created
-// and the first is scheduled. An import with nothing to import fails.
-func (r *runner) onCreation(app core.App, id string) error {
-	return app.RunInTransaction(func(tx core.App) error {
-		imp, err := r.loadActive(tx, id)
+// and the first is scheduled. An import with nothing to import fails. The
+// importer reads its source before the transaction, which would otherwise
+// hold SQLite's only writer while it waits.
+func (r *runner) onCreation(ctx context.Context, app core.App, id string) error {
+	imp, err := r.loadActive(app, id)
 
-		// A job that runs again once its import started creates no tasks.
-		if err != nil || imp == nil || imp.GetString("state") != policy.ImportCreated {
+	// A job that runs again once its import started creates no tasks.
+	if err != nil || imp == nil || imp.GetString("state") != policy.ImportCreated {
+		return err
+	}
+	roots, err := rootItems(imp)
+	if err != nil {
+		return err
+	}
+	var items []json.RawMessage
+	if len(roots) > 0 {
+		run := &Run{App: app, Deps: r.deps, Files: r.files, Import: imp}
+		if items, err = r.im.TasksInput(ctx, run); err != nil {
 			return err
 		}
-		roots, err := rootItems(imp)
-		if err != nil {
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		// The import is read again, as it may have been canceled meanwhile.
+		current, err := r.loadActive(tx, id)
+		if err != nil || current == nil || current.GetString("state") != policy.ImportCreated {
 			return err
 		}
-		var items []json.RawMessage
-		if len(roots) > 0 {
-			if items, err = r.im.TasksInput(imp); err != nil {
-				return err
-			}
-		}
+		current.Set("input", imp.Get("input"))
 		if len(items) == 0 {
-			imp.Set("state", policy.ImportErrored)
-			imp.Set("error", "Nothing to import")
-			return tx.SaveWithContext(audited(imp, reqctx.EventOptions{}), imp)
+			current.Set("state", policy.ImportErrored)
+			current.Set("error", "Nothing to import")
+			return tx.SaveWithContext(audited(current, reqctx.EventOptions{}), current)
 		}
 		phase := phasePage
 		if r.im.ProcessBootstrap != nil {
 			phase = phaseBootstrap
 		}
-		tasks, err := createTasks(tx, imp.Id, phase, items)
+		tasks, err := createTasks(tx, current.Id, phase, items)
 		if err != nil {
 			return err
 		}
-		imp.Set("state", policy.ImportInProgress)
-		if err := tx.Save(imp); err != nil {
+		current.Set("state", policy.ImportInProgress)
+		if err := tx.Save(current); err != nil {
 			return err
 		}
 		return r.schedule(tx, tasks[0].Id)

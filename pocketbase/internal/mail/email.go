@@ -130,6 +130,9 @@ type Content struct {
 	// UnsubscribeURL is linked in the footer and sent as a one-click
 	// List-Unsubscribe header.
 	UnsubscribeURL string
+	// FooterLinks are the Footer's children, linked above the unsubscribe
+	// link.
+	FooterLinks []Action
 }
 
 // Context is what a template builds an email with.
@@ -139,8 +142,10 @@ type Context struct {
 	// Notification is the notification the email is about, if any.
 	Notification *core.Record
 
-	locale string // CLDR
-	tr     *translations
+	ctx      context.Context
+	previews Previews
+	locale   string // CLDR
+	tr       *translations
 }
 
 // T translates key into the recipient's language. vars are name, value
@@ -205,9 +210,10 @@ func (c *Context) ActorReplyTo() (string, error) {
 
 // Mailer renders templates and sends them through the job queue.
 type Mailer struct {
-	cfg  Config
-	tr   *translations
-	task *jobs.Task[taskProps]
+	cfg      Config
+	tr       *translations
+	task     *jobs.Task[taskProps]
+	previews Previews
 }
 
 // New returns a Mailer that queues emails on q. Without a queue it only
@@ -242,7 +248,7 @@ func (m *Mailer) performWithin(ctx context.Context, app core.App, p taskProps) e
 				done <- fmt.Errorf("panic: %v\n%s", r, debug.Stack())
 			}
 		}()
-		done <- m.perform(app, p)
+		done <- m.perform(ctx, app, p)
 	}()
 	select {
 	case err := <-done:
@@ -287,17 +293,17 @@ func templateName(t Template) string { return reflect.TypeOf(t).Elem().Name() }
 // when email is not configured. Pass the transaction's app so the email
 // is only sent if it commits.
 func Schedule(app core.App, t Template) error {
-	return schedule(app, t, "")
+	return schedule(app, t, "", 0)
 }
 
-// ScheduleNotification queues an email about a notification: it is not
-// sent once the notification was seen, threads with the emails about the
-// same document, and marks the notification emailed.
-func ScheduleNotification(app core.App, t Template, notificationID string) error {
-	return schedule(app, t, notificationID)
+// ScheduleNotification queues an email about a notification to be sent
+// after delay: it is not sent once the notification was seen, threads with
+// the emails about the same document, and marks the notification emailed.
+func ScheduleNotification(app core.App, t Template, notificationID string, delay time.Duration) error {
+	return schedule(app, t, notificationID, delay)
 }
 
-func schedule(app core.App, t Template, notificationID string) error {
+func schedule(app core.App, t Template, notificationID string, delay time.Duration) error {
 	name := templateName(t)
 	if !Enabled(app) {
 		app.Logger().Info("Email not sent: SMTP is not configured", "template", name)
@@ -317,11 +323,11 @@ func schedule(app core.App, t Template, notificationID string) error {
 	if err != nil {
 		return err
 	}
-	return m.task.Schedule(app, taskProps{TemplateName: name, Props: props, NotificationID: notificationID})
+	return m.task.ScheduleWith(app, taskProps{TemplateName: name, Props: props, NotificationID: notificationID}, jobs.Options{Delay: delay})
 }
 
 // perform is EmailTask.perform.
-func (m *Mailer) perform(app core.App, p taskProps) error {
+func (m *Mailer) perform(ctx context.Context, app core.App, p taskProps) error {
 	typ, ok := templates[p.TemplateName]
 	if !ok {
 		return fmt.Errorf("email template %q does not exist", p.TemplateName)
@@ -330,7 +336,7 @@ func (m *Mailer) perform(app core.App, p taskProps) error {
 	if err := json.Unmarshal(p.Props, t); err != nil {
 		return fmt.Errorf("decode %s props: %w", p.TemplateName, err)
 	}
-	return m.send(app, t, p.NotificationID)
+	return m.send(ctx, app, t, p.NotificationID)
 }
 
 // delayedAfter is how old a notification is when its email says it may be
@@ -338,11 +344,11 @@ func (m *Mailer) perform(app core.App, p taskProps) error {
 const delayedAfter = 30 * time.Minute
 
 // send is BaseEmail.send.
-func (m *Mailer) send(app core.App, t Template, notificationID string) error {
+func (m *Mailer) send(ctx context.Context, app core.App, t Template, notificationID string) error {
 	name := templateName(t)
 	log := app.Logger().With("template", name)
 	r := t.recipient()
-	c := &Context{App: app, Config: m.cfg, locale: cmp.Or(r.Language, m.cfg.DefaultLanguage), tr: m.tr}
+	c := &Context{App: app, Config: m.cfg, ctx: ctx, previews: m.previews, locale: cmp.Or(r.Language, m.cfg.DefaultLanguage), tr: m.tr}
 
 	if notificationID != "" {
 		n, err := c.find("notifications", notificationID, true)
@@ -420,7 +426,7 @@ func (m *Mailer) message(c *Context, name string, category Category, to string, 
 	markup := layout(dir, content.Preview, content.GoTo,
 		header(cfg),
 		body(notice, content.Body),
-		footer(cfg, dir, content.UnsubscribeURL, c.T("Unsubscribe from these emails")),
+		footer(cfg, dir, content.FooterLinks, content.UnsubscribeURL, c.T("Unsubscribe from these emails")),
 	)
 	if n := c.Notification; n != nil {
 		markup = Join(markup, HTML(`<img src="`+html.EscapeString(m.pixelURL(n.Id))+`" alt="" width="1" height="1"/>`))
@@ -439,7 +445,7 @@ func (m *Mailer) message(c *Context, name string, category Category, to string, 
 	msg := &mailer.Message{
 		From:    from,
 		To:      []netmail.Address{{Address: to}},
-		Subject: content.Subject,
+		Subject: headerText(content.Subject),
 		HTML:    document(content.Subject, lang, dir, markup),
 		Text:    text,
 		Headers: map[string]string{"Reply-To": cmp.Or(content.ReplyTo, cfg.ReplyTo, sender.String())},
@@ -465,6 +471,15 @@ func (m *Mailer) message(c *Context, name string, category Category, to string, 
 	maps.Copy(msg.Headers, tagHeaders(c.App.Settings().SMTP.Host, category, name))
 	return msg, nil
 }
+
+// headerNewlines are the line breaks nodemailer turns into spaces in a
+// header. The SMTP client drops them instead, which would join the lines
+// of a quoted comment in a subject.
+var headerNewlines = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// headerText is a header value with its line breaks as spaces, as
+// nodemailer writes it.
+func headerText(s string) string { return headerNewlines.Replace(s) }
 
 // senderAddress is the configured sender, SMTP_FROM_EMAIL.
 func senderAddress(app core.App) *netmail.Address {

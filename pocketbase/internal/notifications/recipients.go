@@ -338,7 +338,7 @@ type notification struct {
 
 // createNotifications is Notification.create for each notification, in one
 // transaction: it saves them and publishes notifications.create for each,
-// unstored as Event.schedule does, which the email processor (F6.2) reads.
+// unstored as Event.schedule does, which EmailsProcessor (emails.go) reads.
 func createNotifications(ctx context.Context, app core.App, pub events.Publisher, ns ...notification) error {
 	if len(ns) == 0 {
 		return nil

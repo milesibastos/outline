@@ -141,6 +141,11 @@ type Converter interface {
 	// ProsemirrorToHTML renders content as an HTML page, for export.
 	ProsemirrorToHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error)
 
+	// ProsemirrorToStaticHTML renders content as the HTML article share
+	// pages give bots (DocumentHelper.toStaticHTML), with opts' Title and
+	// HeadingPrefix.
+	ProsemirrorToStaticHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error)
+
 	// ProsemirrorToPlainText returns the text of content, for search.
 	ProsemirrorToPlainText(ctx context.Context, content Data) (string, error)
 	// StateToProsemirror reads base64 Y.js state into ProseMirror JSON.
@@ -161,6 +166,14 @@ type Converter interface {
 	// SerializeImport returns the text and state of imported content, the
 	// second half of documentImporter, once its images are copied.
 	SerializeImport(ctx context.Context, content Data, title string) (*SerializedImport, error)
+}
+
+// Notion converts the pages of a Notion import. The sidecar and the Stub
+// implement it beside Converter.
+type Notion interface {
+	// NotionToProsemirror converts the blocks of a Notion page, with the
+	// blocks they hold under "children", as NotionConverter.page.
+	NotionToProsemirror(ctx context.Context, blocks any) (Data, error)
 }
 
 // RevisionRestore is a document's state, if it has any, and the revision
@@ -374,6 +387,13 @@ func (s *Sidecar) ProsemirrorToHTML(ctx context.Context, content Data, opts HTML
 	return out.HTML, err
 }
 
+func (s *Sidecar) ProsemirrorToStaticHTML(ctx context.Context, content Data, opts HTMLOptions) (string, error) {
+	in := map[string]any{"content": content, "title": opts.Title, "headingPrefix": opts.HeadingPrefix}
+	var out struct{ HTML string }
+	err := s.call(ctx, "prosemirror.toStaticHTML", in, &out)
+	return out.HTML, err
+}
+
 func (s *Sidecar) ProsemirrorToPlainText(ctx context.Context, content Data) (string, error) {
 	var out struct{ Text string }
 	err := s.call(ctx, "prosemirror.toPlainText", map[string]any{"content": content}, &out)
@@ -432,6 +452,12 @@ func (s *Sidecar) SerializeImport(ctx context.Context, content Data, title strin
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Sidecar) NotionToProsemirror(ctx context.Context, blocks any) (Data, error) {
+	var out struct{ Content Data }
+	err := s.callImport(ctx, "notion.toProsemirror", map[string]any{"blocks": blocks}, &out)
+	return out.Content, err
 }
 
 func (s *Sidecar) Reload(ctx context.Context, documentID string) error {
