@@ -26,7 +26,7 @@ func HeadingSlug(text string) string {
 		writeHeadingChars(&b, v)
 	}
 	slug := strings.ToLower(strings.Join(strings.FieldsFunc(b.String(), isJSSpace), "-"))
-	return "h-" + htmlEscaper.Replace(slug)
+	return "h-" + EscapeHTML(slug)
 }
 
 // HeadingSlugger is HeadingSlugger: it numbers the slugs of headings with
@@ -61,7 +61,10 @@ func (s *HeadingSlugger) Slug(text string) string {
 // headingRemoved are the characters safeSlugify removes from a heading.
 const headingRemoved = "!\"#$%&'.()*+,/:;<=>?@[]\\^_`{|}~"
 
-// htmlEscaper is es-toolkit's escape.
+// EscapeHTML is es-toolkit's escape, and the escape-html package: the five
+// characters that matter in HTML text and quoted attributes as entities.
+func EscapeHTML(s string) string { return htmlEscaper.Replace(s) }
+
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
 
 //go:embed slugify_charmap.json

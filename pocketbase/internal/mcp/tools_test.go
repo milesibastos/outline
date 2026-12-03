@@ -192,6 +192,12 @@ func TestCreateCollection(t *testing.T) {
 		c.GetString("color") != "#FF0000" || c.GetString("permission") != "" {
 		t.Fatalf("collection %v", c.FieldsData())
 	}
+
+	// Collection.build leaves the sort to the column default, by title.
+	var sort map[string]any
+	if err := c.UnmarshalJSONField("sort", &sort); err != nil || sort["field"] != "title" || sort["direction"] != "asc" {
+		t.Fatalf("sort = %v (%v), want title asc", sort, err)
+	}
 }
 
 func TestCollectionOwners(t *testing.T) {

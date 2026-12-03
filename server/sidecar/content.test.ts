@@ -6,6 +6,7 @@ import {
   markdownToProsemirror,
   prosemirrorDiff,
   prosemirrorToHTML,
+  prosemirrorToStaticHTML,
   prosemirrorToMarkdown,
   prosemirrorToPlainText,
   prosemirrorToState,
@@ -59,6 +60,32 @@ describe("content", () => {
       includeHead: false,
     });
     expect(diff).toContain("there");
+  });
+
+  it("renders static HTML without comment marks", async () => {
+    const commented = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Hello",
+              marks: [{ type: "comment", attrs: { id: "c1", userId: "u1" } }],
+            },
+          ],
+        },
+      ],
+    };
+    const html = await prosemirrorToStaticHTML(commented, {
+      title: "Title <b>",
+    });
+    expect(html).toMatch(/^<article>/);
+    expect(html).toContain('<h1 dir="ltr">Title &lt;b&gt;</h1>');
+    expect(html).toContain("Hello");
+    expect(html).not.toContain("c1");
+    expect(commented.content[0].content[0].marks).toHaveLength(1);
   });
 
   it("applies Markdown to content and state", () => {

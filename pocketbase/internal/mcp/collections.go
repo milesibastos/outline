@@ -161,7 +161,10 @@ func (c *call) written(collection map[string]any) *Result {
 }
 
 func (c *call) createCollection(args Args) (*Result, error) {
-	body := args.copyTo(map[string]any{"name": args.String("name"), "permission": nil}, "description", "icon", "color", "ownerIds")
+	// Node builds the collection without a sort, so it gets the column
+	// default rather than collections.create's.
+	body := args.copyTo(map[string]any{"name": args.String("name"), "permission": nil, "sort": collections.ColumnSort()},
+		"description", "icon", "color", "ownerIds")
 	var created map[string]any
 	if err := c.api("collections.create", body, &created); err != nil {
 		return nil, err

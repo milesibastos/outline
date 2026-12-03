@@ -26,6 +26,7 @@ import (
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // Passkeys, a port of plugins/passkeys/server:
@@ -268,11 +269,9 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 				return api.ValidationError("You already have a passkey on this device")
 			}
 		}
-		collection, err := tx.FindCachedCollectionByNameOrId(passkeysCollection)
-		if err != nil {
+		if passkey, err = records.NewIn(tx, passkeysCollection); err != nil {
 			return err
 		}
-		passkey = core.NewRecord(collection)
 		passkey.Load(newFields)
 		return tx.Save(passkey)
 	})

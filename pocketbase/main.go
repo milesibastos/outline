@@ -41,6 +41,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/mcp"
 	"github.com/milesibastos/outline/pocketbase/internal/notifications"
 	"github.com/milesibastos/outline/pocketbase/internal/oauth"
+	"github.com/milesibastos/outline/pocketbase/internal/onboarding"
 	"github.com/milesibastos/outline/pocketbase/internal/pgimport"
 	"github.com/milesibastos/outline/pocketbase/internal/realtime"
 	"github.com/milesibastos/outline/pocketbase/internal/relationships"
@@ -82,6 +83,7 @@ func main() {
 
 	authConfig := auth.ConfigFromEnv()
 	webConfig := web.ConfigFromEnv(authConfig)
+	authConfig.Welcome = onboarding.Register(app, onboarding.Config{AppName: authConfig.AppName, Root: webConfig.RootDir()})
 	auth.Register(app, authConfig, queue)
 	filesConfig := files.ConfigFromEnv()
 	storage := files.RegisterWithConfig(app, filesConfig)
