@@ -160,6 +160,17 @@ func (q query) conditions(actor *policy.Actor) dbx.Expression {
 	return dbx.And(conds...)
 }
 
+// FindAllByIDs is Document.findAllWithCtx({ where: { id: ids },
+// includeDrafts }): the live documents among ids that the actor can read,
+// in no particular order.
+func FindAllByIDs(r *service.Request, ids []string, includeDrafts bool) ([]*policy.Document, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	q := query{where: []dbx.Expression{dbx.In("documents.id", list.ToInterfaceSlice(ids)...)}, includeDrafts: includeDrafts}
+	return q.find(r, 0, -1)
+}
+
 // find returns a page of the documents with the actor's memberships.
 func (q query) find(r *service.Request, offset, limit int) ([]*policy.Document, error) {
 	return q.findContext(context.Background(), r, offset, limit)

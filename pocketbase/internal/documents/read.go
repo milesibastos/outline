@@ -128,7 +128,6 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 			return api.ValidationError("statusFilter: Invalid option")
 		}
 	}
-	userID := r.Actor.ID()
 	schema := listFilters(r.Actor.TeamID())
 	filters, err := readFilters(b, schema)
 	if err != nil {
@@ -149,7 +148,7 @@ func (h *handlers) list(r *service.Request, b api.Body) error {
 		parentID = filter.TopLevelEq(filters, "parentDocumentId")
 	}
 	if parentID != "" && legacyCollectionID != "" {
-		member, err := isMember(r.E.App, parentID, userID)
+		member, err := isMember(r.E.App, parentID, r.Actor.ID())
 		if err != nil {
 			return err
 		}

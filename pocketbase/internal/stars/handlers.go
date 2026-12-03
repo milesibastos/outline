@@ -11,9 +11,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -95,51 +93,23 @@ func authorizeDocument(r *service.Request, action string, d *policy.Document) er
 	return nil
 }
 
-var (
-	// notTemplate leaves out templates, which are not Documents in Outline.
-	notTemplate = dbx.NewExp("[[documents.template]] = 0")
-
-	// published is the Document default scope: published documents, not
-	// templates and not trial imports.
-	published = dbx.And(
-		dbx.NewExp("[[documents.publishedAt]] != ''"), notTemplate,
-		dbx.NewExp("json_extract([[documents.sourceMetadata]], '$.trial') IS NULL"),
-	)
-)
-
-// readableDocuments is Document.findAllWithCtx for the given ids: the live
-// documents among them that the actor can read, drafts included only with
-// includeDrafts and only the actor's own or ones they are a member of, in
-// the order of ids.
+// readableDocuments is documents.FindAllByIDs in the order of ids.
 func readableDocuments(r *service.Request, ids []string, includeDrafts bool) ([]*policy.Document, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	scope := published
-	if includeDrafts {
-		scope = dbx.And(notTemplate, policy.VisibleDrafts(r.Actor.ID()))
-	}
-	var recs []*core.Record
-	err := r.E.App.RecordQuery("documents").AndWhere(dbx.And(
-		dbx.In("documents.id", list.ToInterfaceSlice(ids)...),
-		policy.AccessibleDocuments(r.Actor, false),
-		scope,
-		dbx.HashExp{"documents.deletedAt": ""},
-	)).All(&recs)
+	docs, err := documents.FindAllByIDs(r, ids, includeDrafts)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[string]*core.Record, len(recs))
-	for _, rec := range recs {
-		byID[rec.Id] = rec
+	byID := make(map[string]*policy.Document, len(docs))
+	for _, d := range docs {
+		byID[d.Id] = d
 	}
-	ordered := make([]*core.Record, 0, len(recs))
+	ordered := make([]*policy.Document, 0, len(docs))
 	for _, id := range ids {
-		if rec, ok := byID[id]; ok {
-			ordered = append(ordered, rec)
+		if d, ok := byID[id]; ok {
+			ordered = append(ordered, d)
 		}
 	}
-	return policy.LoadDocuments(r.E.App, r.Actor, ordered, false)
+	return ordered, nil
 }
 
 // respondList answers a list endpoint: the models under key, the documents
