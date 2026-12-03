@@ -11,6 +11,7 @@ import {
   convertForImport,
   serializeForImport,
 } from "@server/commands/documentImporter";
+import { DocumentConverter } from "@server/converters/DocumentConverter";
 import { parser, schema, serializer } from "@server/editor";
 import { MarkdownEditHelper } from "@server/models/helpers/MarkdownEditHelper";
 import type { HTMLOptions as ProsemirrorHTMLOptions } from "@server/models/helpers/ProsemirrorHelper";
@@ -328,6 +329,31 @@ export async function convertImport(
     fileName,
     mimeType,
   });
+  return { content: doc.toJSON(), title, icon };
+}
+
+/**
+ * Converts a file to a document with DocumentConverter, as the Markdown
+ * importer does for each page of an archive (MarkdownAPIImportTask).
+ *
+ * @param data the file.
+ * @param fileName the file's name, with its extension.
+ * @param mimeType the file's mime type.
+ * @param extractTitle whether a leading H1 heading becomes the title.
+ * @returns the content, and the title and icon, empty when the file has none.
+ */
+export async function convertDocument(
+  data: Buffer,
+  fileName: string,
+  mimeType: string,
+  extractTitle: boolean
+): Promise<{ content: ProsemirrorData; title: string; icon?: string }> {
+  const { doc, title, icon } = await DocumentConverter.convert(
+    data,
+    fileName,
+    mimeType,
+    { extractTitle }
+  );
   return { content: doc.toJSON(), title, icon };
 }
 

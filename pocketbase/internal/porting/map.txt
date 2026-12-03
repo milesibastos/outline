@@ -126,16 +126,16 @@ ported  server/queues/tasks/DeleteAttachmentTask.ts pocketbase/internal/files/re
 ported  server/queues/tasks/UploadAttachmentFromUrlTask.ts pocketbase/internal/files/fromurl.go # runs inside attachments.createFromUrl
 ported  server/queues/tasks/EmptyTrashTask.ts       pocketbase/internal/documents/trash.go
 ported  server/queues/tasks/DuplicateCollectionDocumentsTask.ts pocketbase/internal/documents/duplicate.go
-todo    server/queues/tasks/*APIImportTask.ts      # F2.11
 ported  server/queues/tasks/{APIImportTask,UploadAttachmentsForImportTask}.ts pocketbase/internal/imports/tasks.go pocketbase/internal/files/imports.go
 ported  server/queues/tasks/JSONAPIImportTask.ts    pocketbase/internal/imports/json.go
+ported  server/queues/tasks/{MarkdownAPIImportTask,OKFAPIImportTask}.ts pocketbase/internal/imports/markdown.go server/sidecar/content.ts # each page converts with DocumentConverter in the sidecar (documents.convert)
 ported  server/queues/tasks/DocumentImportTask.ts   pocketbase/internal/documents/import.go # runs in the documents.import request
 ported  server/queues/tasks/ExportTask.ts           pocketbase/internal/fileoperations/exporttasks.go
 ported  server/queues/tasks/{ExportDocumentTreeTask,ExportMarkdownZipTask,ExportHTMLZipTask,ExportTextBundleZipTask,ExportOKFZipTask}.ts pocketbase/internal/documents/exporttasks.go pocketbase/internal/documents/okf.go
 ported  server/queues/tasks/ExportJSONTask.ts       pocketbase/internal/documents/json.go
-todo    server/queues/processors/*ImportsProcessor.ts # F2.11
 ported  server/queues/processors/ImportsProcessor.ts pocketbase/internal/imports/processor.go # saves outside the task's transaction what it can work out first
 ported  server/queues/processors/JSONImportsProcessor.ts pocketbase/internal/imports/json.go
+ported  server/queues/processors/{MarkdownImportsProcessor,OKFImportsProcessor}.ts pocketbase/internal/imports/markdown.go
 todo    server/queues/processors/RevisionsProcessor.ts # F4.2
 todo    server/queues/tasks/DocumentUpdateTextTask.ts # F4.2
 ported  server/queues/processors/DocumentStateProcessor.ts pocketbase/internal/collab/flatten.go
@@ -306,6 +306,7 @@ dropped server/{index,main,onerror,onupgrade,context,types}.ts # Koa process plu
 partial server/validation.ts                        pocketbase/internal/stars pocketbase/internal/users pocketbase/internal/collections pocketbase/internal/groups pocketbase/internal/files # the Validate* regexes and messages are copied to Go; assert* is Koa plumbing
 dropped server/{logging,typings,__mocks__,test}/**  # Node logging, types and test setup
 todo    server/converters/**                        # F2.11 imports (DocumentConverter runs in Node)
+kept    server/converters/DocumentConverter.ts      server/sidecar # documents.convert and documents.convertImport call it
 kept    server/onboarding/**                        pocketbase/internal/onboarding # read from WEB_ROOT for a new workspace's Welcome collection
 
 # --- Collaboration and the sidecar ------------------------------------------

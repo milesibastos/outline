@@ -22,6 +22,7 @@ import { emailSnippet, emailSnippetKinds } from "./emails";
 import {
   applyMarkdownUpdate,
   applyTemplate,
+  convertDocument,
   convertImport,
   markdownToProsemirror,
   prosemirrorDiff,
@@ -71,6 +72,8 @@ import type { APIUpdateExtension } from "./extensions/APIUpdateExtension";
  * - documents.convertImport and documents.serializeImport are the two halves
  *   of documentImporter, around the Go server copying external images to
  *   attachments. The file travels base64 encoded as data.
+ * - documents.convert is DocumentConverter.convert, which the Markdown
+ *   importer runs on each page; extractTitle defaults to true.
  * - comments.prepare, comments.anchor and documents.commentMarks serve the
  *   comments.* endpoints, see ./comments.
  * - emails.snippet renders the document content of a notification email,
@@ -154,6 +157,13 @@ export class Api {
           Buffer.from(string(body, "data"), "base64"),
           string(body, "fileName"),
           string(body, "mimeType")
+        ),
+      "documents.convert": (body) =>
+        convertDocument(
+          Buffer.from(string(body, "data"), "base64"),
+          string(body, "fileName"),
+          string(body, "mimeType"),
+          body.extractTitle !== false
         ),
       "documents.serializeImport": (body) =>
         serializeImport(content(body, "content"), string(body, "title")),

@@ -128,9 +128,15 @@ type importOptions struct {
 // returns the import.
 func (f *taskFixture) runImport(t *testing.T, z *jsonZip, opts importOptions) *core.Record {
 	t.Helper()
+	return f.runArchive(t, jsonImporter, z.data, opts)
+}
+
+// runArchive is runImport with the importer of an archive.
+func (f *taskFixture) runArchive(t *testing.T, im *Importer, data []byte, opts importOptions) *core.Record {
+	t.Helper()
 	ctx := context.Background()
 	key := cmp.Or(opts.storageKey, "uploads/"+uuid.NewString()+"/export.zip")
-	if err := f.deps.Storage.Store(key, z.data); err != nil {
+	if err := f.deps.Storage.Store(key, data); err != nil {
 		t.Fatal(err)
 	}
 	root := map[string]any{"externalId": uuid.NewString()}
@@ -143,14 +149,14 @@ func (f *taskFixture) runImport(t *testing.T, z *jsonZip, opts importOptions) *c
 		t.Fatal(err)
 	}
 	imp := testutil.Save(t, f.app, Collection, map[string]any{
-		"name": "export.zip", "service": "json", "state": policy.ImportInProgress, "input": []any{root},
+		"name": "export.zip", "service": im.Service, "state": policy.ImportInProgress, "input": []any{root},
 		"scratch": map[string]any{"storageKey": key}, "createdById": user, "teamId": teamID,
 		"outlineCollectionId": opts.collectionID, "documentId": opts.documentID,
 	})
 	bootstrap := testutil.Save(t, f.app, TasksCollection, map[string]any{
 		"state": taskCreated, "phase": phaseBootstrap, "importId": imp.Id, "input": []any{map[string]any{"externalId": root["externalId"]}},
 	})
-	r := &runner{im: jsonImporter, deps: f.deps, files: files.NewImports(f.app, f.deps.Files, f.deps.Storage)}
+	r := &runner{im: im, deps: f.deps, files: files.NewImports(f.app, f.deps.Files, f.deps.Storage)}
 	if err := r.perform(ctx, f.app, bootstrap.Id); err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +189,12 @@ func (f *taskFixture) teamOf(userID string) (string, error) {
 	return u.GetString("teamId"), nil
 }
 
-// deleteImport runs the processor's imports.delete, as the admin.
+// deleteImport runs the processor of the import's service on
+// imports.delete, as the admin.
 func (f *taskFixture) deleteImport(t *testing.T, imp *core.Record) {
 	t.Helper()
-	r := &runner{im: jsonImporter, deps: f.deps}
+	i := slices.IndexFunc(importers, func(im *Importer) bool { return im.Service == imp.GetString("service") })
+	r := &runner{im: importers[i], deps: f.deps}
 	ev := events.Event{Name: "imports.delete", ModelID: imp.Id, TeamID: imp.GetString("teamId"), ActorID: f.admin.Id, IP: "127.0.0.1"}
 	if err := r.process(context.Background(), f.app, ev); err != nil {
 		t.Fatal(err)
