@@ -415,7 +415,7 @@ func (s *searchRequest) ranked(r *service.Request) ([]searchResult, int, error) 
 	// quoted.
 	rest := strings.Join(strings.Fields(removeURLs(s.query, text.urls)), " ")
 	rest = strings.TrimSpace(truncate(rest, maxQueryLength-2))
-	if utf8.RuneCountInString(rest) < 2 || ftsQuery(rest) == "" {
+	if utf8.RuneCountInString(rest) < 2 || onlyStopWords(rest) {
 		return results, total, nil
 	}
 	return s.run(r, parseQuery(strings.Join(append([]string{`"` + rest + `"`}, text.urls...), " ")))
@@ -620,6 +620,10 @@ func ftsQuery(q string) string {
 
 	// last is the index of the last term in out when it is a word.
 	last := -1
+
+	// stop is the first stop word left out, which exclusions with no other
+	// term to follow can follow instead.
+	stop := ""
 	for _, tok := range tokenRe.FindAllString(q, -1) {
 		phrase := isQuoted(tok)
 		text, not := strings.Trim(tok, `"`), false
@@ -633,8 +637,13 @@ func ftsQuery(q string) string {
 				text, not = text[1:], true
 			}
 
-			// to_tsquery drops stop words, even as a prefix.
-			if postgresStopWords[strings.ToLower(text)] {
+			// to_tsquery drops stop words, even as a prefix, and the prefix
+			// with them.
+			if isStopTerm(text) {
+				if stop == "" && !not {
+					stop = `"` + text + `"`
+				}
+				last = -1
 				continue
 			}
 		}
@@ -674,6 +683,16 @@ func ftsQuery(q string) string {
 	if prefix && last >= 0 {
 		out[last] += "*"
 	}
+
+	// FTS5 cannot match exclusions alone, as tsquery does. When stop words
+	// were all they had to follow, as in "the -draft", they follow the
+	// first, which matches nearly every document.
+	if len(out) == 0 && len(before) > 0 && stop != "" {
+		out = append(out, stop)
+		for _, n := range before {
+			out = append(out, "NOT", n)
+		}
+	}
 	return strings.Join(out, " ")
 }
 
@@ -709,6 +728,36 @@ func wordSet(words string) map[string]bool {
 		m[w] = true
 	}
 	return m
+}
+
+// isStopTerm reports whether to_tsquery keeps nothing of an unquoted term:
+// without the punctuation around it, and split at apostrophes as
+// webSearchQuery splits it, its words are all stop words, as in "the," or
+// "what's". Other punctuation keeps a term whole, as in "how-to".
+func isStopTerm(text string) bool {
+	text = strings.TrimFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	if text == "" {
+		return false
+	}
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return r == '\'' || r == '’' }) {
+		if !postgresStopWords[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyStopWords is isOnlyStopWords for unquoted text: whether to_tsquery
+// keeps none of its terms, as it drops stop words and punctuation. An
+// exclusion is a term there, though ftsQuery leaves out one that no other
+// term can follow.
+func onlyStopWords(text string) bool {
+	for _, w := range strings.Fields(text) {
+		if ftsQuery(strings.TrimLeft(w, "-")) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Result context --------------------------------------------------------

@@ -302,7 +302,11 @@ query these tables like PostgresSearchProvider. Differences from Postgres:
     stop words out of the query as to_tsquery does, so "the config" finds
     what "config" finds, and a query of only stop words matches nothing,
     without the retry as literal text. Quoted phrases keep their stop
-    words, which the FTS5 phrase then matches exactly.
+    words, which the FTS5 phrase then matches exactly. FTS5 cannot match
+    exclusions alone, so "-draft" is only tried as literal text, and in
+    "the -draft" the exclusion follows the stop word, which matches the
+    documents that have it, where to_tsquery matches every document
+    without "draft".
   - Stemming. Porter (FTS5) and Snowball (Postgres) stem a few words
     differently.
   - Accents. Postgres's english configuration keeps accents. FTS5 folds

@@ -106,6 +106,24 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+// A query of only exclusions has no term FTS5 can match, but to_tsquery
+// keeps them, so it is still tried again as literal text.
+func TestSearchExclusionsOnly(t *testing.T) {
+	f := setup(t)
+	f.doc(t, f.open, f.admin, "Deploy", map[string]any{"text": "Run git push --force with care"})
+	if got := searchTitles(f.as(t, f.member).Post("/api/documents.search", map[string]any{"query": "--force"}).Expect(t, http.StatusOK).List()); !slices.Equal(got, []string{"Deploy"}) {
+		t.Fatalf("expected a literal match of the exclusion, got %v", got)
+	}
+
+	// Exclusions after only stop words follow the stop word, as FTS5
+	// cannot match them alone.
+	f.doc(t, f.open, f.admin, "Release", map[string]any{"text": "Ship the release"})
+	f.doc(t, f.open, f.admin, "Draft plan", map[string]any{"text": "The draft of the plan"})
+	if got := searchTitles(f.as(t, f.member).Post("/api/documents.search", map[string]any{"query": "the -draft"}).Expect(t, http.StatusOK).List()); !slices.Contains(got, "Release") || slices.Contains(got, "Draft plan") {
+		t.Fatalf("expected the documents without draft, got %v", got)
+	}
+}
+
 func TestSearchTitles(t *testing.T) {
 	f := setup(t)
 	member := f.as(t, f.member)

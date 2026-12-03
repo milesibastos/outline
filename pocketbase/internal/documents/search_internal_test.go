@@ -17,9 +17,44 @@ func TestFTSQuery(t *testing.T) {
 		{`say "hi`, `"say" AND "hi"*`},
 		{"!!! ...", ""},
 		{"", ""},
+
+		// Stop words are left out with the punctuation around them, and a
+		// trailing one takes the prefix with it, as in to_tsquery.
+		{"what's the config?", `"config?"*`},
+		{"(the) notes", `"notes"*`},
+		{"how-to guide", `"how-to" AND "guide"*`},
+		{"registers the", `"registers"`},
+		{"notes -the", `"notes"`},
+
+		// Exclusions with only stop words to follow follow the first one.
+		{"the -draft", `"the" NOT "draft"`},
+		{"-draft all -archived", `"all" NOT "draft" NOT "archived"`},
+		{"-the -draft", ""},
 	} {
 		if got := ftsQuery(c.in); got != c.want {
 			t.Errorf("ftsQuery(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestOnlyStopWords(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want bool
+	}{
+		{"the", true},
+		{"it's in", true},
+		{"-the or", true},
+		{"== ->", true},
+		{"the config", false},
+
+		// An exclusion is a term to_tsquery keeps, though FTS5 cannot
+		// match it alone.
+		{"-draft", false},
+		{"--force", false},
+	} {
+		if got := onlyStopWords(c.in); got != c.want {
+			t.Errorf("onlyStopWords(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}
 }
@@ -77,6 +112,7 @@ func TestNodeWebSearchQuery(t *testing.T) {
 			{"'", ""},
 			{"'quoted'", `"'quoted'"*`},
 		}},
+
 		// to_tsquery then drops the stop words, which ftsQuery leaves out.
 		{"should wildcard multi-word queries", []struct{ in, want string }{
 			{"this is a test", `"test"*`},

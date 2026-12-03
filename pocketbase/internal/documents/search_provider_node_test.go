@@ -199,7 +199,7 @@ var statusCases = []struct {
 // expectResultIDsAnyOrder is expectResultIDs for results in no set order.
 func expectResultIDsAnyOrder(t *testing.T, got []string, want ...*core.Record) {
 	t.Helper()
-	slices.SortFunc(want, func(a, b *core.Record) int { return strings.Compare(a.Id, b.Id) })
+	want = slices.SortedFunc(slices.Values(want), func(a, b *core.Record) int { return strings.Compare(a.Id, b.Id) })
 	expectResultIDs(t, sorted(got), want...)
 }
 
@@ -454,6 +454,7 @@ func TestNodeSearchForUser(t *testing.T) {
 		if len(got.ids) != 1 {
 			t.Fatalf("results = %v", got.ids)
 		}
+
 		// The earlier "world" is highlighted too, which must not move the
 		// start of the slice into the middle of a word.
 		if want := " conflict that involved many nations over six years. Later on, <b>hello world</b> became the canonical first program"; got.contexts[0] != want {
