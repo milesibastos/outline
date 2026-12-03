@@ -1,6 +1,7 @@
 package content_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -85,7 +86,14 @@ func TestImageSourcesParseImages(t *testing.T) {
 			if c.alt != "" {
 				want = []content.ImageSource{{URL: "/attachments/image.png", Name: c.alt}}
 			}
-			if got := content.ImageSources(content.Data(`{"type":"doc","content":[` + c.doc + `]}`)); !slices.Equal(got, want) {
+
+			// ImageSources finds nothing in content that is not JSON, so a
+			// case without images would pass on a typo.
+			doc := `{"type":"doc","content":[` + c.doc + `]}`
+			if !json.Valid([]byte(doc)) {
+				t.Fatalf("invalid JSON %s", doc)
+			}
+			if got := content.ImageSources(content.Data(doc)); !slices.Equal(got, want) {
 				t.Fatalf("got %v, want %v", got, want)
 			}
 		})

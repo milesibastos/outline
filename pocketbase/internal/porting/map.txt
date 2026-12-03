@@ -109,8 +109,8 @@ ported  server/utils/oauth/OAuthInterface.ts        pocketbase/internal/oauth/gr
 ported  server/utils/oauth/ClientMetadataHelper.ts  pocketbase/internal/oauth/metadata.go
 ported  server/utils/sitemap.ts                     pocketbase/internal/shares/sitemap.go
 partial server/utils/fs.ts                          pocketbase/internal/files/keys.go # SerializeFilename and DeserializeFilename; stringByteLength is len; the directory helpers load Node modules
-ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/installation.go # Version and versionInfo
-dropped server/utils/parseImages.ts                 # Go reads images from ProseMirror data (content.ImageSources), which the sidecar parses from Markdown
+ported  server/utils/getInstallationInfo.ts         pocketbase/internal/teams/installation.go # Version and versionInfo; versionInfo follows at most 10 pages of tags, on the tags URL's own host
+dropped server/utils/parseImages.ts                 # Go reads images from ProseMirror data (content.ImageSources), which the sidecar parses from Markdown; unlike parseImages it also lists videos and data: links and repeats a src (CopyToAttachments copies each URL once); its caller TextHelper.replaceImagesWithAttachments is not ported yet (see documentCreator)
 ported  server/utils/{prefetchTags,readManifestFile}.{ts,tsx} pocketbase/internal/web/shell.go
 kept    server/utils/ProsemirrorHelper.ts           server/sidecar
 
