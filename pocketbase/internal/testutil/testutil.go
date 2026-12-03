@@ -63,6 +63,9 @@ func User(t testing.TB, app core.App, team *core.Record, email, role string) *co
 	return Save(t, app, "users", map[string]any{"name": email, "email": email, "teamId": team.Id, "role": role})
 }
 
+// unusedPasswordHash is shaped like a bcrypt hash; no password matches it.
+const unusedPasswordHash = "$2a$04$xPcp0n/JIBTr9CpGSojDieGMIqPmHtDJwKeo9WALOg2fjCGNbOkBm"
+
 // Session gives user an account, unless it has one, and returns a bearer token for its
 // workspace, as a sign-in would.
 func Session(t testing.TB, app core.App, user *core.Record) string {
@@ -75,7 +78,11 @@ func Session(t testing.TB, app core.App, user *core.Record) string {
 	if err != nil {
 		account = core.NewRecord(accounts)
 		account.SetEmail(user.GetString("email"))
-		account.SetRandomPassword()
+
+		// Accounts sign in through providers only, so the password is never
+		// checked: a stored hash spares a bcrypt round per user.
+		account.SetRaw(core.FieldNamePassword, &core.PasswordFieldValue{Hash: unusedPasswordHash})
+		account.RefreshTokenKey()
 		if err := app.Save(account); err != nil {
 			t.Fatal(err)
 		}

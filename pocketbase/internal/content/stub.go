@@ -35,6 +35,9 @@ type Stub struct {
 
 	// OnRestoreRevision, when set, runs first in each RestoreRevision.
 	OnRestoreRevision func(RevisionRestore)
+
+	// OnApplyUpdate, when set, runs first in each ApplyUpdate.
+	OnApplyUpdate func(Update)
 }
 
 type node struct {
@@ -318,6 +321,9 @@ func (s *Stub) NotionToProsemirror(_ context.Context, blocks any) (Data, error) 
 }
 
 func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
+	if s.OnApplyUpdate != nil {
+		s.OnApplyUpdate(u)
+	}
 	current := u.Text
 	if len(u.Content) > 0 {
 		current, _ = plainText(u.Content)
@@ -336,7 +342,8 @@ func (s *Stub) ApplyUpdate(ctx context.Context, u Update) (*Updated, error) {
 		text = joinParagraphs(u.Markdown, current)
 	case EditPatch:
 		if !strings.Contains(current, u.FindText) {
-			return nil, &Error{Status: 400, ID: "validation_error", Message: "findText not found"}
+			// The message of MarkdownEditHelper, which the sidecar answers with.
+			return nil, &Error{Status: 400, ID: "validation_error", Message: "The specified text was not found in the document"}
 		}
 		text = strings.Replace(current, u.FindText, u.Markdown, 1)
 	}
