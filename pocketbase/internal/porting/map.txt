@@ -39,8 +39,8 @@ partial server/models/{Document,Template}.ts        pocketbase/internal/document
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls # index, sort, url, hooks
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
-partial server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # all but the active scope, which comes with ShareSubscriptionNotificationsTask
-partial server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/shares/subscriptions.go # confirmUrl; unsubscribeUrl comes with ShareSubscriptionNotificationsTask
+ported  server/models/ShareSubscription.ts          pocketbase/internal/shares/subscriptions.go # the active scope is in notifications.go
+ported  server/models/helpers/ShareSubscriptionHelper.ts pocketbase/internal/urls/links.go # ShareSubscriptionToken and ShareSubscriptionURL (confirmUrl, unsubscribeUrl)
 partial server/models/Revision.ts                   pocketbase/internal/revisions # queries, createFromDocument and the soft delete
 partial server/models/Comment.ts                    pocketbase/internal/comments # reply validation, cascades to replies, silent resolve
 partial server/models/ApiKey.ts                     pocketbase/internal/auth/apikeys.go # hashing, scopes, lastActiveAt
@@ -138,8 +138,8 @@ ported  server/queues/tasks/FlattenDocumentStateTask.ts pocketbase/internal/coll
 todo    server/queues/processors/{BacklinksProcessor,CollectionsProcessor,DocumentArchivedProcessor,DocumentMovedProcessor}.ts # F4.3
 todo    server/queues/tasks/DetachDraftsFromCollectionTask.ts # F4.3
 todo    server/queues/processors/{User*Processor,AvatarProcessor,ApiKeyCleanupProcessor}.ts # F4.4
-todo    server/queues/tasks/ShareSubscriptionNotificationsTask.ts # F4.5: comes with the shares port
-partial server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask comes with the shares port
+ported  server/queues/tasks/ShareSubscriptionNotificationsTask.ts pocketbase/internal/shares/notifications.go
+ported  server/queues/processors/NotificationsProcessor.ts pocketbase/internal/notifications/tasks.go # ShareSubscriptionNotificationsTask is a revisions.create processor in shares/notifications.go
 ported  server/queues/tasks/RevisionCreatedNotificationsTask.ts pocketbase/internal/notifications/revision.go
 ported  server/queues/processors/DocumentSubscriptionProcessor.ts pocketbase/internal/notifications/tasks.go
 ported  server/queues/tasks/{DocumentPublished,DocumentAddUser,DocumentAddOwner,DocumentAddGroup,CollectionCreated,CollectionAddUser,CollectionAddOwner,GroupUser}NotificationsTask.ts pocketbase/internal/notifications/tasks.go

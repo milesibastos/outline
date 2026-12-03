@@ -144,6 +144,7 @@ func main() {
 	developer.Register(app, deps, os.Getenv("NODE_ENV"))
 	stars.Register(app, deps)
 	shares.Register(app, deps, shares.ConfigFromEnv())
+	shares.RegisterTasks(queue, deps.Auth)
 	teams.Register(app, deps)
 	accessrequests.Register(app, deps)
 	comments.Register(app, deps)

@@ -181,8 +181,8 @@ func (t *tasks) notifications(_ context.Context, app core.App, ev events.Event) 
 		}
 		task = groupUserTask
 	case "revisions.create":
-		// Node also schedules ShareSubscriptionNotificationsTask, which
-		// comes with the shares port.
+		// Node also schedules ShareSubscriptionNotificationsTask, which is
+		// a processor of revisions.create in internal/shares.
 		task = revisionCreatedTask
 	case "access_requests.create":
 		task = accessRequestTask
