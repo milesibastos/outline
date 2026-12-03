@@ -36,9 +36,13 @@
 //
 // Public share pages (server/routes/shares.ts) are in share.go: /s/...,
 // the legacy /share/... links, and a cloud-hosted share on its own domain.
+// The pages that the editor frames to embed GitLab snippets, GitHub gists,
+// Dropbox files and Pinterest boards (server/routes/embeds.ts) are in
+// embeds.go: /embeds/gitlab, /embeds/github, /embeds/dropbox and
+// /embeds/pinterest.
 //
-// Not ported yet: the embeds routes (/embeds/...), and the sessions cookie
-// that sends a cloud-hosted root domain to a signed-in workspace.
+// Not ported yet: the sessions cookie that sends a cloud-hosted root domain
+// to a signed-in workspace.
 package web
 
 import (

@@ -86,17 +86,42 @@ func (s *server) embed(e *core.RequestEvent) error {
 	if u == "" {
 		return api.InvalidRequestError("url is required")
 	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" && parsed.Opaque == "" {
+	// As WHATWG's parser does, ignore the C0 controls and spaces around the
+	// url and the tabs and newlines in it.
+	parsed, err := url.Parse(urlNewlines.Replace(strings.TrimFunc(u, func(r rune) bool { return r <= ' ' })))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" && parsed.Opaque == "" && hostSchemes[parsed.Scheme] {
 		return api.InvalidRequestError("Invalid URL provided")
 	}
-	host := strings.TrimSuffix(strings.ToLower(parsed.Host), ":443")
-	if parsed.Scheme == "https" {
-		if page, ok := embedProviders[e.Request.URL.Path](s, u, parsed, host); ok {
+	host := strings.TrimSuffix(asciiLower(parsed.Host), ":443")
+	build, ok := embedProviders[e.Request.URL.Path]
+	if ok && parsed.Scheme == "https" {
+		if page, ok := build(s, u, parsed, host); ok {
 			return s.writeEmbed(e, page)
 		}
 	}
 	return s.app(e)
+}
+
+// hostSchemes are the special schemes whose urls WHATWG's parser rejects
+// without a host. Other urls without one, such as file:///x, are valid and
+// fall through to the app.
+var hostSchemes = map[string]bool{"http": true, "https": true, "ws": true, "wss": true, "ftp": true}
+
+// urlNewlines removes the tabs and newlines that WHATWG's parser ignores
+// anywhere in a url.
+var urlNewlines = strings.NewReplacer("\t", "", "\n", "", "\r", "")
+
+// asciiLower lowercases the ASCII letters of s only, as WHATWG's parser does
+// before it maps the rest of a host. strings.ToLower would also fold
+// letters such as U+0130 to "i", so that a host the browser resolves
+// elsewhere would pass for a provider's.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 // embedPage is what an embed page varies in.

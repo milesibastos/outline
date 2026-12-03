@@ -63,7 +63,9 @@ const headingRemoved = "!\"#$%&'.()*+,/:;<=>?@[]\\^_`{|}~"
 
 // EscapeHTML is es-toolkit's escape, and the escape-html package: the five
 // characters that matter in HTML text and quoted attributes as entities.
-var EscapeHTML = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;").Replace
+func EscapeHTML(s string) string { return htmlEscaper.Replace(s) }
+
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
 
 //go:embed slugify_charmap.json
 var slugifyCharmapJSON []byte

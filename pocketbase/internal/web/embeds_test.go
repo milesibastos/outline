@@ -21,15 +21,15 @@ func TestEmbedScriptSources(t *testing.T) {
 			res := f.get("/embeds/" + tc.path + "?url=" + url.QueryEscape(tc.url))
 			expectStatus(t, res, http.StatusOK)
 			csp := res.Header().Get("Content-Security-Policy")
-			if !strings.Contains(csp, tc.source) || !strings.Contains(csp, "nonce-") {
-				t.Errorf("policy %q should allow %s with a nonce", csp, tc.source)
+			_, nonce, found := strings.Cut(csp, "'nonce-")
+			nonce, _, closed := strings.Cut(nonce, "'")
+			if !strings.Contains(csp, tc.source) || !found || !closed {
+				t.Fatalf("policy %q should allow %s with a nonce", csp, tc.source)
 			}
 			if got := res.Header().Get("X-Frame-Options"); got != "sameorigin" {
 				t.Errorf("X-Frame-Options = %q", got)
 			}
 			body := res.Body.String()
-			nonce := csp[strings.Index(csp, "'nonce-")+7:]
-			nonce = nonce[:strings.Index(nonce, "'")]
 			for _, want := range []string{tc.body, `<base target="_parent">`, `<script nonce="` + nonce + `">`, "frame-resized"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("page lacks %s", want)
@@ -67,7 +67,12 @@ func TestEmbedEscapesTheURL(t *testing.T) {
 
 func TestEmbedInvalidURL(t *testing.T) {
 	f := newFixture(t, map[string]string{})
-	for query, msg := range map[string]string{"": "Invalid URL provided", "?url=": "url is required", "?url=nope": "Invalid URL provided"} {
+	for query, msg := range map[string]string{
+		"":                 "Invalid URL provided",
+		"?url=":            "url is required",
+		"?url=nope":        "Invalid URL provided",
+		"?url=https%3A%2F": "Invalid URL provided",
+	} {
 		res := f.get("/embeds/gitlab" + query)
 		expectStatus(t, res, http.StatusBadRequest)
 		if !strings.Contains(res.Body.String(), msg) {
@@ -76,14 +81,29 @@ func TestEmbedInvalidURL(t *testing.T) {
 	}
 }
 
+// The url is parsed as Node's URL parses it: the whitespace around it is
+// ignored.
+func TestEmbedTrimsTheURL(t *testing.T) {
+	f := newFixture(t, map[string]string{})
+	res := f.get("/embeds/gitlab?url=" + url.QueryEscape(" https://gitlab.com/x\n"))
+	expectStatus(t, res, http.StatusOK)
+	if !strings.Contains(res.Body.String(), "frame-resized") {
+		t.Errorf("unexpected page %s", res.Body.String())
+	}
+}
+
 // A url of another provider, or not over https, is not embedded: the
-// request falls through to the app.
+// request falls through to the app. So does a url without a host that Node's
+// URL accepts, and a host that only Unicode case folding turns into the
+// provider's.
 func TestEmbedOtherProviders(t *testing.T) {
 	f := newFixture(t, map[string]string{})
 	for _, path := range []string{
 		"/embeds/gitlab?url=" + url.QueryEscape("https://gist.github.com/user/abc123"),
 		"/embeds/github?url=" + url.QueryEscape("http://gist.github.com/user/abc123"),
 		"/embeds/dropbox?url=" + url.QueryEscape("https://dropbox.com.evil.test/s/x"),
+		"/embeds/gitlab?url=" + url.QueryEscape("file:///etc/passwd"),
+		"/embeds/gitlab?url=" + url.QueryEscape("https://GİTLAB.com/x"),
 	} {
 		res := f.get(path)
 		if strings.Contains(res.Body.String(), "frame-resized") {
