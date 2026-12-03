@@ -25,6 +25,12 @@ func Find(app core.App, id string, withDeleted bool) (*core.Record, error) {
 	return records.FindByPk(app, documentsName, id, withDeleted)
 }
 
+// CommentCount is Document.commentCount: the comments of unresolved
+// threads. Resolving a thread resolves its replies too.
+func CommentCount(app core.App, documentID string) (int64, error) {
+	return app.CountRecords("comments", dbx.HashExp{"documentId": documentID, "deletedAt": "", "resolvedAt": ""})
+}
+
 // summaryOf is Document.getSummary for a document whose content is data:
 // its summary, or else the first line of its plain text with a version,
 // the second without one, as Outline does.

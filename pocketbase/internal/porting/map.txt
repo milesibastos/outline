@@ -35,7 +35,7 @@ kept    server/models/helpers/{ProsemirrorHelper,ProseMirrorHelper,MarkdownEditH
 partial server/models/helpers/DocumentHelper.tsx    server/sidecar/content.ts pocketbase/internal/content pocketbase/internal/revisions/threshold.go # conversions the sidecar serves to Go; isChangeOverThreshold; parseDocumentIds is content.DocumentIDs; the toJSON options of public shares are content.Public
 partial server/models/helpers/{NotificationSettingsHelper,SubscriptionHelper}.ts pocketbase/internal/urls/links.go # email link tokens and URLs
 partial server/models/helpers/NotificationHelper.ts  pocketbase/internal/notifications/recipients.go pocketbase/internal/notifications/comments.go # recipients of the notification tasks
-partial server/models/{Document,Template}.ts        pocketbase/internal/documents # scopes, hooks, paths, publish/archive/move behavior
+partial server/models/{Document,Template}.ts        pocketbase/internal/documents pocketbase/internal/policy/access.go pocketbase/internal/policy/members.go # scopes, hooks, paths, publish/archive/move behavior; accessibleWhere, membershipWhere and membershipUserIds are in policy, findAllParentDocumentIds is in shares/info.go, tasks is present.Tasks; Document.test.ts is ported
 partial server/models/Collection.ts                 pocketbase/internal/collections pocketbase/internal/urls pocketbase/internal/documents/structure.go # index, sort, url, hooks; documentStructure is internal/documents; Collection.test.ts is model_node_test.go and documents/collection_structure_internal_test.go; getDocumentParents is unused in Node
 partial server/models/{Star,Pin,Reaction}.ts        pocketbase/internal/repo # hooks and audit events
 partial server/models/Share.ts                      pocketbase/internal/shares pocketbase/internal/auth/share_url.go # canonicalUrl, isExpired, urlId uniqueness and revoke; the custom domain check (checkDomain) waits for share domains
@@ -108,7 +108,7 @@ ported  server/utils/{slugify,url}.ts               pocketbase/internal/urls poc
 ported  server/utils/removeIndexCollision.ts        pocketbase/internal/collections
 ported  server/utils/parseAttachmentIds.ts          pocketbase/internal/content
 ported  server/utils/csrf.ts                        pocketbase/internal/api/csrf.go # clearCSRFCookie is ClearCSRFCookie, on sign-in and sign-out
-ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go
+ported  server/utils/embeds.ts                      pocketbase/internal/links/embeds.go pocketbase/internal/documents/edit.go # checkEmbeddability for urls.checkEmbed; convertBareUrlsToEmbedMarkdown is ConvertBareEmbedURLs, run by documents.create
 ported  server/utils/RateLimiter.ts                 pocketbase/internal/api/ratelimit.go pocketbase/internal/auth/ratelimit.go # counts are kept in memory; the router matches paths exactly, so normalizePath has no port
 ported  server/utils/indexing.ts                    pocketbase/internal/collections pocketbase/internal/repo/star_index.go # collectionIndexing, starIndexing
 ported  server/utils/{fetch.ts,requestFilteringAgent/**} pocketbase/internal/fetch # SSRF-safe client for user supplied URLs
@@ -272,7 +272,7 @@ ported  server/routes/api/auth/**                   pocketbase/internal/auth/aut
 ported  server/routes/api/apiKeys/**                pocketbase/internal/auth/apikeys.go
 ported  server/routes/api/attachments/**            pocketbase/internal/files
 ported  server/routes/api/collections/**            pocketbase/internal/collections # collections.test.ts is the *_node_test.go files
-partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not convert bare embed URLs to links yet (convertBareUrlsToEmbedMarkdown)
+partial server/routes/api/documents/**              pocketbase/internal/documents # documents.create does not copy images in the text to attachments yet (TextHelper.replaceImagesWithAttachments; files.CopyToAttachments can do it; skip it under documents.WithTextAsSent, as the MCP tool and the onboarding guides do)
 ported  server/routes/api/templates/**              pocketbase/internal/documents/templates.go
 ported  server/routes/api/{users,userMemberships}/** pocketbase/internal/users # users.list matches names and emails ignoring case and accents with api.UnaccentContains; the development-only sign-in link log is not ported
 ported  server/routes/api/{groups,groupMemberships}/** pocketbase/internal/groups

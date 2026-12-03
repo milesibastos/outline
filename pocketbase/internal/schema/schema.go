@@ -19,3 +19,14 @@ func FieldName(column string) string {
 	}
 	return column
 }
+
+// ColumnName returns the name of the Outline column that a PocketBase field
+// holds, undoing FieldName.
+func ColumnName(field string) string {
+	for column, renamed := range renamedColumns {
+		if renamed == field {
+			return column
+		}
+	}
+	return field
+}
