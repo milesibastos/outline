@@ -73,7 +73,7 @@ func TestRewriteInternalLinks(t *testing.T) {
 		{"rewrites a link carrying a title, keeping the title", `see [other](./other.md "The other one")`,
 			map[string]string{"Collection/other.md": "doc-5"}, `see [other](<<doc-5>> "The other one")`},
 	} {
-		if got := rewriteInternalLinks(c.markdown, "Collection/parent.md", c.docMap); got != c.want {
+		if got := rewriteInternalLinks(c.markdown, "Collection/parent.md", c.docMap, nil); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -82,7 +82,7 @@ func TestRewriteInternalLinks(t *testing.T) {
 // Beyond the Node tests: the folder of a linking document may hold a "%".
 func TestRewriteInternalLinksKeepsThePercentOfTheDocumentPath(t *testing.T) {
 	docMap := map[string]string{"50%25 off/other.md": "doc-1"}
-	if got := rewriteInternalLinks("see [other](./other.md)", "50%25 off/parent.md", docMap); got != "see [other](<<doc-1>>)" {
+	if got := rewriteInternalLinks("see [other](./other.md)", "50%25 off/parent.md", docMap, nil); got != "see [other](<<doc-1>>)" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -96,7 +96,7 @@ func TestRewriteMarkdownReplacesOnlyItsOwnPlaceholders(t *testing.T) {
 		MarkdownText:  code + "\n\n[b](./b.md \"B\") ![pic](./attachments/pic.png) a << [c](<<x>>)",
 		AttachmentMap: []manifestItem{{ID: "att-1", PathInZip: "C/attachments/pic.png"}},
 	}
-	got := rewriteMarkdown(item, map[string]string{"C/b.md": "doc-b"})
+	got := markdownHooks{}.pages(nil, map[string]string{"C/b.md": "doc-b"}).rewriteMarkdown(item)
 	if !strings.HasPrefix(got, code) {
 		t.Fatalf("the code changed: %q", got)
 	}

@@ -26,7 +26,7 @@ func TestSidecarClient(t *testing.T) {
 			// The file arrives base64 encoded.
 			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": in["data"]})
 		case "/documents.convert":
-			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": fmt.Sprint(in["extractTitle"], " ", in["data"])})
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": map[string]any{"type": "doc"}, "title": in["fileName"], "icon": fmt.Sprint(in["extractTitle"], " ", in["transform"], " ", in["data"])})
 		case "/documents.serializeImport":
 			_ = json.NewEncoder(w).Encode(map[string]any{"text": in["title"], "state": "c3RhdGU="})
 		case "/documents.applyUpdate":
@@ -50,10 +50,13 @@ func TestSidecarClient(t *testing.T) {
 	if err != nil || converted.Title != "a.md" || converted.Icon != "aGk=" || string(converted.Content) != `{"type":"doc"}` {
 		t.Fatalf("%+v %v", converted, err)
 	}
-	for _, extract := range []bool{true, false} {
-		doc, err := s.ConvertDocument(context.Background(), ImportFile{Data: []byte("hi"), FileName: "b.md", MimeType: "text/markdown"}, extract)
-		if err != nil || doc.Title != "b.md" || doc.Icon != fmt.Sprint(extract, " aGk=") {
-			t.Fatalf("%+v %v", doc, err)
+	for opts, want := range map[ConvertOptions]string{
+		{ExtractTitle: true}:                     "true <nil> aGk=",
+		{ExtractTitle: false, Transform: "slab"}: "false slab aGk=",
+	} {
+		doc, err := s.ConvertDocument(context.Background(), ImportFile{Data: []byte("hi"), FileName: "b.md", MimeType: "text/markdown"}, opts)
+		if err != nil || doc.Title != "b.md" || doc.Icon != want {
+			t.Fatalf("%+v: %+v %v", opts, doc, err)
 		}
 	}
 	serialized, err := s.SerializeImport(context.Background(), converted.Content, "Title")

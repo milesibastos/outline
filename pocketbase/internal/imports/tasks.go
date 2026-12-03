@@ -196,7 +196,7 @@ func RegisterTasks(app core.App, q *jobs.Queue, deps service.Deps, plugins ...*I
 }
 
 // importers are the importers of every service that has one.
-var importers = []*Importer{jsonImporter, mdImporter, okfImporter}
+var importers = []*Importer{jsonImporter, mdImporter, okfImporter, slabImporter}
 
 func (r *runner) register(q *jobs.Queue) {
 	q.ProcessorWith(r.im.Processor, []string{"imports.create", "imports.processed", "imports.delete"}, jobs.ProcessorOptions{

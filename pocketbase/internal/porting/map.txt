@@ -352,8 +352,8 @@ ported  plugins/gitlab/server/**                    pocketbase/internal/gitlab p
 ported  plugins/gitea/server/**                     pocketbase/internal/gitea
 ported  plugins/linear/server/**                    pocketbase/internal/linear pocketbase/internal/web/env.go # LINEAR_CLIENT_ID is also public in window.env; the mention provider is the editor's, in the sidecar
 ported  plugins/figma/server/**                     pocketbase/internal/figma pocketbase/internal/web/env.go # FIGMA_CLIENT_ID is also public in window.env
-todo    plugins/{diagrams,slab}/server/** # F7.3
-partial plugins/slab/server/index.ts                pocketbase/internal/imports # the Hook.ImportSchema bodies of imports.create; the processors and tasks are F2.11
+todo    plugins/diagrams/server/**                  # F7.3
+ported  plugins/slab/server/**                      pocketbase/internal/imports/slab.go server/sidecar/slab.ts # convertSlabFileLinks runs in the sidecar as the slab transform of documents.convert, copied without the task's database imports
 ported  plugins/notion/server/**                    pocketbase/internal/notion pocketbase/internal/imports/notion.go pocketbase/internal/web/env.go # client and notion.callback in internal/notion, the importer with the others; NOTION_CLIENT_ID is also public in window.env
 kept    plugins/notion/server/utils/NotionConverter.ts server/sidecar/Api.ts # the sidecar serves it as notion.toProsemirror
 ported  plugins/iframely/server/**                  pocketbase/internal/iframely

@@ -26,6 +26,9 @@ type Stub struct {
 	// ImportContent, when set, is the content ConvertImport returns.
 	ImportContent Data
 
+	// Converted are the options of each ConvertDocument.
+	Converted []ConvertOptions
+
 	// ReloadError, when set, is what Reload fails with, after recording
 	// the reload.
 	ReloadError error
@@ -151,16 +154,18 @@ func (s *Stub) ConvertImport(ctx context.Context, f ImportFile) (*ConvertedImpor
 }
 
 // ConvertDocument reads the file as markdown, as ConvertImport does, but
-// with no title unless the first line is a heading and extractTitle is set.
+// with no title unless the first line is a heading and ExtractTitle is set.
+// It records the options and applies no Transform.
 // Mention markdown, @[label](mention://<id>/document/<modelId>), becomes a
 // mention node and image markdown an image node, so that importers' links
 // and files can be followed.
-func (s *Stub) ConvertDocument(_ context.Context, f ImportFile, extractTitle bool) (*ConvertedImport, error) {
+func (s *Stub) ConvertDocument(_ context.Context, f ImportFile, opts ConvertOptions) (*ConvertedImport, error) {
+	s.Converted = append(s.Converted, opts)
 	if s.ImportError != nil {
 		return nil, s.ImportError
 	}
 	text, title := string(f.Data), ""
-	if extractTitle {
+	if opts.ExtractTitle {
 		if heading, rest, ok := cutHeading(text); ok {
 			title, text = heading, rest
 		}

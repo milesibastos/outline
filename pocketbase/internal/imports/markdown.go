@@ -24,23 +24,46 @@ import (
 )
 
 // markdownImporter is the Markdown importer of a service, whose processor
-// and task have the names.
-func markdownImporter(service, processor, task string) *Importer {
+// and task have the names, with the task's hooks.
+func markdownImporter(service, processor, task string, hooks markdownHooks) *Importer {
 	return &Importer{
 		Service:          service,
 		Processor:        processor,
 		Task:             task,
 		UploadPerPage:    true,
 		TasksInput:       archiveTasksInput("Markdown"),
-		ProcessBootstrap: markdownBootstrap,
-		ProcessPage:      markdownPage,
+		ProcessBootstrap: hooks.bootstrap,
+		ProcessPage:      hooks.page,
 		Finish:           archiveFinish("Markdown"),
 	}
 }
 
+// markdownHooks are the methods of MarkdownAPIImportTask that the importers
+// of other sources override. The zero value is the Markdown importer's.
+type markdownHooks struct {
+	// keepHeading is the reverse of shouldExtractTitleFromHeading: a
+	// leading heading stays in the body, and the file name is the title.
+	keepHeading bool
+
+	// rootNodes is resolveCollectionRootNodes: the nodes of the archive's
+	// top level that are imported as collections.
+	rootNodes func(topLevel []*zipNode) []*zipNode
+
+	// linkResolver gives a page's resolveLinkedDocument: the external id of
+	// the document that a link to no file of the archive points at.
+	linkResolver func(docMap map[string]string) linkResolver
+
+	// transform is transformDocument, as a ConvertOptions.Transform.
+	transform string
+}
+
+// linkResolver resolves the destination and label of a link to the
+// external id of a document of the import.
+type linkResolver func(href, label string) (string, bool)
+
 var (
-	mdImporter  = markdownImporter("markdown", "MarkdownImportsProcessor", "MarkdownAPIImportTask")
-	okfImporter = markdownImporter("okf", "OKFImportsProcessor", "OKFAPIImportTask")
+	mdImporter  = markdownImporter("markdown", "MarkdownImportsProcessor", "MarkdownAPIImportTask", markdownHooks{})
+	okfImporter = markdownImporter("okf", "OKFImportsProcessor", "OKFAPIImportTask", markdownHooks{})
 )
 
 const (
@@ -103,11 +126,11 @@ type discoveredRoot struct {
 	children    []*discoveredDoc
 }
 
-// markdownBootstrap is MarkdownAPIImportTask.processBootstrap: the folders
+// bootstrap is MarkdownAPIImportTask.processBootstrap: the folders
 // at the top of the zip become the import's root nodes, its other files
 // attachments, and the markdown files documents, which tasks read a depth
 // at a time.
-func markdownBootstrap(ctx context.Context, run *Run) (*Processed, error) {
+func (h markdownHooks) bootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	scratch, err := scratchOf[markdownScratch](run.Import)
 	if err != nil {
 		return nil, err
@@ -135,11 +158,15 @@ func markdownBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(tree.Children) == 0 {
+	topLevel := tree.Children
+	if h.rootNodes != nil {
+		topLevel = h.rootNodes(topLevel)
+	}
+	if len(topLevel) == 0 {
 		return nil, importError("Could not find valid content in zip file")
 	}
 	hasDestination := run.Import.GetString("outlineCollectionId") != "" || run.Import.GetString("documentId") != ""
-	roots := d.discoverRoots(tree.Children, hasDestination)
+	roots := d.discoverRoots(topLevel, hasDestination)
 	docMap := documentPaths(roots)
 
 	// The import's root nodes are its placeholder, which a retried
@@ -163,7 +190,7 @@ func markdownBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 	if err := run.Items(&items); err != nil {
 		return nil, err
 	}
-	attachments := newAttachmentIndex(d.manifest)
+	attachments, pages := newAttachmentIndex(d.manifest), h.pages(run, docMap)
 	out := &Processed{Input: []json.RawMessage{mustJSON(items[0])}}
 	for _, r := range roots {
 		item := markdownPageItem{TaskItem: TaskItem{ExternalID: r.id}, Title: r.title, Path: r.title}
@@ -173,7 +200,7 @@ func markdownBootstrap(ctx context.Context, run *Run) (*Processed, error) {
 		}
 		item.AttachmentMap = attachments.referencedBy(item.MarkdownText)
 		out.Input = append(out.Input, mustJSON(item))
-		page, err := convertMarkdownPage(ctx, run, item, docMap)
+		page, err := pages.convert(ctx, item)
 		if err != nil {
 			return nil, err
 		}
@@ -294,9 +321,9 @@ func pageTree(d *discoveredDoc, attachments attachmentIndex) markdownPageTree {
 	return item
 }
 
-// markdownPage is MarkdownAPIImportTask.processPage: each file of the task
+// page is MarkdownAPIImportTask.processPage: each file of the task
 // is converted, and its children are the next tasks.
-func markdownPage(ctx context.Context, run *Run) (*Processed, error) {
+func (h markdownHooks) page(ctx context.Context, run *Run) (*Processed, error) {
 	// Pages only need the document paths, not the manifest.
 	scratch, err := scratchOf[struct {
 		DocMap map[string]string `json:"docMap"`
@@ -308,9 +335,9 @@ func markdownPage(ctx context.Context, run *Run) (*Processed, error) {
 	if err := run.Items(&items); err != nil {
 		return nil, err
 	}
-	out := &Processed{}
+	out, pages := &Processed{}, h.pages(run, scratch.DocMap)
 	for _, item := range items {
-		page, err := convertMarkdownPage(ctx, run, item, scratch.DocMap)
+		page, err := pages.convert(ctx, item)
 		if err != nil {
 			return nil, err
 		}
@@ -320,18 +347,35 @@ func markdownPage(ctx context.Context, run *Run) (*Processed, error) {
 	return out, nil
 }
 
-// convertMarkdownPage is convertPage: the page's markdown, with its links
-// rewritten, as a document. A page without markdown is empty.
-func convertMarkdownPage(ctx context.Context, run *Run, item markdownPageItem, docMap map[string]string) (Output, error) {
+// pageConverter converts the pages of a task, whose links point at the
+// documents of docMap.
+type pageConverter struct {
+	markdownHooks
+	run     *Run
+	docMap  map[string]string
+	resolve linkResolver
+}
+
+func (h markdownHooks) pages(run *Run, docMap map[string]string) *pageConverter {
+	c := &pageConverter{markdownHooks: h, run: run, docMap: docMap}
+	if h.linkResolver != nil {
+		c.resolve = h.linkResolver(docMap)
+	}
+	return c
+}
+
+// convert is convertPage: the page's markdown, with its links rewritten,
+// as a document. A page without markdown is empty.
+func (c *pageConverter) convert(ctx context.Context, item markdownPageItem) (Output, error) {
 	out := Output{ExternalID: item.ExternalID, Title: truncateWithEllipsis(item.Title, maxTitleLength), Content: content.Empty}
 	if item.MarkdownText == "" {
 		return out, nil
 	}
-	converted, err := run.Deps.Content.ConvertDocument(ctx, content.ImportFile{
-		Data:     []byte(rewriteMarkdown(item, docMap)),
+	converted, err := c.run.Deps.Content.ConvertDocument(ctx, content.ImportFile{
+		Data:     []byte(c.rewriteMarkdown(item)),
 		FileName: path.Base(item.Path),
 		MimeType: "text/markdown",
-	}, true)
+	}, content.ConvertOptions{ExtractTitle: !c.keepHeading, Transform: c.transform})
 	if err != nil {
 		return Output{}, err
 	}
@@ -356,8 +400,8 @@ var (
 // files of the archive become mentions of their documents, and paths of
 // its attachments their redirect URLs. Only the placeholders this page's
 // rewrites made are replaced, so that text such as "a << b >> c" is kept.
-func rewriteMarkdown(item markdownPageItem, docMap map[string]string) string {
-	text, linked := linkDocuments(item.MarkdownText, item.Path, docMap)
+func (c *pageConverter) rewriteMarkdown(item markdownPageItem) string {
+	text, linked := linkDocuments(item.MarkdownText, item.Path, c.docMap, c.resolve)
 	text = replaceSubmatches(placeholderLink, text, func(sub []string) string {
 		if !linked[sub[2]] {
 			return sub[0]
@@ -568,24 +612,26 @@ var (
 
 // rewriteInternalLinks is rewriteInternalLinks: links to markdown files of
 // the archive, relative to the file at documentPath, become "<<id>>"
-// placeholders of their documents.
-func rewriteInternalLinks(markdown, documentPath string, docMap map[string]string) string {
-	text, _ := linkDocuments(markdown, documentPath, docMap)
+// placeholders of their documents. resolve, when given, resolves the other
+// links.
+func rewriteInternalLinks(markdown, documentPath string, docMap map[string]string, resolve linkResolver) string {
+	text, _ := linkDocuments(markdown, documentPath, docMap, resolve)
 	return text
 }
 
 // linkDocuments is rewriteInternalLinks, which also returns the ids of the
 // documents it linked. Only the links are decoded: documentPath is a path
 // of the zip, as the keys of docMap are, so a "%" in it is kept.
-func linkDocuments(markdown, documentPath string, docMap map[string]string) (string, map[string]bool) {
+func linkDocuments(markdown, documentPath string, docMap map[string]string, resolve linkResolver) (string, map[string]bool) {
 	base := strings.ReplaceAll(path.Dir(documentPath), "%", "%25")
 	linked := map[string]bool{}
-	text := replaceMarkdownLinks(markdown, func(href, _ string) (string, bool) {
+	text := replaceMarkdownLinks(markdown, func(href, label string) (string, bool) {
 		target, err := urls.DecodeURI(path.Clean(base + "/" + href))
-		if err != nil {
-			return "", false
-		}
 		id, ok := docMap[target]
+		ok = ok && err == nil
+		if !ok && resolve != nil {
+			id, ok = resolve(href, label)
+		}
 		if !ok {
 			return "", false
 		}

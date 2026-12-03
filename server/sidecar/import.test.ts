@@ -303,13 +303,11 @@ echo $bar</code></pre></div>
 });
 
 describe("convertDocument", () => {
-  const markdown = (text: string, extractTitle = true) =>
-    convertDocument(
-      Buffer.from(text),
-      "Page.md",
-      "text/markdown",
-      extractTitle
-    );
+  const markdown = (text: string, extractTitle = true, transform?: string) =>
+    convertDocument(Buffer.from(text), "Page.md", "text/markdown", {
+      extractTitle,
+      transform,
+    });
 
   it("lifts a leading heading out as the title", async () => {
     const response = await markdown("# Parent\n\nParent body");
@@ -336,5 +334,19 @@ describe("convertDocument", () => {
     const json = JSON.stringify(response.content);
     expect(json).toContain('"type":"mention"');
     expect(json).toContain("9b4a51d2-8a4e-4e65-8a3c-0c6f86f0d0a1");
+  });
+
+  it("applies the Slab transform to file links", async () => {
+    const file =
+      "https://slabstatic.com/prod/uploads/8807b6f8/posts/files/AbC123.pdf?jwt=signed";
+    const response = await markdown(
+      `Intro\n\n[Quarterly report.pdf](${file})`,
+      false,
+      "slab"
+    );
+    expect(response.content.content?.[1]).toMatchObject({
+      type: "attachment",
+      attrs: { href: file, title: "Quarterly report.pdf" },
+    });
   });
 });
