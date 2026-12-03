@@ -24,10 +24,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // UserAgent is the Node server's chromeUserAgent, a browser user agent that
@@ -87,7 +88,7 @@ func CheckURL(ctx context.Context, raw string, cloudHosted bool) error {
 		return err
 	}
 	host := u.Hostname()
-	f := &filter{allow: parsePrefixes(splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))), resolver: net.DefaultResolver}
+	f := &filter{allow: parsePrefixes(splitList(env.Get("ALLOWED_PRIVATE_IP_ADDRESSES"))), resolver: net.DefaultResolver}
 	err = f.checkHost(ctx, host)
 	var blocked *BlockedAddressError
 	switch {
@@ -112,7 +113,7 @@ func CheckURL(ctx context.Context, raw string, cloudHosted bool) error {
 // outlineUserAgent ("Outline-", which Node follows with a version when set).
 func NewClient(opts Options) *http.Client {
 	if opts.AllowIPAddressList == nil {
-		opts.AllowIPAddressList = splitList(os.Getenv("ALLOWED_PRIVATE_IP_ADDRESSES"))
+		opts.AllowIPAddressList = splitList(env.Get("ALLOWED_PRIVATE_IP_ADDRESSES"))
 	}
 	if opts.MaxRedirects <= 0 {
 		opts.MaxRedirects = 20

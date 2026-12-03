@@ -10,12 +10,12 @@
 package mail
 
 import (
-	"net/mail"
-	"os"
+	"fmt"
 	"strconv"
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 )
 
@@ -29,7 +29,7 @@ func Register(app core.App, q *jobs.Queue) {
 	}
 	app.Store().Set(storeKey, New(cfg, q))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		if err := ConfigureFromEnv(se.App, os.Getenv); err != nil {
+		if err := ConfigureFromEnv(se.App, env.Get); err != nil {
 			return err
 		}
 		return se.Next()
@@ -38,8 +38,17 @@ func Register(app core.App, q *jobs.Queue) {
 
 // ConfigureFromEnv saves SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD,
 // SMTP_SECURE, SMTP_NAME and SMTP_FROM_EMAIL on PocketBase's mail settings.
-// Without SMTP_HOST the settings are left as they are.
+// Without SMTP_HOST the settings are left as they are. An invalid
+// SMTP_REPLY_EMAIL is an error either way.
 func ConfigureFromEnv(app core.App, getenv func(string) string) error {
+	// Outline's env validation refuses to start with an invalid reply-to.
+	// Emails use it whenever SMTP is set up, in the dashboard too.
+	if replyTo := getenv("SMTP_REPLY_EMAIL"); replyTo != "" {
+		if _, err := ParseMailbox(replyTo); err != nil {
+			return fmt.Errorf("SMTP_REPLY_EMAIL: %w", err)
+		}
+	}
+
 	host := getenv("SMTP_HOST")
 	if host == "" {
 		if getenv("SMTP_SERVICE") != "" {
@@ -73,9 +82,9 @@ func ConfigureFromEnv(app core.App, getenv func(string) string) error {
 		meta.SenderName = name
 	}
 	if from := getenv("SMTP_FROM_EMAIL"); from != "" {
-		address, err := mail.ParseAddress(from)
+		address, err := ParseMailbox(from)
 		if err != nil {
-			return err
+			return fmt.Errorf("SMTP_FROM_EMAIL: %w", err)
 		}
 		meta.SenderAddress = address.Address
 		if address.Name != "" {

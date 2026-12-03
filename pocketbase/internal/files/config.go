@@ -2,12 +2,12 @@ package files
 
 import (
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // Config holds the settings of Outline's file storage. ConfigFromEnv reads
@@ -76,21 +76,21 @@ type Config struct {
 // ConfigFromEnv builds a Config from Outline's environment variables, with
 // the same defaults and fallbacks as server/env.ts.
 func ConfigFromEnv() Config {
-	prefix, ok := os.LookupEnv("FILE_STORAGE_PREFIX")
+	prefix, ok := env.Lookup("FILE_STORAGE_PREFIX")
 	if !ok {
 		prefix = "outline"
 	}
 	// The import limits fall back to FILE_STORAGE_UPLOAD_MAX_SIZE but not to
 	// AWS_S3_UPLOAD_MAX_SIZE, as in server/env.ts.
 	c := Config{
-		SecretKey:              os.Getenv("SECRET_KEY"),
-		URL:                    strings.TrimRight(os.Getenv("URL"), "/"),
+		SecretKey:              env.Get("SECRET_KEY"),
+		URL:                    strings.TrimRight(env.Get("URL"), "/"),
 		KeyPrefix:              prefix,
 		UploadMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_UPLOAD_MAX_SIZE", "AWS_S3_UPLOAD_MAX_SIZE"),
 		ImportMaxSize:          firstInt(defaultMaxSize, "FILE_STORAGE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		WorkspaceImportMaxSize: firstInt(defaultMaxSize, "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE", "MAXIMUM_IMPORT_SIZE", "FILE_STORAGE_UPLOAD_MAX_SIZE"),
 		ExportMaxSize:          firstInt(0, "MAXIMUM_EXPORT_SIZE"),
-		DefaultACL:             os.Getenv("AWS_S3_ACL"),
+		DefaultACL:             env.Get("AWS_S3_ACL"),
 		RequestTimeout:         time.Duration(firstInt(0, "REQUEST_TIMEOUT")) * time.Millisecond,
 		ImportTimeout:          time.Duration(firstInt(0, "FILE_STORAGE_IMPORT_TIMEOUT")) * time.Millisecond,
 		Auth:                   auth.ConfigFromEnv(),
@@ -145,7 +145,7 @@ func (c Config) maxFileSize() int64 {
 
 func firstInt(fallback int64, names ...string) int64 {
 	for _, name := range names {
-		if v, err := strconv.ParseInt(os.Getenv(name), 10, 64); err == nil {
+		if v, err := strconv.ParseInt(env.Get(name), 10, 64); err == nil {
 			return v
 		}
 	}
