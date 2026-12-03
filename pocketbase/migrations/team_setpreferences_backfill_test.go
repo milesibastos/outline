@@ -8,25 +8,17 @@ import (
 
 func TestTeamSetPreferencesBackfill(t *testing.T) {
 	app := newApp(t)
-	created := "2024-01-01 00:00:00.000Z"
+	revertFrom(t, app, "1764820000_team_setpreferences_backfill.go")
+
 	signIn := save(t, app, "teams", map[string]any{"name": "First sign-in"})
 	withPrefs := save(t, app, "teams", map[string]any{"name": "Other prefs", "preferences": map[string]any{"emailDisplay": "none"}})
 	imported := save(t, app, "teams", map[string]any{
-		"name": "Imported", "lastActiveAt": created,
+		"name": "Imported", "lastActiveAt": "2024-01-01 00:00:00.000Z",
 		"preferences": map[string]any{"membersCanInvite": false},
 	})
 	optedOut := save(t, app, "teams", map[string]any{"name": "Opted out", "preferences": map[string]any{"membersCanInvite": false}})
 
-	var up func(core.App) error
-	for _, mig := range core.AppMigrations.Items() {
-		if mig.File == "1764820000_team_setpreferences_backfill.go" {
-			up = mig.Up
-		}
-	}
-	if up == nil {
-		t.Fatal("migration not registered")
-	}
-	if err := up(app); err != nil {
+	if _, err := core.NewMigrationsRunner(app, core.AppMigrations).Up(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -41,14 +33,13 @@ func TestTeamSetPreferencesBackfill(t *testing.T) {
 		return prefs, fresh
 	}
 
+	// Teams with neither value get both, and keep their other preferences.
 	for _, r := range []*core.Record{signIn, withPrefs} {
 		prefs, fresh := reload(r)
-		if prefs["membersCanInvite"] != true || !fresh.GetDateTime("lastActiveAt").Equal(fresh.GetDateTime("createdAt")) {
+		if prefs["membersCanInvite"] != true || !fresh.GetDateTime("lastActiveAt").Equal(fresh.GetDateTime("createdAt")) ||
+			(r == withPrefs && prefs["emailDisplay"] != "none") {
 			t.Errorf("%s: preferences %v, lastActiveAt %v", r.GetString("name"), prefs, fresh.GetDateTime("lastActiveAt"))
 		}
-	}
-	if prefs, _ := reload(withPrefs); prefs["emailDisplay"] != "none" {
-		t.Errorf("other preferences lost: %v", prefs)
 	}
 
 	// Teams that have the key or a lastActiveAt keep their values.
