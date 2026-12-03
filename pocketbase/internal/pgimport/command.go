@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
 
@@ -30,7 +30,7 @@ or at least expect changes made during the import to be left out.`,
 			// Read here rather than as the flag's default, which --help
 			// would print, password included.
 			if opts.DSN == "" {
-				opts.DSN = os.Getenv("DATABASE_URL")
+				opts.DSN = env.Get("DATABASE_URL")
 			}
 			if opts.DSN == "" {
 				return errors.New("set --dsn or DATABASE_URL")

@@ -23,7 +23,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -34,6 +33,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // Config holds the deployment settings sign-in depends on.
@@ -64,11 +64,11 @@ type Config struct {
 // ConfigFromEnv reads Config from the Node server's environment variables.
 func ConfigFromEnv() Config {
 	return Config{
-		URL:             strings.TrimRight(os.Getenv("URL"), "/"),
-		CloudHosted:     os.Getenv("DEPLOYMENT") == "hosted",
-		AppName:         os.Getenv("APP_NAME"),
-		DefaultLanguage: os.Getenv("DEFAULT_LANGUAGE"),
-		SecretKey:       os.Getenv("SECRET_KEY"),
+		URL:             strings.TrimRight(env.Get("URL"), "/"),
+		CloudHosted:     env.Get("DEPLOYMENT") == "hosted",
+		AppName:         env.Get("APP_NAME"),
+		DefaultLanguage: env.Get("DEFAULT_LANGUAGE"),
+		SecretKey:       env.Get("SECRET_KEY"),
 	}
 }
 
@@ -99,6 +99,8 @@ func Register(app core.App, cfg Config, q Queue) {
 	h := &handlers{cfg: cfg, queue: q}
 
 	RegisterAccountCleanup(app)
+	app.OnRecordCreate("user_authentications").BindFunc(touchValidated)
+	app.OnRecordUpdate("user_authentications").BindFunc(touchValidated)
 
 	// PocketBase's own OAuth2 sign-in would link identities and create
 	// accounts outside Outline's rules, so it stays closed even if the
@@ -108,13 +110,13 @@ func Register(app core.App, cfg Config, q Queue) {
 	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		if err := ConfigureProviders(se.App, ProvidersFromEnv(os.Getenv)); err != nil {
+		if err := ConfigureProviders(se.App, ProvidersFromEnv(env.Get)); err != nil {
 			return err
 		}
 		if cfg.SecretKey == "" {
 			se.App.Logger().Warn("SECRET_KEY is not set: signing out and changing API keys with a session cookie will fail the CSRF check")
 		}
-		if os.Getenv("OIDC_ISSUER_URL") != "" && os.Getenv("OIDC_AUTH_URI") == "" {
+		if env.Get("OIDC_ISSUER_URL") != "" && env.Get("OIDC_AUTH_URI") == "" {
 			se.App.Logger().Warn("OIDC_ISSUER_URL discovery is not supported yet; set OIDC_AUTH_URI, OIDC_TOKEN_URI and OIDC_USERINFO_URI to enable OIDC sign-in")
 		}
 		if cfg.SecretKey == "" {
@@ -309,7 +311,7 @@ func (h *handlers) callback(e *core.RequestEvent, name string) error {
 // is refused (UserForToken), so the hook gets the request on the workspace's
 // own host.
 func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
-	token, err := NewSessionToken(result.Account, result.Team.Id)
+	token, err := NewSessionToken(result.Account, result.Team.Id, "")
 	if err != nil {
 		return err
 	}
@@ -330,7 +332,7 @@ func (h *handlers) welcome(e *core.RequestEvent, result *Result) error {
 // startSession sets the session cookie for the account in the workspace and
 // sends the browser to the workspace. service names the sign-in method.
 func (h *handlers) startSession(e *core.RequestEvent, account, team *core.Record, service string) error {
-	sessionToken, err := NewSessionToken(account, team.Id)
+	sessionToken, err := NewSessionToken(account, team.Id, service)
 	if err != nil {
 		return err
 	}

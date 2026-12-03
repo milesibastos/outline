@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -12,6 +11,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 )
 
 // PopularityConfig tunes UpdateDocumentsPopularityScoreTask, from the
@@ -35,13 +36,13 @@ type PopularityConfig struct {
 // hour are ignored, as Outline's env validation rejects NaN and infinities.
 func PopularityConfigFromEnv() PopularityConfig {
 	cfg := PopularityConfig{Gravity: 0.7, ThresholdWeeks: 2, IntervalHours: defaultPopularityIntervalHours}
-	if v, err := strconv.ParseFloat(os.Getenv("POPULARITY_GRAVITY"), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+	if v, err := strconv.ParseFloat(env.Get("POPULARITY_GRAVITY"), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		cfg.Gravity = v
 	}
-	if v, err := strconv.Atoi(os.Getenv("POPULARITY_ACTIVITY_THRESHOLD_WEEKS")); err == nil && v >= 0 {
+	if v, err := strconv.Atoi(env.Get("POPULARITY_ACTIVITY_THRESHOLD_WEEKS")); err == nil && v >= 0 {
 		cfg.ThresholdWeeks = v
 	}
-	if v, err := strconv.Atoi(os.Getenv("POPULARITY_UPDATE_INTERVAL_HOURS")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(env.Get("POPULARITY_UPDATE_INTERVAL_HOURS")); err == nil && v > 0 {
 		cfg.IntervalHours = v
 	}
 	return cfg

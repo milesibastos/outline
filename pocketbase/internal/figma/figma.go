@@ -13,7 +13,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/env"
 	"github.com/milesibastos/outline/pocketbase/internal/fetch"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
 	"github.com/milesibastos/outline/pocketbase/internal/links"
@@ -51,7 +51,7 @@ type Config struct {
 
 // ConfigFromEnv reads the Node server's environment variables.
 func ConfigFromEnv(cdnURL string) Config {
-	return Config{ClientID: os.Getenv("FIGMA_CLIENT_ID"), ClientSecret: os.Getenv("FIGMA_CLIENT_SECRET"), CDNURL: cdnURL}
+	return Config{ClientID: env.Get("FIGMA_CLIENT_ID"), ClientSecret: env.Get("FIGMA_CLIENT_SECRET"), CDNURL: cdnURL}
 }
 
 // Plugin is the Figma plugin: its route and unfurl provider.

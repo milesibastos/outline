@@ -12,8 +12,32 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/pocketbase/pocketbase/tools/types"
+
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
+
+// NewTeam returns a new, unsaved workspace with the Team model's defaults,
+// which differ from the columns' for some fields, and what its
+// setPreferences hook gives new workspaces: members may invite. Records
+// copied from elsewhere (import-postgres) keep their own values, which is
+// why this is not a create hook.
+func NewTeam(app core.App, name, subdomain string) (*core.Record, error) {
+	team, err := records.NewIn(app, "teams")
+	if err != nil {
+		return nil, err
+	}
+	team.Load(map[string]any{
+		"name":            name,
+		"subdomain":       subdomain,
+		"guestSignin":     true,
+		"passkeysEnabled": true,
+		"preferences":     map[string]any{"membersCanInvite": true},
+		"lastActiveAt":    types.NowDateTime(),
+	})
+	return team, nil
+}
 
 // TeamURL is Team.url: the workspace's custom domain on the URL setting's
 // scheme and port, its subdomain when cloud hosted, or the URL setting.

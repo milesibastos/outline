@@ -13,12 +13,18 @@ import (
 	"github.com/milesibastos/outline/pocketbase/records"
 )
 
-// RegisterTasks registers the passkeys plugin's PasskeyCreatedProcessor on
-// q: the user is emailed when a passkey is added to their account.
+// RegisterTasks registers the tasks of sign-in on q: the passkeys plugin's
+// PasskeyCreatedProcessor, which emails the user when a passkey is added to
+// their account, and ValidateSSOAccessTask (sso.go). cfg also tells whether
+// Outline is cloud hosted, which picks the Azure token endpoint.
 func RegisterTasks(q *jobs.Queue, cfg Config) {
 	q.Processor("PasskeyCreatedProcessor", []string{"passkeys.create"}, func(_ context.Context, app core.App, ev events.Event) error {
 		return passkeyCreated(app, cfg, ev)
 	})
+	jobs.Define(q, ValidateSSOAccessTask, jobs.TaskOptions{MaxAttempts: 2, Priority: jobs.PriorityBackground},
+		func(ctx context.Context, app core.App, p ValidateSSOAccessProps) error {
+			return ValidateSSOAccess(ctx, app, cfg, q, p.UserID)
+		})
 }
 
 // passkeyCreated is PasskeyCreatedProcessor.perform.
