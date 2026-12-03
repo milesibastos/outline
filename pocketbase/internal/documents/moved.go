@@ -3,6 +3,7 @@ package documents
 import (
 	"cmp"
 	"context"
+	"slices"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -14,9 +15,9 @@ import (
 // DocumentMoved is DocumentMovedProcessor: once a document changes place,
 // through a move, a restore or an unarchive, the sourced memberships of it
 // and its descendants are rebuilt. The memberships of its new parent (their
-// sources) reach it and its published descendants, and the memberships
-// granted on it or its descendants reach their own published descendants
-// again. Copies of anything else go.
+// sources) reach it and its published descendants, unless it is a draft,
+// and the memberships granted on it or its descendants reach their own
+// published descendants again. Copies of anything else go.
 func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		d, err := Find(tx, ev.DocumentID, false)
@@ -46,6 +47,7 @@ func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
 				publishedChildren[doc.ParentID] = append(publishedChildren[doc.ParentID], doc.ID)
 			}
 		}
+
 		// publishedDescendants are the published descendants of a document
 		// that are not under a draft.
 		publishedDescendants := func(id string) []string {
@@ -61,7 +63,15 @@ func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
 			return out
 		}
 		inherited := append([]string{d.Id}, publishedDescendants(d.Id)...)
-		parentID := d.GetString("parentDocumentId")
+
+		// A draft is not shared through its parent: it gets the parent's
+		// memberships once it is published (copyMemberships), as a draft
+		// created under the parent does, and a membership grants read on a
+		// draft.
+		var parentID string
+		if d.GetString("publishedAt") != "" {
+			parentID = d.GetString("parentDocumentId")
+		}
 
 		for _, kind := range membershipKinds {
 			var roots []*core.Record
@@ -104,7 +114,8 @@ func DocumentMoved(ctx context.Context, app core.App, ev events.Event) error {
 
 // rootMemberships is findRootMembershipsForDocument: the live memberships
 // on the document, each replaced by its source when it is a copy. Deleted
-// group memberships are left out, as GroupMembership is paranoid.
+// group memberships are left out, as GroupMembership is paranoid, and so
+// is a root that is not a document's own membership.
 func rootMemberships(app core.App, kind membershipKind, documentID string) ([]*core.Record, error) {
 	var ms []*core.Record
 	if err := kind.live(app).AndWhere(dbx.HashExp{"documentId": documentID}).All(&ms); err != nil {
@@ -118,6 +129,11 @@ func rootMemberships(app core.App, kind membershipKind, documentID string) ([]*c
 		rootIDs[i] = cmp.Or(m.GetString("sourceId"), m.Id)
 	}
 	var roots []*core.Record
-	err := kind.live(app).AndWhere(dbx.In("id", rootIDs...)).All(&roots)
-	return roots, err
+	if err := kind.live(app).AndWhere(dbx.In("id", rootIDs...)).All(&roots); err != nil {
+		return nil, err
+	}
+
+	// Only a document's own membership is copied: createSourcedMemberships
+	// skips a copy and a membership without a document.
+	return slices.DeleteFunc(roots, func(m *core.Record) bool { return !isSource(m) }), nil
 }

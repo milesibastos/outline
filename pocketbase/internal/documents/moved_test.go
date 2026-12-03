@@ -179,6 +179,7 @@ func TestDocumentMovedToRootDropsSourcedMemberships(t *testing.T) {
 	f.reparent(t, child, "")
 	f.moved(t, "documents.move", child)
 	f.expectSources(t, child, f.other, group, nil)
+
 	// Direct memberships stay.
 	f.expectSourceIDs(t, child, f.viewer, group2, []string{""}, []string{""})
 }
@@ -241,6 +242,23 @@ func TestDocumentMovedSkipsDrafts(t *testing.T) {
 	for _, d := range []*core.Record{moved, published} {
 		f.expectSources(t, d, f.other, group, &source)
 	}
+	for _, d := range []*core.Record{draft, underDraft} {
+		f.expectSources(t, d, f.other, group, nil)
+	}
+}
+
+// A moved draft is not shared through its new parent, as a membership
+// grants read on a draft. It gets the parent's memberships once published.
+func TestDocumentMovedSkipsMovedDraft(t *testing.T) {
+	f := setup(t)
+	group := f.group(t, "Team")
+	top := f.doc(t, f.open, f.admin, "Top", nil)
+	f.grant(t, top, f.other, group)
+	draft := f.doc(t, f.open, f.admin, "Draft", map[string]any{"publishedAt": ""})
+	underDraft := f.doc(t, f.open, f.admin, "Under draft", map[string]any{"parentDocumentId": draft.Id})
+
+	f.reparent(t, draft, top.Id)
+	f.moved(t, "documents.move", draft)
 	for _, d := range []*core.Record{draft, underDraft} {
 		f.expectSources(t, d, f.other, group, nil)
 	}
