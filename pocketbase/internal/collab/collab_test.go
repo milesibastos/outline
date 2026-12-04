@@ -437,6 +437,30 @@ func TestRevokedTokensCloseConnections(t *testing.T) {
 	}
 }
 
+// Revoking sessions after an SSO check rotates the tokenKey inside a
+// transaction (auth.revokeSessions). The connections close once it commits,
+// though the transaction the hook saw is finished by then.
+func TestRevokedTokensCloseConnectionsAfterTheTransaction(t *testing.T) {
+	e := newEnv(t)
+
+	account := e.reload(e.editorAccount)
+	err := e.app.RunInTransaction(func(tx core.App) error {
+		account.RefreshTokenKey()
+		return tx.Save(account)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case target := <-e.closed:
+		if len(target.UserIDs) != 1 || target.UserIDs[0] != e.editor.Id {
+			t.Fatalf("closed %+v, want the account's users", target)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connections of revoked tokens were not closed")
+	}
+}
+
 // The sidecar's SessionExtension records the documents with authenticated
 // connections, and ends their sessions when the last one closes.
 func TestSessionsAreRecordedByTheSidecar(t *testing.T) {

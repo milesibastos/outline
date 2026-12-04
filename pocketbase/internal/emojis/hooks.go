@@ -46,6 +46,7 @@ func bindHooks(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
+
 		// The attachment is deleted as a job would, outside the emoji's
 		// actor and audit options.
 		return files.DeleteAttachment(e.App.WithContext(app.Context()), files.DeleteAttachmentProps{

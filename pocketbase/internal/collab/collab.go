@@ -117,6 +117,7 @@ func Register(app core.App, cfg Config) {
 		if err := e.Next(); err != nil || !revoked || cfg.Collaboration == nil {
 			return err
 		}
+
 		// The lookup runs on the app, not on e.App: that one is done with its
 		// transaction, and may carry a request context that ends first.
 		accountID := e.Record.Id

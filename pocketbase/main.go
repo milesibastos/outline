@@ -73,7 +73,9 @@ func main() {
 	// cannot express.
 	checks.Register(app)
 
-	// New records get one createdAt and updatedAt, as in Sequelize.
+	// New records get one createdAt and updatedAt, as in Sequelize, and
+	// cascaded deletes run without the deleted record's actor and audit
+	// options, as Postgres' ON DELETE CASCADE does.
 	records.Register(app)
 
 	// Automigrate only while running through "go run", so collection changes

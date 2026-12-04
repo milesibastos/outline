@@ -1,8 +1,9 @@
 /*
 Command outline-pocketbase is the Go rewrite of Outline's server, built on
-PocketBase (https://pocketbase.io, v0.43; see Upgrading PocketBase). It is a work in progress: today it
-carries Outline's schema as PocketBase collections. The API, sign-in, file
-storage, search and collaboration follow.
+PocketBase (https://pocketbase.io, v0.43; see Upgrading PocketBase). It is
+a work in progress: today it carries Outline's schema as PocketBase
+collections. The API, sign-in, file storage, search and collaboration
+follow.
 
 	go run . serve    # http://127.0.0.1:8090/_/
 	go test ./...
@@ -383,7 +384,8 @@ and fileoperations.Audited). Pins, which the
 groups also delete, are audited by repo.RegisterHooks, so it must be
 registered with them; events.Register panics if a collection is registered
 twice. Writes go through app.WithContext(ctx).Save with event options on ctx,
-so each one is audited like Outline's insertEvent. Model behavior that every writer needs is a record
+so each one is audited like Outline's insertEvent. Model behavior that
+every writer needs is a record
 hook, such as Collection.onBeforeSave keeping description and content in
 step; handlers convert content before their transaction, so no sidecar
 call holds SQLite's write lock. Membership events take the
