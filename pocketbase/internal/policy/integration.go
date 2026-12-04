@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Integration types (IntegrationType in shared/types/integrations.ts).
 const (

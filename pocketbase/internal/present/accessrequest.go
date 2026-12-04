@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // AccessRequest is presentAccessRequest. user and responder are the
 // requester and the responder, nil when not loaded.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
@@ -22,7 +22,7 @@ func TestParanoidModelDeletedByID(t *testing.T) {
 	save := func(t *testing.T, ctx context.Context, d *core.Record, deletedAt any) *core.Record {
 		t.Helper()
 		d.Set("deletedAt", deletedAt)
-		if err := f.app.SaveWithContext(ctx, d); err != nil {
+		if err := f.app.WithContext(ctx).Save(d); err != nil {
 			t.Fatal(err)
 		}
 		return f.find(t, "documents", d.Id)

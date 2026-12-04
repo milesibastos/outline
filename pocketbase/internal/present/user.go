@@ -3,7 +3,7 @@ package present
 import (
 	"encoding/json"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/records"
 )

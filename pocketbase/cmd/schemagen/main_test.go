@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"strings"
 	"testing"
 )

@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
@@ -599,7 +599,7 @@ func recordSearchQuery(r *service.Request, teamID, shareID, query string, result
 	rec.Set("query", query)
 	rec.Set("results", results)
 	rec.Set("duration", took.Milliseconds())
-	return app.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rec)
+	return app.WithContext(reqctx.WithoutEvent(r.Ctx)).Save(rec)
 }
 
 // --- Query parsing ---------------------------------------------------------

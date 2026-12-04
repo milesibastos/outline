@@ -3,8 +3,8 @@ package auth_test
 import (
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"

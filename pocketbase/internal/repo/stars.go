@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -146,7 +146,7 @@ func (r *starRepo) Update(ctx context.Context, s *Star) error {
 		return err
 	}
 	fromStar(rec, s)
-	if err := r.app.SaveWithContext(ctx, rec); err != nil {
+	if err := r.app.WithContext(ctx).Save(rec); err != nil {
 		return err
 	}
 	*s = *ToStar(rec)
@@ -158,7 +158,7 @@ func (r *starRepo) Delete(ctx context.Context, s *Star) error {
 	if err != nil {
 		return err
 	}
-	return r.app.DeleteWithContext(ctx, rec)
+	return r.app.WithContext(ctx).Delete(rec)
 }
 
 // ToStar reads a star from its record.

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -192,7 +192,7 @@ func TestSourcedGroupMemberships(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec.Load(data)
-		if err := f.app.SaveWithContext(ctx, rec); err != nil {
+		if err := f.app.WithContext(ctx).Save(rec); err != nil {
 			t.Fatal(err)
 		}
 		return rec
@@ -221,7 +221,7 @@ func TestSourcedGroupMemberships(t *testing.T) {
 
 	// Removing the group from the parent removes it from the descendants.
 	source.Set("deletedAt", types.NowDateTime())
-	if err := f.app.SaveWithContext(ctx, source); err != nil {
+	if err := f.app.WithContext(ctx).Save(source); err != nil {
 		t.Fatal(err)
 	}
 	if live(child.Id, group.Id) != 0 || live(draftID, group.Id) != 0 {

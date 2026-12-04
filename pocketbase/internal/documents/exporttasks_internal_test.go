@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/content"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -471,7 +471,7 @@ func TestExportRunsFromFileOperationsCreate(t *testing.T) {
 		"type": "export", "state": "creating", "format": "textbundle", "key": "uploads/" + f.team.Id + "/docs.zip",
 		"userId": f.user.Id, "teamId": f.team.Id, "outlineCollectionId": c.Id,
 	})
-	if err := f.app.SaveWithContext(reqctx.WithEvent(context.Background(), reqctx.EventOptions{}), op); err != nil {
+	if err := f.app.WithContext(reqctx.WithEvent(context.Background(), reqctx.EventOptions{})).Save(op); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

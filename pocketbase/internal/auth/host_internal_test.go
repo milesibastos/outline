@@ -3,7 +3,7 @@ package auth
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 func TestTeamURL(t *testing.T) {

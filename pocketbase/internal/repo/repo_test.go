@@ -7,14 +7,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // published collects the events the publisher received.
@@ -62,6 +63,7 @@ func setup(t testing.TB, users, docs int) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.ResetBootstrapState() })
+	records.Register(app)
 
 	pub := &published{}
 	repo.RegisterHooks(app, pub)
@@ -426,6 +428,26 @@ func TestCommentCascadeDeletesReactions(t *testing.T) {
 	}
 	if c := count(t, f.app, "events"); c != before {
 		t.Fatalf("expected no new events, got %d", c-before)
+	}
+}
+
+// Deleting a document cascades to its stars through PocketBase, which gives
+// the cascade the app the delete ran with. The stars write no events even
+// when the document's delete is audited, as Postgres' ON DELETE CASCADE.
+func TestAuditedDeleteCascadesWithoutEvents(t *testing.T) {
+	f := setup(t, 1, 1)
+	if _, err := f.store.CreateStar(f.as(0), f.docs[0].Id, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx := reqctx.WithEvent(f.as(0), reqctx.EventOptions{})
+	if err := f.app.WithContext(ctx).Delete(f.docs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if c := count(t, f.app, "stars"); c != 0 {
+		t.Fatalf("expected the star to be deleted, got %d", c)
+	}
+	if got := storedEvents(t, f.app, "stars.delete"); len(got) != 0 {
+		t.Fatalf("expected no stars.delete events, got %d", len(got))
 	}
 }
 

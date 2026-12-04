@@ -5,10 +5,10 @@ import (
 	"errors"
 	"math"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -139,7 +139,7 @@ func archive(r *service.Request, tx core.App, d *core.Record) error {
 	}
 	d.Set("archivedAt", archivedAt)
 	touch(r, d)
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "archive"}), d)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "archive"})).Save(d)
 }
 
 // --- documents.delete ------------------------------------------------------
@@ -220,7 +220,7 @@ func destroy(r *service.Request, tx core.App, d *policy.Document) error {
 	d.Set("deletedAt", deletedAt)
 	touch(r, d.Record)
 	event := reqctx.EventOptions{Name: "delete", Data: map[string]any{"title": d.GetString("title")}}
-	return tx.SaveWithContext(r.Audited(event), d.Record)
+	return tx.WithContext(r.Audited(event)).Save(d.Record)
 }
 
 // Destroy is Document.destroyWithCtx for work outside the documents
@@ -278,11 +278,11 @@ func unpublish(r *service.Request, tx core.App, d *core.Record, detach bool) err
 	}
 	for _, s := range shares {
 		s.Set("published", false)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), s); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(s); err != nil {
 			return err
 		}
 	}
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "unpublish", Data: map[string]any{"title": d.GetString("title")}}), d)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "unpublish", Data: map[string]any{"title": d.GetString("title")}})).Save(d)
 }
 
 // --- documents.restore -----------------------------------------------------
@@ -328,7 +328,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 					return errDocumentChanged
 				}
 				restored.apply(d.Record)
-				return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d.Record)
+				return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "restore"})).Save(d.Record)
 			}
 			return restore(r, tx, d, collectionID)
 		})
@@ -490,7 +490,7 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 		d.Set("deletedAt", "")
 		d.Set("deprecatedReason", "")
 		d.Set("outlineCollectionId", c.Id)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "restore"})).Save(d); err != nil {
 			return err
 		}
 	}
@@ -505,7 +505,7 @@ func restoreTo(r *service.Request, tx core.App, d, c *core.Record) error {
 	d.Set("deprecatedReason", "")
 	d.Set("outlineCollectionId", c.Id)
 	touch(r, d)
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "unarchive"}), d)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "unarchive"})).Save(d)
 }
 
 // --- documents.move --------------------------------------------------------
@@ -678,7 +678,7 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 		if err := publish(r, tx, d, c, index); err != nil {
 			return nil, false, err
 		}
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "publish"}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "publish"})).Save(d); err != nil {
 			return nil, false, err
 		}
 	}
@@ -726,7 +726,7 @@ func move(r *service.Request, tx core.App, d, c *core.Record, parentID string, i
 	}
 	moved = append(moved, d.Id)
 	event := reqctx.EventOptions{Name: "move", Data: map[string]any{"collectionIds": collectionIDs, "documentIds": moved}}
-	return moved, changed, tx.SaveWithContext(r.Audited(event), d)
+	return moved, changed, tx.WithContext(r.Audited(event)).Save(d)
 }
 
 // Move is documentMover for work outside the documents endpoints, such as

@@ -12,11 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -373,7 +373,7 @@ func create(r *service.Request, b api.Body) error {
 			"integrationId": in.integrationID,
 		})
 	}
-	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), imp); err != nil {
+	if err := app.WithContext(r.Audited(reqctx.EventOptions{})).Save(imp); err != nil {
 		return err
 	}
 	return respond(r, []*core.Record{imp}, nil)
@@ -498,7 +498,7 @@ func remove(r *service.Request, b api.Body) error {
 			return err
 		}
 		rec.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(rec)
 	})
 	if err != nil {
 		return err
@@ -520,7 +520,7 @@ func cancel(r *service.Request, b api.Body) error {
 			return err
 		}
 		rec.Set("state", policy.ImportCanceled)
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 	})
 	if err != nil {
 		return err

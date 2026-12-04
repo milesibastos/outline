@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/fractional"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -169,7 +169,7 @@ func (r *pinRepo) Update(ctx context.Context, p *Pin) error {
 		return err
 	}
 	fromPin(rec, p)
-	if err := r.app.SaveWithContext(ctx, rec); err != nil {
+	if err := r.app.WithContext(ctx).Save(rec); err != nil {
 		return err
 	}
 	*p = *ToPin(rec)
@@ -181,7 +181,7 @@ func (r *pinRepo) Delete(ctx context.Context, p *Pin) error {
 	if err != nil {
 		return err
 	}
-	return r.app.DeleteWithContext(ctx, rec)
+	return r.app.WithContext(ctx).Delete(rec)
 }
 
 // ToPin reads a pin from its record.
@@ -212,7 +212,7 @@ func fromPin(rec *core.Record, p *Pin) {
 // requests cannot all read the same count; here the count is read through
 // e.App, which is the transaction holding SQLite's only write slot.
 func checkPinLimit(e *core.RecordEvent) error {
-	n, err := (&pinRepo{app: e.App}).Count(e.Context,
+	n, err := (&pinRepo{app: e.App}).Count(e.App.Context(),
 		e.Record.GetString("teamId"), e.Record.GetString("outlineCollectionId"))
 	if err != nil {
 		return err

@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -409,7 +409,7 @@ func insert(r *service.Request, tx core.App, d *core.Record, publishNow bool, in
 // insertDraft saves the new document d with its create event, and returns
 // it read again.
 func insertDraft(r *service.Request, tx core.App, d *core.Record) (*core.Record, error) {
-	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), d); err != nil {
+	if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(d); err != nil {
 		return nil, err
 	}
 
@@ -903,12 +903,12 @@ func updateDocument(r *service.Request, tx core.App, d, target *core.Record, u u
 			}
 		}
 		touch(r, d)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "publish"}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "publish"})).Save(d); err != nil {
 			return err
 		}
 	case applied != nil || records.Changed(d):
 		touch(r, d)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(d); err != nil {
 			return err
 		}
 	}

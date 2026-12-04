@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -147,7 +147,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		}
 
 		// Only dates change, so the relations need no validation.
-		return tx.SaveNoValidateWithContext(r.Audited(reqctx.EventOptions{}), n)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).SaveNoValidate(n)
 	})
 	if err != nil {
 		return err
@@ -198,7 +198,7 @@ func (h *handlers) updateAll(r *service.Request, b api.Body) error {
 			for _, n := range ns {
 				viewedAt.apply(n, "viewedAt")
 				archivedAt.apply(n, "archivedAt")
-				if err := tx.SaveNoValidateWithContext(ctx, n); err != nil {
+				if err := tx.WithContext(ctx).SaveNoValidate(n); err != nil {
 					return err
 				}
 			}
@@ -373,7 +373,7 @@ func (h *handlers) pixel(e *core.RequestEvent) error {
 				return nil
 			}
 			n.Set("viewedAt", types.NowDateTime())
-			return tx.SaveNoValidateWithContext(linkContext(e, user, ""), n)
+			return tx.WithContext(linkContext(e, user, "")).SaveNoValidate(n)
 		})
 		if err != nil {
 			return err

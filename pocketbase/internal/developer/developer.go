@@ -18,10 +18,10 @@ import (
 	"math/rand/v2"
 	"strconv"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -190,7 +190,7 @@ func (h *handlers) createTestNotifications(r *service.Request, b api.Body) error
 			if len(documentIDs) > 0 {
 				rec.Set("documentId", randomElement(documentIDs))
 			}
-			if err := tx.SaveWithContext(ctx, rec); err != nil {
+			if err := tx.WithContext(ctx).Save(rec); err != nil {
 				return err
 			}
 			created[i] = rec

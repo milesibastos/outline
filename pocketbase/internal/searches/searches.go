@@ -7,8 +7,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/present"
@@ -90,7 +90,7 @@ func update(r *service.Request, b api.Body) error {
 			return err
 		}
 		search.Set("score", score)
-		return tx.SaveWithContext(r.Ctx, search)
+		return tx.WithContext(r.Ctx).Save(search)
 	})
 	if err != nil {
 		return err

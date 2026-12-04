@@ -3,7 +3,7 @@
 // collections, and internal/pgimport, which copies the data into them.
 package schema
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // renamedColumns lists Outline columns whose names PocketBase reserves.
 var renamedColumns = map[string]string{

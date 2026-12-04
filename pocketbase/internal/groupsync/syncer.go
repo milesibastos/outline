@@ -6,9 +6,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -77,7 +77,7 @@ func Sync(ctx context.Context, tx core.App, user, team, provider *core.Record, g
 			if description != nil {
 				group.Set("description", *description)
 			}
-			if err := tx.SaveWithContext(audited(""), group); err != nil {
+			if err := tx.WithContext(audited("")).Save(group); err != nil {
 				return result, err
 			}
 			external.Set("groupId", group.Id)
@@ -107,7 +107,7 @@ func Sync(ctx context.Context, tx core.App, user, team, provider *core.Record, g
 		return result, err
 	}
 	for _, member := range stale {
-		if err := tx.DeleteWithContext(audited("remove_user"), member); err != nil {
+		if err := tx.WithContext(audited("remove_user")).Delete(member); err != nil {
 			return result, err
 		}
 		result.MembershipsRemoved++
@@ -158,7 +158,7 @@ func addMember(tx core.App, ctx context.Context, groupID, userID string) (bool, 
 		"createdById": userID,
 		"permission":  policy.GroupPermissionMember,
 	})
-	return true, tx.SaveWithContext(ctx, member)
+	return true, tx.WithContext(ctx).Save(member)
 }
 
 // staleMemberships returns the user's memberships of the groups synced from

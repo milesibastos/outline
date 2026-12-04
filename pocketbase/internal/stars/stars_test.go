@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 func TestStarsCreate(t *testing.T) {

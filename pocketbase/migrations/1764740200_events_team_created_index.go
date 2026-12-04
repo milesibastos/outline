@@ -1,6 +1,6 @@
 package migrations
 
-import m "github.com/pocketbase/pocketbase/migrations"
+import m "ganigeorgiev.com/pocketbase/pocketbase/migrations"
 
 // events.list pages a team's events newest first, so index
 // (teamId, createdAt): SQLite then walks the index and stops after a page

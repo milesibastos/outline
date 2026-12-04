@@ -16,14 +16,14 @@ import (
 	"sync"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/router"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/security"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -267,7 +267,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 				return api.ValidationError("Passkey already registered to another user")
 			}
 			passkey.Load(fields)
-			return tx.SaveWithContext(audited(e, user, team, nil), passkey)
+			return tx.WithContext(audited(e, user, team, nil)).Save(passkey)
 		}
 
 		if isUniqueAuthenticator(aaguid) {
@@ -280,7 +280,7 @@ func (h *handlers) passkeyVerifyRegistration(e *core.RequestEvent) error {
 			return err
 		}
 		passkey.Load(newFields)
-		return tx.SaveWithContext(audited(e, user, team, nil), passkey)
+		return tx.WithContext(audited(e, user, team, nil)).Save(passkey)
 	})
 	if err != nil {
 		return err
@@ -574,7 +574,7 @@ func (h *handlers) passkeysUpdate(e *core.RequestEvent) error {
 			return err
 		}
 		passkey.Set("name", body.Name)
-		return tx.SaveWithContext(audited(e, user, team, nil), passkey)
+		return tx.WithContext(audited(e, user, team, nil)).Save(passkey)
 	})
 	if err != nil {
 		return err
@@ -595,7 +595,7 @@ func (h *handlers) passkeysDelete(e *core.RequestEvent) error {
 		if err != nil {
 			return err
 		}
-		return tx.DeleteWithContext(audited(e, user, team, map[string]any{"name": passkey.GetString("name")}), passkey)
+		return tx.WithContext(audited(e, user, team, map[string]any{"name": passkey.GetString("name")})).Delete(passkey)
 	})
 	if err != nil {
 		return err

@@ -19,8 +19,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 )
@@ -101,7 +101,7 @@ func findOrCreate(ctx context.Context, app core.App, collection, filter string, 
 	if err := fill(rec); err != nil {
 		return nil, err
 	}
-	if err := app.SaveWithContext(ctx, rec); err != nil {
+	if err := app.WithContext(ctx).Save(rec); err != nil {
 		return nil, err
 	}
 	return rec, nil

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	pbauth "github.com/pocketbase/pocketbase/tools/auth"
+	pbauth "ganigeorgiev.com/pocketbase/pocketbase/tools/auth"
 	"golang.org/x/oauth2"
 )
 

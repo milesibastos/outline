@@ -1,8 +1,8 @@
 package groups
 
 import (
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -164,13 +164,13 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 			member.Load(map[string]any{
 				"groupId": g.Id, "userId": user.Id, "createdById": r.Actor.ID(), "permission": permission,
 			})
-			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "add_user"}), member)
+			return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "add_user"})).Save(member)
 		}
 
 		// An existing member keeps their permission unless one is given.
 		if permissionSet && member.GetString("permission") != permission {
 			member.Set("permission", permission)
-			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), member)
+			return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(member)
 		}
 		return nil
 	})
@@ -207,7 +207,7 @@ func (h *handlers) removeUser(r *service.Request, b api.Body) error {
 			return err
 		}
 		removed = true
-		return tx.DeleteWithContext(r.Audited(reqctx.EventOptions{Name: "remove_user"}), member)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "remove_user"})).Delete(member)
 	})
 	if err != nil {
 		return err
@@ -258,7 +258,7 @@ func (h *handlers) updateUser(r *service.Request, b api.Body) error {
 			return nil
 		}
 		member.Set("permission", permission)
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), member)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(member)
 	})
 	if err != nil {
 		return err

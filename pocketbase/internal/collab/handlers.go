@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -302,7 +302,7 @@ func (h *handlers) store(e *core.RequestEvent) error {
 		// as a record change. The collaborative update event follows it
 		// instead.
 		ctx := documents.WithoutHooks(reqctx.WithoutEvent(e.Request.Context()))
-		if err := tx.SaveNoValidateWithContext(ctx, doc); err != nil {
+		if err := tx.WithContext(ctx).SaveNoValidate(doc); err != nil {
 			return err
 		}
 

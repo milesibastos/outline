@@ -12,8 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -77,17 +76,7 @@ func newEnv(t *testing.T) *env {
 	e.otherDoc = e.document(e.otherTeam, nil, e.alien)
 
 	collab.Register(app, collab.Config{Secret: secret, Publisher: e.pub, Collaboration: e.closed})
-	r, err := apis.NewRouter(app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	se := &core.ServeEvent{App: app, Router: r}
-	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if e.handler, err = r.BuildMux(); err != nil {
-		t.Fatal(err)
-	}
+	e.handler = testutil.Handler(t, app)
 	return e
 }
 

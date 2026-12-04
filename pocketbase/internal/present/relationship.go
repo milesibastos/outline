@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Relationship is presentRelationship: a link between two documents.
 func Relationship(r *core.Record) map[string]any {

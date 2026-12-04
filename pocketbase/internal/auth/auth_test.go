@@ -16,10 +16,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/apis"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -226,6 +226,7 @@ func setupWithQueue(t *testing.T, cfg auth.Config, q auth.Queue) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	api.AllowOutlineTokens(router)
 	if cfg.SecretKey != "" {
 		// main.go attaches the CSRF cookie through the files package.
 		router.Bind(api.AttachCSRFToken(cfg.SecretKey))

@@ -6,9 +6,9 @@ package integrations
 import (
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -169,7 +169,7 @@ func create(r *service.Request, b api.Body) error {
 	if settings != nil {
 		rec.Set("settings", settings)
 	}
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec); err != nil {
 		return err
 	}
 	return respond(r, rec)
@@ -226,7 +226,7 @@ func update(r *service.Request, b api.Body) error {
 		if !records.Changed(rec) {
 			return nil
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 	})
 	if err != nil {
 		return err
@@ -246,7 +246,7 @@ func remove(r *service.Request, b api.Body) error {
 			return err
 		}
 		rec.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(rec)
 	})
 	if err != nil {
 		return err

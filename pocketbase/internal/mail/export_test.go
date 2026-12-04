@@ -3,7 +3,7 @@ package mail
 import (
 	"context"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // Use makes m the app's mailer, as Register does.

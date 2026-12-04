@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // ShareModels are a share and the associations presentShare reads, nil
 // when not loaded or missing.

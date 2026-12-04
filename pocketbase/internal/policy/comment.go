@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // CommentActions are the abilities serialized for a comment
 // (server/policies/comment.ts).

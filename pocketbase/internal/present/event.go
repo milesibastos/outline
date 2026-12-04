@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Event is presentEvent: an audit or activity event with its actor. The
 // actor's IP address and the changes are for the audit log only

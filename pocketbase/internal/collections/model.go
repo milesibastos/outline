@@ -7,9 +7,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -112,7 +112,7 @@ func syncContent(conv content.Converter) func(*core.RecordEvent) error {
 			!records.IsNull(c, "content") && c.GetString("content") != orig.GetString("content")
 		switch {
 		case descriptionChanged && !contentChanged:
-			converted, err := markdownToContent(e.Context, conv, c.GetString("description"))
+			converted, err := markdownToContent(e.App.Context(), conv, c.GetString("description"))
 			if err != nil {
 				return err
 			}
@@ -121,7 +121,7 @@ func syncContent(conv content.Converter) func(*core.RecordEvent) error {
 			md := ""
 			if !records.IsNull(c, "content") {
 				var err error
-				if md, err = conv.ProsemirrorToMarkdown(e.Context, content.Data(c.GetString("content")), content.MarkdownOptions{}); err != nil {
+				if md, err = conv.ProsemirrorToMarkdown(e.App.Context(), content.Data(c.GetString("content")), content.MarkdownOptions{}); err != nil {
 					return err
 				}
 			}
@@ -131,7 +131,7 @@ func syncContent(conv content.Converter) func(*core.RecordEvent) error {
 				c.Set("content", content.EmptyDoc)
 				break
 			}
-			converted, err := conv.MarkdownToProsemirror(e.Context, c.GetString("description"))
+			converted, err := conv.MarkdownToProsemirror(e.App.Context(), c.GetString("description"))
 			if err != nil {
 				return err
 			}
@@ -297,7 +297,7 @@ func insert(r *service.Request, tx core.App, values map[string]any) (*core.Recor
 		}
 		c.Set("index", index)
 	}
-	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c); err != nil {
+	if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(c); err != nil {
 		return nil, err
 	}
 	if err := EnsureManager(r.Ctx, tx, c.Id, r.Actor.ID()); err != nil {

@@ -11,7 +11,7 @@ package policy
 import (
 	"slices"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // CollectionActions are the abilities on a collection, in the order Outline

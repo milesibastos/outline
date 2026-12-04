@@ -10,11 +10,11 @@ import (
 	"net/http"
 	"strings"
 
-	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
+	validation "ganigeorgiev.com/pocketbase/ozzo-validation/v4"
+	"ganigeorgiev.com/pocketbase/pocketbase/apis"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 )
@@ -216,4 +216,13 @@ func KnownError(err error) *Error {
 		return &Error{re.Status, id, re.Message}
 	}
 	return nil
+}
+
+// AllowOutlineTokens removes the check PocketBase added in v0.42.0 that
+// answers 401 to any Authorization header it cannot resolve to one of its
+// own auth records. Outline's API keys, OAuth access tokens, the sidecar's
+// secret and OAuth client credentials ride on that header, and Outline's
+// middleware checks them instead, as before v0.42.0.
+func AllowOutlineTokens(r *router.Router[*core.RequestEvent]) {
+	r.Unbind(apis.DefaultRejectUnknownTokenMiddlewareId)
 }

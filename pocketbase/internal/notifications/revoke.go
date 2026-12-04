@@ -5,9 +5,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -192,7 +192,7 @@ func (t *tasks) revokeUserNotifications(ctx context.Context, app core.App, s rev
 	for batch := range slices.Chunk(revoke, deleteBatch) {
 		err := app.RunInTransaction(func(tx core.App) error {
 			for _, n := range batch {
-				if err := tx.DeleteWithContext(reqctx.WithoutEvent(ctx), n); err != nil {
+				if err := tx.WithContext(reqctx.WithoutEvent(ctx)).Delete(n); err != nil {
 					return err
 				}
 				if err := events.Record(ctx, tx, t.pub, n, "delete", nil); err != nil {

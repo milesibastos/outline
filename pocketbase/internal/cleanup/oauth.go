@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/files"
 )
@@ -65,7 +65,7 @@ func DeleteDynamicOAuthClients(ctx context.Context, app core.App, storage *files
 				if err != nil {
 					return err
 				}
-				return tx.DeleteWithContext(ctx, c)
+				return tx.WithContext(ctx).Delete(c)
 			})
 			if errors.Is(err, sql.ErrNoRows) {
 				continue

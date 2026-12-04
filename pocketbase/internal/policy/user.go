@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // UserActions are the abilities serialized for a user (server/policies/user.ts).
 var UserActions = []string{

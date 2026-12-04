@@ -1,6 +1,6 @@
 /*
 Command outline-pocketbase is the Go rewrite of Outline's server, built on
-PocketBase (https://pocketbase.io, v0.40). It is a work in progress: today it
+PocketBase (https://pocketbase.io, v0.43; see Upgrading PocketBase). It is a work in progress: today it
 carries Outline's schema as PocketBase collections. The API, sign-in, file
 storage, search and collaboration follow.
 
@@ -382,8 +382,8 @@ for the collections the groups write (collections.Audited, documents.Audited
 and fileoperations.Audited). Pins, which the
 groups also delete, are audited by repo.RegisterHooks, so it must be
 registered with them; events.Register panics if a collection is registered
-twice. Writes go through SaveWithContext with event options, so each one is
-audited like Outline's insertEvent. Model behavior that every writer needs is a record
+twice. Writes go through app.WithContext(ctx).Save with event options on ctx,
+so each one is audited like Outline's insertEvent. Model behavior that every writer needs is a record
 hook, such as Collection.onBeforeSave keeping description and content in
 step; handlers convert content before their transaction, so no sidecar
 call holds SQLite's write lock. Membership events take the
@@ -685,6 +685,38 @@ The Publish PocketBase image workflow (pocketbase-publish.yml) publishes the
 image for amd64 and arm64 to ghcr.io/milesibastos/outline on v* tags, in
 place of the Node server's image, which only outline/outline publishes; set
 OUTLINE_IMAGE to it to deploy without building.
+
+# Upgrading PocketBase
+
+PocketBase left GitHub after v0.40.6 (github.com/pocketbase/pocketbase is
+archived). Its releases, changelog and discussions are now on its author's
+own host, https://ganigeorgiev.com/pocketbase/pocketbase, and the Go module
+is ganigeorgiev.com/pocketbase/pocketbase (with ganigeorgiev.com/pocketbase/dbx
+and ganigeorgiev.com/pocketbase/ozzo-validation/v4). pocketbase.io shows the
+current version in its header. The Go module proxy serves the releases, so
+they can be checked from here even where the host itself cannot be reached:
+
+	go list -m -u ganigeorgiev.com/pocketbase/pocketbase          # current and newer version
+	go list -m -versions ganigeorgiev.com/pocketbase/pocketbase   # every release, oldest first
+	go mod download -json ganigeorgiev.com/pocketbase/pocketbase@latest   # Dir holds CHANGELOG.md
+
+To upgrade, read CHANGELOG.md from the current version up (breaking
+changes are marked with a warning sign), then run
+go get ganigeorgiev.com/pocketbase/pocketbase@VERSION and go mod tidy, fix
+what no longer builds, run go vet and go test, and check the web app with
+the verify-web skill. What the server relies on and a release may change:
+
+  - The context of a write. reqctx values (actor, event options) ride on
+    app.WithContext(ctx) since v0.43.0. Record hooks read them with
+    e.App.Context(), and writes made through e.App inside a hook inherit
+    them. OnRecordAfter*Success hooks get the app that began the
+    transaction, which may not carry them: work that needs the actor after
+    the commit is scheduled with events.AfterCommit from the inner hook.
+    Cascaded deletes run with the app's own context (records.Register).
+  - The Authorization header. Since v0.42.0 PocketBase refuses a token it
+    cannot resolve to one of its auth records; api.AllowOutlineTokens
+    removes that check, as Outline's API keys and OAuth tokens use the
+    header (main.go, and testutil.Handler for tests).
 
 # Moving from the Node server
 

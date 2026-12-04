@@ -3,8 +3,8 @@ package users
 import (
 	"regexp"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -103,7 +103,7 @@ func (h *handlers) updateMembership(r *service.Request, b api.Body) error {
 		m.Set("index", index)
 		// Saved as membership.save, then audited with a userMemberships.update
 		// event of its own.
-		if err := tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), m); err != nil {
+		if err := tx.WithContext(reqctx.WithoutEvent(r.Ctx)).Save(m); err != nil {
 			return err
 		}
 		ctx := r.Audited(reqctx.EventOptions{Namespace: "userMemberships", Data: map[string]any{"index": index}})

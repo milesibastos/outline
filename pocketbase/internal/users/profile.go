@@ -10,7 +10,7 @@ import (
 	_ "time/tzdata" // timezones are checked on hosts without a zoneinfo database too
 	"unicode/utf8"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/present"

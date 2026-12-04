@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -187,7 +187,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 
 		// The integration is usable only once authorized, so it is created
 		// now as far as the processors know.
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), integration); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(integration); err != nil {
 			return err
 		}
 		if previous == "" {

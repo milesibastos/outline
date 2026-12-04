@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -47,8 +47,8 @@ func bindHooks(app core.App, deps service.Deps) {
 		return addToStructure(e)
 	})
 	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
-		d, orig := e.Record, e.Record.Original()
-		if d.GetBool("template") || e.Context.Value(withoutHooksKey{}) != nil {
+		d, orig, ctx := e.Record, e.Record.Original(), e.App.Context()
+		if d.GetBool("template") || ctx.Value(withoutHooksKey{}) != nil {
 			return e.Next()
 		}
 		deleted := setDeletedBy(e)
@@ -70,19 +70,19 @@ func bindHooks(app core.App, deps service.Deps) {
 			return err
 		}
 
-		if _, ok := reqctx.ActorFrom(e.Context); !ok {
+		if _, ok := reqctx.ActorFrom(ctx); !ok {
 			return nil
 		}
 		// publishTitleChangeEvent: published to processors, not stored.
 		if d.GetString("title") != orig.GetString("title") {
-			ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{Name: "title_change", SkipPersist: true})
+			ctx := reqctx.WithEvent(ctx, reqctx.EventOptions{Name: "title_change", SkipPersist: true})
 			if err := events.Record(ctx, e.App, deps.Events, d, "title_change", nil); err != nil {
 				return err
 			}
 		}
 		// publishOwnerEvents
 		for _, opts := range collections.OwnerEvents(orig.GetStringSlice("ownerIds"), d.GetStringSlice("ownerIds")) {
-			if err := events.Record(reqctx.WithEvent(e.Context, opts), e.App, deps.Events, d, opts.Name, nil); err != nil {
+			if err := events.Record(reqctx.WithEvent(ctx, opts), e.App, deps.Events, d, opts.Name, nil); err != nil {
 				return err
 			}
 		}
@@ -91,15 +91,23 @@ func bindHooks(app core.App, deps service.Deps) {
 	app.OnRecordValidate(documentsName).BindFunc(validateText)
 
 	// notifyCollaborationServer: after the commit, editors load state the
-	// actor changed.
-	app.OnRecordAfterUpdateSuccess(documentsName).BindFunc(func(e *core.RecordEvent) error {
-		_, ok := reqctx.ActorFrom(e.Context)
-		if ok && e.Context.Value(withoutHooksKey{}) == nil && e.Record.GetString("state") != e.Record.Original().GetString("state") {
-			if err := deps.Collab.Reload(e.Context, e.Record.Id); err != nil {
-				e.App.Logger().Error("Failed to notify collaboration server", "documentId", e.Record.Id, "error", err)
-			}
+	// actor changed. This is not an OnRecordAfterUpdateSuccess hook because
+	// PocketBase runs those with the app that began the transaction, whose
+	// context has lost the actor when the save was made in a transaction.
+	app.OnRecordUpdate(documentsName).BindFunc(func(e *core.RecordEvent) error {
+		ctx := e.App.Context()
+		_, ok := reqctx.ActorFrom(ctx)
+		reload := ok && ctx.Value(withoutHooksKey{}) == nil && e.Record.GetString("state") != e.Record.Original().GetString("state")
+		if err := e.Next(); err != nil || !reload {
+			return err
 		}
-		return e.Next()
+		logger, id := e.App.Logger(), e.Record.Id
+		events.AfterCommit(e.App, func() {
+			if err := deps.Collab.Reload(ctx, id); err != nil {
+				logger.Error("Failed to notify collaboration server", "documentId", id, "error", err)
+			}
+		})
+		return nil
 	})
 	bindMembershipHooks(app)
 }
@@ -134,7 +142,7 @@ func processUpdate(e *core.RecordEvent, conv content.Converter) error {
 			d.Set("content", content.EmptyDoc)
 			return nil
 		}
-		converted, err := conv.MarkdownToProsemirror(e.Context, d.GetString("text"))
+		converted, err := conv.MarkdownToProsemirror(e.App.Context(), d.GetString("text"))
 		if err != nil {
 			return err
 		}
@@ -195,7 +203,7 @@ func setDeletedBy(e *core.RecordEvent) (deleted bool) {
 	now, before := e.Record.GetString("deletedAt") != "", e.Record.Original().GetString("deletedAt") != ""
 	switch {
 	case now && !before:
-		if actor, ok := reqctx.ActorFrom(e.Context); ok {
+		if actor, ok := reqctx.ActorFrom(e.App.Context()); ok {
 			e.Record.Set("deletedById", actor.UserID)
 		}
 	case !now && before:
@@ -211,9 +219,9 @@ func removePins(e *core.RecordEvent) error {
 	if err := e.App.RecordQuery("pins").AndWhere(dbx.HashExp{"documentId": e.Record.Id}).All(&pins); err != nil {
 		return err
 	}
-	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{})
+	app := e.App.WithContext(reqctx.WithEvent(e.App.Context(), reqctx.EventOptions{}))
 	for _, pin := range pins {
-		if err := e.App.DeleteWithContext(ctx, pin); err != nil {
+		if err := app.Delete(pin); err != nil {
 			return err
 		}
 	}
@@ -239,7 +247,7 @@ func editStructure(e *core.RecordEvent, collectionID string, edit func(nodes []N
 	if !changed {
 		return nil
 	}
-	return saveStructure(e.Context, e.App, c, nodes)
+	return saveStructure(e.App.Context(), e.App, c, nodes)
 }
 
 // updateStructure is updateCollectionStructure: a new title, icon or color
@@ -293,7 +301,7 @@ func KeepStructure(ctx context.Context) context.Context {
 // published goes first in its collection, or under its parent.
 func addToStructure(e *core.RecordEvent) error {
 	d := e.Record
-	if !inStructure(d) || e.Context.Value(keepStructureKey{}) != nil {
+	if !inStructure(d) || e.App.Context().Value(keepStructureKey{}) != nil {
 		return nil
 	}
 	return editStructure(e, d.GetString("outlineCollectionId"), func(nodes []Node) ([]Node, bool) {

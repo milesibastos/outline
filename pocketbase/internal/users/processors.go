@@ -3,9 +3,9 @@ package users
 import (
 	"context"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/cleanup"
@@ -118,7 +118,7 @@ func removeRelationships(ctx context.Context, app core.App, userID, teamID strin
 			return err
 		}
 		for _, gu := range groupUsers {
-			if err := tx.DeleteWithContext(ctx, gu); err != nil {
+			if err := tx.WithContext(ctx).Delete(gu); err != nil {
 				return err
 			}
 		}

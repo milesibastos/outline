@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -117,8 +117,10 @@ func Register(app core.App, cfg Config) {
 		if err := e.Next(); err != nil || !revoked || cfg.Collaboration == nil {
 			return err
 		}
-		app, accountID := e.App, e.Record.Id
-		afterCommit(app, func() { go disconnectAccount(app, cfg.Collaboration, accountID) })
+		// The lookup runs on the app, not on e.App: that one is done with its
+		// transaction, and may carry a request context that ends first.
+		accountID := e.Record.Id
+		events.AfterCommit(e.App, func() { go disconnectAccount(app, cfg.Collaboration, accountID) })
 		return nil
 	})
 
@@ -194,19 +196,4 @@ func disconnectAccount(app core.App, collaboration content.Collaboration, accoun
 		app.Logger().Warn("Unable to close collaboration connections of revoked tokens",
 			"accountId", accountID, "error", err.Error())
 	}
-}
-
-// afterCommit runs fn once the transaction app is in commits, or at once when
-// there is none.
-func afterCommit(app core.App, fn func()) {
-	if !app.IsTransactional() {
-		fn()
-		return
-	}
-	app.TxInfo().OnComplete(func(txErr error) error {
-		if txErr == nil {
-			fn()
-		}
-		return nil
-	})
 }

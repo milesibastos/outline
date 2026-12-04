@@ -4,9 +4,9 @@ import (
 	"errors"
 	"slices"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/google/uuid"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -169,7 +169,7 @@ func newComment(r *service.Request, tx core.App, id, documentID, parentID string
 	c.Set("createdById", r.Actor.ID())
 	c.Set("documentId", documentID)
 	c.Set("parentCommentId", parentID)
-	return c, tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c)
+	return c, tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(c)
 }
 
 // readAnchor reads where comments.create anchors an inline comment.
@@ -270,7 +270,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 			return nil
 		}
 		ctx := r.Audited(reqctx.EventOptions{Data: map[string]any{"newMentionIds": newMentionIDs(before, data)}})
-		return tx.SaveWithContext(ctx, c)
+		return tx.WithContext(ctx).Save(c)
 	})
 	if err != nil {
 		return err
@@ -311,7 +311,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		// destroyWithCtx on a paranoid model: deletedAt is set and the event
 		// is comments.delete, without a changeset.
 		c.Set("deletedAt", types.NowDateTime())
-		if err := tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), c); err != nil {
+		if err := tx.WithContext(reqctx.WithoutEvent(r.Ctx)).Save(c); err != nil {
 			return err
 		}
 		return events.Record(r.Audited(reqctx.EventOptions{}), tx, h.deps.Events, c, "delete", nil)

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	pbauth "github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/types"
+	pbauth "ganigeorgiev.com/pocketbase/pocketbase/tools/auth"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"golang.org/x/oauth2"
 )
 

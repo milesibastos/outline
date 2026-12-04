@@ -13,8 +13,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -118,7 +118,7 @@ func (h *handlers) saveUser(r *service.Request, id, action, event string, edit f
 		if err := edit(tx, u); err != nil {
 			return err
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: event}), u)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: event})).Save(u)
 	})
 	return u, err
 }

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -165,7 +165,7 @@ func (p *Plugin) callback(e *core.RequestEvent) error {
 			"authenticationId": authn.Id,
 			"settings":         map[string]any{"github": map[string]any{"installation": map[string]any{"id": inst.ID, "account": account}}},
 		})
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 	})
 	if err != nil {
 		return err

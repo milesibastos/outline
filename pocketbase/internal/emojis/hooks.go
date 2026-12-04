@@ -3,8 +3,8 @@ package emojis
 import (
 	"regexp"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -46,7 +46,9 @@ func bindHooks(app core.App) {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return files.DeleteAttachment(e.App, files.DeleteAttachmentProps{
+		// The attachment is deleted as a job would, outside the emoji's
+		// actor and audit options.
+		return files.DeleteAttachment(e.App.WithContext(app.Context()), files.DeleteAttachmentProps{
 			TeamID: e.Record.GetString("teamId"), AttachmentID: e.Record.GetString("attachmentId"),
 		})
 	})

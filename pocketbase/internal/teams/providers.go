@@ -6,8 +6,8 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -144,7 +144,7 @@ func (h *handlers) providerUpdate(r *service.Request, b api.Body) error {
 		if !records.Changed(p) {
 			return nil
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), p)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(p)
 	})
 	if err != nil {
 		return err
@@ -204,7 +204,7 @@ func (h *handlers) providerDelete(r *service.Request, b api.Body) error {
 				return err
 			}
 			p.Set("enabled", false)
-			if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), p); err != nil {
+			if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(p); err != nil {
 				return err
 			}
 		}

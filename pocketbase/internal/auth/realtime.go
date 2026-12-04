@@ -1,7 +1,7 @@
 package auth
 
 import (
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // RealtimeSession reads who a live updates subscription is for, as the Node

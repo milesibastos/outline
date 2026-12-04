@@ -6,9 +6,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -176,7 +176,7 @@ func (h *handlers) deleteSubscription(r *service.Request, b api.Body) error {
 // softDelete is destroyWithCtx of a paranoid model: it sets deletedAt.
 func softDelete(ctx context.Context, app core.App, sub *core.Record) error {
 	sub.Set("deletedAt", types.NowDateTime())
-	return app.SaveWithContext(ctx, sub)
+	return app.WithContext(ctx).Save(sub)
 }
 
 // unsubscribeDocumentLink is GET subscriptions.delete, the link in document
@@ -293,15 +293,15 @@ func Subscribe(ctx context.Context, app core.App, t Target, resubscribe bool) (*
 			if sub, err = newSubscription(tx, actor.UserID, t); err != nil {
 				return err
 			}
-			return tx.SaveWithContext(audited, sub)
+			return tx.WithContext(audited).Save(sub)
 		case resubscribe && !sub.GetDateTime("deletedAt").IsZero():
 			// restoreWithCtx, audited as a create.
 			sub.Set("deletedAt", "")
-			return tx.SaveNoValidateWithContext(audited, sub)
+			return tx.WithContext(audited).SaveNoValidate(sub)
 		default:
 			// ON CONFLICT DO UPDATE SET updatedAt: saving touches the
 			// autodate, unaudited.
-			return tx.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), sub)
+			return tx.WithContext(reqctx.WithoutEvent(ctx)).SaveNoValidate(sub)
 		}
 	})
 	return sub, err

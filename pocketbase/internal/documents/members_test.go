@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 
 	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 )

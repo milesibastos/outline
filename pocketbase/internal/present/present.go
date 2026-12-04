@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/milesibastos/outline/pocketbase/records"
-	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 // Time renders a date as JSON.stringify renders a Date (ISO 8601 in UTC

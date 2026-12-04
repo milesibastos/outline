@@ -3,7 +3,7 @@ package auth
 import (
 	"cmp"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/present"
 )

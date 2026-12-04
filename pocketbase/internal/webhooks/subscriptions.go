@@ -21,9 +21,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -279,7 +279,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if n >= maxSubscriptions {
 			return api.ValidationError("You have reached the limit of %d webhooks", maxSubscriptions)
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 	})
 	if err != nil {
 		return err
@@ -310,7 +310,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 				return err
 			}
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Data: map[string]any{"name": in.name}}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Data: map[string]any{"name": in.name}})).Save(rec)
 	})
 	if err != nil {
 		return err
@@ -329,9 +329,12 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 			return err
 		}
 		rec.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{
+		return tx.WithContext(r.Audited(reqctx.EventOptions{
 			Name: "delete", Data: map[string]any{"name": rec.GetString("name")},
-		}), rec)
+		})).Save(
+
+			rec)
+
 	})
 	if err != nil {
 		return err

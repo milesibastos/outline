@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -112,7 +112,7 @@ func (r *runner) processorFailed(app core.App, ev events.Event) error {
 			return err
 		}
 		imp.Set("state", policy.ImportErrored)
-		return tx.SaveWithContext(audited(imp, reqctx.EventOptions{}), imp)
+		return tx.WithContext(audited(imp, reqctx.EventOptions{})).Save(imp)
 	})
 }
 
@@ -162,7 +162,7 @@ func (r *runner) onCreation(ctx context.Context, app core.App, id string) error 
 		if len(items) == 0 {
 			current.Set("state", policy.ImportErrored)
 			current.Set("error", "Nothing to import")
-			return tx.SaveWithContext(audited(current, reqctx.EventOptions{}), current)
+			return tx.WithContext(audited(current, reqctx.EventOptions{})).Save(current)
 		}
 		phase := phasePage
 		if r.im.ProcessBootstrap != nil {
@@ -260,7 +260,7 @@ func (r *runner) onProcessed(ctx context.Context, app core.App, id string) (*cor
 		imp.Set("state", policy.ImportCompleted)
 		imp.Set("scratch", nil)
 		imp.Set("error", "")
-		if err := tx.SaveWithContext(audited(imp, reqctx.EventOptions{}), imp); err != nil {
+		if err := tx.WithContext(audited(imp, reqctx.EventOptions{})).Save(imp); err != nil {
 			return err
 		}
 		if storageKey == "" {
@@ -837,7 +837,7 @@ func (p *plan) saveCollection(tx core.App, rw *row) (*core.Record, error) {
 		return nil, err
 	}
 	ctx := audited(p.imp, reqctx.EventOptions{Name: "create"})
-	if err := tx.SaveWithContext(ctx, c); err != nil {
+	if err := tx.WithContext(ctx).Save(c); err != nil {
 		return nil, err
 	}
 	if err := collections.EnsureManager(ctx, tx, c.Id, c.GetString("createdById")); err != nil {
@@ -855,7 +855,7 @@ func (p *plan) saveDocument(tx core.App, rw *row) error {
 		return err
 	}
 	ctx := audited(p.imp, reqctx.EventOptions{Name: "create", Data: map[string]any{"title": rw.fields["title"], "source": "import"}})
-	if err := tx.SaveWithContext(documents.KeepStructure(ctx), d); err != nil {
+	if err := tx.WithContext(documents.KeepStructure(ctx)).Save(d); err != nil {
 		return err
 	}
 	if parentID := d.GetString("parentDocumentId"); p.dest != nil && parentID != "" {
@@ -880,7 +880,7 @@ func (p *plan) addToDestination(tx core.App, dest *destination) error {
 	if err := documents.AppendToStructure(tx, dest.collection, docs); err != nil {
 		return err
 	}
-	return tx.SaveWithContext(audited(p.imp, reqctx.EventOptions{Name: "update"}), dest.collection)
+	return tx.WithContext(audited(p.imp, reqctx.EventOptions{Name: "update"})).Save(dest.collection)
 }
 
 // onDeletion handles imports.delete: the collections and documents of a

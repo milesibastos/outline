@@ -4,10 +4,10 @@ import (
 	"log"
 	"slices"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/plugins/migratecmd"
-	"github.com/pocketbase/pocketbase/tools/osutils"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/plugins/migratecmd"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/osutils"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	"github.com/milesibastos/outline/pocketbase/internal/accessrequests"
@@ -193,6 +193,7 @@ func main() {
 	rateLimit := api.DefaultRateLimit(api.RateLimits(), auth.RateLimitIdentifiers(authConfig))
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		se.Router.Bind(rateLimit)
+		api.AllowOutlineTokens(se.Router)
 		return se.Next()
 	})
 

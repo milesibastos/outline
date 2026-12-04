@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -326,7 +326,7 @@ func (r *runner) taskFailed(app core.App, taskID string) error {
 		}
 		imp.Set("error", task.GetString("error"))
 		imp.Set("state", policy.ImportErrored)
-		return tx.SaveWithContext(audited(imp, reqctx.EventOptions{}), imp)
+		return tx.WithContext(audited(imp, reqctx.EventOptions{})).Save(imp)
 	})
 }
 
@@ -382,7 +382,7 @@ func (r *runner) processTask(ctx context.Context, run *Run) error {
 			return err
 		}
 		imp.Set("documentCount", imp.GetInt("documentCount")+len(out.Output))
-		return tx.SaveWithContext(audited(imp, reqctx.EventOptions{SkipPersist: true}), imp)
+		return tx.WithContext(audited(imp, reqctx.EventOptions{SkipPersist: true})).Save(imp)
 	})
 	if err != nil {
 		return err
@@ -438,7 +438,7 @@ func (r *runner) complete(ctx context.Context, run *Run) error {
 			return err
 		}
 		imp.Set("state", policy.ImportProcessed)
-		return tx.SaveWithContext(audited(imp, reqctx.EventOptions{Name: "processed"}), imp)
+		return tx.WithContext(audited(imp, reqctx.EventOptions{Name: "processed"})).Save(imp)
 	})
 }
 

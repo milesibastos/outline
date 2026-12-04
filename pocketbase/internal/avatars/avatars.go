@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
@@ -179,7 +179,7 @@ func (u *uploader) copy(ctx context.Context, app core.App, owner, target *core.R
 			return nil
 		}
 		fresh.Set("avatarUrl", files.RedirectURL(attachment.Id))
-		if err := tx.SaveWithContext(ctx, fresh); err != nil {
+		if err := tx.WithContext(ctx).Save(fresh); err != nil {
 			return err
 		}
 		saved = true

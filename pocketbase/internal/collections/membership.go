@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -136,7 +136,7 @@ func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id
 		}
 		m.Set("permission", permission)
 		m.Set("sourceId", "")
-		return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": false}), m)
+		return m, app.WithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": false})).Save(m)
 	}
 	if permission == "" {
 		permission = fallback
@@ -157,13 +157,13 @@ func SaveMembership(ctx context.Context, app core.App, k MemberKind, s Scope, id
 		"permission":  permission,
 		"createdById": actorID,
 	})
-	return m, app.SaveWithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": true}), m)
+	return m, app.WithContext(membershipEvent(ctx, k, s, k.added, m, map[string]any{"isNew": true})).Save(m)
 }
 
 // DeleteMembership deletes a membership and records remove_user or
 // remove_group.
 func DeleteMembership(ctx context.Context, app core.App, k MemberKind, s Scope, m *core.Record) error {
-	return app.DeleteWithContext(membershipEvent(ctx, k, s, k.removed, m, nil), m)
+	return app.WithContext(membershipEvent(ctx, k, s, k.removed, m, nil)).Delete(m)
 }
 
 // GroupUserIDs returns the ids of the group's members.
@@ -201,7 +201,7 @@ func EnsureManager(ctx context.Context, app core.App, collectionID, userID strin
 		"permission":          policy.PermissionAdmin,
 		"createdById":         userID,
 	})
-	return app.SaveWithContext(reqctx.WithoutEvent(ctx), m)
+	return app.WithContext(reqctx.WithoutEvent(ctx)).Save(m)
 }
 
 // UserDefaultPermission is User.defaultCollectionPermission and

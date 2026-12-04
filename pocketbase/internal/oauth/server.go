@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
-	"github.com/pocketbase/pocketbase/tools/router"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/router"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -560,7 +560,7 @@ func (h *handlers) revoke(e *core.RequestEvent) error {
 		if a != nil {
 			a.Set("deletedAt", types.NowDateTime())
 			ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{Name: "delete"})
-			if err := e.App.SaveWithContext(ctx, a); err != nil {
+			if err := e.App.WithContext(ctx).Save(a); err != nil {
 				return err
 			}
 		}

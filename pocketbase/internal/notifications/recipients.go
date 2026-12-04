@@ -7,8 +7,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -313,7 +313,7 @@ func createNotifications(ctx context.Context, app core.App, pub events.Publisher
 			if n.Data != nil {
 				rec.Set("data", n.Data)
 			}
-			if err := tx.SaveWithContext(reqctx.WithoutEvent(ctx), rec); err != nil {
+			if err := tx.WithContext(reqctx.WithoutEvent(ctx)).Save(rec); err != nil {
 				return err
 			}
 			data := map[string]any{}

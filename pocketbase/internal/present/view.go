@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // View is presentView: a user's views of a document, with the user.
 func View(v, user *core.Record) map[string]any {

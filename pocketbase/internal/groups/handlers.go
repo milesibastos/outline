@@ -26,10 +26,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -239,7 +239,7 @@ func deleteGroup(r *service.Request, tx core.App, g *core.Record) ([]string, err
 		return nil, err
 	}
 	g.Set("deletedAt", types.NowDateTime())
-	return members, tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), g)
+	return members, tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(g)
 }
 
 // --- groups.list -----------------------------------------------------------
@@ -515,7 +515,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		"teamId":          r.Actor.TeamID(),
 		"createdById":     r.Actor.ID(),
 	})
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), g); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{})).Save(g); err != nil {
 		return err
 	}
 	return respond(r, &policy.Group{Record: g})
@@ -576,7 +576,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if !records.Changed(g.Record) {
 			return nil
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), g.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(g.Record)
 	})
 	if err != nil {
 		return err
