@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
@@ -162,7 +162,7 @@ func (h *handlers) inviteUsers(r *service.Request, tx core.App, invites []Invite
 		if !suppressEmail {
 			u.Set("flags", map[string]int{flagInviteSent: 1})
 		}
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "invite"}), u); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "invite"})).Save(u); err != nil {
 			return res, err
 		}
 		res.users = append(res.users, u)

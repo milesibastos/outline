@@ -3,9 +3,9 @@ package cleanup
 import (
 	"context"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/policy"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -73,7 +73,7 @@ func setAll(ctx context.Context, app core.App, collection string, where dbx.Expr
 	}
 	for _, r := range recs {
 		r.Set(field, value)
-		if err := app.SaveNoValidateWithContext(ctx, r); err != nil {
+		if err := app.WithContext(ctx).SaveNoValidate(r); err != nil {
 			return 0, err
 		}
 	}

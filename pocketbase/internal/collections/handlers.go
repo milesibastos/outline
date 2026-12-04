@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -177,7 +177,7 @@ func DeletePins(r *service.Request, tx core.App, where dbx.Expression) error {
 		return err
 	}
 	for _, pin := range pins {
-		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), pin); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Delete(pin); err != nil {
 			return err
 		}
 	}
@@ -449,7 +449,7 @@ func (h *handlers) setOwners(r *service.Request, tx core.App, c *core.Record, ow
 		return nil
 	}
 	c.Set("ownerIds", ids)
-	if err := tx.SaveWithContext(r.Ctx, c); err != nil {
+	if err := tx.WithContext(r.Ctx).Save(c); err != nil {
 		return err
 	}
 	return h.ownersChanged(r, tx, c, before, ids)
@@ -614,7 +614,7 @@ func (h *handlers) importCollection(r *service.Request, b api.Body) error {
 		"createdById": r.Actor.ID(),
 		"teamId":      r.Actor.TeamID(),
 	})
-	if err := app.SaveWithContext(r.Audited(reqctx.EventOptions{}), imp); err != nil {
+	if err := app.WithContext(r.Audited(reqctx.EventOptions{})).Save(imp); err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})
@@ -1090,7 +1090,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		orig := c.Original()
 		privacyChanged := orig.GetString("permission") != c.GetString("permission")
 		sharingChanged := orig.GetBool("sharing") != c.GetBool("sharing")
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), c.Record); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(c.Record); err != nil {
 			return err
 		}
 		if privacyChanged || sharingChanged {
@@ -1105,7 +1105,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 					return err
 				}
 				team.Set("defaultCollectionId", "")
-				if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), team); err != nil {
+				if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(team); err != nil {
 					return err
 				}
 			}
@@ -1282,7 +1282,7 @@ func Destroy(r *service.Request, tx core.App, c *core.Record) error {
 		return err
 	}
 	c.Set("deletedAt", types.NowDateTime())
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), c)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(c)
 }
 
 // deleteDocuments soft-deletes the collection's published documents that
@@ -1324,7 +1324,7 @@ func (h *handlers) archive(r *service.Request, b api.Body) error {
 		}
 		c.Set("archivedAt", archivedAt)
 		c.Set("archivedById", r.Actor.ID())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "archive"}), c.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "archive"})).Save(c.Record)
 	})
 	if err != nil {
 		return err
@@ -1356,7 +1356,7 @@ func (h *handlers) restore(r *service.Request, b api.Body) error {
 		} else if index != "" {
 			c.Set("index", index)
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), c.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "restore"})).Save(c.Record)
 	})
 	if err != nil {
 		return err
@@ -1382,7 +1382,7 @@ func (h *handlers) move(r *service.Request, b api.Body) error {
 			return err
 		}
 		c.Set("index", index)
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "move"}), c.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "move"})).Save(c.Record)
 	})
 	if err != nil {
 		return err

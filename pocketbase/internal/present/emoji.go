@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Emoji is presentEmoji: a custom emoji with its image's URL (Attachment.url,
 // files.AttachmentURL) and creator. url is left out when empty.

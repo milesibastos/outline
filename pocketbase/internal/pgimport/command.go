@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
 
 	"github.com/milesibastos/outline/pocketbase/internal/env"

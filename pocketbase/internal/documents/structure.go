@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
@@ -102,7 +102,7 @@ func saveStructure(ctx context.Context, app core.App, c *core.Record, nodes []No
 		nodes = []Node{}
 	}
 	c.Set("documentStructure", nodes)
-	return app.SaveWithContext(reqctx.WithoutEvent(ctx), c)
+	return app.WithContext(reqctx.WithoutEvent(ctx)).Save(c)
 }
 
 // AppendToStructure is Collection.addDocumentToStructure with insertOrder

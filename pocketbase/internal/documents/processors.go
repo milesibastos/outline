@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -119,7 +119,7 @@ func collectionRemoved(ctx context.Context, app core.App, detach jobs.Task[Detac
 			return errNoActor
 		}
 		team.Set("defaultCollectionId", "")
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), team)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(team)
 	})
 }
 
@@ -140,5 +140,5 @@ func documentArchived(ctx context.Context, app core.App, ev events.Event) error 
 	if r == nil {
 		return errNoActor
 	}
-	return app.DeleteWithContext(r.Audited(reqctx.EventOptions{}), &star)
+	return app.WithContext(r.Audited(reqctx.EventOptions{})).Delete(&star)
 }

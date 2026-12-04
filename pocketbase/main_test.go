@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/cmd"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/cmd"
 )
 
 // servesHTTPS reads PocketBase's own serve flags, so this pins them: a

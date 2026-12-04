@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/hook"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -133,7 +133,7 @@ func Register(app core.App, pub Publisher, collections ...string) {
 
 	audit := func(name string, diff func(rec, orig *core.Record) *Changes) func(*core.RecordEvent) error {
 		return func(e *core.RecordEvent) error {
-			if _, ok := reqctx.EventFrom(e.Context); !ok {
+			if _, ok := reqctx.EventFrom(e.App.Context()); !ok {
 				return e.Next()
 			}
 
@@ -148,7 +148,7 @@ func Register(app core.App, pub Publisher, collections ...string) {
 			if diff != nil {
 				changes = diff(e.Record, orig)
 			}
-			return Record(e.Context, e.App, pub, e.Record, name, changes)
+			return Record(e.App.Context(), e.App, pub, e.Record, name, changes)
 		}
 	}
 	app.OnRecordCreate(collections...).Bind(&hook.Handler[*core.RecordEvent]{Func: audit("create", createChanges), Priority: PriorityAudit})
@@ -259,7 +259,7 @@ func Record(ctx context.Context, app core.App, pub Publisher, rec *core.Record, 
 		// The ids come from a record that was just validated and from the
 		// authenticated actor, so skip validation and its relation lookups.
 		// The context has no event options, or the event would audit itself.
-		if err := app.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), row); err != nil {
+		if err := app.WithContext(reqctx.WithoutEvent(ctx)).SaveNoValidate(row); err != nil {
 			return fmt.Errorf("events: insert %s: %w", ev.Name, err)
 		}
 		ev.ID = row.Id

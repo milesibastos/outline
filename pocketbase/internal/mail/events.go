@@ -1,6 +1,6 @@
 package mail
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // The notification event types, NotificationEventType in
 // shared/types/notifications.ts.

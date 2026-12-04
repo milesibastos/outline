@@ -8,10 +8,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -502,7 +502,7 @@ func (t *tasks) reactionCreated(ctx context.Context, app core.App, ev events.Eve
 			return err
 		}
 		existing.Load(map[string]any{"viewedAt": "", "archivedAt": "", "actorId": actor.Id, "data": data})
-		return tx.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), existing)
+		return tx.WithContext(reqctx.WithoutEvent(ctx)).SaveNoValidate(existing)
 	})
 }
 
@@ -527,7 +527,7 @@ func (t *tasks) reactionRemoved(ctx context.Context, app core.App, ev events.Eve
 		}
 		for _, n := range ns {
 			n.Set("archivedAt", types.NowDateTime())
-			if err := tx.SaveNoValidateWithContext(ctx, n); err != nil {
+			if err := tx.WithContext(ctx).SaveNoValidate(n); err != nil {
 				return err
 			}
 		}

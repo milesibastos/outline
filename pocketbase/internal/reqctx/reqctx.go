@@ -3,8 +3,9 @@
 //
 // Outline threads a Koa context through Sequelize hooks (toHookContext) so
 // that model hooks know the actor, the IP and the event options. PocketBase
-// passes a context.Context to every record hook when a record is saved with
-// SaveWithContext or DeleteWithContext, so the same data rides on it here.
+// gives every record hook the context of the app a record is saved or
+// deleted with (app.WithContext(ctx).Save, read with e.App.Context()), so
+// the same data rides on it here.
 package reqctx
 
 import "context"

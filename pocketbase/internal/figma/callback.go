@@ -1,7 +1,7 @@
 package figma
 
 import (
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
@@ -66,7 +66,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 			"authenticationId": authn.Id,
 			"settings":         map[string]any{"figma": settings{Account: account{ID: m.ID, Name: m.Handle, Email: m.Email, AvatarURL: m.ImgURL}}},
 		})
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), rec); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(rec); err != nil {
 			return err
 		}
 		if m.ImgURL == "" {

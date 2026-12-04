@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -171,7 +171,7 @@ func (h *handlers) confirmEmailUpdate(r *service.Request, b api.Body) error {
 			return err
 		}
 		u.Set("email", email)
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), u)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(u)
 	})
 	if errors.Is(err, errExpiredToken) {
 		return e.Redirect(http.StatusFound, "/?notice=expired-token")

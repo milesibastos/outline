@@ -3,7 +3,7 @@ package policy
 import (
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // This file ports server/policies/oauthClient.ts and oauthAuthentication.ts.

@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -128,7 +128,7 @@ func DestroyTeam(ctx context.Context, app core.App, pub events.Publisher, teamID
 	}
 
 	return app.RunInTransaction(func(tx core.App) error {
-		if err := tx.DeleteWithContext(ctx, team); err != nil {
+		if err := tx.WithContext(ctx).Delete(team); err != nil {
 			return err
 		}
 		evCtx := reqctx.WithEvent(ctx, reqctx.EventOptions{})
@@ -196,7 +196,7 @@ func deleteRecords(ctx context.Context, app core.App, collection string, where d
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if err := tx.DeleteWithContext(ctx, r); err != nil {
+				if err := tx.WithContext(ctx).Delete(r); err != nil {
 					return err
 				}
 			}

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -217,7 +217,7 @@ func (h *handlers) presentDCRClient(e *core.RequestEvent, team *core.Record, c C
 func (h *handlers) saveRegistered(app core.App, e *core.RequestEvent, c Client, logoURL string) error {
 	return app.RunInTransaction(func(tx core.App) error {
 		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{})
-		if err := tx.SaveWithContext(ctx, c.Record); err != nil {
+		if err := tx.WithContext(ctx).Save(c.Record); err != nil {
 			return err
 		}
 		if logoURL != "" {
@@ -390,7 +390,7 @@ func (h *handlers) deleteRegistration(e *core.RequestEvent) error {
 		}
 		c.Set("deletedAt", types.NowDateTime())
 		ctx := reqctx.WithEvent(anonymousContext(e), reqctx.EventOptions{Name: "delete", Data: map[string]any{"name": c.GetString("name")}})
-		return tx.SaveWithContext(ctx, c.Record)
+		return tx.WithContext(ctx).Save(c.Record)
 	})
 	if err != nil {
 		return err

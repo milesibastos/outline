@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // AccessRequestActions are the abilities on an access request
 // (server/policies/accessRequest.ts).

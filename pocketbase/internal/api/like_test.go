@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/dbx"
 )
 
 func TestLikeContainsParams(t *testing.T) {

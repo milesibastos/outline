@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -68,7 +68,7 @@ func (h *handlers) updateRole(r *service.Request, b api.Body) error {
 			}
 		}
 		u.Set("role", role)
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: name}), u); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: name})).Save(u); err != nil {
 			return err
 		}
 		// Guests cannot be members of groups.
@@ -96,7 +96,7 @@ func (h *handlers) removeFromGroups(r *service.Request, tx core.App, u *core.Rec
 	ctx := r.Audited(reqctx.EventOptions{})
 	for _, gu := range memberships {
 		// Audited here, as group_users may not be registered for events.
-		if err := tx.DeleteWithContext(reqctx.WithoutEvent(r.Ctx), gu); err != nil {
+		if err := tx.WithContext(reqctx.WithoutEvent(r.Ctx)).Delete(gu); err != nil {
 			return err
 		}
 		if err := events.Record(ctx, tx, h.deps.Events, gu, "remove_user", nil); err != nil {
@@ -273,7 +273,7 @@ func (h *handlers) destroy(r *service.Request, tx core.App, u *core.Record) erro
 		"email": "", "name": "Unknown", "avatarUrl": "", "lastActiveIp": "", "lastSignedInIp": "",
 		"deletedAt": time.Now().UTC(),
 	})
-	if err := tx.SaveNoValidateWithContext(reqctx.WithoutEvent(r.Ctx), u); err != nil {
+	if err := tx.WithContext(reqctx.WithoutEvent(r.Ctx)).SaveNoValidate(u); err != nil {
 		return err
 	}
 	return events.Record(r.Audited(reqctx.EventOptions{}), tx, h.deps.Events, u, "delete", nil)

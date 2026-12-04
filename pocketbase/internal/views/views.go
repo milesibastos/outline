@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/events"
@@ -128,13 +128,13 @@ func incrementOrCreate(r *service.Request, tx core.App, pub events.Publisher, do
 			return nil, err
 		}
 		view.Load(map[string]any{"documentId": documentID, "userId": r.Actor.ID(), "count": 1})
-		return view, tx.SaveWithContext(audited, view)
+		return view, tx.WithContext(audited).Save(view)
 	}
 
 	// The increment is not a create, so the event is written by hand, as
 	// Event.createFromContext does in Node.
 	view.Set("count", view.GetInt("count")+1)
-	if err := tx.SaveWithContext(r.Ctx, view); err != nil {
+	if err := tx.WithContext(r.Ctx).Save(view); err != nil {
 		return nil, err
 	}
 	return view, events.Record(audited, tx, pub, view, "create", nil)

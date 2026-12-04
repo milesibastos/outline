@@ -3,9 +3,9 @@ package documents
 import (
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -142,7 +142,7 @@ func createTemplate(r *service.Request, tx core.App, attrs map[string]any) (*cor
 	if err := validateTemplate(t); err != nil {
 		return nil, err
 	}
-	return t, tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), t)
+	return t, tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(t)
 }
 
 // validateTemplate is the Template model's validation of the title, the
@@ -334,7 +334,7 @@ func (h *handlers) deleteTemplate(r *service.Request, b api.Body) error {
 			return err
 		}
 		t.Set("deletedAt", types.NowDateTime())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), t.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(t.Record)
 	})
 	if err != nil {
 		return err
@@ -353,7 +353,7 @@ func (h *handlers) restoreTemplate(r *service.Request, b api.Body) error {
 			return err
 		}
 		t.Set("deletedAt", "")
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "restore"}), t.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "restore"})).Save(t.Record)
 	})
 	if err != nil {
 		return err
@@ -481,7 +481,7 @@ func (h *handlers) updateTemplate(r *service.Request, b api.Body) error {
 		if err := validateTemplate(t.Record); err != nil {
 			return err
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "update"}), t.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "update"})).Save(t.Record)
 	})
 	if err != nil {
 		return err

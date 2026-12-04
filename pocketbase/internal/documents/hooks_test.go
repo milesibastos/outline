@@ -20,7 +20,7 @@ func TestWithoutHooks(t *testing.T) {
 
 	ctx := reqctx.WithActor(context.Background(), reqctx.Actor{UserID: f.member.Id, TeamID: f.team.Id})
 	d.Set("state", base64.StdEncoding.EncodeToString([]byte("state")))
-	if err := f.app.SaveWithContext(documents.WithoutHooks(ctx), d); err != nil {
+	if err := f.app.WithContext(documents.WithoutHooks(ctx)).Save(d); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.find(t, "documents", d.Id); got.GetInt("revisionCount") != before || got.GetString("state") == "" {

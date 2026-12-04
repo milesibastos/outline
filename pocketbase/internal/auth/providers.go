@@ -11,10 +11,10 @@ import (
 	"reflect"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	pbauth "ganigeorgiev.com/pocketbase/pocketbase/tools/auth"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/inflector"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pocketbase/pocketbase/core"
-	pbauth "github.com/pocketbase/pocketbase/tools/auth"
-	"github.com/pocketbase/pocketbase/tools/inflector"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/microsoft"
 )

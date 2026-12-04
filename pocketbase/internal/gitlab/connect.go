@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -214,7 +214,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 			// gitlab.connect made the integration without an event, so its
 			// completion is the integrations.create that caches its projects.
 			existing.Set("settings", installed)
-			return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), existing)
+			return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(existing)
 		}
 		rec, err := records.NewIn(tx, integrations.Collection)
 		if err != nil {
@@ -224,7 +224,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 			"service": Service, "type": policy.IntegrationTypeEmbed, "userId": user.Id, "teamId": teamID,
 			"authenticationId": authn.Id, "settings": installed,
 		})
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 	})
 	if err != nil {
 		return "", err

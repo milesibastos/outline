@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // The unfurl presenters of server/presenters/unfurl.ts. Their fields are

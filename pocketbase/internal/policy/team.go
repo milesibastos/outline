@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // This file ports the abilities Outline's policies register on a Team
 // (server/policies/team.ts and the "create"/"list" abilities of the other

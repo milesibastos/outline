@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	validation "github.com/pocketbase/ozzo-validation/v4"
-	"github.com/pocketbase/ozzo-validation/v4/is"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	validation "ganigeorgiev.com/pocketbase/ozzo-validation/v4"
+	"ganigeorgiev.com/pocketbase/ozzo-validation/v4/is"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -84,7 +84,7 @@ func (h *handlers) createTeam(ctx context.Context, tx core.App, name string, pro
 	if err := h.validateTeam(team); err != nil {
 		return nil, err
 	}
-	if err := tx.SaveWithContext(ctx, team); err != nil {
+	if err := tx.WithContext(ctx).Save(team); err != nil {
 		return nil, err
 	}
 	for _, p := range providers {
@@ -172,7 +172,7 @@ func (h *handlers) delete(r *service.Request, b api.Body) error {
 		}
 	}
 	team.Set("deletedAt", types.NowDateTime())
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), team); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(team); err != nil {
 		return err
 	}
 	return api.OK(r.E, map[string]any{"success": true})

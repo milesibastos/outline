@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // publicAsset serves /images, /email and /fonts from public/, cacheable for

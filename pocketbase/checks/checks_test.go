@@ -3,8 +3,8 @@ package checks_test
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tests"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tests"
 
 	"github.com/milesibastos/outline/pocketbase/checks"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"

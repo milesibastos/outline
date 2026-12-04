@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -560,7 +560,7 @@ func deleteUnreadGroupNotifications(ctx context.Context, app core.App, ev events
 		}
 		ctx := reqctx.WithEvent(actorContext(ctx, actor, ev), reqctx.EventOptions{Name: "delete"})
 		for _, n := range ns {
-			if err := tx.DeleteWithContext(ctx, n); err != nil {
+			if err := tx.WithContext(ctx).Delete(n); err != nil {
 				return err
 			}
 		}

@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/google/uuid"
-	"github.com/pocketbase/pocketbase/core"
 )
 
 // Creator creates attachments outside a request, as attachmentCreator does

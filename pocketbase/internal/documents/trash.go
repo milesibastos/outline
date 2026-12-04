@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/content"
@@ -127,7 +127,7 @@ func PermanentlyDelete(ctx context.Context, app core.App, queue service.Enqueuer
 		}
 		ctx := reqctx.WithoutEvent(ctx)
 		for _, d := range docs {
-			if err := tx.DeleteWithContext(ctx, d); err != nil {
+			if err := tx.WithContext(ctx).Delete(d); err != nil {
 				return err
 			}
 		}

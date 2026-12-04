@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	_ "github.com/pocketbase/pocketbase/core" // registers the sqlite driver
+	"ganigeorgiev.com/pocketbase/dbx"
+	_ "ganigeorgiev.com/pocketbase/pocketbase/core" // registers the sqlite driver
 
 	"github.com/milesibastos/outline/pocketbase/internal/filter"
 )

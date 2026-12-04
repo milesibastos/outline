@@ -5,8 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -348,7 +348,7 @@ func (h *handlers) revoke(r *service.Request, b api.Body) error {
 		}
 		s.Set("revokedAt", time.Now())
 		s.Set("revokedById", r.Actor.ID())
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "revoke"}), s.Record)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{Name: "revoke"})).Save(s.Record)
 	})
 	if err != nil {
 		return err

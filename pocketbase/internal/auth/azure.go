@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
-	pbauth "github.com/pocketbase/pocketbase/tools/auth"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	pbauth "ganigeorgiev.com/pocketbase/pocketbase/tools/auth"
 	"golang.org/x/oauth2"
 )
 

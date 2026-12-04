@@ -12,8 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/collab"
@@ -77,17 +76,7 @@ func newEnv(t *testing.T) *env {
 	e.otherDoc = e.document(e.otherTeam, nil, e.alien)
 
 	collab.Register(app, collab.Config{Secret: secret, Publisher: e.pub, Collaboration: e.closed})
-	r, err := apis.NewRouter(app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	se := &core.ServeEvent{App: app, Router: r}
-	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if e.handler, err = r.BuildMux(); err != nil {
-		t.Fatal(err)
-	}
+	e.handler = testutil.Handler(t, app)
 	return e
 }
 
@@ -445,6 +434,30 @@ func TestRevokedTokensCloseConnections(t *testing.T) {
 	case target := <-e.closed:
 		t.Fatalf("unexpected disconnect %+v", target)
 	default:
+	}
+}
+
+// Revoking sessions after an SSO check rotates the tokenKey inside a
+// transaction (auth.revokeSessions). The connections close once it commits,
+// though the transaction the hook saw is finished by then.
+func TestRevokedTokensCloseConnectionsAfterTheTransaction(t *testing.T) {
+	e := newEnv(t)
+
+	account := e.reload(e.editorAccount)
+	err := e.app.RunInTransaction(func(tx core.App) error {
+		account.RefreshTokenKey()
+		return tx.Save(account)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case target := <-e.closed:
+		if len(target.UserIDs) != 1 || target.UserIDs[0] != e.editor.Id {
+			t.Fatalf("closed %+v, want the account's users", target)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connections of revoked tokens were not closed")
 	}
 }
 

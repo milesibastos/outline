@@ -10,10 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/google/uuid"
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/urls"
 )
@@ -80,7 +80,7 @@ func Changed(r *core.Record) bool {
 func SaveSilent(app core.App, ctx context.Context, r *core.Record) error {
 	updatedAt := r.GetDateTime("updatedAt")
 	return app.RunInTransaction(func(tx core.App) error {
-		if err := tx.SaveWithContext(ctx, r); err != nil {
+		if err := tx.WithContext(ctx).Save(r); err != nil {
 			return err
 		}
 		_, err := tx.NonconcurrentDB().Update(r.Collection().Name,
@@ -164,7 +164,24 @@ func SoftDelete(app core.App, table string, where dbx.Expression) (int64, error)
 // them apart). The hook runs before the autodate fields, which keep a value
 // set this way. When the insert fails, the hook clears the timestamp again,
 // so a resave reads the clock again, as the autodate fields do.
+//
+// PocketBase deletes or unlinks the records that reference a deleted one
+// (cascadeDelete) with the app the delete ran with, which since v0.43.0
+// carries the delete's context: the cascaded writes would see the actor and
+// audit options meant for the deleted record, and write events of their
+// own. Postgres' ON DELETE CASCADE runs no hooks, so the delete runs with
+// the app's own context instead, which carries neither, as before v0.43.0.
 func Register(app core.App) {
+	base := app.Context()
+	app.OnRecordDeleteExecute().BindFunc(func(e *core.RecordEvent) error {
+		if e.App.Context() == base {
+			return e.Next()
+		}
+		original := e.App
+		defer func() { e.App = original }()
+		e.App = e.App.WithContext(base)
+		return e.Next()
+	})
 	app.OnRecordCreateExecute().BindFunc(func(e *core.RecordEvent) error {
 		r := e.Record
 		if !isAutodate(r.Collection(), "createdAt") || !isAutodate(r.Collection(), "updatedAt") ||

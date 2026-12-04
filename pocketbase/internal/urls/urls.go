@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"github.com/google/uuid"
-	"github.com/pocketbase/pocketbase/tools/security"
 )
 
 //go:embed charmap.json

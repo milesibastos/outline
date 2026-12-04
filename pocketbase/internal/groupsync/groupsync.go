@@ -12,7 +12,7 @@ package groupsync
 import (
 	"context"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // ExternalGroup is a group reported by an external authentication provider

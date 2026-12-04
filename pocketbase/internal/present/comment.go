@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Comment is presentComment. users holds the comment's author and resolver
 // by id. anchorText is included when set, as the presenter does with

@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // This file ports server/policies/revision.ts. Reading a revision is the
 // listRevisions ability on its document, which the caller checks first.

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -115,7 +115,7 @@ func (r *reactionRepo) Delete(ctx context.Context, in *Reaction) error {
 	if err != nil {
 		return err
 	}
-	return r.app.DeleteWithContext(ctx, rec)
+	return r.app.WithContext(ctx).Delete(rec)
 }
 
 func toReaction(rec *core.Record) *Reaction {
@@ -165,9 +165,10 @@ func updateCommentCache(e *core.RecordEvent, pub events.Publisher, add bool) err
 	}
 	after := applyReaction(before, emoji, userID, add)
 
+	ctx := e.App.Context()
 	if _, err := e.App.NonconcurrentDB().Update("comments",
 		dbx.Params{"reactions": types.JSONArray[CommentReaction](after)}, dbx.HashExp{"id": commentID}).
-		WithContext(e.Context).Execute(); err != nil {
+		WithContext(ctx).Execute(); err != nil {
 		return err
 	}
 
@@ -176,14 +177,14 @@ func updateCommentCache(e *core.RecordEvent, pub events.Publisher, add bool) err
 	// with no actor, such as the cascade when a user is deleted (which
 	// Postgres does without running hooks at all), keep the summary right
 	// but write no event.
-	if _, ok := reqctx.ActorFrom(e.Context); !ok {
+	if _, ok := reqctx.ActorFrom(ctx); !ok {
 		return nil
 	}
 	name := "remove_reaction"
 	if add {
 		name = "add_reaction"
 	}
-	ctx := reqctx.WithEvent(e.Context, reqctx.EventOptions{Name: name, Data: map[string]any{"emoji": emoji}})
+	ctx = reqctx.WithEvent(ctx, reqctx.EventOptions{Name: name, Data: map[string]any{"emoji": emoji}})
 	comment.Set("reactions", after)
 	return events.Record(ctx, e.App, pub, comment, "update", &events.Changes{
 		Attributes: map[string]any{"reactions": after},

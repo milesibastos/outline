@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // CanCreateWebhookSubscription is "createWebhookSubscription" on the actor's
 // team (server/policies/webhookSubscription.ts): admins who are not

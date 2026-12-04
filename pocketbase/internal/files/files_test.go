@@ -18,13 +18,13 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/files"
+	"github.com/milesibastos/outline/pocketbase/internal/testutil"
 	_ "github.com/milesibastos/outline/pocketbase/migrations"
 )
 
@@ -92,17 +92,7 @@ func newEnvWith(t *testing.T, configure func(*files.Config)) *env {
 	e.doc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc1", "teamId": team.Id, "createdById": e.owner.Id, "lastModifiedById": e.owner.Id})
 	e.otherDoc = e.save("documents", map[string]any{"title": "Doc", "urlId": "doc2", "teamId": otherTeam.Id, "createdById": e.alien.Id, "lastModifiedById": e.alien.Id})
 
-	r, err := apis.NewRouter(app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	se := &core.ServeEvent{App: app, Router: r}
-	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if e.handler, err = r.BuildMux(); err != nil {
-		t.Fatal(err)
-	}
+	e.handler = testutil.Handler(t, app)
 	return e
 }
 

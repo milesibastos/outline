@@ -15,9 +15,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/collections"
@@ -150,7 +150,7 @@ func create(r *service.Request, b api.Body) error {
 		"userId":     r.Actor.ID(),
 		"status":     StatusPending,
 	})
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), request); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{})).Save(request); err != nil {
 		return err
 	}
 	return respond(r, request, r.Actor.User)
@@ -309,5 +309,5 @@ func respondTo(r *service.Request, tx core.App, request *core.Record, status str
 		"responderId": r.Actor.ID(),
 		"respondedAt": types.NowDateTime(),
 	})
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), request)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(request)
 }

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
@@ -38,7 +38,7 @@ func TestChangeset(t *testing.T) {
 			rec.Set(k, v)
 		}
 		before := len(pub.All())
-		if err := app.SaveWithContext(ctx, rec); err != nil {
+		if err := app.WithContext(ctx).Save(rec); err != nil {
 			t.Fatal(err)
 		}
 		all := pub.All()

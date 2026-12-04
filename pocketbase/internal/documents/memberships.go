@@ -3,8 +3,8 @@ package documents
 import (
 	"context"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/records"
@@ -47,7 +47,7 @@ func bindMembershipHooks(app core.App) {
 			if err != nil {
 				return err
 			}
-			return saveSourcedCopies(e.Context, e.App, e.Record, kind.key, ids)
+			return saveSourcedCopies(e.App.Context(), e.App, e.Record, kind.key, ids)
 		})
 		app.OnRecordUpdate(kind.table).BindFunc(func(e *core.RecordEvent) error {
 			m, orig := e.Record, e.Record.Original()
@@ -124,5 +124,5 @@ func saveSourcedCopy(ctx context.Context, app core.App, m *core.Record, key, doc
 		"permission":  m.GetString("permission"),
 		"createdById": m.GetString("createdById"),
 	})
-	return app.SaveNoValidateWithContext(reqctx.WithoutEvent(ctx), copied)
+	return app.WithContext(reqctx.WithoutEvent(ctx)).SaveNoValidate(copied)
 }

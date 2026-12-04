@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // CanCreateEmoji is "createEmoji" on the actor's team: anyone but guests.
 func CanCreateEmoji(a *Actor) bool { return a.isTeam(a.Team) && !a.IsGuest() }

@@ -3,7 +3,7 @@ package linear
 import (
 	"strings"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/integrations"
@@ -65,7 +65,7 @@ func (p *Plugin) install(r *service.Request, code string) (string, error) {
 			"service": Service, "type": policy.IntegrationTypeEmbed, "userId": user.Id, "teamId": teamID,
 			"authenticationId": authn.Id, "settings": map[string]any{"linear": settings{Workspace: ws}},
 		})
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), rec); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(rec); err != nil {
 			return err
 		}
 		if ws.LogoURL == "" {

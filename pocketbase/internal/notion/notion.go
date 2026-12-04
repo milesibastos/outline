@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/env"
@@ -145,7 +145,7 @@ func install(r *service.Request, deps service.Deps, cfg Config, code string) (st
 			"service": Service, "type": policy.IntegrationTypeImport, "userId": user.Id, "teamId": teamID,
 			"authenticationId": authn.Id, "settings": map[string]any{"externalWorkspace": ws},
 		})
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "create"}), rec); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "create"})).Save(rec); err != nil {
 			return err
 		}
 		integrationID = rec.Id

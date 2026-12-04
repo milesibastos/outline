@@ -3,7 +3,7 @@ package urls
 import (
 	"net/url"
 
-	"github.com/pocketbase/pocketbase/tools/security"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 )
 
 // The links in emails that act without a session carry a token signed with

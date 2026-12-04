@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/events"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
@@ -37,7 +37,7 @@ func TestEventsAreQueuedInTheChangesTransaction(t *testing.T) {
 		team := core.NewRecord(teams)
 		team.Set("name", "Acme")
 		err := app.RunInTransaction(func(tx core.App) error {
-			if err := tx.SaveWithContext(ctx, team); err != nil {
+			if err := tx.WithContext(ctx).Save(team); err != nil {
 				return err
 			}
 			if n, _ := tx.CountRecords(jobs.Collection, dbx.HashExp{"name": "TeamsProcessor"}); n != 1 {

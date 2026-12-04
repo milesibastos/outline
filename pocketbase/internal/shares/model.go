@@ -4,10 +4,10 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/list"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -164,7 +164,7 @@ func findByID(app core.App, actor *policy.Actor, id string) (*share, error) {
 // save stores the share with an audit event. Its urlId is checked by the
 // validate hook (validateURLID).
 func save(r *service.Request, tx core.App, rec *core.Record) error {
-	return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), rec)
+	return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(rec)
 }
 
 // validateURLID is the shares_urlId_teamId_not_revoked_uk index as Outline

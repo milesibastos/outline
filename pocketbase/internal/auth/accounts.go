@@ -1,8 +1,8 @@
 package auth
 
 import (
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // RegisterAccountCleanup deletes a person's account once its last user is
@@ -76,5 +76,5 @@ func deleteOrphanAccount(e *core.RecordEvent, id string) error {
 	if err != nil || len(orphans) == 0 {
 		return err
 	}
-	return e.App.DeleteWithContext(e.Context, orphans[0])
+	return e.App.Delete(orphans[0])
 }

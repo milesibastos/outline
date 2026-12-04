@@ -13,10 +13,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pocketbase/pocketbase"
-	"github.com/pocketbase/pocketbase/apis"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/apis"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
+	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
 	"github.com/milesibastos/outline/pocketbase/internal/jobs"
 
@@ -107,6 +108,7 @@ func Handler(t testing.TB, app core.App) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	api.AllowOutlineTokens(r)
 	se := &core.ServeEvent{App: app, Router: r}
 	if err := app.OnServe().Trigger(se, func(*core.ServeEvent) error { return nil }); err != nil {
 		t.Fatal(err)

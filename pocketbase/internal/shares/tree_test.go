@@ -3,7 +3,7 @@ package shares
 import (
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // The API's JSON encoder writes a nil slice as [], so shares.info cannot

@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -248,7 +248,7 @@ func create(r *service.Request, b api.Body) error {
 	})
 
 	// The model's hooks validate the name and the image.
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), emoji); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{})).Save(emoji); err != nil {
 		return err
 	}
 	return respond(r, emoji, attachment, r.Actor.User)
@@ -277,7 +277,7 @@ func update(r *service.Request, b api.Body) error {
 		old := emoji.GetString("attachmentId")
 		emoji.Set("attachmentId", attachment.Id)
 		emoji.Set("createdById", r.Actor.ID())
-		if err := tx.SaveWithContext(r.Ctx, emoji); err != nil {
+		if err := tx.WithContext(r.Ctx).Save(emoji); err != nil {
 			return err
 		}
 		if old == attachment.Id {
@@ -305,7 +305,7 @@ func remove(r *service.Request, b api.Body) error {
 		}
 
 		// The model's hook deletes the image.
-		return tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), emoji)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Delete(emoji)
 	})
 	if err != nil {
 		return err

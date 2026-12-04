@@ -1,6 +1,6 @@
 package present
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // Import is presentImport. createdBy is the user who started the import.
 func Import(imp, createdBy *core.Record) map[string]any {

@@ -60,7 +60,7 @@ func CreateSearchQuery(r *service.Request, query string, results int) error {
 		"teamId": r.Actor.TeamID(), "userId": r.Actor.ID(), "source": source,
 		"query": truncate(query, searchQueryLength), "results": results,
 	})
-	return r.E.App.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rec)
+	return r.E.App.WithContext(reqctx.WithoutEvent(r.Ctx)).Save(rec)
 }
 
 // FindReadable is Document.findByPk(id, { userId }) followed by

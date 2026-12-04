@@ -6,9 +6,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/types"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -259,7 +259,7 @@ func (h *handlers) createClient(r *service.Request, b api.Body) error {
 	if err != nil {
 		return err
 	}
-	if err := r.E.App.SaveWithContext(r.Audited(reqctx.EventOptions{}), c.Record); err != nil {
+	if err := r.E.App.WithContext(r.Audited(reqctx.EventOptions{})).Save(c.Record); err != nil {
 		return err
 	}
 	return h.respondManaged(r, c)
@@ -307,7 +307,7 @@ func (h *handlers) changeClient(r *service.Request, b api.Body, action string, c
 		if !records.Changed(c.Record) {
 			return nil
 		}
-		return tx.SaveWithContext(r.Audited(opts), c.Record)
+		return tx.WithContext(r.Audited(opts)).Save(c.Record)
 	})
 	if err != nil {
 		return Client{}, err
@@ -435,7 +435,7 @@ func (h *handlers) deleteAuthentications(r *service.Request, b api.Body) error {
 				return api.AuthorizationError()
 			}
 			rec.Set("deletedAt", now)
-			if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{Name: "delete"}), rec); err != nil {
+			if err := tx.WithContext(r.Audited(reqctx.EventOptions{Name: "delete"})).Save(rec); err != nil {
 				return err
 			}
 		}

@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/pocketbase/pocketbase/core"
+import "ganigeorgiev.com/pocketbase/pocketbase/core"
 
 // FeatureGuests is PlanFeature.Guests, which the Community plan does not
 // include, so self-hosted teams cannot add guests (teamHasEntitlement).

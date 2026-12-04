@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/auth"
@@ -53,7 +53,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 		if !records.Changed(team) {
 			return nil
 		}
-		return tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), team)
+		return tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(team)
 	})
 	if err != nil {
 		return err
@@ -165,7 +165,7 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 			kept = append(kept, d.GetString("name"))
 			continue
 		}
-		if err := tx.DeleteWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Delete(d); err != nil {
 			return nil, err
 		}
 	}
@@ -185,7 +185,7 @@ func (h *handlers) updateDomains(r *service.Request, tx core.App, team *core.Rec
 			return nil, err
 		}
 		d.Load(map[string]any{"teamId": team.Id, "name": name, "createdById": r.Actor.ID()})
-		if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
+		if err := tx.WithContext(r.Audited(reqctx.EventOptions{})).Save(d); err != nil {
 			return nil, err
 		}
 		kept = append(kept, name)

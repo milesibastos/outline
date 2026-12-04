@@ -5,8 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pocketbase/dbx"
-	"github.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/milesibastos/outline/pocketbase/internal/api"
 	"github.com/milesibastos/outline/pocketbase/internal/documents"
@@ -137,7 +137,7 @@ func (h *handlers) update(r *service.Request, b api.Body) error {
 
 		// Like revision.save() in Node, renaming writes no event.
 		rev.Set("name", name)
-		return tx.SaveWithContext(reqctx.WithoutEvent(r.Ctx), rev)
+		return tx.WithContext(reqctx.WithoutEvent(r.Ctx)).Save(rev)
 	})
 	if err != nil {
 		return err

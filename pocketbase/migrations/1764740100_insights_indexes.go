@@ -1,6 +1,6 @@
 package migrations
 
-import m "github.com/pocketbase/pocketbase/migrations"
+import m "ganigeorgiev.com/pocketbase/pocketbase/migrations"
 
 // Indexes for RollupDocumentInsightsTask and
 // RollupWeeklyDocumentInsightsTask, which count each day's views and
