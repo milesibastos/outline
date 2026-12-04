@@ -200,7 +200,8 @@ migrations instead.
   - bytea (documents.state, encrypted secrets, passkey keys): text, base64
     encoded.
   - Enum: select with the enum's values.
-  - createdAt / updatedAt: autodate.
+  - createdAt / updatedAt: autodate. records.Register gives a new record
+    one timestamp for both, as Sequelize does.
   - Other timestamps, date: date.
   - Integers / floats: number (integers with onlyInt).
   - Boolean: bool. A nullable boolean without a default is json instead,
