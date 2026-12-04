@@ -161,18 +161,25 @@ func SoftDelete(app core.App, table string, where dbx.Expression) (int64, error)
 // gives them. PocketBase's autodate fields each read the clock, so the two
 // differ, by a millisecond once stored when the clock ticks in between, and
 // a record never updated would read as updated (links.lastActivity tells
-// them apart). The hook runs before
-// the autodate fields, which keep a value set this way.
+// them apart). The hook runs before the autodate fields, which keep a value
+// set this way. When the insert fails, the hook clears the timestamp again,
+// so a resave reads the clock again, as the autodate fields do.
 func Register(app core.App) {
 	app.OnRecordCreateExecute().BindFunc(func(e *core.RecordEvent) error {
 		r := e.Record
-		if isAutodate(r.Collection(), "createdAt") && isAutodate(r.Collection(), "updatedAt") &&
-			r.GetDateTime("createdAt").IsZero() && r.GetDateTime("updatedAt").IsZero() {
-			now := types.NowDateTime()
-			r.SetRaw("createdAt", now)
-			r.SetRaw("updatedAt", now)
+		if !isAutodate(r.Collection(), "createdAt") || !isAutodate(r.Collection(), "updatedAt") ||
+			!r.GetDateTime("createdAt").IsZero() || !r.GetDateTime("updatedAt").IsZero() {
+			return e.Next()
 		}
-		return e.Next()
+		now := types.NowDateTime()
+		r.SetRaw("createdAt", now)
+		r.SetRaw("updatedAt", now)
+		err := e.Next()
+		if err != nil && r.GetDateTime("createdAt").Equal(now) && r.GetDateTime("updatedAt").Equal(now) {
+			r.SetRaw("createdAt", types.DateTime{})
+			r.SetRaw("updatedAt", types.DateTime{})
+		}
+		return err
 	})
 }
 

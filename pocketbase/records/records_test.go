@@ -91,10 +91,22 @@ func TestRegisterGivesNewRecordsOneTimestamp(t *testing.T) {
 		t.Fatalf("createdAt %v, updatedAt %v", created, updated)
 	}
 
+	// The stored values, which links.lastActivity compares, are one too.
+	stored, err := app.FindRecordById("teams", r.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created, updated := stored.GetString("createdAt"), stored.GetString("updatedAt"); created == "" || created != updated {
+		t.Fatalf("stored createdAt %q, updatedAt %q", created, updated)
+	}
+
 	// A createdAt set by hand, as imports do, is kept.
 	r = records.New(teams)
 	r.Set("name", "Imported")
-	past, _ := types.ParseDateTime("2020-01-01 00:00:00.000Z")
+	past, err := types.ParseDateTime("2020-01-01 00:00:00.000Z")
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.SetRaw("createdAt", past)
 	if err := app.Save(r); err != nil {
 		t.Fatal(err)
@@ -112,5 +124,28 @@ func TestRegisterGivesNewRecordsOneTimestamp(t *testing.T) {
 	}
 	if !r.GetDateTime("createdAt").Equal(past) || !r.GetDateTime("updatedAt").After(before) {
 		t.Fatalf("createdAt %v, updatedAt %v after an update", r.GetDateTime("createdAt"), r.GetDateTime("updatedAt"))
+	}
+
+	// An insert that fails leaves no timestamp behind, so a resave reads the
+	// clock again instead of keeping the failed attempt's time.
+	taken := records.New(teams)
+	taken.Load(map[string]any{"name": "Taken", "subdomain": "taken"})
+	if err := app.Save(taken); err != nil {
+		t.Fatal(err)
+	}
+	r = records.New(teams)
+	r.Load(map[string]any{"name": "Duplicate", "subdomain": "taken"})
+	if err := app.Save(r); err == nil {
+		t.Fatal("expected a duplicate subdomain to fail the insert")
+	}
+	if !r.GetDateTime("createdAt").IsZero() || !r.GetDateTime("updatedAt").IsZero() {
+		t.Fatalf("createdAt %v, updatedAt %v after a failed insert", r.GetDateTime("createdAt"), r.GetDateTime("updatedAt"))
+	}
+	r.Set("subdomain", "free")
+	if err := app.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if created, updated := r.GetDateTime("createdAt"), r.GetDateTime("updatedAt"); created.IsZero() || !created.Equal(updated) {
+		t.Fatalf("createdAt %v, updatedAt %v after a resave", created, updated)
 	}
 }
