@@ -312,6 +312,7 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 		if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
 			return err
 		}
+
 		// A sent createdAt replaces both timestamps, as documentCreator
 		// sets updatedAt to it.
 		if createdAt.IsZero() {

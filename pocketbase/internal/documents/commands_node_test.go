@@ -39,8 +39,8 @@ func (f *fixture) onApplyUpdate(t *testing.T, fn func(content.Update)) {
 	t.Cleanup(func() { f.stub.OnApplyUpdate = prev })
 }
 
-// slowUpdates delays each save of an existing document until the test
-// ends, so a save that is not silent stamps an updatedAt after the
+// slowUpdates delays each save of an existing document by 2 ms until the
+// test ends, so a save that is not silent stamps an updatedAt after the
 // createdAt of the same request.
 func (f *fixture) slowUpdates(t *testing.T) {
 	id := f.app.OnRecordUpdate("documents").BindFunc(func(e *core.RecordEvent) error {
@@ -138,6 +138,21 @@ func TestNodeDocumentCreator(t *testing.T) {
 			}
 			if f.events(t, "documents.publish", d.Id) != 1 {
 				t.Fatal("expected a publish event")
+			}
+		})
+
+		// After the silent publish, PocketBase keeps the restored updatedAt
+		// on the next save of the same record, so only a draft shows
+		// whether the owners save itself is silent.
+		t.Run("should assign owners to a draft silently", func(t *testing.T) {
+			f.slowUpdates(t)
+			data := f.as(t, f.admin).Post("/api/documents.create", map[string]any{
+				"title": "Silent draft", "collectionId": f.open.Id, "ownerIds": []string{f.other.Id},
+			}).Expect(t, http.StatusOK).Data()
+			d := f.find(t, "documents", data["id"].(string))
+			if data["publishedAt"] != nil || data["updatedAt"] != data["createdAt"] ||
+				!d.GetDateTime("updatedAt").Equal(d.GetDateTime("createdAt")) || !slices.Equal(d.GetStringSlice("ownerIds"), []string{f.other.Id}) {
+				t.Fatalf("document = %v", d.PublicExport())
 			}
 		})
 
