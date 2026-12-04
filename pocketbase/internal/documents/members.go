@@ -15,6 +15,7 @@ import (
 	"github.com/milesibastos/outline/pocketbase/internal/repo"
 	"github.com/milesibastos/outline/pocketbase/internal/reqctx"
 	"github.com/milesibastos/outline/pocketbase/internal/service"
+	"github.com/milesibastos/outline/pocketbase/records"
 )
 
 // --- documents.add_user and remove_user ------------------------------------
@@ -132,8 +133,7 @@ func (h *handlers) addUser(r *service.Request, b api.Body) error {
 // whether the owners changed.
 //
 // Like Document.addOwner and removeOwner, the save records
-// documents.update and is silent: updatedAt keeps its value. PocketBase's
-// autodate field has no such switch, so the value is written back.
+// documents.update and is silent: updatedAt keeps its value.
 func setOwners(r *service.Request, tx core.App, d *core.Record, ownerIDs []string) (bool, error) {
 	before := d.GetStringSlice("ownerIds")
 	ids, err := collections.ValidateOwners(tx, r.Actor, ownerIDs, before)
@@ -141,14 +141,9 @@ func setOwners(r *service.Request, tx core.App, d *core.Record, ownerIDs []strin
 		return false, err
 	}
 	d.Set("ownerIds", ids)
-	updatedAt := d.GetDateTime("updatedAt")
-	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d); err != nil {
+	if err := records.SaveSilent(tx, r.Audited(reqctx.EventOptions{}), d); err != nil {
 		return false, err
 	}
-	if _, err := tx.DB().Update(documentsName, dbx.Params{"updatedAt": updatedAt.String()}, dbx.HashExp{"id": d.Id}).Execute(); err != nil {
-		return false, err
-	}
-	d.SetRaw("updatedAt", updatedAt)
 	return true, grantOwnerAccess(r, tx, d, list.SubtractSlice(ids, before))
 }
 

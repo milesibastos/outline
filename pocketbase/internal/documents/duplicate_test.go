@@ -114,9 +114,12 @@ func TestDuplicate(t *testing.T) {
 	if d := docs[0]; len(docs) != 1 || d["title"] != "Draft" || d["publishedAt"] != nil {
 		t.Fatalf("unexpected draft duplicate %v", docs)
 	}
+	// documentDuplicator publishes through documentCreator, silently: the
+	// copy reads as created, not updated.
+	f.slowUpdates(t)
 	docs = duplicates(member.Post("/api/documents.duplicate", map[string]any{"id": draft.Id, "publish": true}).Expect(t, http.StatusOK))
-	if docs[0]["publishedAt"] == nil {
-		t.Fatalf("expected a published duplicate, got %v", docs)
+	if d := docs[0]; d["publishedAt"] == nil || d["updatedAt"] != d["createdAt"] {
+		t.Fatalf("expected a published duplicate with its creation updatedAt, got %v", docs)
 	}
 }
 

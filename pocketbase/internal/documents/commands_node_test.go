@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -36,6 +37,17 @@ func (f *fixture) onApplyUpdate(t *testing.T, fn func(content.Update)) {
 		fn(u)
 	}
 	t.Cleanup(func() { f.stub.OnApplyUpdate = prev })
+}
+
+// slowUpdates delays each save of an existing document until the test
+// ends, so a save that is not silent stamps an updatedAt after the
+// createdAt of the same request.
+func (f *fixture) slowUpdates(t *testing.T) {
+	id := f.app.OnRecordUpdate("documents").BindFunc(func(e *core.RecordEvent) error {
+		time.Sleep(2 * time.Millisecond)
+		return e.Next()
+	})
+	t.Cleanup(func() { f.app.OnRecordUpdate("documents").Unbind(id) })
 }
 
 // sidecarActors records the actor of each text update sent to the
@@ -109,6 +121,23 @@ func TestNodeDocumentCreator(t *testing.T) {
 			data := create(t, map[string]any{"title": "Published Document", "text": "Published content", "collectionId": f.open.Id, "publish": true})
 			if data["publishedAt"] == nil {
 				t.Fatal("expected publishedAt")
+			}
+		})
+
+		// documentCreator publishes with silent: true, and saves the owners
+		// silently too, so a new document reads as created, not updated.
+		t.Run("should publish and assign owners silently", func(t *testing.T) {
+			f.slowUpdates(t)
+			data := f.as(t, f.admin).Post("/api/documents.create", map[string]any{
+				"title": "Silent", "collectionId": f.open.Id, "publish": true, "ownerIds": []string{f.other.Id},
+			}).Expect(t, http.StatusOK).Data()
+			d := f.find(t, "documents", data["id"].(string))
+			if data["publishedAt"] == nil || data["updatedAt"] != data["createdAt"] ||
+				!d.GetDateTime("updatedAt").Equal(d.GetDateTime("createdAt")) || d.GetString("lastModifiedById") != f.admin.Id {
+				t.Fatalf("document = %v", d.PublicExport())
+			}
+			if f.events(t, "documents.publish", d.Id) != 1 {
+				t.Fatal("expected a publish event")
 			}
 		})
 
