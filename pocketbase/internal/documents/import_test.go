@@ -161,9 +161,13 @@ func TestImportFromImportUpload(t *testing.T) {
 
 	existing := f.doc(t, f.open, f.admin, "Existing", nil)
 	f.setStructure(t, f.open, existing)
+
+	// Published through documentCreator, silently: the document reads as
+	// created, not updated.
+	f.slowUpdates(t)
 	res := f.as(t, f.admin).Post("/api/documents.import", map[string]any{"collectionId": f.open.Id, "attachmentId": id, "publish": true}).Expect(t, http.StatusOK)
 	data := res.Data()
-	if data["title"] != "Notes" || data["text"] != "From an upload" || data["publishedAt"] == nil {
+	if data["title"] != "Notes" || data["text"] != "From an upload" || data["publishedAt"] == nil || data["updatedAt"] != data["createdAt"] {
 		t.Fatalf("unexpected document %v", data)
 	}
 

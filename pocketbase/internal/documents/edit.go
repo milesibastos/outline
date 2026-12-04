@@ -305,14 +305,16 @@ func (h *handlers) create(r *service.Request, b api.Body) error {
 				return api.AuthorizationError()
 			}
 			d.Set("ownerIds", ownerIDs)
-			if err := tx.SaveWithContext(r.Ctx, d); err != nil {
+			if err := records.SaveSilent(tx, r.Ctx, d); err != nil {
 				return err
 			}
 		}
 		if err := grantOwnerAccess(r, tx, d, ownerIDs); err != nil {
 			return err
 		}
-		// The saves are silent with createdAt: it is the time of both.
+
+		// A sent createdAt replaces both timestamps, as documentCreator
+		// sets updatedAt to it.
 		if createdAt.IsZero() {
 			return nil
 		}
@@ -437,13 +439,14 @@ func publishTarget(tx core.App, d *core.Record) (*core.Record, error) {
 }
 
 // savePublished saves the document that insert published, with the
-// publish event when it has a title.
+// publish event when it has a title. It is silent, as in documentCreator,
+// so the new document keeps its creation updatedAt.
 func savePublished(r *service.Request, tx core.App, d *core.Record) error {
 	ctx := r.Ctx
 	if d.GetString("title") != "" {
 		ctx = r.Audited(reqctx.EventOptions{Name: "publish"})
 	}
-	return tx.SaveWithContext(ctx, d)
+	return records.SaveSilent(tx, ctx, d)
 }
 
 // readCreatedAt reads createdAt, which must be in the past.
@@ -850,13 +853,8 @@ func updateReason(r *service.Request, tx core.App, d *policy.Document, reason st
 	if reason == d.GetString("deprecatedReason") {
 		return nil
 	}
-	updatedAt := d.GetString("updatedAt")
 	d.Set("deprecatedReason", reason)
-	if err := tx.SaveWithContext(r.Audited(reqctx.EventOptions{}), d.Record); err != nil {
-		return err
-	}
-	_, err := tx.DB().Update(documentsName, dbx.Params{"updatedAt": updatedAt}, dbx.HashExp{"id": d.Id}).Execute()
-	return err
+	return records.SaveSilent(tx, r.Audited(reqctx.EventOptions{}), d.Record)
 }
 
 // updateDocument is documentUpdater without the deprecation reason: the
