@@ -3,7 +3,7 @@
 ## Vision
 
 `milesibastos/outline` exists so that a team can run Outline with one Go binary on PocketBase, one SQLite file and a small Node sidecar, instead of a Node server with Postgres and Redis.
-It serves people who self-host Outline and want the same web app, the same API and the same data with much less to operate.
+It serves people who self-host Outline and want the same web app, the same API and the same data with much less to operate, plus the features the fork adds on top.
 It owns exactly one thing: the Go server in `pocketbase/`, which answers Outline's API the way the Node server does.
 
 ### The Node server is the specification
@@ -19,7 +19,7 @@ The Node code changes only where the fork runs it too, in the sidecar or a helpe
 
 The React client keeps talking to the server only through `ApiClient`, and the Go server answers the same routes.
 A client change is accepted when it removes a server dependency, behind a switch that keeps the Node server working (`REALTIME_TRANSPORT` picks socket.io or PocketBase realtime, #42).
-It is also accepted when it brings a PocketBase capability to the people who run Outline, such as scheduled backups to S3, so they need not open the PocketBase dashboard.
+It is also accepted when it adds a feature the fork offers, such as PocketBase's scheduled backups to S3 in the workspace settings or a PDF export from the Go server.
 
 ### One process, one file
 
@@ -48,10 +48,11 @@ Acceptance drives upstream's web app in a browser against the Go server, and a c
 
 ### Scope
 
-It adds features upstream Outline lacks only where PocketBase already provides them; making them reachable is the concrete gain of running on PocketBase.
+It may add features upstream Outline lacks, whether PocketBase provides them or the Go server does, because the fork owns its server and a small feature costs little there.
+Parity binds the behavior upstream already has; a new feature has no Node code to follow and is specified by its own tests.
 It is not a cluster, a hosted service or a PocketBase admin app; the PocketBase dashboard is for superusers only.
 It does not port upstream's update telemetry.
 It does not edit upstream's architecture documents; fork documents live beside them in `docs/fork/`.
 
-A change aligns when it makes the Go server answer like the Node server, removes an operational dependency, brings a PocketBase capability to Outline's admins, or keeps upstream changes easy to reapply.
+A change aligns when it makes the Go server answer like the Node server, removes an operational dependency, adds a feature people who run Outline ask for, or keeps upstream changes easy to reapply.
 A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, needs a second database or process to share state, or opens PocketBase's own API around Outline's policies.
