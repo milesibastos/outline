@@ -22,9 +22,10 @@ The React client keeps talking to the server only through `ApiClient`, and the G
 A client change is accepted when it removes a server dependency, behind a switch that keeps the Node server working (`REALTIME_TRANSPORT` picks socket.io or PocketBase realtime, #42).
 It is also accepted when it adds a feature the fork offers, such as PocketBase's scheduled backups to S3 in the workspace settings or a PDF export from the Go server.
 
-### One process, one file
+### No Postgres, no Redis
 
 The deploy has no Postgres, no Redis and no external queue (#14, #136, #153).
+A Node deploy moves in one cutover that only reads its Postgres, so going back is starting the Node server again (#153); the fork does not run both servers over synced databases.
 What Redis did becomes a SQLite table or in-memory state, and row locks become a single writer inside a transaction (#4, #14).
 Scale is vertical: one server process owns the database, next to one sidecar.
 High availability is welcome on top of that: continuous replication of the SQLite file to S3 (Litestream, for instance) and a read-only second Go server behind the proxy that takes over when the first one fails.
@@ -61,4 +62,4 @@ It does not port upstream's update telemetry.
 It does not edit upstream's architecture documents; fork documents live beside them in `docs/fork/`.
 
 A change aligns when it makes the Go server answer like the Node server, removes an operational dependency, adds a feature people who run Outline ask for, or keeps upstream changes easy to reapply.
-A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, brings back Postgres, Redis or another shared service, or opens PocketBase's own API around Outline's policies.
+A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, brings back Postgres, Redis or another shared service, opens PocketBase's own API around Outline's policies, replaces the sidecar's upstream editor code with Go, or bends the fork toward being merged upstream.
