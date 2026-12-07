@@ -28,6 +28,7 @@ What Redis did becomes a SQLite table or in-memory state, and row locks become a
 Scale is vertical: one server process owns the database, next to one sidecar.
 PocketBase's own mechanisms are used where they fit: auth records, file storage, realtime, mail settings, backups and migrations (#3, #6, #40, #42).
 PocketBase's API rules stay locked to superusers; Outline's policies are enforced in Go handlers (#1, #10).
+Integrations use Outline's API with API keys, OAuth or MCP, not PocketBase's record API or SDK: its rules would have to reproduce memberships, groups, shares and drafts, and any gap leaks data.
 
 ### Node only where Go has no answer
 
