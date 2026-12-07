@@ -1,9 +1,10 @@
 /*
 Command outline-pocketbase is the Go rewrite of Outline's server, built on
-PocketBase (https://pocketbase.io, v0.43; see Upgrading PocketBase). It is
-a work in progress: today it carries Outline's schema as PocketBase
-collections. The API, sign-in, file storage, search and collaboration
-follow.
+PocketBase (https://pocketbase.io, v0.43; see Upgrading PocketBase). It
+answers Outline's API and serves the web app with one SQLite database and
+no Postgres or Redis, next to the Node collaboration sidecar (see
+Collaboration). How the fork differs from upstream Outline is in
+docs/fork at the repository root.
 
 	go run . serve    # http://127.0.0.1:8090/_/
 	go test ./...
