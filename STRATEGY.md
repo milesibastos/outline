@@ -55,6 +55,7 @@ Acceptance drives upstream's web app in a browser against the Go server, and a c
 
 It may add features upstream Outline lacks, whether PocketBase provides them or the Go server does, because the fork owns its server and a small feature costs little there.
 Parity binds the behavior upstream already has; a new feature has no Node code to follow and is specified by its own tests.
+It is an independent fork: it takes upstream's changes but is not shaped to be merged back into outline/outline, because upstream would then set its pace and scope, and the fork's own features and high availability would count against it.
 It is not a hosted service or a PocketBase admin app; the PocketBase dashboard is for superusers only.
 It does not port upstream's update telemetry.
 It does not edit upstream's architecture documents; fork documents live beside them in `docs/fork/`.
