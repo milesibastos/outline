@@ -12,6 +12,7 @@ The upstream Node code stays in the repository and is never deleted; the cutover
 Every port starts from the Node implementation and its tests, and the Node tests are rewritten in Go (#39, #140, #141, #143, #149).
 Parity covers the details a client can see: payload shapes, error ids, validation order, pagination and timestamps (#152, #159, #168, #169).
 Where Go and Node differ, Node is right, unless the difference is written down as a deliberate divergence (#71 answers 409 where Node would wait on a row lock).
+CI runs the Go, sidecar and web app tests, not the Node server's tests with Postgres and Redis: the Node tests that matter are rewritten in Go, and CI time goes to what the fork deploys.
 A bug that Node also has may be fixed in Go alone, because people run the Go server and every edit to Node code is one more conflict in the next upstream merge; the fix is written down as a divergence.
 The Node code changes only where the fork runs it too, in the sidecar or a helper the sidecar loads (#167).
 
