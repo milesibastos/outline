@@ -48,7 +48,7 @@ The roadmap split the work into phases with task codes (F3.1, F5.2, ...), each w
 | F7 | Integrations: Slack, GitHub, GitLab, Gitea, Linear, Figma, Notion, Iframely, MCP | #64, #90, #91, #93, #96, #98, #100 to #106 |
 | F8 | Serving the web app, share pages and embeds from Go | #38, #99, #124, #125 |
 | F9 | Cutover: test parity, deploy image, Go-only deploy, data migration, upstream tracking | #35, #82, #135 to #153 |
-| F10 | Optional: replace the sidecar with Go | Not started |
+| F10 | Replace the sidecar with Go | Not planned; the strategy keeps the sidecar |
 
 Tasks were run in waves of parallel sessions: every task with no pending dependency started at once, and the next wave started as soon as something merged.
 Each session got a written brief: the Node files to port, the Node tests to mirror, the Go package to write and the rules for shared files (`main.go`, `doc.go`, `map.txt`).

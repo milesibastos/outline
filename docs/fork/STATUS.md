@@ -65,4 +65,4 @@ Open notes:
 - One writer at a time: how SQLite holds up under a real team's load, and how often `documents.update` answers 409, is not measured yet.
 
 The differences from Node that are on purpose, such as the 409 and the telemetry that is not ported, are listed in [ARCHITECTURE.md](ARCHITECTURE.md#behavior-that-differs-on-purpose).
-F10, replacing the sidecar with Go, is optional and not started.
+F10, replacing the sidecar with Go, is not planned: [STRATEGY.md](../../STRATEGY.md) keeps the sidecar on upstream's editor code.

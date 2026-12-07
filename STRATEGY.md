@@ -36,7 +36,7 @@ Integrations use Outline's API with API keys, OAuth or MCP, not PocketBase's rec
 
 The sidecar runs Y.js collaboration and ProseMirror conversions, keeps no data and stores everything through the Go server (#15, #162).
 It reuses upstream Node code in place, isolating database access, rather than copying it (#126).
-Replacing the sidecar with Go is optional future work, not a goal.
+The fork does not replace the sidecar with Go: the sidecar reuses upstream's editor code, which changes every week, and in Go each editor change would become a hand port where one conversion difference corrupts documents.
 
 ### Upstream stays reachable
 
