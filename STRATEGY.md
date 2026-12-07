@@ -44,6 +44,7 @@ The fork does not replace the sidecar with Go: the sidecar reuses upstream's edi
 Every Node file has a rule in `pocketbase/internal/porting/map.txt`, and a test fails when one has none (#35).
 Upstream changes are merged and reapplied in Go, starting from the commit in `porting/synced.txt` (#82, #158).
 Fork-only Node changes are kept few and named in the map as `fork`.
+An upstream feature that needs something only Postgres has, such as pgvector, is still ported, with the closest SQLite or Go approximation, even when its results differ from Node's; the difference is recorded as a divergence, so people on the fork get the feature.
 
 ### Proved in the running app
 
