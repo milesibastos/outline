@@ -26,6 +26,8 @@ It is also accepted when it adds a feature the fork offers, such as PocketBase's
 The deploy has no Postgres, no Redis and no external queue (#14, #136, #153).
 What Redis did becomes a SQLite table or in-memory state, and row locks become a single writer inside a transaction (#4, #14).
 Scale is vertical: one server process owns the database, next to one sidecar.
+High availability is welcome on top of that: continuous replication of the SQLite file to S3 (Litestream, for instance) and a read-only second Go server behind the proxy that takes over when the first one fails.
+Larger teams ask for it before they leave the Node server, and replication alone already protects the data; it must not bring Postgres or Redis back.
 PocketBase's own mechanisms are used where they fit: auth records, file storage, realtime, mail settings, backups and migrations (#3, #6, #40, #42).
 PocketBase's API rules stay locked to superusers; Outline's policies are enforced in Go handlers (#1, #10).
 Integrations use Outline's API with API keys, OAuth or MCP, not PocketBase's record API or SDK: its rules would have to reproduce memberships, groups, shares and drafts, and any gap leaks data.
@@ -51,9 +53,9 @@ Acceptance drives upstream's web app in a browser against the Go server, and a c
 
 It may add features upstream Outline lacks, whether PocketBase provides them or the Go server does, because the fork owns its server and a small feature costs little there.
 Parity binds the behavior upstream already has; a new feature has no Node code to follow and is specified by its own tests.
-It is not a cluster, a hosted service or a PocketBase admin app; the PocketBase dashboard is for superusers only.
+It is not a hosted service or a PocketBase admin app; the PocketBase dashboard is for superusers only.
 It does not port upstream's update telemetry.
 It does not edit upstream's architecture documents; fork documents live beside them in `docs/fork/`.
 
 A change aligns when it makes the Go server answer like the Node server, removes an operational dependency, adds a feature people who run Outline ask for, or keeps upstream changes easy to reapply.
-A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, needs a second database or process to share state, or opens PocketBase's own API around Outline's policies.
+A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, brings back Postgres, Redis or another shared service, or opens PocketBase's own API around Outline's policies.
