@@ -18,7 +18,8 @@ The Node code changes only where the fork runs it too, in the sidecar or a helpe
 ### The web app stays upstream's
 
 The React client keeps talking to the server only through `ApiClient`, and the Go server answers the same routes.
-A client change is accepted only when it removes a server dependency, and only behind a switch that keeps the Node server working (`REALTIME_TRANSPORT` picks socket.io or PocketBase realtime, #42).
+A client change is accepted when it removes a server dependency, behind a switch that keeps the Node server working (`REALTIME_TRANSPORT` picks socket.io or PocketBase realtime, #42).
+It is also accepted when it brings a PocketBase capability to the people who run Outline, such as scheduled backups to S3, so they need not open the PocketBase dashboard.
 
 ### One process, one file
 
@@ -47,10 +48,10 @@ Acceptance drives upstream's web app in a browser against the Go server, and a c
 
 ### Scope
 
-It is not a new product: it adds no user-facing feature that upstream Outline lacks.
+It adds features upstream Outline lacks only where PocketBase already provides them; making them reachable is the concrete gain of running on PocketBase.
 It is not a cluster, a hosted service or a PocketBase admin app; the PocketBase dashboard is for superusers only.
 It does not port upstream's update telemetry.
 It does not edit upstream's architecture documents; fork documents live beside them in `docs/fork/`.
 
-A change aligns when it makes the Go server answer like the Node server, removes an operational dependency without changing the web app, or keeps upstream changes easy to reapply.
-A change should be resisted when it deletes or rewrites upstream Node code without need, adds behavior upstream does not have, needs a second database or process to share state, or opens PocketBase's own API around Outline's policies.
+A change aligns when it makes the Go server answer like the Node server, removes an operational dependency, brings a PocketBase capability to Outline's admins, or keeps upstream changes easy to reapply.
+A change should be resisted when it deletes or rewrites upstream Node code without need, changes behavior upstream already has without recording a divergence, needs a second database or process to share state, or opens PocketBase's own API around Outline's policies.
