@@ -1,3 +1,15 @@
+## This repository is a fork: read this first
+
+This is `milesibastos/outline`, a fork of [outline/outline](https://github.com/outline/outline) whose server is rewritten in Go on [PocketBase](https://pocketbase.io).
+The fork deploys a Go server (`pocketbase/`) and a small Node sidecar for Y.js collaboration and ProseMirror conversions (`server/sidecar/`), with one SQLite file and no Postgres or Redis.
+The web app in `app/` and the editor in `shared/` are upstream's and talk to the Go server through the same API.
+
+- Upstream's Node server in `server/` and `plugins/` is the specification for the Go server and the base for upstream merges, but the fork does not deploy it. Never delete it; change it only to merge upstream, to let the sidecar load it, or to fix a bug the fork also runs.
+- Server behavior is written in Go in `pocketbase/`, ported from the Node code and its tests. Its conventions and checks are in [pocketbase/AGENTS.md](pocketbase/AGENTS.md).
+- The guidance below is upstream's. Its rules about behavior (validation, locking, security, what an endpoint returns) bind the Go port too; its tooling steps (Sequelize CLI, Redis clients, Vitest for the server) apply to the Node code only.
+- To check a change in the running app, use `pocketbase/.claude/skills/verify` and `verify-web`. The root skill `verify-outline` runs upstream's Node server with Postgres and Redis.
+- Upstream's rule against new Markdown files covers upstream's code. Fork documents live in [STRATEGY.md](STRATEGY.md) (what the fork accepts and resists) and [docs/fork/](docs/fork/README.md); upstream's documents stay unchanged for comparison.
+
 Outline is a fast, collaborative knowledge base built for teams. It's built with React and TypeScript in both frontend and backend, uses a real-time collaboration engine, and is designed for excellent performance and user experience. The backend is a Koa server with an RPC API and uses PostgreSQL and Redis. The application can be self-hosted or used as a cloud service.
 
 There is a web client which is fully responsive and works on mobile devices.
