@@ -2,6 +2,8 @@
 
 ## Vision
 
+<!-- vision: author-approved 2026-12-07 -->
+
 `milesibastos/outline` exists so that a team can run Outline with one Go binary on PocketBase, one SQLite file and a small Node sidecar, instead of a Node server with Postgres and Redis.
 It serves people who self-host Outline and want the same web app, the same API and the same data with much less to operate, plus the features the fork adds on top.
 It owns exactly one thing: the Go server in `pocketbase/`, which answers Outline's API the way the Node server does.
